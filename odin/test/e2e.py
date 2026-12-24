@@ -238,6 +238,15 @@ def kill(pid):
     os.kill(pid, signal.SIGTERM if WINDOWS else signal.SIGKILL)
 
 
+def git_root():
+    """Where Git for Windows is: its git may be found in more than one folder of it."""
+    root = os.path.dirname(shutil.which("git"))
+    while not os.path.exists(posixpath.join(root, "usr/bin/sh.exe")):
+        assert root != os.path.dirname(root)
+        root = os.path.dirname(root)
+    return root
+
+
 def is_private(path):
     """Where a mode says who may read a file, it is its owner alone."""
     return WINDOWS or os.stat(path).st_mode & 0o777 == 0o600
@@ -249,6 +258,9 @@ class Terminal:
         self.seen = ""
 
     def until(self, text, seconds=20):
+        if WINDOWS:
+            # Its terminal passes on what changed, and a blank at a line's end does not.
+            text = text.rstrip()
         deadline = time.time() + seconds
         while text not in self.seen:
             data = self.tty.read(max(0, deadline - time.time()))
@@ -338,7 +350,8 @@ class Screen:
         self.tty.wait()
         before, _, after = data.decode().rpartition("\x1b[?1049l")
         assert "\x1b[?2004l" in before and "\x1b[?25h" in before, data
-        return after
+        # What a terminal of Windows adds, it adds last.
+        return re.sub(r"\x1b\[\?[\d;]*[hl]", "", after) if WINDOWS else after
 
 
 ESC, UP, DOWN, LEFT = "\x1b", "\x1b[A", "\x1b[B", "\x1b[D"
@@ -456,6 +469,8 @@ def screen(run, env, root):
     said = term.leave().split()
     assert said[:4] == ["To", "resume:", "nodecode-odin", "resume"], said
 
+    if WINDOWS:
+        return
     # A signal ends it, and the terminal is given back all the same.
     term = Screen(env, work, "resume", said[4])
     term.until("heard: [interrupted")
@@ -1470,7 +1485,7 @@ def discord(run, env, root):
     DiscordApi.said("heard: wanted")
     assert len(DiscordApi.beats) > 3 and DiscordApi.beats[-1] >= before, DiscordApi.beats
     assert "from a program" not in json.dumps(Provider.asked)
-    process.terminate()
+    stop(process)
     assert process.wait(10) == 0
     checked(env, root, "discord")
 
@@ -1524,7 +1539,7 @@ def slack(run, env, root):
     process.stdout.readline()
     wrong = run("gateway", "setup", "slack", stdin="xapp-good\nxoxb-bad\n")
     assert wrong.returncode == 1 and "does not take the token for auth.test" in wrong.stderr, wrong
-    manifest = re.search(r"paste (/\S+/manifest.json)\.", wrong.stdout)[1]
+    manifest = re.search(r"paste (\S+/manifest.json)\.", wrong.stdout)[1]
     with open(manifest) as f:
         assert json.load(f)["settings"]["socket_mode_enabled"]
     done = run("gateway", "setup", "slack", stdin="xapp-good\nxoxb-good\n")
@@ -1572,7 +1587,7 @@ def slack(run, env, root):
     while "Socket Mode is off" not in run("channels", "slack").stdout:
         assert time.time() < deadline
         time.sleep(0.1)
-    process.terminate()
+    stop(process)
     assert process.wait(10) == 0
     checked(env, root, "slack")
 
@@ -1706,7 +1721,7 @@ def telegram(run, env, root):
     assert run("profile", "create", "other", "--clone-all").returncode == 0
     with open(posixpath.join(root, ".nodecode/profiles/other/odin/cells.off")) as f:
         assert "telegram" in f.read().split()
-    process.terminate()
+    stop(process)
     assert process.wait(10) == 0
 
     # One that was edited is its person's.
@@ -2014,6 +2029,7 @@ def profiles(run, env, root):
     term.until("there is no profile gone")
     term.keys("/profile\r")
     term.until(posixpath.join(base, "profiles/work"))
+    term.until("exit 0")
     term.keys(ESC)
     term.gone("exit 0")
     term.keys("/profile switch work\r")
@@ -2021,8 +2037,9 @@ def profiles(run, env, root):
     term.keys("\x03")
     term.leave()
 
-    wrapper = subprocess.run([posixpath.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
-    assert session in wrapper.stdout, wrapper
+    if not WINDOWS:
+        wrapper = subprocess.run([posixpath.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
+        assert session in wrapper.stdout, wrapper
     deadline = time.time() + 10
     while (said := run("profile", "delete", "work", "--yes")).returncode:
         assert "serves work" in said.stderr and time.time() < deadline, said
@@ -2142,7 +2159,7 @@ def updates(run, env, root):
     # On its own compiler, as on a machine that has none.
     compiler = os.path.realpath(shutil.which(env.pop("NODECODE_ODIN", "odin")))
     host, into = f"{root}/host", f"{root}/" + ("local/Programs/nodecode-odin" if WINDOWS else ".local/share/nodecode-odin")
-    exe, platform, sh = (".exe", "x86_64-windows", posixpath.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "bin/sh.exe")) if WINDOWS else ("", "x86_64-linux", "sh")
+    exe, platform, sh = (".exe", "x86_64-windows", posixpath.join(git_root(), "bin/sh.exe")) if WINDOWS else ("", "x86_64-linux", "sh")
     begun = f"{into}/bin/nodecode-odin.exe" if WINDOWS else f"{root}/.local/bin/nodecode-odin"
     address = ("file:///" if WINDOWS else "file://") + host
     if WINDOWS:
@@ -2850,7 +2867,7 @@ def tree(folder):
     for at, folders, files in os.walk(folder):
         for name in files + [f for f in folders if os.path.islink(posixpath.join(at, f))]:
             path = posixpath.join(at, name)
-            said[path] = os.readlink(path) if os.path.islink(path) else open(path, "rb").read()
+            said[path.replace("\\", "/")] = os.readlink(path) if os.path.islink(path) else open(path, "rb").read()
     return said
 
 

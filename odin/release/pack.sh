@@ -42,6 +42,9 @@ label=$(git -C "$here" rev-parse --short=9 "$commit")
 made=$(git -C "$here" show -s --format=%ct "$commit")
 name=nodecode-odin-$label-$platform
 
+# The program keeps the paths it was built from. The temporary folder of Windows
+# is under the person's own, whose name is nobody's to know.
+[ -z "$exe" ] || export TMPDIR="$(cygpath -u "$PROGRAMDATA")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -C "$(git -C "$here" rev-parse --show-toplevel)" archive "$commit" | tar -x -C "$work"

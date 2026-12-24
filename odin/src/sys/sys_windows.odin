@@ -451,6 +451,10 @@ on_signal :: proc(signals: bit_set[Signal], handler: proc "c" ()) {
 	for signal in signals {
 		handlers[signal] = handler
 	}
+	if .Interrupt in signals {
+		// Whoever started this may have had Ctrl-C ignored, which is inherited.
+		win.SetConsoleCtrlHandler(nil, false)
+	}
 	win.SetConsoleCtrlHandler(proc "system" (event: win.DWORD) -> win.BOOL {
 			switch event {
 			case win.CTRL_C_EVENT, win.CTRL_BREAK_EVENT:
