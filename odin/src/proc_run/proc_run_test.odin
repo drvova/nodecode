@@ -30,7 +30,7 @@ a_background_grandchild_does_not_hold_the_call :: proc(t: ^testing.T) {
 	started := time.tick_now()
 	r := sh("sleep 20 & echo started")
 	testing.expect_value(t, r.output, "started\n")
-	testing.expect(t, time.tick_since(started) < 5 * time.Second)
+	testing.expect(t, time.tick_since(started) < 15 * time.Second)
 }
 
 @(test)

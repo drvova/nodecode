@@ -2255,34 +2255,36 @@ def updates(run, env, root):
     assert f"{first} at {into}; updated from stable of {address}" in doctor and "FAIL" not in doctor, doctor
     assert nodecode("update").stdout == f"already at {first}\n"
 
-    # A host may send the question on to another, as GitHub does.
-    certificate, tls = certified(root)
+    if not WINDOWS:
+        # A host may send the question on to another, as GitHub does. Windows trusts
+        # no certificate that signs itself: there odin.yml asks GitHub, once a release is out.
+        certificate, tls = certified(root)
 
-    class Host(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            asked = f"nodecode-odin-stable-{platform}?at="
-            body = f"{first} 100\n".encode() if self.path.startswith("/kept/" + asked) else b""
-            self.send_response(200 if body else 302 if self.path.startswith("/named/" + asked) else 404)
-            self.send_header("Location", f"https://localhost:{server.server_port}{self.path.replace('named', 'kept')}")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        class Host(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked = f"nodecode-odin-stable-{platform}?at="
+                body = f"{first} 100\n".encode() if self.path.startswith("/kept/" + asked) else b""
+                self.send_response(200 if body else 302 if self.path.startswith("/named/" + asked) else 404)
+                self.send_header("Location", f"https://localhost:{server.server_port}{self.path.replace('named', 'kept')}")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
-        def log_message(self, *args):
-            pass
+            def log_message(self, *args):
+                pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host)
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    with open(posixpath.join(into, "host"), "w") as f:
-        f.write(f"https://localhost:{server.server_port}/named\n")
-    env["SSL_CERT_FILE"] = certificate
-    looked = nodecode("update", "--check")
-    assert f"{first}, the newest of stable, is the installed one" in looked.stdout, looked
-    del env["SSL_CERT_FILE"]
-    with open(posixpath.join(into, "host"), "w") as f:
-        f.write(address + "\n")
-    server.shutdown()
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host)
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with open(posixpath.join(into, "host"), "w") as f:
+            f.write(f"https://localhost:{server.server_port}/named\n")
+        env["SSL_CERT_FILE"] = certificate
+        looked = nodecode("update", "--check")
+        assert f"{first}, the newest of stable, is the installed one" in looked.stdout, looked
+        del env["SSL_CERT_FILE"]
+        with open(posixpath.join(into, "host"), "w") as f:
+            f.write(address + "\n")
+        server.shutdown()
 
     def goes_on():
         """What stays the same whoever keeps the gateway: by hand to a release, and back."""
