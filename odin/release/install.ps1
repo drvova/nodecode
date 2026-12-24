@@ -30,30 +30,41 @@ function Install-NodecodeOdin([string]$From, [string]$Version, [string]$Beside) 
       if ((Test-Path "$folder\usr\bin\sh.exe") -and (Test-Path "$folder\bin\sh.exe")) { return "$folder\bin\sh.exe" }
     }
   }
+  $studio = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
   function Find-BuildTools {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (-not (Test-Path $vswhere) -or -not (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Lib\*\um\x64\kernel32.lib")) { return }
-    & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
+    if (-not $kits -or -not (Test-Path "${kits}Lib\*\um\x64\kernel32.lib") -or -not (Test-Path "$studio\vswhere.exe")) { return }
+    & "$studio\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
   }
-  # Has $find find it, once winget installed it if need be and the person agrees.
-  function Get-Needed([string]$what, [string]$page, [scriptblock]$find, [string[]]$winget) {
+  function Install-WithWinget([string[]]$words) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Say 'this machine has no winget'; return }
+    & winget install --exact --source winget --accept-package-agreements --accept-source-agreements @words | Out-Host
+  }
+  function Install-BuildTools {
+    $parts = '--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive --norestart'
+    # Build tools that are there without the C++ ones: winget would upgrade them, and add nothing.
+    $there = if (Test-Path "$studio\vswhere.exe") { & "$studio\vswhere.exe" -all -latest -products Microsoft.VisualStudio.Product.BuildTools -property installationPath }
+    if (-not $there) { Install-WithWinget @('--id', 'Microsoft.VisualStudio.2022.BuildTools', '--override', "--wait $parts"); return }
+    Say "adding the C++ tools to $there; this takes some minutes"
+    $done = Start-Process "$studio\setup.exe" "modify --installPath `"$there`" $parts" -Verb RunAs -Wait -PassThru
+    if ($done.ExitCode -notin 0, 3010) { Say "the installer of Visual Studio ended with code $($done.ExitCode)" }
+  }
+  # Has $find find it, once $install brought it if need be and the person agrees.
+  function Get-Needed([string]$what, [string]$page, [scriptblock]$find, [scriptblock]$install) {
     $found = & $find
     if ($found) { return $found }
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-      $answer = 'n'
-      try { $answer = Read-Host "nodecode-odin needs $what. Install with winget now? [Y/n]" } catch { }
-      if ($answer -match '^\s*(y|yes)?\s*$') {
-        & winget install --exact --source winget --accept-package-agreements --accept-source-agreements @winget | Out-Host
-        $found = & $find
-        if ($found) { return $found }
-      }
+    $answer = 'n'
+    try { $answer = Read-Host "nodecode-odin needs $what. Install now? [Y/n]" } catch { }
+    if ($answer -match '^\s*(y|yes)?\s*$') {
+      try { & $install } catch { Say $_.Exception.Message }
+      $found = & $find
+      if ($found) { return $found }
     }
     throw "nodecode-odin needs $what. Install it, then run this again: $page"
   }
 
-  $shell = Get-Needed 'Git for Windows' 'https://gitforwindows.org' ${function:Find-Shell} @('--id', 'Git.Git')
-  Get-Needed 'the C++ build tools of Visual Studio with a Windows SDK (some GB)' 'https://visualstudio.microsoft.com/visual-cpp-build-tools/' ${function:Find-BuildTools} @(
-    '--id', 'Microsoft.VisualStudio.2022.BuildTools', '--override', '--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended') | Out-Null
+  $shell = Get-Needed 'Git for Windows' 'https://gitforwindows.org' ${function:Find-Shell} { Install-WithWinget @('--id', 'Git.Git') }
+  Get-Needed 'the C++ build tools of Visual Studio with a Windows SDK (some GB)' 'https://visualstudio.microsoft.com/visual-cpp-build-tools/' ${function:Find-BuildTools} ${function:Install-BuildTools} | Out-Null
 
   $bin = "$env:LOCALAPPDATA\Programs\nodecode-odin\bin"
   if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }
