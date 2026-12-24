@@ -4,6 +4,7 @@ binary, part, times, beside = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sy
 code = f"""
 import sys, faulthandler, threading, runpy
 faulthandler.dump_traceback_later(30, exit=False)
+faulthandler.dump_traceback_later = lambda *a, **k: None
 sys.argv = ["test/e2e.py", {binary!r}, {part!r}]
 runpy.run_path("test/e2e.py", run_name="__main__")
 """

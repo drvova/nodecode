@@ -44,6 +44,9 @@ STARTED = []
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
+TRACE = []  # PROBE
+
+
 class Server(http.server.ThreadingHTTPServer):
     def handle_error(self, request, address):
         # A client that goes in the middle of an answer is no error here.
@@ -2552,9 +2555,9 @@ class Relay:
 
     def tell(self, **control):
         with self.lock:
-            print("PROBE relay", int(time.time() * 1000) % 1000000, "says", control["t"], control.get("s"), flush=True)
+            TRACE.append((int(time.time() * 1000) % 1000000, "says", control["t"], control.get("s")))
             self.frame(self.line, 1, json.dumps(control).encode())
-            print("PROBE relay", int(time.time() * 1000) % 1000000, "said", control["t"], control.get("s"), flush=True)
+            TRACE.append((int(time.time() * 1000) % 1000000, "said", control["t"], control.get("s")))
 
     def serve_line(self, connection):
         file = connection.makefile("rb")
@@ -2579,7 +2582,7 @@ class Relay:
         try:
             while True:
                 kind, _, data = self.unframe(file)
-                print("PROBE relay", int(time.time() * 1000) % 1000000, "heard", kind, data[:40], flush=True)
+                TRACE.append((int(time.time() * 1000) % 1000000, "heard", kind, data[:40]))
                 if kind == 8:
                     return
                 if kind == 1:
@@ -3029,6 +3032,7 @@ def drive(part):
             part(run, env, root)
         except BaseException:
             if os.path.exists(posixpath.join(root, "probe")): print("PROBE said", open(posixpath.join(root, "probe")).read()[-4000:], flush=True)  # PROBE
+            print("PROBE relay", *TRACE[-40:], sep="\nPROBE   ", flush=True)
             raise
         finally:
             for process in STARTED:
