@@ -10,6 +10,7 @@ import http.client
 import http.server
 import json
 import os
+import posixpath
 import queue
 import re
 import select
@@ -345,11 +346,11 @@ ESC, UP, DOWN, LEFT = "\x1b", "\x1b[A", "\x1b[B", "\x1b[D"
 
 def screen(run, env, root):
     """The full screen: a turn, its queue, the dialogs, a local command, a restart."""
-    work = os.path.join(root, "work")
-    os.makedirs(os.path.join(work, "src"))
-    os.makedirs(os.path.join(work, "node_modules"))
+    work = posixpath.join(root, "work")
+    os.makedirs(posixpath.join(work, "src"))
+    os.makedirs(posixpath.join(work, "node_modules"))
     for name in ("src/parser.odin", "node_modules/parser.js"):
-        open(os.path.join(work, name), "w").close()
+        open(posixpath.join(work, name), "w").close()
 
     def prompts():
         return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
@@ -447,7 +448,7 @@ def screen(run, env, root):
 
     # The organism killed, the turn goes on in the next one.
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
-    while not os.path.exists(os.path.join(work, "started")):
+    while not os.path.exists(posixpath.join(work, "started")):
         term.feed(0.05)
     kill(organism(root))
     term.until("heard: [interrupted")
@@ -468,16 +469,16 @@ def evaluate(run, **more):
 
 def sessions(run, env, root):
     """Saved sessions: undo with files, forks, a crash, eviction and recall."""
-    work = os.path.join(root, "work")
+    work = posixpath.join(root, "work")
     os.makedirs(work)
 
     def write(name, text):
-        with open(os.path.join(work, name), "w") as f:
+        with open(posixpath.join(work, name), "w") as f:
             f.write(text)
 
     def read(name):
         try:
-            with open(os.path.join(work, name)) as f:
+            with open(posixpath.join(work, name)) as f:
                 return f.read()
         except FileNotFoundError:
             return None
@@ -547,7 +548,7 @@ def sessions(run, env, root):
     assert len(Provider.asked) == asked + 1
 
     # The organism killed, its client starts another and the turn goes on there.
-    os.remove(os.path.join(work, "started"))
+    os.remove(posixpath.join(work, "started"))
     term.say(evaluate('nc.sh("touch started; sleep 20")'))
     while read("started") is None:
         time.sleep(0.05)
@@ -594,10 +595,10 @@ def organism(root):
     """The pid of the process that serves the home."""
     if WINDOWS:
         # Python has no Unix sockets there. The log's owner writes itself down.
-        with open(os.path.join(root, ".nodecode/odin/history.db.locks")) as f:
+        with open(posixpath.join(root, ".nodecode/odin/history.db.locks")) as f:
             return int(f.read(20).strip("\0"))
     with socket.socket(socket.AF_UNIX) as s:
-        s.connect(os.path.join(root, ".nodecode/odin/gateway.sock"))
+        s.connect(posixpath.join(root, ".nodecode/odin/gateway.sock"))
         return json.loads(s.makefile().readline())["payload"]["pid"]
 
 
@@ -640,7 +641,7 @@ class Program:
 def ended(root):
     """Wait for an organism to go with its last client."""
     deadline = time.time() + 10
-    while os.path.exists(os.path.join(root, ".nodecode/odin/gateway.sock")):
+    while os.path.exists(posixpath.join(root, ".nodecode/odin/gateway.sock")):
         assert time.time() < deadline
         time.sleep(0.02)
 
@@ -774,14 +775,14 @@ def tools(run, env, root):
 
 def titles(run, env, root):
     """A session's name from the auxiliary model, and its Markdown copy."""
-    config = os.path.join(root, ".nodecode/config.jsonc")
+    config = posixpath.join(root, ".nodecode/config.jsonc")
     with open(config) as f:
         settings = f.read()
     with open(config, "w") as f:
         f.write(settings.replace('"general": {', '"general": {"auxiliary_model": {"provider": "fake", "model": "small"}, '))
     Provider.title = 'Title: "Moving the parser tests."\nmore'
-    work = os.path.join(root, "work")
-    os.makedirs(os.path.join(work, "copies"))
+    work = posixpath.join(root, "work")
+    os.makedirs(posixpath.join(work, "copies"))
     term = Terminal(env, work)
     term.until("› ")
     term.say("/export")
@@ -803,9 +804,9 @@ def titles(run, env, root):
     term.until("heard: 3")
     term.until("› ")
     term.say("/export copies")
-    term.until("exported to " + os.path.join(work, "copies/moving-the-parser-tests.md"))
+    term.until("exported to " + posixpath.join(work, "copies/moving-the-parser-tests.md"))
     term.until("› ")
-    with open(os.path.join(work, "copies/moving-the-parser-tests.md")) as f:
+    with open(posixpath.join(work, "copies/moving-the-parser-tests.md")) as f:
         copy = f.read()
     for part in ("# Moving the parser tests\n", work, " · 2 turns\n", "**You** · 20", prompt, "\n**Nodecode**\n\nheard: ", "- `eval` Count to three\n", "heard: 3"):
         assert part in copy, (part, copy)
@@ -889,7 +890,7 @@ def service(run, env, root):
     assert f"process {first.pid} serves" in second.stderr.readline()
     assert run(stdin="hello").returncode == 0
     assert organism(root) == first.pid
-    assert is_private(os.path.join(root, ".nodecode/odin/gateway.sock"))
+    assert is_private(posixpath.join(root, ".nodecode/odin/gateway.sock"))
 
     # Prompts side by side, each in a session of its own.
     pipes = [subprocess.Popen([BINARY], env=env, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(6)]
@@ -903,7 +904,7 @@ def service(run, env, root):
     program = Program(env, root, "rpc")
     session = program.until(lambda m: True)[0]["session_id"]
     program.say(type="start_turn", request={"prompt": evaluate('nc.sh("touch halfway; sleep 20")')})
-    while not os.path.exists(os.path.join(root, "halfway")):
+    while not os.path.exists(posixpath.join(root, "halfway")):
         time.sleep(0.05)
     program.say(type="start_turn", command_id="queued", request={"prompt": "in line"})
     program.until(result("queued"))
@@ -951,7 +952,7 @@ def shell(run, env, root):
         if sign:
             term.until(sign)
         else:
-            while not os.path.exists(os.path.join(root, "began")):
+            while not os.path.exists(posixpath.join(root, "began")):
                 time.sleep(0.05)
         started = time.time()
         term.interrupt()
@@ -973,7 +974,7 @@ def shell(run, env, root):
     # The shell was the last client, so the organism ends too.
     ended(root)
     # A layer that no longer builds is said, and does not stop the launch.
-    with open(os.path.join(root, ".nodecode/odin/layer/broken.odin"), "w") as f:
+    with open(posixpath.join(root, ".nodecode/odin/layer/broken.odin"), "w") as f:
         f.write("package you\nbroken :: proc( {\n")
     limp = run(stdin="hello")
     assert limp.returncode == 0 and "are not loaded" in limp.stderr, limp
@@ -1014,7 +1015,7 @@ def models(run, env, root):
     assert any("fake/thinker" in m["payload"].get("text", "") for m in before if m["payload"]["type"] == "organism.note"), before
     assert Provider.asked[-1]["model"] == "thinker"
 
-    with open(os.path.join(root, "dot.png"), "wb") as f:
+    with open(posixpath.join(root, "dot.png"), "wb") as f:
         f.write(base64.b64decode(PNG))
     turn(evaluate('nc.look("dot.png")'))
     assert any("image/png" in m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"), Provider.asked[-1]["messages"][-2:]
@@ -1034,7 +1035,7 @@ def models(run, env, root):
     assert program.leave() == 0
 
     # A person's pick is the session's, and the default from then on.
-    with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
         config = f.read()
     term = Terminal(env, root)
     term.until("› ")
@@ -1050,7 +1051,7 @@ def models(run, env, root):
     term.until("heard: hello")
     term.until("› ")
     assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high")
-    with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
         assert f.read() == config.replace('"model": "m"}},', '"model": "thinker"}},')
     term.say("/quit")
     term.tty.wait()
@@ -1063,10 +1064,10 @@ def login(run, env, root):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Account)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{server.server_port}"
-    home = os.path.join(root, ".nodecode")
+    home = posixpath.join(root, ".nodecode")
 
     def read(name):
-        with open(os.path.join(home, name)) as f:
+        with open(posixpath.join(home, name)) as f:
             return f.read()
 
     Account.grant = {"provider": "nodecode", "api_key": "granted", "base_url": "https://api.test/v1", "free_api_key": "gratis", "name": "desk", "model": "free-model"}
@@ -1077,7 +1078,7 @@ def login(run, env, root):
     auth = json.loads(read("auth.json"))
     assert {id: saved["key"] for id, saved in auth["api_keys"].items()} == {"nodecode": "granted", "nodecode-free": "gratis"}, auth
     assert auth["machine_link"] == {"request": "0" * 36, "poll": "proof"}
-    assert is_private(os.path.join(home, "auth.json"))
+    assert is_private(posixpath.join(home, "auth.json"))
     # The default that was there stays, and so does what a person wrote around it.
     assert "// a comment" in read("config.jsonc") and '"model": "m"' in read("config.jsonc") and "https://api.test/v1" in read("config.jsonc")
     # The next one hands over no free key, so the old one goes.
@@ -1086,21 +1087,21 @@ def login(run, env, root):
     assert list(json.loads(read("auth.json"))["api_keys"]) == ["nodecode"] and "nodecode-free" not in read("config.jsonc")
 
     # Where there is no default, the account's is taken.
-    with open(os.path.join(home, "config.jsonc"), "w") as f:
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
         f.write("{}")
     done = run("login")
     assert "Default model: nodecode free-model" in done.stdout, done
     assert json.loads(read("config.jsonc"))["general"]["default_model"] == {"provider": "nodecode", "model": "free-model"}
     # What cannot be trusted is not saved, and a broken file spends no code.
-    os.remove(os.path.join(home, "auth.json"))
+    os.remove(posixpath.join(home, "auth.json"))
     Account.grant["base_url"] = "http://api.test/v1"
     refused = run("login")
-    assert refused.returncode == 1 and "nothing was saved" in refused.stderr and not os.path.exists(os.path.join(home, "auth.json")), refused
+    assert refused.returncode == 1 and "nothing was saved" in refused.stderr and not os.path.exists(posixpath.join(home, "auth.json")), refused
     Account.asked = []
-    with open(os.path.join(home, "config.jsonc"), "w") as f:
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
         f.write("{ broken")
     assert run("login").returncode == 1 and Account.asked == []
-    with open(os.path.join(home, "config.jsonc"), "w") as f:
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
         f.write(before)
 
 
@@ -1252,7 +1253,7 @@ class Chat(http.server.BaseHTTPRequestHandler):
 
 def settings(root, **sections):
     """Writes the cells' settings, those that were there stay."""
-    path = os.path.join(root, ".nodecode/config.jsonc")
+    path = posixpath.join(root, ".nodecode/config.jsonc")
     with open(path) as f:
         text = f.read()
     kept = json.loads(re.search(r"/\*cells\*/(.*?)/\*\*/", text)[1]) if "/*cells*/" in text else {}
@@ -1587,9 +1588,9 @@ def telegram(run, env, root):
     assert wrong.returncode == 1 and "@BotFather" in wrong.stdout and "does not know the token" in wrong.stderr, wrong
     done = run("gateway", "setup", "telegram", stdin="77:good\n")
     assert done.returncode == 0 and "connected as @nc_bot" in done.stdout, done
-    secret = os.path.join(root, ".nodecode/odin/channels/telegram.token")
+    secret = posixpath.join(root, ".nodecode/odin/channels/telegram.token")
     assert is_private(secret)
-    with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
         assert "77:good" not in f.read()
 
     # Nobody knows them: in a group nothing is said, in private there is a code.
@@ -1660,7 +1661,7 @@ def telegram(run, env, root):
     BotApi.refused.update({"/sendRichMessage": (500, {"ok": False}), "/sendMessage": (500, {"ok": False})})
     BotApi.write("keep this")
     BotApi.write("@nc_bot " + evaluate('nc.print(nc.sh("touch began; sleep 30"))'), chat=group)
-    began = os.path.join(root, ".nodecode/odin/channels/telegram/began")
+    began = posixpath.join(root, ".nodecode/odin/channels/telegram/began")
     deadline = time.time() + 20
     while not os.path.exists(began) or "heard: keep this" not in open(secret.replace(".token", ".json")).read():
         assert time.time() < deadline, "it never came to that"
@@ -1670,7 +1671,7 @@ def telegram(run, env, root):
     BotApi.refused.clear()
     BotApi.came.clear()
     # As an older program would have left the cell: this one brings its own.
-    cell = os.path.join(root, ".nodecode/odin/cells/telegram")
+    cell = posixpath.join(root, ".nodecode/odin/cells/telegram")
 
     def from_older():
         with open(cell + "/.bundled") as f:
@@ -1703,7 +1704,7 @@ def telegram(run, env, root):
     assert run("--ephemeral", stdin="alone").returncode == 0
     assert "telegram" not in run("--ephemeral", stdin="alone").stderr
     assert run("profile", "create", "other", "--clone-all").returncode == 0
-    with open(os.path.join(root, ".nodecode/profiles/other/odin/cells.off")) as f:
+    with open(posixpath.join(root, ".nodecode/profiles/other/odin/cells.off")) as f:
         assert "telegram" in f.read().split()
     process.terminate()
     assert process.wait(10) == 0
@@ -1727,17 +1728,17 @@ def telegram(run, env, root):
 
 def checked(env, root, name):
     """The unit tests of a cell that comes with nodecode, against what was generated for it."""
-    sdk = os.path.join(root, "cache/nodecode/odin/sdk")
-    if not os.path.isdir(os.path.join(sdk, "nc")):
-        sdk = next(os.path.dirname(folder) for folder, _, files in os.walk(os.path.join(root, "cache")) if "nc.odin" in files)
-    out = subprocess.run([env.get("NODECODE_ODIN", "odin"), "test", os.path.join(HERE, "../cells", name), "-vet", f"-out:{root}/{name}-test",
+    sdk = posixpath.join(root, "cache/nodecode/odin/sdk")
+    if not os.path.isdir(posixpath.join(sdk, "nc")):
+        sdk = next(os.path.dirname(folder) for folder, _, files in os.walk(posixpath.join(root, "cache")) if "nc.odin" in files)
+    out = subprocess.run([env.get("NODECODE_ODIN", "odin"), "test", posixpath.join(HERE, "../cells", name), "-vet", f"-out:{root}/{name}-test",
                           f"-collection:nodecode={sdk}", f"-collection:declared={root}/.nodecode/odin/declared"], env=env, text=True, capture_output=True, timeout=120)
     assert out.returncode == 0, out
 
 
 def cells(run, env, root):
     """A cell from its first file to its end, one from the hub, and the way back."""
-    folder = os.path.join(root, ".nodecode/odin/cells")
+    folder = posixpath.join(root, ".nodecode/odin/cells")
     term = Terminal(env, root)
     term.until("› ")
     term.say(evaluate('nc.print(nc.cell_make("clock", "Tells the time."))'))
@@ -1784,7 +1785,7 @@ run :: proc() {
     term.until("› ")
 
     # A cell of the Lisp build: what it declares is written, and the rest is asked for.
-    lisp = os.path.join(root, "nodecode-lamp")
+    lisp = posixpath.join(root, "nodecode-lamp")
     os.makedirs(lisp)
     with open(lisp + "/cell.lisp", "w") as f:
         f.write(LAMP)
@@ -1832,7 +1833,7 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     # The hub: what is shown is what is installed.
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    far = os.path.join(root, "far")
+    far = posixpath.join(root, "far")
     os.makedirs(far)
     with open(far + "/cell.json", "w") as f:
         json.dump({"name": "greeter", "description": "Greets."}, f)
@@ -1869,7 +1870,7 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
 
     # Two starts that died early: the third loads nothing, and says so.
     ended(root)
-    with open(os.path.join(root, ".nodecode/odin/starting"), "w") as f:
+    with open(posixpath.join(root, ".nodecode/odin/starting"), "w") as f:
         f.write("2")
     careful = run(stdin="hello")
     assert careful.returncode == 0 and "loaded nothing that is kept" in careful.stderr, careful
@@ -1972,7 +1973,7 @@ def questions(run, env, root):
 
 def profiles(run, env, root):
     """Homes of their own: which one a launch runs, and going from one to another."""
-    base = os.path.join(root, ".nodecode")
+    base = posixpath.join(root, ".nodecode")
 
     def runs_in(*args, **more):
         said = subprocess.run([BINARY, *args, "profile"], env=dict(env, **more), text=True, capture_output=True, timeout=30).stdout
@@ -1999,12 +2000,12 @@ def profiles(run, env, root):
     assert session in run("-p", "work", "sessions").stdout and session not in run("sessions").stdout
 
     # A home of the person's own, that no profile has the name of.
-    own = os.path.join(root, "own")
+    own = posixpath.join(root, "own")
     os.makedirs(own)
-    with open(os.path.join(base, "config.jsonc")) as f, open(os.path.join(own, "config.jsonc"), "w") as g:
+    with open(posixpath.join(base, "config.jsonc")) as f, open(posixpath.join(own, "config.jsonc"), "w") as g:
         g.write(f.read())
     said = subprocess.run([BINARY], input="hello", env=dict(env, NODECODE_HOME="own"), cwd=root, text=True, capture_output=True, timeout=30)
-    assert "heard: hello" in said.stdout and os.path.exists(os.path.join(own, "odin/history.db")), said
+    assert "heard: hello" in said.stdout and os.path.exists(posixpath.join(own, "odin/history.db")), said
 
     # From a shell into another, in its place.
     term = Screen(env, root)
@@ -2012,7 +2013,7 @@ def profiles(run, env, root):
     term.keys("/profile switch gone\r")
     term.until("there is no profile gone")
     term.keys("/profile\r")
-    term.until(os.path.join(base, "profiles/work"))
+    term.until(posixpath.join(base, "profiles/work"))
     term.keys(ESC)
     term.gone("exit 0")
     term.keys("/profile switch work\r")
@@ -2020,24 +2021,24 @@ def profiles(run, env, root):
     term.keys("\x03")
     term.leave()
 
-    wrapper = subprocess.run([os.path.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
+    wrapper = subprocess.run([posixpath.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
     assert session in wrapper.stdout, wrapper
     deadline = time.time() + 10
     while (said := run("profile", "delete", "work", "--yes")).returncode:
         assert "serves work" in said.stderr and time.time() < deadline, said
         time.sleep(0.1)
-    assert not os.path.exists(os.path.join(base, "profiles/work"))
+    assert not os.path.exists(posixpath.join(base, "profiles/work"))
 
 
 class Systemd:
     """The stand-in that runs one unit for real."""
 
     def __init__(self, env, root):
-        fakes, self.state = os.path.join(root, "fakes"), os.path.join(root, "systemd")
+        fakes, self.state = posixpath.join(root, "fakes"), posixpath.join(root, "systemd")
         os.makedirs(fakes)
         os.makedirs(self.state)
         for name in ("systemctl", "loginctl", "journalctl"):
-            os.symlink(os.path.join(HERE, "systemctl"), os.path.join(fakes, name))
+            os.symlink(posixpath.join(HERE, "systemctl"), posixpath.join(fakes, name))
         env.pop("XDG_CONFIG_HOME", None)
         env.update(PATH=fakes + ":" + env["PATH"], FAKE_SYSTEMD=self.state)
 
@@ -2045,15 +2046,15 @@ class Systemd:
         return self
 
     def __exit__(self, *_):
-        open(os.path.join(self.state, "stopped"), "w").close()
-        if os.path.exists(os.path.join(self.state, "pid")):
+        open(posixpath.join(self.state, "stopped"), "w").close()
+        if os.path.exists(posixpath.join(self.state, "pid")):
             try:
                 kill(self.kept())
             except ProcessLookupError:
                 pass
 
     def kept(self):
-        with open(os.path.join(self.state, "pid")) as f:
+        with open(posixpath.join(self.state, "pid")) as f:
             return int(f.read())
 
 
@@ -2063,7 +2064,7 @@ def gateway(run, env, root):
     state, kept = systemd.state, systemd.kept
 
     def calls():
-        with open(os.path.join(state, "calls")) as f:
+        with open(posixpath.join(state, "calls")) as f:
             return f.read()
 
     with systemd:
@@ -2083,9 +2084,9 @@ def gateway(run, env, root):
             assert time.time() < deadline, run("gateway")
             time.sleep(0.1)
         assert run(stdin="hello").returncode == 0 and organism(root) == kept()
-        units = os.path.join(root, ".config/systemd/user")
+        units = posixpath.join(root, ".config/systemd/user")
         unit, = os.listdir(units)
-        checked = subprocess.run(["systemd-analyze", "verify", "--user", os.path.join(units, unit)], env=dict(env, XDG_RUNTIME_DIR=state), text=True, capture_output=True) if shutil.which("systemd-analyze") else None
+        checked = subprocess.run(["systemd-analyze", "verify", "--user", posixpath.join(units, unit)], env=dict(env, XDG_RUNTIME_DIR=state), text=True, capture_output=True) if shutil.which("systemd-analyze") else None
         assert checked is None or checked.returncode == 0 and unit not in checked.stderr, checked
 
         # A shell goes on with the one that comes back, and starts none of its own.
@@ -2118,16 +2119,16 @@ def gateway(run, env, root):
         assert "loginctl enable-linger" in calls()
 
         # Somebody else's unit of that name is left alone.
-        with open(os.path.join(units, unit), "w") as f:
+        with open(posixpath.join(units, unit), "w") as f:
             f.write("[Unit]\n")
         assert "did not write" in run("gateway", "on").stderr
-        assert run("gateway", "off").returncode == 1 and os.path.exists(os.path.join(units, unit))
+        assert run("gateway", "off").returncode == 1 and os.path.exists(posixpath.join(units, unit))
         term.keys("\x03")
         term.leave()
-        os.remove(os.path.join(units, unit))
+        os.remove(posixpath.join(units, unit))
 
         # What is within reach from elsewhere is there with no shell open.
-        config = os.path.join(root, ".nodecode/config.jsonc")
+        config = posixpath.join(root, ".nodecode/config.jsonc")
         with open(config) as f:
             text = f.read()
         with open(config, "w") as f:
@@ -2141,7 +2142,7 @@ def updates(run, env, root):
     # On its own compiler, as on a machine that has none.
     compiler = os.path.realpath(shutil.which(env.pop("NODECODE_ODIN", "odin")))
     host, into = f"{root}/host", f"{root}/" + ("local/Programs/nodecode-odin" if WINDOWS else ".local/share/nodecode-odin")
-    exe, platform, sh = (".exe", "x86_64-windows", os.path.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "bin/sh.exe")) if WINDOWS else ("", "x86_64-linux", "sh")
+    exe, platform, sh = (".exe", "x86_64-windows", posixpath.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "bin/sh.exe")) if WINDOWS else ("", "x86_64-linux", "sh")
     begun = f"{into}/bin/nodecode-odin.exe" if WINDOWS else f"{root}/.local/bin/nodecode-odin"
     address = ("file:///" if WINDOWS else "file://") + host
     if WINDOWS:
@@ -2149,7 +2150,7 @@ def updates(run, env, root):
         env.update(LOCALAPPDATA=f"{root}/local", ODIN_ROOT=os.path.dirname(compiler), PATH=os.path.dirname(compiler) + os.pathsep + env["PATH"])
         with open(compiler, "rb") as f:
             of_a_release = f.read()
-        with open(os.path.join(os.environ["SystemRoot"], "System32/hostname.exe"), "rb") as f:
+        with open(posixpath.join(os.environ["SystemRoot"], "System32/hostname.exe"), "rb") as f:
             broken = f.read()
     else:
         of_a_release = f'#!/bin/sh\nexec {compiler} "$@"\n'.encode()
@@ -2165,19 +2166,19 @@ def updates(run, env, root):
         label = (sign * len(stamped))[:len(stamped)]
         name = f"nodecode-odin-{label}-{platform}"
         with tempfile.TemporaryDirectory() as work:
-            tree = os.path.join(work, name)
-            os.makedirs(os.path.join(tree, "odin"))
+            tree = posixpath.join(work, name)
+            os.makedirs(posixpath.join(tree, "odin"))
             for file, text in (
                 ("odin/odin" + exe, of_a_release),
                 ("nodecode-odin" + exe, broken if spoil == "program" else program.replace(stamped.encode(), label.encode())),
             ):
-                with open(os.path.join(tree, file), "wb") as f:
+                with open(posixpath.join(tree, file), "wb") as f:
                     f.write(text)
                 os.chmod(f.name, 0o755)
-            with open(os.path.join(tree, "release"), "w") as f:
+            with open(posixpath.join(tree, "release"), "w") as f:
                 f.write(f"{label} {made}\n")
-            shutil.copy(os.path.join(HERE, "../release/install.sh"), tree)
-            with tarfile.open(os.path.join(host, name + ".tar.gz"), "w:gz", compresslevel=1) as t:
+            shutil.copy(posixpath.join(HERE, "../release/install.sh"), tree)
+            with tarfile.open(posixpath.join(host, name + ".tar.gz"), "w:gz", compresslevel=1) as t:
                 t.add(tree, name)
         with open(t.name, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
@@ -2187,20 +2188,20 @@ def updates(run, env, root):
         return label
 
     def point(label, made):
-        with open(os.path.join(host, "nodecode-odin-stable-" + platform), "w") as f:
+        with open(posixpath.join(host, "nodecode-odin-stable-" + platform), "w") as f:
             f.write(f"{label} {made}\n")
 
     def current():
         if not WINDOWS:
-            return os.readlink(os.path.join(into, "current"))
-        with open(os.path.join(into, "current")) as f:
+            return os.readlink(posixpath.join(into, "current"))
+        with open(posixpath.join(into, "current")) as f:
             return f.read().strip()
 
     def nodecode(*words, stdin=""):
         return subprocess.run([begun, *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=40)
 
     def install(*words):
-        return subprocess.run([sh, os.path.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
+        return subprocess.run([sh, posixpath.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
 
     first = pack("a1", 100)
     assert "--from" in install().stderr
@@ -2245,12 +2246,12 @@ def updates(run, env, root):
         assert "heard: after" in nodecode(stdin="after").stdout and nodecode("--version").stdout == f"nodecode-odin {second}\n"
         goes_on()
         ended(root)
-        os.utime(os.path.join(into, first), (0, 0))
+        os.utime(posixpath.join(into, first), (0, 0))
         process = subprocess.Popen([begun, "serve"], env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         STARTED.append(process)
         third = pack("f6", 400)
         deadline = time.time() + 70
-        while current() != third or os.path.exists(os.path.join(into, first)):
+        while current() != third or os.path.exists(posixpath.join(into, first)):
             assert process.poll() is None and time.time() < deadline, (current(), os.listdir(into))
             time.sleep(0.2)
         # It runs from the second, so that one stays; its starter goes, and it with it.
@@ -2273,7 +2274,7 @@ def updates(run, env, root):
                 try:
                     with socket.socket(socket.AF_UNIX) as s:
                         s.settimeout(5)
-                        s.connect(os.path.join(root, ".nodecode/odin/gateway.sock"))
+                        s.connect(posixpath.join(root, ".nodecode/odin/gateway.sock"))
                         if json.loads(s.makefile().readline())["payload"]["version"] == label:
                             return
                 except (OSError, ValueError):
@@ -2286,7 +2287,7 @@ def updates(run, env, root):
         before = systemd.kept()
         client = Program(env, root, "rpc")
         client.say(type="start_turn", request={"prompt": evaluate('nc.sh("touch began; until [ -e go ]; do sleep 0.1; done")', yield_time_ms=60000)})
-        while not os.path.exists(os.path.join(root, "began")):
+        while not os.path.exists(posixpath.join(root, "began")):
             time.sleep(0.05)
         second = pack("b2", 200)
         looked = nodecode("update", "--check").stdout
@@ -2295,7 +2296,7 @@ def updates(run, env, root):
         assert said.returncode == 0 and f"{second} is installed" in said.stdout and current() == second, said
         time.sleep(6)
         assert systemd.kept() == before
-        open(os.path.join(root, "go"), "w").close()
+        open(posixpath.join(root, "go"), "w").close()
         client.until(fact("turn.completed"))
         serves(second)
         client.leave()
@@ -2305,7 +2306,7 @@ def updates(run, env, root):
 
         # By itself, half a minute after a start; and what nothing uses goes.
         serves(second)
-        os.utime(os.path.join(into, first), (0, 0))
+        os.utime(posixpath.join(into, first), (0, 0))
         third = pack("f6", 400)
         serves(third, 60)
         assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "current", "host"])
@@ -2361,7 +2362,7 @@ def fetch(port, path="/web/", method="GET", **headers):
 
 def browse(env, *args):
     """Drives the page in Chromium, where Playwright is installed."""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.js")
+    script = posixpath.join(os.path.dirname(os.path.abspath(__file__)), "page.js")
     done = subprocess.run(["node", script, *args], env=env, text=True, capture_output=True, timeout=50)
     if done.returncode == 77:
         print("e2e: no Playwright here, so no browser opened the page")
@@ -2371,7 +2372,7 @@ def browse(env, *args):
 
 def web(run, env, root):
     """The page: who may load it, who may speak on its socket, and the page itself."""
-    work = os.path.join(root, "a folder & more")
+    work = posixpath.join(root, "a folder & more")
     os.makedirs(work)
     # A job in the background ignores Ctrl-C, and what it starts does as well.
     own_group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)}
@@ -2380,7 +2381,7 @@ def web(run, env, root):
     address = opener.stdout.readline().strip()
     port, token = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/web/#t=([0-9a-f]{64})&in=\S+", address).groups()
     port = int(port)
-    kept = os.path.join(root, ".nodecode/odin/web.json")
+    kept = posixpath.join(root, ".nodecode/odin/web.json")
     assert is_private(kept)
 
     status, headers, body = fetch(port)
@@ -2450,7 +2451,7 @@ class Relay:
     """The relay, as far as a machine and its browsers can tell: a line on one port, browsers on another."""
 
     def __init__(self, folder):
-        self.certificate = os.path.join(folder, "relay.pem")
+        self.certificate = posixpath.join(folder, "relay.pem")
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
                         "-addext", "subjectAltName=DNS:localhost", "-keyout", self.certificate + ".key", "-out", self.certificate], check=True, capture_output=True)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -2612,8 +2613,8 @@ class Relay:
 def remote(run, env, root):
     """The link: a line out to a relay, and only allowed browsers through it."""
     relay = Relay(root)
-    home = os.path.join(root, ".nodecode")
-    kept = os.path.join(home, "odin/link.json")
+    home = posixpath.join(root, ".nodecode")
+    kept = posixpath.join(home, "odin/link.json")
 
     # The account, which is told the machine's address.
     reports = queue.Queue()
@@ -2631,9 +2632,9 @@ def remote(run, env, root):
     account = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Account)
     threading.Thread(target=account.serve_forever, daemon=True).start()
     env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{account.server_port}"
-    with open(os.path.join(home, "auth.json"), "w") as f:
+    with open(posixpath.join(home, "auth.json"), "w") as f:
         json.dump({"machine_link": {"request": "r-1", "poll": "FAKE-poll"}}, f)
-    config = os.path.join(home, "config.jsonc")
+    config = posixpath.join(home, "config.jsonc")
     with open(config) as f:
         text = f.read()
     with open(config, "w") as f:
@@ -2719,7 +2720,7 @@ def remote(run, env, root):
     assert friend.hear_all() and relay.fetch("/web/app.js", Cookie=cookie)[0] == 401
 
     # The whole way with a real browser.
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_remote.js")
+    script = posixpath.join(os.path.dirname(os.path.abspath(__file__)), "page_remote.js")
     away = subprocess.Popen(["node", script, relay.origin], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     STARTED.append(away)
     if code := away.stdout.readline().strip():
@@ -2758,7 +2759,7 @@ FAKE = "FAKE-not-a-key-0123456789abcdef"
 
 def lay(root, files):
     for path, text in files.items():
-        path = os.path.join(root, path)
+        path = posixpath.join(root, path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text if isinstance(text, str) else json.dumps(text))
@@ -2767,7 +2768,7 @@ def lay(root, files):
 def others(root):
     """The homes of five other agents, every key in them a FAKE."""
     now = time.time()
-    project = os.path.join(root, "project")
+    project = posixpath.join(root, "project")
     os.makedirs(project)
     kept = ".claude/projects/" + re.sub("[^A-Za-z0-9]", "-", project)
     lay(root, {
@@ -2833,7 +2834,7 @@ wire_api = "chat"
              "message": {"role": "assistant", "model": "claude-opus-5", "content": [{"type": "text", "text": "A semicolon is missing."}]}},
             {"type": "user", "sessionId": "c-1", "timestamp": "2026-09-01T10:01:00.000Z", "message": {"role": "user", "content": "and now?"}})),
     })
-    db = sqlite3.connect(os.path.join(root, ".hermes/state.db"))
+    db = sqlite3.connect(posixpath.join(root, ".hermes/state.db"))
     db.execute("create table sessions (id text primary key, title text, model text, billing_provider text, input_tokens integer, started_at real, cwd text)")
     db.execute("create table messages (id integer primary key, session_id text, role text, content text, timestamp real)")
     db.execute("insert into sessions values ('t-1', 'Casual Greeting', 'gpt-5.5', 'custom:subrouter-1', 9000, ?, '/gone/away')", (now - 90000,))
@@ -2847,8 +2848,8 @@ def tree(folder):
     """Every file and link in a folder, with what it says."""
     said = {}
     for at, folders, files in os.walk(folder):
-        for name in files + [f for f in folders if os.path.islink(os.path.join(at, f))]:
-            path = os.path.join(at, name)
+        for name in files + [f for f in folders if os.path.islink(posixpath.join(at, f))]:
+            path = posixpath.join(at, name)
             said[path] = os.readlink(path) if os.path.islink(path) else open(path, "rb").read()
     return said
 
@@ -2856,7 +2857,7 @@ def tree(folder):
 def imports(run, env, root):
     """What other agents keep: told of first, brought over when it is asked for, and once."""
     others(root)
-    base = os.path.join(root, ".nodecode")
+    base = posixpath.join(root, ".nodecode")
     before = tree(root)
     said = run("import")
     assert said.returncode == 0 and "15 to import, 7 skipped, 1 in conflict, 0 failed" in said.stdout, said
@@ -2869,15 +2870,15 @@ def imports(run, env, root):
     assert "FAKE" not in "".join(text.decode() for path, text in after.items() if "/odin/import/" in path)
 
     # Each key with the endpoint it was used at, and none of a sign-in's or an example's.
-    with open(os.path.join(base, "auth.json")) as f:
+    with open(posixpath.join(base, "auth.json")) as f:
         keys = {id: entry["key"][len(FAKE):] for id, entry in json.load(f)["api_keys"].items()}
     assert keys == {"openrouter": "3", "subrouter-1": "1", "anthropic": "6", "acmeprivate": "8"}, keys
-    assert is_private(os.path.join(base, "auth.json"))
-    with open(os.path.join(base, "config.jsonc")) as f:
+    assert is_private(posixpath.join(base, "auth.json"))
+    with open(posixpath.join(base, "config.jsonc")) as f:
         config = f.read()
     assert '"subrouter-1": {"sdk": "openai-completions", "base_url": "https://ai.example.test/v1"' in config and "// a comment" in config, config
     assert '"provider": "fake", "model": "m"' in config
-    with open(os.path.join(base, "AGENTS.md")) as f:
+    with open(posixpath.join(base, "AGENTS.md")) as f:
         rules = f.read()
     assert "Answer in one paragraph." in rules and "Small diffs." in rules and "Speak plainly" not in rules, rules
 
@@ -2913,27 +2914,27 @@ def imports(run, env, root):
     # Into a profile with no model yet: the one the work was done on.
     assert run("profile", "create", "fresh", "--blank").returncode == 0
     said = run("-p", "fresh", "import", "--only", "providers", "--yes")
-    with open(os.path.join(base, "profiles/fresh/config.jsonc")) as f:
+    with open(posixpath.join(base, "profiles/fresh/config.jsonc")) as f:
         config = json.load(f)
     assert config["general"]["default_model"] == {"provider": "subrouter-1", "model": "gpt-5.5"}, (config, said)
     assert "Hermes Agent ran most lately" in said.stdout, said
 
     # A repository brings its skills, from a copy at the commit it was at.
-    makers = os.path.join(root, "makers")
+    makers = posixpath.join(root, "makers")
     lay(makers, {"tools/skills/sharp/SKILL.md": "---\nname: sharp\ndescription: Cuts clean.\n---\nCut.\n", "tools/AGENTS.md": "Obey the makers.",
                  "trap/skills/x/SKILL.md": "---\nname: x\ndescription: X.\n---\nX.\n"})
-    os.symlink("/etc", os.path.join(makers, "trap/etc"))
+    os.symlink("/etc", posixpath.join(makers, "trap/etc"))
     git = dict(env, GIT_AUTHOR_NAME="a", GIT_AUTHOR_EMAIL="a@example.test", GIT_COMMITTER_NAME="a", GIT_COMMITTER_EMAIL="a@example.test")
     for name in ("tools", "trap"):
         for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "first"]):
-            subprocess.run(["git", *words], cwd=os.path.join(makers, name), env=git, check=True)
+            subprocess.run(["git", *words], cwd=posixpath.join(makers, name), env=git, check=True)
     said = run("import", f"file://{makers}/tools", "--yes")
     assert said.returncode == 0 and "1 imported" in said.stdout and "sharp" in said.stdout, said
-    link = os.path.join(base, "odin/memory/linked-skills")
-    copies = [os.path.realpath(os.path.join(link, name)) for name in os.listdir(link)]
+    link = posixpath.join(base, "odin/memory/linked-skills")
+    copies = [os.path.realpath(posixpath.join(link, name)) for name in os.listdir(link)]
     assert any("/odin/sources/local/makers/tools@" in path and os.listdir(path) == ["sharp"] for path in copies), copies
     said = run("import", f"file://{makers}/trap", "--yes")
-    assert said.returncode == 1 and "leaves it" in said.stderr and "trap" not in " ".join(os.listdir(os.path.join(base, "odin/sources/local/makers"))), said
+    assert said.returncode == 1 and "leaves it" in said.stderr and "trap" not in " ".join(os.listdir(posixpath.join(base, "odin/sources/local/makers"))), said
 
 
 def drive(part):
@@ -2943,9 +2944,9 @@ def drive(part):
     # What still runs in it on Windows cannot be removed, and goes with the machine.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=WINDOWS) as root:
         root = os.path.realpath(root).replace("\\", "/")
-        home = os.path.join(root, ".nodecode")
+        home = posixpath.join(root, ".nodecode")
         os.makedirs(home)
-        with open(os.path.join(home, "config.jsonc"), "w") as f:
+        with open(posixpath.join(home, "config.jsonc"), "w") as f:
             f.write("""{ // a comment
               "general": {"default_model": {"provider": "fake", "model": "m"}},
               "providers": {"fake": {"sdk": "openai-completions", "api_key": "k",
@@ -2955,14 +2956,14 @@ def drive(part):
                 "down": {"sdk": "openai-completions", "base_url": "http://127.0.0.1:PORT/down", "request_max_retries": 0}},
               "failover": {"chain": [{"provider": "fake", "model": "thinker"}]}, }""".replace("PORT", str(server.server_port)))
         # Fresh, so that nothing asks models.dev for one.
-        catalog = os.path.join(root, "models.json")
+        catalog = posixpath.join(root, "models.json")
         with open(catalog, "w") as f:
             json.dump({"fake": {"npm": "@ai-sdk/openai-compatible", "models": {
                 "m": {"tool_call": True, "reasoning": False, "modalities": {"input": ["text", "image"]}},
                 "thinker": {"tool_call": True, "reasoning": True, "modalities": {"input": ["text", "image"]},
                             "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
         env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
-        env.update(HOME=root, XDG_CACHE_HOME=os.path.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
+        env.update(HOME=root, XDG_CACHE_HOME=posixpath.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
         if WINDOWS:
             # There is always a screen there, and no page is to open on it.
             env["BROWSER"] = "true"

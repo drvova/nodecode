@@ -48,9 +48,10 @@ thread_start :: proc(e: ^Eval, body: proc "c" (e: rawptr) -> rawptr) -> bool {
 	// The system touches each page of a frame that is larger than one, so what
 	// is below the stack needs no guard of ours.
 	e.thread = win.CreateThread(nil, STACK_SIZE, proc "system" (p: rawptr) -> win.DWORD {
+			context = runtime.default_context()
 			start := (^Start)(p)
 			body, e := start.body, start.e
-			runtime.heap_free(start)
+			free(start, runtime.heap_allocator())
 			body(e)
 			return 0
 		}, start, win.STACK_SIZE_PARAM_IS_A_RESERVATION, nil)
