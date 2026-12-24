@@ -305,7 +305,7 @@ begin_in :: proc(g: ^Gateway, c: ^channel.Channel, rules: channel.Access, h: cha
 	folder := sys.slashes(sys.from_home(rules.folder))
 	if folder == "" {
 		folder = fmt.tprintf("%s/%s", channel.folder_of(g.root, context.temp_allocator), c.name)
-		os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User})
+		sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User})
 	}
 	if !os.is_directory(folder) {
 		return nil, fmt.aprintf("the folder this chat works in, %s, is not there", folder)

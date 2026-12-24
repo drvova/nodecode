@@ -1,6 +1,7 @@
 package organism
 
 import "../channel"
+import "../sys"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -545,7 +546,7 @@ put_declared :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 	if there, err := os.read_entire_file(file, context.temp_allocator); err == nil && string(there) == c.declared {
 		return ""
 	}
-	if err := os.make_directory_all(fmt.tprintf("%s/%s", o.declared, c.name), {.Read_User, .Write_User, .Execute_User}); err != nil && !os.exists(fmt.tprintf("%s/%s", o.declared, c.name)) {
+	if err := sys.make_folders(fmt.tprintf("%s/%s", o.declared, c.name), {.Read_User, .Write_User, .Execute_User}); err != nil {
 		return fmt.aprintf("%s/%s cannot be made: %v", o.declared, c.name, err)
 	}
 	return write_atomically(file, c.declared)

@@ -1,6 +1,7 @@
 package adopt
 
 import "../home"
+import "../sys"
 import "../vcs"
 import "core:fmt"
 import "core:os"
@@ -101,7 +102,7 @@ pieces :: proc(path: string) -> []string {
 fetch :: proc(root: string, r: Repository) -> (source: Source, problem: string) {
 	kept := fmt.aprintf("%s/odin/sources", root)
 	staging := fmt.aprintf("%s/.staging-%d", kept, os.get_pid())
-	if err := os.make_directory_all(kept, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(kept) {
+	if err := sys.make_folders(kept, {.Read_User, .Write_User, .Execute_User}); err != nil {
 		return {}, fmt.aprintf("%s cannot be made: %v", kept, err)
 	}
 	defer os.remove_all(staging)
@@ -127,7 +128,7 @@ fetch :: proc(root: string, r: Repository) -> (source: Source, problem: string) 
 		if link := link_out(staging, home.resolved(staging)); link != "" {
 			return {}, fmt.aprintf("%s has a link that leaves it, %s", r.name, from(staging, link))
 		}
-		os.make_directory_all(folder[:strings.last_index_byte(folder, '/')], {.Read_User, .Write_User, .Execute_User})
+		sys.make_folders(folder[:strings.last_index_byte(folder, '/')], {.Read_User, .Write_User, .Execute_User})
 		if err := os.rename(staging, folder); err != nil {
 			return {}, fmt.aprintf("%s cannot be kept: %v", r.name, err)
 		}

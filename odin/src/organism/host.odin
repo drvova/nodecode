@@ -77,7 +77,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			context = runtime.default_context()
 			target := resolved(e.seat, path)
 			if slash := strings.last_index_byte(target, '/'); slash > 0 && !os.is_directory(target[:slash]) {
-				if err := os.make_directory_all(target[:slash]); err != nil {
+				if err := sys.make_folders(target[:slash]); err != nil {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
 				}
 			}

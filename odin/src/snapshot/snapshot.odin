@@ -51,13 +51,13 @@ open :: proc(home_root, path: string, cancel: ^bool) -> (f: Folder, problem: str
 	if os.exists(fmt.tprintf("%s/info/attributes", f.dir)) {
 		return f, ""
 	}
-	if err := os.make_directory_all(f.dir, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(f.dir) {
+	if err := sys.make_folders(f.dir, {.Read_User, .Write_User, .Execute_User}); err != nil {
 		return {}, fmt.aprintf("%s cannot be made: %v", f.dir, err)
 	}
 	if said, ok := git(f, {}, "init", "-q"); !ok {
 		return {}, fmt.aprintf("git init failed: %s", said)
 	}
-	_ = os.make_directory_all(fmt.tprintf("%s/info", f.dir))
+	sys.make_folders(fmt.tprintf("%s/info", f.dir))
 	if err := os.write_entire_file(fmt.tprintf("%s/info/attributes", f.dir), ATTRIBUTES); err != nil {
 		return {}, fmt.aprintf("%s cannot be written: %v", f.dir, err)
 	}

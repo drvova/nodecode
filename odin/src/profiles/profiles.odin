@@ -143,7 +143,7 @@ vacant :: proc(name: string) -> (root, problem: string) {
 staging :: proc() -> (folder, problem: string) {
 	above, _ := home.base(context.temp_allocator)
 	parent := fmt.tprintf("%s/profiles", above)
-	os.make_directory_all(parent, {.Read_User, .Write_User, .Execute_User})
+	sys.make_folders(parent, {.Read_User, .Write_User, .Execute_User})
 	made, err := os.make_directory_temp(parent, ".making-*", context.allocator)
 	if err != nil {
 		return "", fmt.aprintf("no folder can be made in %s: %v", parent, err)
@@ -174,7 +174,7 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 	shared := make([dynamic]string, context.temp_allocator)
 	if kind != .Blank {
 		// There before it is linked, or each would begin one of its own.
-		os.make_directory_all(fmt.tprintf("%s/odin/memory", source), {.Read_User, .Write_User, .Execute_User})
+		sys.make_folders(fmt.tprintf("%s/odin/memory", source), {.Read_User, .Write_User, .Execute_User})
 		for entry in ENTRIES {
 			at, to := fmt.tprintf("%s/%s", source, entry.path), fmt.tprintf("%s/%s", work, entry.path)
 			switch {
@@ -349,7 +349,7 @@ export :: proc(name, to: string, whole: bool) -> (said, problem: string) {
 	}
 	defer os.remove_all(work)
 	folder := fmt.tprintf("%s/%s", work, name)
-	os.make_directory_all(fmt.tprintf("%s/odin", folder), {.Read_User, .Write_User, .Execute_User})
+	sys.make_folders(fmt.tprintf("%s/odin", folder), {.Read_User, .Write_User, .Execute_User})
 	count := 0
 	for entry in ENTRIES {
 		at := fmt.tprintf("%s/%s", root, entry.path)
@@ -530,7 +530,7 @@ write_command :: proc(name: string) -> bool {
 		return false
 	}
 	quoted, _ := strings.replace_all(self, "'", `'\''`, context.temp_allocator)
-	os.make_directory_all(file[:strings.last_index_byte(file, '/')])
+	sys.make_folders(file[:strings.last_index_byte(file, '/')])
 	text := fmt.tprintf("#!/bin/sh\n%s%s\nexec '%s' -p %s \"$@\"\n", MARK, name, quoted, name)
 	return os.write_entire_file(file, text, {.Read_User, .Write_User, .Execute_User, .Read_Group, .Execute_Group, .Read_Other, .Execute_Other}) == nil
 }

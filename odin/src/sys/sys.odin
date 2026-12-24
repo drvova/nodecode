@@ -25,6 +25,23 @@ Machine :: struct {
 	name, system, release, arch: string,
 }
 
+// make_folders makes a folder and those it is in. nil also when it is there
+// already. core:os gives up with .Exist, the rest not made, when another
+// process makes one of the parts first; each time that happens one more part is
+// there, which bounds the attempts.
+make_folders :: proc(path: string, mode := os.Permissions_Default_Directory) -> (err: os.Error) {
+	for _ in 0 ..= strings.count(path, "/") {
+		err = os.make_directory_all(path, mode)
+		if err == nil || os.is_directory(path) {
+			return nil
+		}
+		if err != .Exist {
+			return
+		}
+	}
+	return
+}
+
 // write_all is false when the other end is gone.
 write_all :: proc "contextless" (fd: FD, text: string) -> bool {
 	rest := transmute([]byte)text
