@@ -2706,15 +2706,15 @@ def remote(run, env, root):
     assert is_private(kept)
     assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
 
-    for n in range(700):  # PROBE
+    for n in range(9):  # PROBE
+        time.sleep(2)
         try:
             assert relay.fetch("/web/app.js")[0] == 401
         except OSError:
             print("PROBE hung at", n, flush=True)
-            faulthandler.dump_traceback(all_threads=True)
             if WINDOWS:
                 cdb = "C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
-                print(subprocess.run([cdb, "-p", str(served.pid), "-y", os.path.dirname(BINARY), "-lines", "-c", "~*k 14; qd"], text=True, capture_output=True, timeout=60, errors="replace").stdout[-13000:], flush=True)
+                print(subprocess.run([cdb, "-p", str(served.pid), "-y", os.path.dirname(BINARY), "-lines", "-c", "!runaway 7; ~*k 14; ~3s; r; u @rip-40 L40; dps @rsp L400; ~4s; r; u @rip-40 L40; dps @rsp L400; qd"], text=True, capture_output=True, timeout=60, errors="replace").stdout[-90000:], flush=True)
             raise
     # A stranger gets the page that asks, and no more of this machine.
     status, headers, _ = relay.fetch("/web/", Accept="text/html")

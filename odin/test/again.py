@@ -15,5 +15,5 @@ def one(i):
 bad = 0
 with cf.ThreadPoolExecutor(beside) as p:
     for code_, said in p.map(one, range(times)):
-        if code_: bad += 1; print("=====", part, code_); print(said[-26000:], flush=True)
+        if code_: bad += 1; print("=====", part, code_); print(said[-110000:], flush=True)
 print(f"===== {part}: {bad} of {times} failed")
