@@ -9,8 +9,8 @@ foreign {
 	__p___wargv :: proc() -> ^[^]cstring16 ---
 	exit :: proc(code: i32) -> ! ---
 
-	// Odin's own, whose name it lets nobody declare a procedure by.
-	wmain: byte
+	// In main.asm.
+	odin_main :: proc(count: i32, arguments: [^]cstring16) -> i32 ---
 }
 
 CONSOLE_APP :: 1
@@ -24,6 +24,5 @@ start_program :: proc "c" () {
 	_set_app_type(CONSOLE_APP)
 	_configure_wide_argv(UNEXPANDED_ARGUMENTS)
 	_initialize_wide_environment()
-	main := transmute(proc "c" (count: i32, arguments: [^]cstring16) -> i32)&wmain
-	exit(main(__p___argc()^, __p___wargv()^))
+	exit(odin_main(__p___argc()^, __p___wargv()^))
 }

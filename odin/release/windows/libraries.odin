@@ -69,8 +69,11 @@ main :: proc() {
 		run(work, {fmt.tprintf("%s/odin.exe", compiler), "build", fmt.tprintf("%s/start/%s.odin", #directory, part), "-file", "-build-mode:obj", "-no-entry-point", "-use-single-module", "-o:size", fmt.tprintf("-out:%s", object)})
 		append(&runtime, object)
 	}
-	run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", "thread_local.obj", fmt.tprintf("%s/start/thread_local.asm", #directory)})
-	append(&runtime, "thread_local.obj")
+	for part in ([]string{"main", "thread_local"}) {
+		object := fmt.tprintf("%s.obj", part)
+		run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", object, fmt.tprintf("%s/start/%s.asm", #directory, part)})
+		append(&runtime, object)
+	}
 	ucrt := fmt.tprintf("%s/ucrt/x64/ucrt.lib", sdk)
 	// The first is what Odin links with, the others what its core:c/libc names. The
 	// printf and scanf of C are in none: they are no functions of the DLL.
