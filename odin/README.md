@@ -125,6 +125,31 @@ nodecode's relay, with a QR code for it. A browser that opens the address shows
 a code, and `link allow CODE` here lets it in. `link` lists the ones you allowed.
 Both are commands of the shells too, as `/web` and `/link`.
 
+`gateway setup telegram`, `discord` or `slack` joins a chat through a bot of your
+own. It says what to do there, takes the tokens without showing them, and has
+systemd keep the organism running where it can. **Whoever you let in can have the
+agent do whatever you can on this machine.** Nobody is let in by default: a
+stranger who writes to the bot privately gets a code, and
+`channels pair NAME CODE` lets them in, `channels unpair NAME ID` takes it back,
+and `channels NAME` tells how it stands and who was turned away. The rest is in
+`config.jsonc`, by the ids that `channels NAME` shows:
+
+```jsonc
+{ "cells": { "telegram": {
+    "owner": "12345",              // you: may use commands such as !models and !undo, in private
+    "allowed_users": ["67890"],    // "*" is everyone who can reach the bot
+    "allowed_chats": ["-100123"],  // groups; without allowed_users, all who are in them may talk
+    "folder": "~/work"             // where it works; else a folder of the channel's own
+} } }
+```
+
+The other settings are `allowed_roles`, `ignored_chats`, `free_response_chats`,
+`require_mention` (on), `require_mention_chats`, `allow_private_chats` (on),
+`allow_group_chats` (on), `pairing` (on) and `catch_up_minutes`, how old a
+message may be. In a group the bot answers what mentions it or replies to it. Each
+chat, topic and thread is a session. `!new` begins it afresh and `!stop` stops
+what runs.
+
 `import` brings over what Claude Code, Codex, OpenCode, Hermes and other agents
 keep on this machine: keys and endpoints, the model in use, rules, memories,
 skills and conversations. `import OWNER/REPO` links a repository's skills. It
@@ -134,9 +159,10 @@ What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs 
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
 `~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in
-`~/.local/bin/`. Of the
+`~/.local/bin/`. The tokens
+of `gateway setup` are files of their own in `~/.nodecode/odin/channels/`. Of the
 files it shares with the Lisp build it changes five: `import` adds to `AGENTS.md`,
 `auth.json` and `config.jsonc`, `login` writes `auth.json`
-and `config.jsonc`, `/models PROVIDER/MODEL` writes the default model to
-`config.jsonc`, both leaving the rest of the file as it is, `/themes` writes
+and `config.jsonc`, `gateway setup` writes the path of each token to
+`config.jsonc` and `/models PROVIDER/MODEL` the default model, all leaving the rest of the file as it is, `/themes` writes
 `theme-selection`, and the catalog's download is one for both builds.

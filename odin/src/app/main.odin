@@ -49,8 +49,11 @@ organism all the others share, and it ends with the last of them.
   profile [VERB]  list, make, move and delete profiles; profile help tells more
   web [off] [--print]   the page of this organism in a browser on this machine; it
                   prints the link and opens it, or with --print prints it and ends
+  channels [NAME]   the chats it answers in, and who may talk to it there; pair NAME
+                  CODE lets somebody in, unpair NAME ID takes it back
   link [VERB]     that page from any browser: on, off, allow CODE, remove ID; link help
-  gateway [VERB]  keep the organism running in the background; gateway help
+  gateway [VERB]  keep the organism running in the background; gateway help.
+                  gateway setup NAME joins a chat: telegram, discord or slack
   import [WORLD]  bring over what other agents keep here; it says what it would do,
                   and --yes does it; import help
   update [LABEL | --check]   move this install to the newest release, or to LABEL
@@ -82,6 +85,7 @@ In the shell:
   /gateway [VERB]      as the command
   /web [off]           the link to this organism's page
   /link [VERB]         as the command
+  /channels [...]      as the command
   /import [WORLD]      as the command
   /update              as the command
   /usage  /help  /quit
@@ -134,8 +138,8 @@ main :: proc() {
 		most = 1
 	case "cells":
 		most = 3 if len(rest) > 0 && rest[0] == "port" else 2
-	case "link":
-		// A code is read aloud as two words.
+	case "link", "channels":
+		// A code of the link is read aloud as two words.
 		most = 3
 	case "", "login", "doctor", "layer", "generations", "sessions", "serve", "mcp", "acp":
 	case:
@@ -255,8 +259,8 @@ main :: proc() {
 		said, line_problem := client.ask(link, "organism", "", {"line", line}, {"cwd", folder})
 		fmt.println(plain(wire.str(said, "text")) if line_problem == "" else plain(line_problem))
 		leave(link, line_problem == "")
-	case "link":
-		said, line_problem := client.ask(link, "link", "", {"line", strings.join(rest, " ", context.temp_allocator)})
+	case "link", "channels":
+		said, line_problem := client.ask(link, command, "", {"line", strings.join(rest, " ", context.temp_allocator)})
 		fmt.println(plain(wire.str(said, "text")) if line_problem == "" else plain(line_problem))
 		leave(link, line_problem == "")
 	case "web":
@@ -385,6 +389,9 @@ manage :: proc(options: Options, command: string, words: []string) -> ! {
 			said, code = adopt.command(h, words)
 		}
 	case "gateway":
+		if len(words) == 2 && words[0] == "setup" {
+			join_chat(root, words[1])
+		}
 		if len(words) == 2 && words[0] == "logs" && (words[1] == "--follow" || words[1] == "-f") {
 			argv := service.follow_argv(root)
 			problem = replace(argv)

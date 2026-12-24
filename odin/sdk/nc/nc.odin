@@ -68,6 +68,10 @@ Verb :: enum i32 {
 	Socket_Close,
 	Release,
 	Cell_Port,
+	Hear,
+	Outgoing,
+	Delivered,
+	Channel_State,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -391,6 +395,144 @@ socket_send :: proc(s: Socket, text: string) -> bool {
 
 socket_close :: proc(s: Socket) {
 	request(.Socket_Close, fmt.tprint(int(s)))
+}
+
+// A cell whose cell.json says "channel": true joins nodecode to a chat. It
+// carries messages: who may talk, which session a room is and what is answered
+// are nodecode's, by the access settings that every channel has.
+
+Place :: enum i32 {
+	Private,
+	Group,
+	// A side conversation of a group's.
+	Thread,
+}
+
+Heard :: struct {
+	place:             Place,
+	// A thread's parent is the group it hangs under.
+	room, parent:      string,
+	// Who wrote it, as the chat itself vouches: the id is what is let in.
+	user, name:        string,
+	// The message's own, unique in its room.
+	id, text:          string,
+	// The message this one replies to.
+	quoted:            string,
+	roles:             []string,
+	// How many files came with it.
+	files:             int,
+	// It mentions the bot, or replies to it.
+	addressed, is_bot: bool,
+	// Unix time; 0 when the chat does not say.
+	sent:              i64,
+}
+
+// hear hands over a message, any that comes. It is false when nodecode is
+// stopping and did not take it: do not tell the chat that it was read.
+hear :: proc(h: Heard) -> bool {
+	arguments := make([dynamic]string, context.temp_allocator)
+	yes :: proc(b: bool) -> string {
+		return "yes" if b else ""
+	}
+	append(&arguments, fmt.tprint(int(h.place)), h.room, h.parent, h.user, h.name, h.id, h.text, h.quoted, fmt.tprint(h.files), yes(h.addressed), yes(h.is_bot), fmt.tprint(h.sent))
+	append(&arguments, ..h.roles)
+	return taken(request(.Hear, ..arguments[:])) != ""
+}
+
+Outgoing :: struct {
+	// Empty when there is nothing to say yet and the room may be shown that the
+	// bot is at work. It comes again every few seconds.
+	id:       string,
+	room:     string,
+	// The message this answers, or empty.
+	reply_to: string,
+	// Markdown.
+	text:     string,
+}
+
+// outgoing waits for what there is to send. The same message comes until it is
+// said to be delivered.
+outgoing :: proc(seconds := 1) -> (o: Outgoing, found: bool) {
+	said := taken(request(.Outgoing, fmt.tprint(seconds)))
+	if said == "" {
+		return
+	}
+	o.id, _, said = strings.partition(said, "\n")
+	o.room, _, said = strings.partition(said, "\n")
+	o.reply_to, _, o.text = strings.partition(said, "\n")
+	return o, true
+}
+
+// delivered says that a message is out, or with a problem, that it never can be:
+// the operator is told, and it is given up.
+delivered :: proc(id: string, problem := "") {
+	request(.Delivered, id, problem)
+}
+
+// channel_state says how the connection stands, in a line the operator reads.
+channel_state :: proc(text: string, well: bool) {
+	request(.Channel_State, text, "yes" if well else "")
+}
+
+// pieces cuts a text for a chat that takes at most limit characters in one
+// message, where a paragraph, a line or a word ends. A block of code that is
+// cut is closed, and goes on as one.
+pieces :: proc(text: string, limit: int) -> []string {
+	FENCE :: "```"
+	// As UTF-16 counts, which no chat counts longer than.
+	length :: proc(text: string) -> (units: int) {
+		for c in text {
+			units += 2 if c > 0xffff else 1
+		}
+		return
+	}
+	found := make([dynamic]string)
+	rest, open := text, ""
+	for {
+		head := fmt.tprintf("%s\n", open) if open != "" else ""
+		if length(head) + length(rest) <= limit {
+			if strings.trim_space(rest) != "" {
+				append(&found, fmt.aprintf("%s%s", head, rest))
+			}
+			return found[:]
+		}
+		most := max(limit - length(head) - len(FENCE) - 1, 2)
+		used, cut, paragraph, line, word := 0, 0, 0, 0, 0
+		for c, i in rest {
+			used += 2 if c > 0xffff else 1
+			if used > most {
+				cut = i
+				break
+			}
+			switch c {
+			case '\n':
+				if line == i {
+					paragraph = i + 1
+				}
+				line = i + 1
+			case ' ':
+				word = i + 1
+			}
+		}
+		for at in ([]int{paragraph, line, word}) {
+			if at > cut / 2 {
+				cut = at
+				break
+			}
+		}
+		piece := rest[:cut]
+		rest = rest[cut:]
+		lines := piece
+		for each in strings.split_lines_iterator(&lines) {
+			if mark := strings.trim_space(each); strings.has_prefix(mark, FENCE) {
+				open = "" if open != "" else mark if len(mark) < 40 else FENCE
+			}
+		}
+		append(&found, fmt.aprintf("%s%s%s", head, strings.trim_right(piece, "\n"), "\n" + FENCE if open != "" else ""))
+		if open == "" {
+			rest = strings.trim_left(rest, "\n")
+		}
+	}
 }
 
 // data is a folder of the calling cell's own, for what it stores.

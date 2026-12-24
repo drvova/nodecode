@@ -33,8 +33,30 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 			return "", "this is a fork, which cannot fork, nor change what is kept but by a memory or a skill. Say in your answer what should be done"
 		}
 	}
+	arguments := arguments
+	#partial switch verb {
+	case .Hear, .Outgoing, .Delivered, .Channel_State:
+		if e.cell == nil || !is_channel(e.cell) {
+			return "", "only a cell whose cell.json says \"channel\": true speaks for a chat"
+		}
+		if verb == .Hear {
+			// As the config is at this message. Without the lock: the cell may be being turned off.
+			rules: string
+			if rules, problem = access_text(o, e.cell); problem != "" {
+				return
+			}
+			joined := make([dynamic]string, 0, len(arguments) + 1, context.temp_allocator)
+			append(&joined, rules)
+			append(&joined, ..arguments)
+			arguments = joined[:]
+		}
+	case .Submit:
+		if e.cell != nil && is_channel(e.cell) {
+			return "", "a channel's cell hands over what it hears with nc.hear, which goes by the access settings"
+		}
+	}
 	switch verb {
-	case .Ask, .Fork, .Submit, .Session, .Notice, .Row:
+	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State:
 		memory: Memory
 		{
 			sync.guard(&seat.lock)

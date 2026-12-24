@@ -53,4 +53,12 @@ nc.submit(prompt, session)      gives a session a prompt. In run there is no ses
 nc.ask("Send it?")              asks the operator, and waits
 What a cell put up comes down when it stops.
 
+A cell with "channel": true in cell.json joins nodecode to a chat. It carries messages and decides nothing: nodecode knows who may talk, which session a room is, and what is a command. Its access settings (owner, allowed_users and the like) are nodecode's, so the cell cannot declare settings of those names.
+nc.hear({place = .Private, room = id, user = id, name = name, id = message_id, text = text})   any message that comes, addressed = true when it mentions the bot. The user must be the id the chat itself vouches for. When it is false nodecode is stopping: do not confirm the message
+o, found := nc.outgoing()   waits a second for what to send. o.id == "" says only that nodecode is at work in o.room. The same message comes until nc.delivered(o.id), or nc.delivered(o.id, "why it never can be"). Try again by yourself when the chat is down or asks you to wait
+nc.pieces(o.text, limit)    cuts Markdown to what one message takes
+nc.channel_state("connected as X", true)   how it stands; false when it does not
+"setup": {"steps": "what a person does to get the tokens", "asks": ["token"]} is what `nodecode-odin gateway setup NAME` says and asks for.
+The channels that come with nodecode, discord, slack and telegram, are examples to read once they are set up. An edited one is yours, and updates leave it alone.
+
 Several of its procedures may run at once, on different threads: guard what they share with a sync.Mutex. Package variables start over when it is turned on. A folder in it with a SKILL.md is a skill while the cell is on. A crash in one call ends that call; one in run shows in nc.cells().

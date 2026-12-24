@@ -39,6 +39,9 @@ no shell open, from each login on, and again after a crash.
   off [--force]      stop it, and run it no more
   restart [--force]  run this build of it, with the settings as they are now
   logs [--follow]    its last 60 lines
+  setup NAME         join a chat: telegram, discord or slack. It says what to do
+                     there, and takes the secrets without showing them; from a
+                     pipe it reads them a line each
 --force is for a stop from inside it, which ends what asked for it too.
 `
 
@@ -310,6 +313,9 @@ command :: proc(h: home.Home, words: []string) -> (said: string, code: int) {
 	problem: string
 	done := ""
 	switch verb {
+	case "setup":
+		// The command itself asks for the secrets, which no slash line can hide.
+		return fmt.aprintf("setup asks for secrets, so it is for a terminal: nodecode-odin gateway setup NAME"), 2
 	case "help", "--help", "-h":
 		return HELP, 0
 	case "status":

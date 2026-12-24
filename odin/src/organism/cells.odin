@@ -188,6 +188,13 @@ turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
 	if problem == "" {
 		_, problem = resolved_settings(o, c)
 	}
+	if problem == "" && is_channel(c) {
+		if o.service.no_channels {
+			problem = strings.clone("an --ephemeral organism answers no chat")
+		} else {
+			_, problem = access_text(o, c)
+		}
+	}
 	if problem == "" {
 		problem = put_declared(o, c)
 	}
@@ -278,7 +285,10 @@ start_cells :: proc(o: ^Organism, service: Service) -> (warning: string) {
 	if o.pristine {
 		return ""
 	}
-	warning = start_all(o)
+	renewed := renew_bundled(o)
+	if warning = start_all(o); renewed != "" {
+		warning = fmt.aprintf("%s%s", renewed, with_line(warning))
+	}
 	if warning == "" {
 		warning = seal(o, "found so at the start")
 	}
@@ -297,6 +307,18 @@ start_all :: proc(o: ^Organism) -> (warning: string) {
 		c := read_cell(o, name)
 		c.state = .Off
 		put_cell(o, c)
+	}
+	if o.service.no_channels {
+		for i := len(left) - 1; i >= 0; i -= 1 {
+			c := read_cell(o, left[i])
+			if !is_channel(c) {
+				drop_cell(c)
+				continue
+			}
+			c.state = .Off
+			put_cell(o, c)
+			ordered_remove(&left, i)
+		}
 	}
 	troubles := make([dynamic]string, context.temp_allocator)
 	for len(left) > 0 {
@@ -702,6 +724,8 @@ row_of :: proc(o: ^Organism, name: string) -> (row: Cell_Row) {
 		row.origin = fmt.aprintf("from %s at %s", entry.git, entry.commit[:min(len(entry.commit), 7)])
 	} else if !made(o, name) {
 		row.origin = "a folder of yours"
+	} else if os.exists(fmt.tprintf("%s/%s", now.folder, BUNDLED_MARK)) {
+		row.origin = "comes with nodecode"
 	}
 	switch {
 	case c == nil:

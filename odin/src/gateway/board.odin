@@ -67,6 +67,8 @@ request_of_session :: proc(data: rawptr, cell: string, verb: nc.Verb, arguments:
 @(private)
 requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, arguments: []string, cancel: ^bool) -> (text, problem: string) {
 	#partial switch verb {
+	case .Hear, .Outgoing, .Delivered, .Channel_State:
+		return of_channel(g, cell, verb, arguments, cancel)
 	case .Session:
 		return strings.clone(live.past.id) if live != nil else "", ""
 	case .Ask:

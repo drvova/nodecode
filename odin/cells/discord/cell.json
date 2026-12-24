@@ -1,0 +1,13 @@
+{
+  "name": "discord",
+  "description": "Answers in Discord, through a bot of your own",
+  "channel": true,
+  "settings": {
+    "token": {"type": "secret", "required": true, "env": "DISCORD_BOT_TOKEN", "doc": "the bot's token, from the Bot page of its application"},
+    "api": {"type": "string", "default": "https://discord.com/api/v10", "doc": "the API's address"}
+  },
+  "setup": {
+    "steps": "1. On https://discord.com/developers/applications make a New Application.\n2. On its Bot page, turn on Message Content Intent, and press Reset Token for the token.\n3. On its OAuth2 page, tick the scope bot, then View Channels, Send Messages, Send Messages in Threads and Read Message History. Open the address it makes, and add the bot to a server of yours: Discord lets it write privately only with people it shares one with.",
+    "asks": ["token"]
+  }
+}

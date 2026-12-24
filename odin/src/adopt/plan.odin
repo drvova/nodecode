@@ -145,7 +145,7 @@ make_plan :: proc(plan: ^Plan) -> (problem: string) {
 		case "mcp":
 			tell(plan, kind, "server", "nodecode-odin runs no MCP servers", proc(source: ^Source) -> []Named {return source.servers[:]})
 		case "channels":
-			tell(plan, kind, "bot", "nodecode-odin has no chat channels yet", proc(source: ^Source) -> []Named {return source.bots[:]})
+			tell(plan, kind, "bot", "a bot answers for one program at a time; once that one has stopped, nodecode-odin gateway setup telegram, discord or slack", proc(source: ^Source) -> []Named {return source.bots[:]})
 		case "cron":
 			tell(plan, kind, "job", "nodecode-odin has no schedule: a cell's work can run on a timer", proc(source: ^Source) -> []Named {return source.jobs[:]})
 		case "profiles":

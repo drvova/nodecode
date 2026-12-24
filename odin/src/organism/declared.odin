@@ -1,5 +1,6 @@
 package organism
 
+import "../channel"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -255,15 +256,18 @@ resolved_settings :: proc(o: ^Organism, c: ^Cell) -> (text, problem: string) {
 	settings := wire.at(c.manifest, "settings")
 	keys := sorted_keys(settings)
 	config: wire.Value
-	if len(keys) > 0 {
+	if len(keys) > 0 || is_channel(c) {
 		if config, problem = settings_file(o); problem != "" {
 			return
 		}
 	}
 	for key in sorted_keys(wire.at(config, "cells", c.name)) {
+		if is_channel(c) && slice.contains(channel.KEYS, key) {
+			continue
+		}
 		plain := strings.trim_suffix(strings.trim_suffix(key, "_file"), "_env")
 		if !slice.contains(keys, key) && (plain == key || type_of(wire.at(settings, plain)) != "secret") {
-			return "", fmt.aprintf("cells.%s.%s in config.jsonc is no setting of it; it has %s", c.name, key, strings.join(keys, ", ", context.temp_allocator))
+			return "", fmt.aprintf("cells.%s.%s in config.jsonc is no setting of it; it has %s%s", c.name, key, strings.join(keys, ", ", context.temp_allocator), fmt.tprintf(", and as every channel %s", strings.join(channel.KEYS, ", ", context.temp_allocator)) if is_channel(c) else "")
 		}
 	}
 	b := strings.builder_make()
@@ -329,6 +333,9 @@ generated :: proc(c: ^Cell) -> (source, problem: string) {
 	sure := make(json.Array, context.temp_allocator)
 	for key in sorted_keys(settings) {
 		said := wire.at(settings, key)
+		if is_channel(c) && slice.contains(channel.KEYS, key) {
+			return "", fmt.aprintf("settings.%s in cell.json: every channel has that setting, and nodecode reads it, not the cell", key)
+		}
 		if problem = flaw(said, fmt.tprintf("settings.%s", key), true); problem != "" {
 			return
 		}

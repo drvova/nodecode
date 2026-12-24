@@ -42,6 +42,7 @@ SLASHES := []Slash{
 	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it; port FOLDER begins one from a Lisp cell", false},
 	{"generations", "list how the layer and the cells were before", false},
 	{"rollback", "put the layer and the cells back to generation N", false},
+	{"channels", "the chats this organism answers in; pair NAME CODE lets somebody in, unpair NAME ID takes it back", false},
 	{"web", "the link to this machine's page, for a browser here; off closes it", false},
 	{"link", "the page from any browser: where it stands; on, off, allow CODE, remove ID", false},
 }
@@ -94,6 +95,8 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		return web_page(live.g, live.past.folder, args)
 	case "link":
 		return link_page(live.g, args)
+	case "channels":
+		return channels(live.g, args)
 	case "sessions":
 		text, _ := sessions_text(live.g.log, "")
 		return answered(text)

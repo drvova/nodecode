@@ -332,6 +332,54 @@ unfinished :: proc(log: ^store.Store) -> (ids: []string, problem: string) {
 	return
 }
 
+// Outcome is what became of a prompt.
+Outcome :: struct {
+	stage:          Stage,
+	// Its last answer, and why it failed.
+	answer, reason: string,
+	// Nobody asked it: background work ended.
+	wake:           bool,
+}
+
+Stage :: enum {
+	// The log has nothing of it.
+	Unknown,
+	Waiting,
+	Withdrawn,
+	Running,
+	Completed,
+	Failed,
+	Cancelled,
+}
+
+outcome :: proc(log: ^store.Store, turn: string) -> (o: Outcome, problem: string) {
+	found: []store.Event
+	if found, problem = store.events(log, "select " + store.EVENT_COLUMNS + " from events e where turn = ? and kind in ('" + QUEUED + "', '" + WITHDRAWN + "', '" + STARTED + "', '" + ANSWER + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "') order by seq", turn); problem != "" {
+		return
+	}
+	for event in found {
+		switch event.kind {
+		case QUEUED:
+			o.stage = .Waiting
+		case WITHDRAWN:
+			o.stage = .Withdrawn
+		case STARTED:
+			o.stage = .Running
+			about, _ := wire.parse(event.payload, false, context.temp_allocator)
+			o.wake = wire.str(about, "wake") != ""
+		case ANSWER:
+			o.answer = event.text
+		case COMPLETED:
+			o.stage = .Completed
+		case FAILED:
+			o.stage, o.reason = .Failed, event.text
+		case CANCELLED:
+			o.stage = .Cancelled
+		}
+	}
+	return
+}
+
 // record appends events to the session, creating it first if need be, and
 // answers the seq of the first. The caller holds the lock.
 @(private)

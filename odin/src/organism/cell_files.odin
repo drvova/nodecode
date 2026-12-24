@@ -42,7 +42,7 @@ digest_of :: proc(folder: string) -> (digest: string, links: int, problem: strin
 		}
 		slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {return a.name < b.name})
 		for entry in entries {
-			if under == "" && (entry.name == ".git" || entry.name == HUB_MARK) {
+			if under == "" && (entry.name == ".git" || entry.name == HUB_MARK || entry.name == BUNDLED_MARK) {
 				continue
 			}
 			name := fmt.tprintf("%s%s", under, entry.name)

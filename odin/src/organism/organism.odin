@@ -75,6 +75,8 @@ Service :: struct {
 	stopped: proc(data: rawptr, cell: string),
 	// Commands came or went.
 	changed: proc(data: rawptr),
+	// This organism is not the home's own, and must not answer for it in a chat.
+	no_channels: bool,
 }
 
 // Request carries out the verbs that are not the organism's own. It is called on

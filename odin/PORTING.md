@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones: done. Next: channels, macOS and Windows | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones, chat channels: done. Next: macOS and Windows | Under way |
 
 ## Map
 
@@ -48,6 +48,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
 | the web page | `src/web`: a page of its own, not the Lisp build's |
 | `rooms/nodecode-link` of the cells' repository | `src/link` |
+| the Telegram, Discord and Slack cells of the cells' repository | `cells/`, over `src/channel` and `src/gateway/channels.odin` |
 | git, for the folders nodecode commits in | `src/vcs` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
@@ -342,6 +343,37 @@ Lisp build's `nodecode-link` cell. Here it is a part of the program.
 - `link on` turns the background service on, so that the address answers with no
   shell open. After a `login` it also tells nodecode.ai the address, as Lisp does.
 
+## Channels
+
+`cells/telegram`, `cells/discord` and `cells/slack` are cells that come inside the
+program. `gateway setup NAME` writes one among the person's, where it is a cell
+like any other. A newer program brings a newer one, unless its files were edited.
+
+**The cell carries, nodecode decides.** A cell hands over each message with the
+ids the chat vouches for, and sends what it is given. Who may talk is `decide` in
+`src/channel/access.odin`, one procedure with every rule in it. A setting it cannot
+read as meant stops the channel rather than count as unset. A refused message goes
+no further: no session has it and no model reads it.
+
+**A code lets a stranger in.** It is said to them in the chat and never to the
+operator, who has to get it from them. That is what ties the account to a person.
+It holds an hour, there are at most 20, and a group gets none.
+
+**Nothing is said twice or lost, as far as the chat allows.** `NAME.json` in
+`odin/channels/` holds the ids already heard, the turns whose end somebody waits
+for, and the answers still to go. A message is confirmed to the chat once it is
+stored. An answer stays until the cell says it is delivered. What ended while the
+process was down is looked up in the log. Discord drops a second copy by its nonce.
+Telegram and Slack have no such thing, so a send whose reply was lost may show twice.
+
+**The model's text is made harmless to the chat.** Telegram's rich messages would
+fetch an image from any address in it, which could carry off what the model was
+told, so images, tags and formulas are escaped. On Discord an answer can call
+people but not everyone in the server.
+
+A room is a session. Its prompts begin with a line of nodecode's own that says who
+writes and where. All three were run against stand-ins only, never the services.
+
 ## Import
 
 `src/adopt` reads by shape, as the Lisp does: a key beside an endpoint, a
@@ -369,7 +401,8 @@ a note rather than guess. No home but the tests' own has been imported yet.
   layer and its sessions. They stay in the home they are in, and an archive says
   nothing of them. A profile made here has the settings, memories, keys and cells
   of this build.
-- **Import brings no servers, bots or schedules**, for nothing here runs them. The
+- **Import brings no servers, bots or schedules.** Nothing here runs the first and
+  the last, and a bot answers for one program at a time, so it is set up anew. The
   report names them. It copies no Lisp memories from before knowledge cells
   either, and takes over no other agent's gateway.
 - **Import runs once.** In Lisp a watch goes on taking in what is new.
@@ -422,6 +455,14 @@ a note rather than guess. No home but the tests' own has been imported yet.
   for their own lists, and finds no local server such as Ollama by itself.
 - **An address with a blank in it, `${NAME}`, is filled from the environment.**
   Nothing asks for it, and no key can be typed in: only sign-in saves one.
+- **Channels are the Lisp ones' core.** They have text both ways, threads, pairing,
+  commands and restarts. They have no files or voice, no buttons, no answer that
+  grows as it is written, no reactions as input, no talk of others as context, and
+  no agent of its own per chat. A question of the agent's is asked in the shells,
+  not in the chat. Their settings are under `cells.NAME`; `channels` in the config is the Lisp
+  build's, and is not read.
+- **Discord sends nothing of what was written while the bot was away** for longer
+  than its session lasts, some minutes. Telegram keeps a day.
 - **`login` shows no account meter**, and there is no `machine link` or sign-out.
 - **Reasoning written into the answer as `<think>` tags is not taken apart.**
 - **The layer loads whole or not at all.** One file that does not compile, by

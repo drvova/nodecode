@@ -1124,6 +1124,536 @@ class Lamp(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class Chat(http.server.BaseHTTPRequestHandler):
+    """What the stand-ins for the chats share: JSON in and out, and what came."""
+
+    protocol_version = "HTTP/1.1"
+    came = []
+    # Paths, or their ends, that are refused for now, each with its answer.
+    refused = {}
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, **answer):
+        text = json.dumps(answer).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def do_GET(self):
+        self.do_POST()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        for path, (status, answer) in list(self.refused.items()):
+            if self.path.endswith(path):
+                self.reply(status, **answer)
+                return
+        type(self).came.append((self.path, body))
+        self.take(body)
+
+    @classmethod
+    def serve(cls):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cls)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}"
+
+    @classmethod
+    def until(cls, wanted, seconds=20):
+        """Takes out the first request that `wanted` holds for."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            for i, (path, body) in enumerate(cls.came):
+                if wanted(path, body):
+                    return cls.came.pop(i)[1]
+            time.sleep(0.02)
+        raise AssertionError(f"not sent, but {cls.came}")
+
+
+def settings(root, **sections):
+    """Writes the cells' settings, those that were there stay."""
+    path = os.path.join(root, ".nodecode/config.jsonc")
+    with open(path) as f:
+        text = f.read()
+    kept = json.loads(re.search(r"/\*cells\*/(.*?)/\*\*/", text)[1]) if "/*cells*/" in text else {}
+    for name, section in sections.items():
+        kept.setdefault(name, {}).update(section)
+    whole = f'/*cells*/{json.dumps(kept)}/**/'
+    text = re.sub(r"/\*cells\*/.*?/\*\*/", lambda _: whole, text) if "/*cells*/" in text else text.rstrip()[:-1] + f'"cells": {whole}}}'
+    with open(path, "w") as f:
+        f.write(text)
+
+
+class BotApi(Chat):
+    """Telegram's."""
+
+    came = []
+    refused = {}
+    updates = []
+    last = 0
+
+    @classmethod
+    def write(cls, text, user=5, chat=None, **more):
+        cls.last += 1
+        chat = chat or {"id": user, "type": "private"}
+        cls.updates.append({"update_id": 1000 + cls.last, "message": {
+            "message_id": cls.last, "date": int(time.time()), "chat": chat, "text": text,
+            "from": {"id": user, "is_bot": False, "first_name": "Ana"}, **more}})
+        return cls.last
+
+    @classmethod
+    def said(cls, text, seconds=20):
+        return cls.until(lambda path, body: path.endswith("/sendRichMessage") and text in body["rich_message"]["markdown"], seconds)
+
+    def take(self, body):
+        if not self.path.startswith("/bot77:good/"):
+            self.reply(401, ok=False, error_code=401, description="Unauthorized")
+        elif self.path.endswith("/getMe"):
+            self.reply(200, ok=True, result={"id": 77, "is_bot": True, "first_name": "Nc", "username": "nc_bot"})
+        elif self.path.endswith("/getUpdates"):
+            BotApi.came.pop()
+            BotApi.updates = [u for u in BotApi.updates if u["update_id"] >= body["offset"]]
+            for _ in range(20):
+                if BotApi.updates:
+                    break
+                time.sleep(0.05)
+            self.reply(200, ok=True, result=BotApi.updates)
+        else:
+            self.reply(200, ok=True, result={"message_id": 1})
+
+
+class Upgraded(Chat):
+    """A chat whose messages come over a WebSocket, one at a time."""
+
+    socket = None
+
+    def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() != "websocket":
+            self.do_POST()
+            return
+        accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept.decode())
+        self.end_headers()
+        self.close_connection = True
+        type(self).socket = self
+        self.welcome()
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2 or head[0] & 15 == 8:
+                return
+            size = head[1] & 127
+            if size > 125:
+                size = int.from_bytes(self.rfile.read(2 if size == 126 else 8), "big")
+            mask = self.rfile.read(4)
+            data = bytes(b ^ mask[i & 3] for i, b in enumerate(self.rfile.read(size)))
+            if head[0] & 15 == 1:
+                self.heard(json.loads(data))
+
+    def frame(self, first, data):
+        size = len(data)
+        self.wfile.write(bytes([first]) + (bytes([size]) if size < 126 else bytes([126]) + struct.pack(">H", size)) + data)
+
+    def say(self, **message):
+        self.frame(0x81, json.dumps(message).encode())
+
+    def end(self, code):
+        self.frame(0x88, struct.pack(">H", code))
+        self.connection.shutdown(socket.SHUT_RDWR)
+
+
+class DiscordApi(Upgraded):
+    came = []
+    refused = {}
+    address = None
+    # What the application may ask for.
+    allowed = 1 << 9 | 1 << 12
+    begun = []
+    seq = 0
+    beats = []
+
+    def welcome(self):
+        self.say(op=10, d={"heartbeat_interval": 300})
+
+    def heard(self, message):
+        if message["op"] == 1:
+            DiscordApi.beats.append(message["d"])
+            self.say(op=11)
+            return
+        DiscordApi.begun.append(message)
+        assert message["d"]["token"] == "good", message
+        if message["op"] == 2:
+            if message["d"]["intents"] & ~DiscordApi.allowed:
+                self.end(4014)
+                return
+            self.event("READY", session_id="s1", resume_gateway_url=DiscordApi.address.replace("http", "ws"), user={"id": "77"})
+        else:
+            self.event("RESUMED")
+
+    def event(self, kind, **about):
+        DiscordApi.seq += 1
+        self.say(op=0, t=kind, s=DiscordApi.seq, d=about)
+
+    last = 0
+
+    @classmethod
+    def write(cls, text, user="5", channel="50", **more):
+        cls.last += 1
+        number = str((int(time.time() * 1000) - 1420070400000 << 22) + cls.last)
+        cls.socket.event("MESSAGE_CREATE", type=0, id=number, channel_id=channel, content=text, author={"id": user, "username": "ana", "global_name": "Ana"}, **more)
+        return number
+
+    @classmethod
+    def said(cls, text, channel="50"):
+        return cls.until(lambda path, body: path == f"/channels/{channel}/messages" and text in body["content"])
+
+    def take(self, body):
+        if self.headers["Authorization"] != "Bot good":
+            self.reply(401, message="401: Unauthorized", code=0)
+        elif self.path == "/users/@me":
+            self.reply(200, id="77", username="nc")
+        elif self.path == "/gateway":
+            self.reply(200, url=DiscordApi.address.replace("http", "ws"))
+        elif self.path == "/channels/90":
+            self.reply(200, id="90", type=0)
+        elif self.path == "/channels/91":
+            self.reply(200, id="91", type=11, parent_id="90")
+        elif self.path == "/guilds/9/members/77":
+            self.reply(200, roles=["700"])
+        else:
+            self.reply(200, id="1")
+
+
+def discord(run, env, root):
+    """A bot in a server and in private, over a connection that breaks."""
+    DiscordApi.address = DiscordApi.serve()
+    settings(root, discord={"api": DiscordApi.address, "owner": "5", "allowed_chats": ["90"]})
+    process = serving(env)
+    process.stdout.readline()
+    wrong = run("gateway", "setup", "discord", stdin="bad\n")
+    assert wrong.returncode == 1 and "does not know the token" in wrong.stderr, wrong
+    done = run("gateway", "setup", "discord", stdin="good\n")
+    assert done.returncode == 0 and "Message Content Intent is off" in done.stdout, done
+    assert [b["d"]["intents"] for b in DiscordApi.begun] == [1 << 9 | 1 << 12 | 1 << 15, 1 << 9 | 1 << 12]
+
+    asked = DiscordApi.write("hello")
+    answer = DiscordApi.said("heard: hello")
+    assert answer["message_reference"]["message_id"] == asked and answer["allowed_mentions"]["parse"] == ["users"], answer
+
+    # In a server: by a mention of the bot, or of the role it brought. Threads go by their parent's rules.
+    server = {"guild_id": "9", "member": {"nick": "Annie", "roles": ["3"]}}
+    DiscordApi.write("nobody asked it", channel="90", **server)
+    DiscordApi.write("<@77> one", channel="90", mentions=[{"id": "77"}], **server)
+    DiscordApi.said("heard: one", "90")
+    assert "Annie (id 5)" in json.dumps(Provider.asked[-1]["messages"][-1])
+    DiscordApi.write("<@&700> two", channel="91", mention_roles=["700"], **server)
+    DiscordApi.said("heard: two", "91")
+    # It goes on in a thread without being called again.
+    DiscordApi.write("three", channel="91", **server)
+    DiscordApi.said("heard: three", "91")
+    assert "nobody asked" not in json.dumps(Provider.asked)
+    DiscordApi.write("<@77> from a program", channel="90", mentions=[{"id": "77"}], webhook_id="8", **server)
+
+    # The connection breaks: the session goes on, and what was sent meanwhile comes.
+    before = DiscordApi.seq
+    DiscordApi.socket.end(1001)
+    deadline = time.time() + 15
+    while DiscordApi.begun[-1]["op"] != 6 or DiscordApi.seq == before:
+        assert time.time() < deadline, DiscordApi.begun
+        time.sleep(0.05)
+    assert DiscordApi.begun[-1]["d"]["seq"] == before and DiscordApi.begun[-1]["d"]["session_id"] == "s1", DiscordApi.begun
+    DiscordApi.refused["/channels/50/messages"] = 429, {"message": "slow down", "retry_after": 0.3}
+    DiscordApi.write("after it broke")
+    time.sleep(1)
+    DiscordApi.refused.clear()
+    DiscordApi.said("heard: after it broke")
+
+    # Long ones in parts, each with a number that tells a second try from the first.
+    words = [f"word{i}" for i in range(600)]
+    DiscordApi.write(" ".join(words))
+    parts = [DiscordApi.said("word") for _ in range(3)]
+    assert "".join(p["content"] for p in parts).split() == ["heard:"] + words and len({p["nonce"] for p in parts}) == 3, parts
+    assert all(len(p["content"]) <= 2000 for p in parts) and "message_reference" not in parts[1]
+
+    # One that can never go is given up, and the next goes.
+    DiscordApi.refused["/channels/50/messages"] = 403, {"message": "Cannot send messages to this user", "code": 50007}
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+    DiscordApi.write("unwanted")
+    program.until(lambda m: "Cannot send messages to this user" in json.dumps(m))
+    assert program.leave() == 0
+    DiscordApi.refused.clear()
+    DiscordApi.write("wanted")
+    DiscordApi.said("heard: wanted")
+    assert len(DiscordApi.beats) > 3 and DiscordApi.beats[-1] >= before, DiscordApi.beats
+    assert "from a program" not in json.dumps(Provider.asked)
+    process.terminate()
+    assert process.wait(10) == 0
+    checked(env, root, "discord")
+
+
+class SlackApi(Upgraded):
+    came = []
+    refused = {}
+    address = None
+    acked = []
+    opened = 0
+    last = 0
+
+    def welcome(self):
+        self.say(type="hello", num_connections=1)
+
+    def heard(self, message):
+        SlackApi.acked.append(message["envelope_id"])
+
+    @classmethod
+    def write(cls, text, channel="D1", kind="im", **more):
+        cls.last += 1
+        ts = f"{int(time.time())}.{cls.last:06}"
+        cls.socket.say(type="events_api", envelope_id=f"e{cls.last}", accepts_response_payload=False, payload={"event": {
+            "type": "message", "channel": channel, "channel_type": kind, "user": "U5", "text": text, "ts": ts, **more}})
+        return ts
+
+    @classmethod
+    def said(cls, text):
+        return cls.until(lambda path, body: path == "/chat.postMessage" and text in body["markdown_text"])
+
+    def take(self, body):
+        app = self.path == "/apps.connections.open"
+        if self.headers["Authorization"] != ("Bearer xapp-good" if app else "Bearer xoxb-good"):
+            self.reply(200, ok=False, error="invalid_auth")
+        elif app:
+            SlackApi.opened += 1
+            self.reply(200, ok=True, url=SlackApi.address.replace("http", "ws") + "/link")
+        elif self.path == "/auth.test":
+            self.reply(200, ok=True, user="nc", user_id="U0", bot_id="B0")
+        elif self.path == "/users.info?user=U5":
+            self.reply(200, ok=True, user={"name": "ana", "profile": {"display_name": "Ana"}})
+        else:
+            self.reply(200, ok=True)
+
+
+def slack(run, env, root):
+    """An app in private and in a channel, whose threads are its conversations."""
+    SlackApi.address = SlackApi.serve()
+    settings(root, slack={"api": SlackApi.address, "allowed_users": ["U5"]})
+    process = serving(env)
+    process.stdout.readline()
+    wrong = run("gateway", "setup", "slack", stdin="xapp-good\nxoxb-bad\n")
+    assert wrong.returncode == 1 and "does not take the token for auth.test" in wrong.stderr, wrong
+    manifest = re.search(r"paste (/\S+/manifest.json)\.", wrong.stdout)[1]
+    with open(manifest) as f:
+        assert json.load(f)["settings"]["socket_mode_enabled"]
+    done = run("gateway", "setup", "slack", stdin="xapp-good\nxoxb-good\n")
+    assert done.returncode == 0 and "connected as nc" in done.stdout, done
+
+    SlackApi.write("a &lt;b&gt; c")
+    answer = SlackApi.said("heard: a <b> c")
+    assert answer["channel"] == "D1" and "thread_ts" not in answer, answer
+    assert "Ana (id U5)" in json.dumps(Provider.asked[-1]["messages"][-1])
+
+    # In a channel a mention opens a thread, where it goes on without one.
+    SlackApi.write("nobody asked it", "C1", "channel")
+    root_ts = SlackApi.write("<@U0> one", "C1", "channel")
+    answer = SlackApi.said("heard: one")
+    assert (answer["channel"], answer["thread_ts"]) == ("C1", root_ts), answer
+    SlackApi.write("two", "C1", "channel", thread_ts=root_ts)
+    assert SlackApi.said("heard: two")["thread_ts"] == root_ts
+    assert "heard: one" in json.dumps(Provider.asked[-1]["messages"])
+    other = SlackApi.write("<@U0> three", "C1", "channel")
+    assert SlackApi.said("heard: three")["thread_ts"] == other
+    asked = json.dumps(Provider.asked)
+    assert "heard: one" not in json.dumps(Provider.asked[-1]["messages"]) and "nobody asked" not in asked
+
+    asked = SlackApi.write("slow")
+    SlackApi.until(lambda path, body: path == "/reactions.add" and body["timestamp"] == asked)
+    SlackApi.write("!stop")
+    SlackApi.said("Stopped.")
+
+    # Slack moves the connection now and then, and what is not acknowledged it sends again.
+    before = SlackApi.opened
+    SlackApi.socket.say(type="disconnect", reason="refresh_requested")
+    deadline = time.time() + 15
+    while SlackApi.opened == before or SlackApi.socket.close_connection is None:
+        assert time.time() < deadline
+        time.sleep(0.05)
+    time.sleep(0.3)
+    SlackApi.refused["/chat.postMessage"] = 503, {"ok": False, "error": "service_unavailable"}
+    SlackApi.write("after it moved")
+    time.sleep(0.5)
+    SlackApi.refused.clear()
+    SlackApi.said("heard: after it moved")
+    assert SlackApi.acked == [f"e{i + 1}" for i in range(SlackApi.last)], SlackApi.acked
+    SlackApi.socket.say(type="disconnect", reason="link_disabled")
+    deadline = time.time() + 10
+    while "Socket Mode is off" not in run("channels", "slack").stdout:
+        assert time.time() < deadline
+        time.sleep(0.1)
+    process.terminate()
+    assert process.wait(10) == 0
+    checked(env, root, "slack")
+
+
+def telegram(run, env, root):
+    """A bot from its setup on: who is let in, what they are answered, and what a stop does to that."""
+    settings(root, telegram={"api": BotApi.serve()})
+    process = serving(env)
+    process.stdout.readline()
+    assert "telegram: not set up" in run("channels").stdout
+
+    wrong = run("gateway", "setup", "telegram", stdin="77:bad\n")
+    assert wrong.returncode == 1 and "@BotFather" in wrong.stdout and "does not know the token" in wrong.stderr, wrong
+    done = run("gateway", "setup", "telegram", stdin="77:good\n")
+    assert done.returncode == 0 and "connected as @nc_bot" in done.stdout, done
+    secret = os.path.join(root, ".nodecode/odin/channels/telegram.token")
+    assert os.stat(secret).st_mode & 0o777 == 0o600
+    with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
+        assert "77:good" not in f.read()
+
+    # Nobody knows them: in a group nothing is said, in private there is a code.
+    group = {"id": -9, "type": "supergroup", "title": "All"}
+    BotApi.write("@nc_bot hello from outside", chat=group)
+    asked = BotApi.write("hello")
+    met = BotApi.said("I do not know you yet")
+    assert met["chat_id"] == 5 and met["reply_parameters"]["message_id"] == asked, met
+    listed = run("channels", "telegram").stdout
+    assert "asks to be let in: Ana (id 5)" in listed and "in the chat -9" in listed, listed
+    code = re.search(r"runs me: (\w+)", met["rich_message"]["markdown"])[1]
+    assert code not in listed and not Provider.asked
+    assert run("channels", "pair", "telegram", "ABCDEFGH").returncode == 1
+    assert "Ana (id 5) may talk" in run("channels", "pair", "telegram", code).stdout
+    BotApi.said("You are let in")
+
+    asked = BotApi.write("what is up")
+    answer = BotApi.said("heard: what is up")
+    assert answer["reply_parameters"]["message_id"] == asked, answer
+    prompt = [m for m in Provider.asked[-1]["messages"] if m["role"] == "user"][-1]["content"]
+    assert "[telegram, a private chat: Ana (id 5) writes" in prompt, prompt
+    assert "message_id" not in str(BotApi.came), "it was answered twice"
+
+    # A group hears it when it is called, and is a conversation of its own.
+    BotApi.write("nobody asked it", chat=group)
+    BotApi.write("@nc_bot you there", chat=group, reply_to_message={"message_id": 1, "text": "an old story", "from": {"id": 6}})
+    assert BotApi.said("heard: you there")["chat_id"] == -9
+    asked = Provider.asked[-1]["messages"]
+    assert "> an old story" in asked[-1]["content"] and "what is up" not in json.dumps(asked) and "nobody asked" not in json.dumps(asked), asked
+    BotApi.write("in a topic", chat=group, is_topic_message=True, message_thread_id=3, reply_to_message={"message_id": 1, "from": {"id": 77}})
+    assert BotApi.said("heard: in a topic")["message_thread_id"] == 3
+
+    # What it is told to do rather than asked.
+    BotApi.write("slow")
+    BotApi.until(lambda path, body: path.endswith("/sendChatAction") and body["chat_id"] == 5)
+    BotApi.write("/stop")
+    BotApi.said("Stopped.")
+    BotApi.write("!new")
+    BotApi.said("We begin afresh")
+    BotApi.write("after that")
+    BotApi.said("heard: after that")
+    assert "what is up" not in json.dumps(Provider.asked[-1]["messages"])
+    BotApi.write("/models")
+    BotApi.said("There is no !models here")
+    settings(root, telegram={"owner": 5, "token_file": secret})
+    BotApi.write("/models")
+    BotApi.said("fake/m")
+    BotApi.write("/web")
+    BotApi.said("There is no !web here")
+    BotApi.write("", photo=[{"file_id": "p"}])
+    BotApi.said("I can only read text")
+
+    # Too much for one message, and more than Telegram can show as it is meant.
+    # Numbered, as what repeats itself is taken for a model that lost its way.
+    words = [f"word{i}" for i in range(1000)]
+    BotApi.write(" ".join(words))
+    BotApi.said("word1 word2")
+    BotApi.refused["/sendRichMessage"] = 400, {"ok": False, "error_code": 400, "description": "too many blocks"}
+    BotApi.write(" ".join(words))
+    plain = [BotApi.until(lambda path, body: path.endswith("/sendMessage"))["text"] for _ in range(2)]
+    assert "".join(plain).split() == ["heard:"] + words and max(map(len, plain)) <= 4096
+    BotApi.refused.clear()
+
+    # An answer that could not go out, and a turn cut off, both outlast the process.
+    BotApi.refused.update({"/sendRichMessage": (500, {"ok": False}), "/sendMessage": (500, {"ok": False})})
+    BotApi.write("keep this")
+    BotApi.write("@nc_bot " + evaluate('nc.print(nc.sh("touch began; sleep 30"))'), chat=group)
+    began = os.path.join(root, ".nodecode/odin/channels/telegram/began")
+    deadline = time.time() + 20
+    while not os.path.exists(began) or "heard: keep this" not in open(secret.replace(".token", ".json")).read():
+        assert time.time() < deadline, "it never came to that"
+        time.sleep(0.05)
+    process.kill()
+    process.wait()
+    BotApi.refused.clear()
+    BotApi.came.clear()
+    # As an older program would have left the cell: this one brings its own.
+    cell = os.path.join(root, ".nodecode/odin/cells/telegram")
+
+    def from_older():
+        with open(cell + "/.bundled") as f:
+            digest = f.readline()
+        with open(cell + "/.bundled", "w") as f:
+            f.write(digest + "older\n")
+
+    from_older()
+    process = serving(env)
+    process.stdout.readline()
+    with open(cell + "/.bundled") as f:
+        assert "older" not in f.read()
+    assert BotApi.said("heard: keep this")["chat_id"] == 5
+    assert BotApi.said("[interrupted")["chat_id"] == -9
+    time.sleep(0.5)
+    assert not [p for p, _ in BotApi.came if "Message" in p], BotApi.came
+
+    # Taken back; and only a channel's cell speaks for a chat.
+    assert "may not talk" in run("channels", "unpair", "telegram", "5").stdout
+    settings(root, telegram={"owner": 6})
+    BotApi.write("still there")
+    BotApi.said("I do not know you yet")
+    out = run(stdin=evaluate("nc.hear({room = \"5\", user = \"6\", id = \"1\", text = \"hi\"})"))
+    assert "speaks for a chat" in out.stdout, out
+    settings(root, telegram={"pairing": "yes"})
+    assert "pairing must be true or false" in run("cells", "telegram", "on").stdout
+    settings(root, telegram={"pairing": True})
+
+    # Another home's organism, or one kept in memory, does not answer for this one.
+    assert run("--ephemeral", stdin="alone").returncode == 0
+    assert "telegram" not in run("--ephemeral", stdin="alone").stderr
+    assert run("profile", "create", "other", "--clone-all").returncode == 0
+    with open(os.path.join(root, ".nodecode/profiles/other/odin/cells.off")) as f:
+        assert "telegram" in f.read().split()
+    process.terminate()
+    assert process.wait(10) == 0
+
+    # One that was edited is its person's.
+    from_older()
+    with open(cell + "/telegram.odin", "a") as f:
+        f.write("// mine\n")
+
+    # With nothing running, a setup leaves the system's service behind it.
+    with Systemd(env, root):
+        settings(root, telegram={"owner": 5})
+        done = run("gateway", "setup", "telegram", stdin="77:good\n")
+        assert done.returncode == 0 and "only while" not in done.stdout, done
+        BotApi.write("anybody home")
+        BotApi.said("heard: anybody home")
+    with open(cell + "/telegram.odin") as f:
+        assert f.read().endswith("// mine\n")
+    checked(env, root, "telegram")
+
+
+def checked(env, root, name):
+    """The unit tests of a cell that comes with nodecode, against what was generated for it."""
+    sdk = os.path.join(root, "cache/nodecode/odin/sdk")
+    if not os.path.isdir(os.path.join(sdk, "nc")):
+        sdk = next(os.path.dirname(folder) for folder, _, files in os.walk(os.path.join(root, "cache")) if "nc.odin" in files)
+    out = subprocess.run([env.get("NODECODE_ODIN", "odin"), "test", os.path.join(HERE, "../cells", name), "-vet", f"-out:{root}/{name}-test",
+                          f"-collection:nodecode={sdk}", f"-collection:declared={root}/.nodecode/odin/declared"], env=env, text=True, capture_output=True, timeout=120)
+    assert out.returncode == 0, out
+
+
 def cells(run, env, root):
     """A cell from its first file to its end, one from the hub, and the way back."""
     folder = os.path.join(root, ".nodecode/odin/cells")
@@ -2314,7 +2844,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
 
 
 def main():

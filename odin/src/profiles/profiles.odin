@@ -55,6 +55,7 @@ ENTRIES := []Entry {
 	{"odin/cells", .Forked, true},
 	{"odin/cells.off", .Copied, true},
 	{"odin/data", .Whole, false},
+	{"odin/channels", .Whole, false},
 	{"odin/images", .Whole, false},
 	{"odin/generations", .Whole, false},
 	{MANIFEST, .Whole, true},
@@ -201,6 +202,9 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 				return
 			}
 		}
+		if problem = channels_off(work); problem != "" {
+			return
+		}
 	}
 	origin := "" if kind == .Blank else from if from != "" else home.name_of(own) if home.name_of(own) != "" else own
 	if problem = home.save({root = work}, MANIFEST, {{"name"}, home.quoted(name)}, {{"description"}, home.quoted(about)}, {{"created_at"}, home.quoted(now())}, {{"source"}, home.quoted(origin)}); problem != "" {
@@ -223,6 +227,28 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 	}
 	strings.write_string(&b, runs_with(name))
 	return strings.to_string(b), ""
+}
+
+// channels_off keeps the cells that answer in a chat from starting in a new home.
+@(private)
+channels_off :: proc(root: string) -> (problem: string) {
+	cells, _ := os.read_all_directory_by_path(fmt.tprintf("%s/odin/cells", root), context.temp_allocator)
+	path := fmt.tprintf("%s/odin/cells.off", root)
+	already, _ := os.read_entire_file(path, context.temp_allocator)
+	off := string(already)
+	for cell in cells {
+		data, _ := os.read_entire_file(fmt.tprintf("%s/cell.json", cell.fullpath), context.temp_allocator)
+		manifest, _ := wire.parse(string(data), false, context.temp_allocator)
+		if wire.at(manifest, "channel").(bool) or_else false {
+			off = fmt.tprintf("%s%s\n", off, cell.name)
+		}
+	}
+	if off != string(already) {
+		if err := os.write_entire_file(path, off); err != nil {
+			return fmt.aprintf("%s cannot be written: %v", path, err)
+		}
+	}
+	return
 }
 
 @(private)

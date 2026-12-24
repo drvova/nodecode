@@ -16,9 +16,9 @@ import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
-// select_model, select_effort, organism, list_cells, add_cell, web, link and
-// slash are this port's own: the Lisp gateway has HTTP routes for what they do,
-// or nothing.
+// select_model, select_effort, organism, list_cells, add_cell, web, link,
+// channels, channel_form, channel_setup and slash are this port's own: the Lisp
+// gateway has HTTP routes for what they do, or nothing.
 
 @(private)
 Status :: enum {
@@ -117,6 +117,12 @@ obey :: proc(peer: ^Peer, line: string) {
 		}
 	case "web":
 		answer = web_page(peer.g, wire.str(command, "cwd"), wire.str(command, "line"))
+	case "channels":
+		answer = channels(peer.g, wire.str(command, "line"))
+	case "channel_form":
+		answer = channel_form(peer.g, wire.str(command, "name"))
+	case "channel_setup":
+		answer = channel_setup(peer.g, wire.str(command, "name"), wire.at(command, "secrets"))
 	case "link":
 		answer = link_page(peer.g, wire.str(command, "line"))
 	case "list_cells":
@@ -277,7 +283,7 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 // enqueue admits a prompt. A steering one goes ahead of those that wait, and
 // only while the turn it names runs.
 @(private)
-enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "") -> Answer {
+enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "", turn := "") -> Answer {
 	problem: string
 	sync.guard(&live.admission)
 	running, waits: bool
@@ -289,7 +295,7 @@ enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target:
 		running = live.running != ""
 		waits = live.working || len(live.queue) > 0
 	}
-	origin := history.Origin{turn = history.new_turn(), command = strings.clone(command), target = target}
+	origin := history.Origin{turn = strings.clone(turn) if turn != "" else history.new_turn(), command = strings.clone(command), target = target}
 	waiting := history.Waiting{origin, strings.clone(text), images}
 	if waits {
 		if problem = history.queue(live.past, waiting); problem != "" {
@@ -340,6 +346,7 @@ withdraw :: proc(live: ^Live, id: string) -> Answer {
 	if problem := history.withdraw(live.past, id); problem != "" {
 		return rejected("admission_failed", problem)
 	}
+	turn_ended(live.g, live.past.id, id)
 	b := strings.builder_make(context.temp_allocator)
 	wire.str_member(&b, "prompt_id", id)
 	wire.str_member(&b, "content", taken.text)

@@ -348,6 +348,7 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		strings.write_byte(&b, '}')
 		failure := fact(live.past.id, {turn = live.running}, history.FAILED, strings.to_string(b), prompt.origin.command)
 		broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, failure))
+		turn_ended(live.g, live.past.id, live.running, problem)
 	}
 	live.running, live.working = "", false
 	live.used_at = time.tick_now()
@@ -390,7 +391,7 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 		switch event.kind {
 		case history.STARTED:
 			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) {
-				name_later(live.g, live.past.id, event.text)
+				name_later(live.g, live.past.id, words_of(live.g, live.past.id, event.text))
 			}
 		case history.ANSWER:
 			strings.builder_reset(&live.said)
@@ -400,6 +401,7 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 			strings.builder_reset(&live.thought)
 			// Before it is told: who waited for the end may ask for more at once.
 			live.running, live.told = "", true
+			turn_ended(live.g, live.past.id, event.turn)
 		case history.HEAD_MOVED:
 			broadcast(live, typed("session_resync_required", live.past.id))
 		case history.TITLE:

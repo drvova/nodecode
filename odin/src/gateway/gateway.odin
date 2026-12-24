@@ -8,7 +8,8 @@
 // person asks for it, brings its clients to the same place (web, link).
 //
 // Locks, outermost first: Live.admission; Live.work; the Organism's; Board.lock;
-// Gateway.lock; the seat's; the history.Session's; Live.lock; Peer.lock.
+// Gateway.lock; the seat's; the history.Session's; Live.lock; Peer.lock and
+// Chats.lock; a channel's own.
 package gateway
 
 import "../history"
@@ -54,6 +55,7 @@ Gateway :: struct {
 	// Set by a signal, or by serve itself; read atomically.
 	stopping:         bool,
 	board:            Board,
+	chats:            Chats,
 	// The page on this machine, and the way to it from others. An ephemeral
 	// organism has neither.
 	web:              web.Server,
@@ -125,7 +127,7 @@ create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := fa
 		g.warning = "the last starts died early, so this one loaded nothing that is kept: no definition and no cell. The next start tries again; `generations` and `rollback N` go back to what worked"
 		return
 	}
-	if warning := organism.start_cells(g.body, {data = g, request = request_of_cell, stopped = cell_stopped, changed = commands_changed}); warning != "" {
+	if warning := organism.start_cells(g.body, {data = g, request = request_of_cell, stopped = cell_stopped, changed = commands_changed, no_channels = ephemeral}); warning != "" {
 		g.warning = fmt.aprintf("%s%s%s", g.warning, "\n" if g.warning != "" else "", warning)
 	}
 	return
@@ -167,18 +169,7 @@ host_page :: proc(g: ^Gateway) {
 		tell = proc(data: rawptr, text: string, warning: bool) {
 			notice((^Gateway)(data), nil, {text = text, level = .Warning if warning else .Info})
 		},
-		stay = proc(data: rawptr) -> (problem: string) {
-			g := (^Gateway)(data)
-			if !g.while_used || service.installed(g.root) {
-				return ""
-			}
-			h: home.Home
-			if h, problem = home.open(g.root); problem != "" {
-				return
-			}
-			said, code := service.command(h, {"on"})
-			return said if code != 0 else ""
-		},
+		stay = stay,
 	}
 	g.releases.root, g.releases.data, g.releases.tell = g.root, g, g.link.host.tell
 	release.start(&g.releases)
@@ -187,6 +178,22 @@ host_page :: proc(g: ^Gateway) {
 			g.warning = fmt.aprintf("%s%s%s", g.warning, "\n" if g.warning != "" else "", problem)
 		}
 	}
+}
+
+// stay has the system keep this organism's home running, now that somebody
+// counts on it with no client open.
+@(private)
+stay :: proc(data: rawptr) -> (problem: string) {
+	g := (^Gateway)(data)
+	if !g.while_used || service.installed(g.root) {
+		return ""
+	}
+	h: home.Home
+	if h, problem = home.open(g.root); problem != "" {
+		return
+	}
+	said, code := service.command(h, {"on"})
+	return said if code != 0 else ""
 }
 
 // adopt takes a connected socket as a client.
