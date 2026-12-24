@@ -43,7 +43,7 @@ wanted :: proc(live: ^Live, asked: history.Target) -> (target: history.Target) {
 described :: proc(g: ^Gateway, target: history.Target) -> (p: home.Provider, problem: string) {
 	context.allocator = context.temp_allocator
 	h: home.Home
-	if h, problem = home.open(g.profile); problem != "" {
+	if h, problem = home.open(g.root); problem != "" {
 		return
 	}
 	if p, problem = home.described(h, target.provider, target.model); problem != "" {
@@ -85,7 +85,7 @@ resolve :: proc(live: ^Live, target: history.Target) -> (problem: string) {
 		return ""
 	}
 	h: home.Home
-	if h, problem = home.open(live.g.profile); problem != "" {
+	if h, problem = home.open(live.g.root); problem != "" {
 		return
 	}
 	fresh: home.Provider
@@ -186,7 +186,7 @@ select_effort :: proc(live: ^Live, effort: string) -> Answer {
 offers :: proc(g: ^Gateway) -> (found: []home.Offer, problem: string) {
 	context.allocator = context.temp_allocator
 	h: home.Home
-	if h, problem = home.open(g.profile); problem == "" {
+	if h, problem = home.open(g.root); problem == "" {
 		found = home.offers(h)
 	}
 	return
@@ -242,7 +242,7 @@ models_text :: proc(live: ^Live, args: string) -> string {
 			return why
 		}
 		h: home.Home
-		if h, why = home.open(live.g.profile); why == "" {
+		if h, why = home.open(live.g.root); why == "" {
 			why = home.choose_default(h, p.id, p.model)
 		}
 		if why != "" {

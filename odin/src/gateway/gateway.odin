@@ -33,9 +33,11 @@ FIRST_CLIENT :: 30 * time.Second
 STOP_LIMIT :: 3 * time.Second
 // A start that lasted this long did not die of what it loaded.
 SETTLED :: 5 * time.Second
+@(private)
+PULSE :: 5 * time.Second
 
 Gateway :: struct {
-	profile, version: string,
+	version:          string,
 	// What is wrong with the layer, for whoever comes.
 	warning:          string,
 	root, path:       string,
@@ -83,9 +85,9 @@ open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: 
 
 // create readies the organism over a log this process owns. An ephemeral one
 // does not own the home, so its start says nothing of the next.
-create :: proc(profile, version: string, h: home.Home, log: ^store.Store, ephemeral := false) -> (g: ^Gateway, problem: string) {
+create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := false) -> (g: ^Gateway, problem: string) {
 	g = new(Gateway)
-	g.profile, g.version, g.root, g.log = profile, version, h.root, log
+	g.version, g.root, g.log = version, h.root, log
 	g.listener = -1
 	if posix.pipe(&g.wake) != .OK {
 		return nil, "the system has no pipe to give"
@@ -151,9 +153,11 @@ take_up :: proc(g: ^Gateway) {
 }
 
 // serve takes clients until it is stopped or, with while_used, until the last
-// one leaves. It returns when nothing runs any more.
-serve :: proc(g: ^Gateway, while_used: bool) {
+// one leaves. It returns when nothing runs any more. alive is called every few
+// seconds, for whoever watches over the process.
+serve :: proc(g: ^Gateway, while_used: bool, alive: proc()) {
 	started := time.tick_now()
+	told := started
 	settled := false
 	for !sync.atomic_load(&g.stopping) {
 		watch := [2]posix.pollfd{{fd = g.wake[0], events = {.IN}}, {fd = g.listener, events = {.IN}}}
@@ -170,6 +174,12 @@ serve :: proc(g: ^Gateway, while_used: bool) {
 				// Out of descriptors, most likely: some will come back.
 				time.sleep(50 * time.Millisecond)
 			}
+		}
+		if time.tick_since(told) > PULSE {
+			// A lock that is never let go is the end of it, whatever else runs.
+			sync.guard(&g.lock)
+			alive()
+			told = time.tick_now()
 		}
 		if !settled && time.tick_since(started) > SETTLED {
 			settled = true

@@ -60,20 +60,10 @@ DEFAULT_STREAM_RETRIES :: 5
 
 MAX_AUTH_BYTES :: 1024 * 1024
 
-// open reads the home's settings. A file that is there and cannot be read or
+// open reads a home's settings. A file that is there and cannot be read or
 // parsed is an error: falling back to defaults would hide the person's own keys.
-open :: proc(profile := "") -> (home: Home, problem: string) {
-	base := os.get_env("HOME", context.temp_allocator)
-	if base == "" {
-		return {}, "HOME is not set"
-	}
-	if profile != "" && (strings.contains_any(profile, "/\\") || profile[0] == '.') {
-		return {}, fmt.aprintf("%s is not a profile name", profile)
-	}
-	home.root = fmt.aprintf("%s/.nodecode/profiles/%s", base, profile) if profile != "" else fmt.aprintf("%s/.nodecode", base)
-	if profile != "" && !os.is_directory(home.root) {
-		return {}, fmt.aprintf("no profile named %s in %s/.nodecode/profiles", profile, base)
-	}
+open :: proc(root: string) -> (home: Home, problem: string) {
+	home.root = root
 	if home.config, problem = read_settings(home, "config.jsonc", true); problem != "" {
 		return
 	}

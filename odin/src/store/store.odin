@@ -101,6 +101,37 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 	return s, ""
 }
 
+// holder is the process that owns the log at path, 0 when none does. Never of
+// a log this process owns: the look would end that.
+holder :: proc(path: string) -> int {
+	return locked_by(fmt.tprintf("%s.locks", path))
+}
+
+// locked_by is the process that holds a file's lock, 0 when none does.
+locked_by :: proc(path: string) -> int {
+	file := posix.open(strings.clone_to_cstring(path, context.temp_allocator), {.RDWR, .CLOEXEC})
+	if file == -1 {
+		return 0
+	}
+	defer posix.close(file)
+	lock := posix.flock{l_type = .WRLCK}
+	if posix.fcntl(file, .GETLK, &lock) == -1 || lock.l_type == .UNLCK {
+		return 0
+	}
+	return int(lock.l_pid)
+}
+
+// copy_to writes the log as it is to a new file, while its owner goes on.
+copy_to :: proc(path, to: string) -> (problem: string) {
+	s: ^Store
+	if s, problem = open(path); problem != "" {
+		return
+	}
+	defer close(s)
+	quoted, _ := strings.replace_all(to, "'", "''", context.temp_allocator)
+	return script(s, fmt.ctprintf("vacuum into '%s'", quoted))
+}
+
 close :: proc(s: ^Store) {
 	close_v2(s.db)
 	if s.locks != -1 {

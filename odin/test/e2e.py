@@ -12,6 +12,7 @@ import pty
 import queue
 import re
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -894,7 +895,7 @@ def shell(run, env, root):
     assert limp.returncode == 0 and "are not loaded" in limp.stderr, limp
 
     assert run("nonsense").returncode == 2
-    assert run("-p", "../x", "layer").returncode == 1
+    assert run("-p", "../x", "layer").returncode == 2
 
 
 def models(run, env, root):
@@ -1267,6 +1268,149 @@ def questions(run, env, root):
     term.leave()
 
 
+def profiles(run, env, root):
+    """Homes of their own: which one a launch runs, and going from one to another."""
+    base = os.path.join(root, ".nodecode")
+
+    def runs_in(*args, **more):
+        said = subprocess.run([BINARY, *args, "profile"], env=dict(env, **more), text=True, capture_output=True, timeout=30).stdout
+        return next((line.split()[1] for line in said.splitlines() if line.startswith("*")), None)
+
+    assert run("profile", "create", "work").returncode == 0
+    assert run("-p", "gone", "doctor").returncode == 2
+    assert run("profile", "sing").returncode == 2
+    assert runs_in() == "default" and runs_in("-p", "work") == "work"
+    assert run("profile", "use", "work").returncode == 0
+    assert runs_in() == "work" and runs_in("-p", "default") == "default" and runs_in(NODECODE_HOME=base) == "default"
+
+    # A session of the active profile is that home's, and holds it while it runs.
+    program = Program(env, root, "rpc")
+    session = program.until(lambda m: True)[0]["session_id"]
+    program.say(type="start_turn", request={"prompt": "for work"})
+    program.until(fact("turn.completed"))
+    assert "serves work" in run("-p", "default", "profile", "delete", "work", "--yes").stderr
+    # Another active profile does not move it.
+    assert run("profile", "use", "default").returncode == 0
+    program.say(type="start_turn", request={"prompt": "still for work"})
+    program.until(fact("turn.completed"))
+    assert program.leave() == 0
+    assert session in run("-p", "work", "sessions").stdout and session not in run("sessions").stdout
+
+    # A home of the person's own, that no profile has the name of.
+    own = os.path.join(root, "own")
+    os.makedirs(own)
+    with open(os.path.join(base, "config.jsonc")) as f, open(os.path.join(own, "config.jsonc"), "w") as g:
+        g.write(f.read())
+    said = subprocess.run([BINARY], input="hello", env=dict(env, NODECODE_HOME="own"), cwd=root, text=True, capture_output=True, timeout=30)
+    assert "heard: hello" in said.stdout and os.path.exists(os.path.join(own, "odin/history.db")), said
+
+    # From a shell into another, in its place.
+    term = Screen(env, root)
+    term.until("default ·")
+    term.keys("/profile switch gone\r")
+    term.until("there is no profile gone")
+    term.keys("/profile\r")
+    term.until(os.path.join(base, "profiles/work"))
+    term.keys(ESC)
+    term.gone("exit 0")
+    term.keys("/profile switch work\r")
+    term.until("work ·")
+    term.keys("\x03")
+    term.leave()
+
+    wrapper = subprocess.run([os.path.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
+    assert session in wrapper.stdout, wrapper
+    deadline = time.time() + 10
+    while (said := run("profile", "delete", "work", "--yes")).returncode:
+        assert "serves work" in said.stderr and time.time() < deadline, said
+        time.sleep(0.1)
+    assert not os.path.exists(os.path.join(base, "profiles/work"))
+
+
+def gateway(run, env, root):
+    """The system's own service: on, the clients that outlive a restart, and off."""
+    fakes, state = os.path.join(root, "fakes"), os.path.join(root, "systemd")
+    os.makedirs(fakes)
+    os.makedirs(state)
+    for name in ("systemctl", "loginctl", "journalctl"):
+        os.symlink(os.path.join(os.path.dirname(os.path.abspath(__file__)), "systemctl"), os.path.join(fakes, name))
+    env.pop("XDG_CONFIG_HOME", None)
+    env.update(PATH=fakes + ":" + env["PATH"], FAKE_SYSTEMD=state)
+
+    def kept():
+        with open(os.path.join(state, "pid")) as f:
+            return int(f.read())
+
+    def calls():
+        with open(os.path.join(state, "calls")) as f:
+            return f.read()
+
+    try:
+        assert run("gateway").stdout.startswith("off:")
+        assert run("gateway", "off").returncode == 1 and run("gateway", "sing").returncode == 2
+
+        # Turned on beside a shell, it waits for that one's organism to end.
+        program = Program(env, root, "rpc")
+        program.until(lambda m: True)
+        first = organism(root)
+        said = run("gateway", "on")
+        assert said.returncode == 0 and f"waiting: process {first} is the organism" in said.stdout, said
+        assert "goes on after you log out" in said.stdout
+        assert program.leave() == 0
+        deadline = time.time() + 20
+        while f"process {kept()} serves" not in run("gateway").stdout:
+            assert time.time() < deadline, run("gateway")
+            time.sleep(0.1)
+        assert run(stdin="hello").returncode == 0 and organism(root) == kept()
+        units = os.path.join(root, ".config/systemd/user")
+        unit, = os.listdir(units)
+        checked = subprocess.run(["systemd-analyze", "verify", "--user", os.path.join(units, unit)], env=dict(env, XDG_RUNTIME_DIR=state), text=True, capture_output=True) if shutil.which("systemd-analyze") else None
+        assert checked is None or checked.returncode == 0 and unit not in checked.stderr, checked
+
+        # A shell goes on with the one that comes back, and starts none of its own.
+        term = Screen(env, root)
+        term.until("commands")
+        before = kept()
+        assert run("gateway", "restart").returncode == 0
+        assert kept() != before
+        term.until("the organism is back")
+        term.keys("after\r")
+        term.until("heard: after")
+        assert organism(root) == kept()
+
+        # From inside it, a stop would end what asked for it.
+        with open("/proc/self/cgroup") as f:
+            group = next((line.strip().split("::")[1] for line in f if "::" in line), None)
+        if group:
+            env["FAKE_GROUP"] = group
+            assert "runs inside that gateway" in run("gateway", "off").stderr
+            env.pop("FAKE_GROUP")
+
+        # Off, the client's own organism takes over at once.
+        term.gone("the organism is back")
+        started = time.time()
+        assert run("gateway", "off").returncode == 0
+        term.until("the organism is back")
+        term.keys("without it\r")
+        term.until("heard: without it")
+        assert time.time() - started < 10 and os.listdir(units) == []
+        assert "loginctl enable-linger" in calls()
+
+        # Somebody else's unit of that name is left alone.
+        with open(os.path.join(units, unit), "w") as f:
+            f.write("[Unit]\n")
+        assert "did not write" in run("gateway", "on").stderr
+        assert run("gateway", "off").returncode == 1 and os.path.exists(os.path.join(units, unit))
+        term.keys("\x03")
+        term.leave()
+    finally:
+        if os.path.exists(os.path.join(state, "pid")):
+            try:
+                os.kill(kept(), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
@@ -1303,7 +1447,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway)}
 
 
 def main():

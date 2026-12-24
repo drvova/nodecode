@@ -55,7 +55,7 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 	}
 	if seconds <= 0 {
 		seconds = FORK_SECONDS
-		if h, home_problem := home.open(g.profile); home_problem == "" {
+		if h, home_problem := home.open(g.root); home_problem == "" {
 			if said, there := wire.integer(h.config, "fork", "seconds"); there && said > 0 {
 				seconds = said
 			}

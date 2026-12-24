@@ -9,6 +9,8 @@ import "../history"
 import "../home"
 import "../organism"
 import "../proc_run"
+import "../profiles"
+import "../service"
 import "../store"
 import "../tui"
 import "../wire"
@@ -41,10 +43,13 @@ organism all the others share, and it ends with the last of them.
   add nc://NAME [--yes]   install a cell from the hub, once you have seen it
   generations     list how the layer and the cells were before
   rollback N      put them back to generation N
+  profile [VERB]  list, make, move and delete profiles; profile help tells more
+  gateway [VERB]  keep the organism running in the background; gateway help
   help            print this
   --version       print the version
 
-  -p, --profile NAME   use ~/.nodecode/profiles/NAME
+  -p, --profile NAME   use ~/.nodecode/profiles/NAME; default is ~/.nodecode.
+                       Without it, NODECODE_HOME or the active profile
   -c, --continue       go on with the session last used in this folder
   --ephemeral          keep the session in memory only
   --line               the shell line by line, as on a terminal that is TERM=dumb
@@ -64,6 +69,8 @@ In the shell:
   /evict [PERCENT]     take the oldest finished turns out of it; 50 if not said
   /layer  /index [TEXT]  /forget NAME   what is kept: definitions, memories, skills
   /cells [NAME [on|off|remove]]  /generations  /rollback N
+  /profile [VERB]      as the command; /profile switch NAME goes on in another
+  /gateway [VERB]      as the command
   /usage  /help  /quit
 and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
 The full screen also has /history, /themes and /details, !COMMAND to run one here,
@@ -86,7 +93,18 @@ Options :: struct {
 
 main :: proc() {
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
-	options := arguments(os.args[1:])
+	words := os.args[1:]
+	options: Options
+	// These read the words after them themselves.
+	for word, i in words {
+		if word == "profile" || word == "profiles" || word == "gateway" {
+			if options = arguments(words[:i]); options.command == "" {
+				manage(options, word, words[i + 1:])
+			}
+			break
+		}
+	}
+	options = arguments(words)
 	command, rest := options.command, options.rest
 
 	most := 0
@@ -126,7 +144,16 @@ main :: proc() {
 		quit(2, "--cursor resumes a session past a log position: nodecode-odin rpc SESSION-ID --cursor N")
 	}
 
-	h, problem := home.open(options.profile)
+	h: home.Home
+	root, problem := home.locate(options.profile)
+	if problem != "" {
+		quit(2, "%s", problem)
+	}
+	if options.profile == "" && os.get_env("NODECODE_HOME", context.temp_allocator) != "" {
+		// Whole, for the processes this one starts in other folders.
+		os.set_env("NODECODE_HOME", root)
+	}
+	h, problem = home.open(root)
 	if command == "doctor" {
 		os.exit(0 if doctor(h, problem) else 1)
 	}
@@ -166,7 +193,7 @@ main :: proc() {
 		session = last[0].id
 	}
 
-	about := client.Options{home = h, profile = options.profile, version = VERSION, ephemeral = options.ephemeral}
+	about := client.Options{home = h, version = VERSION, ephemeral = options.ephemeral}
 	switch command {
 	case "rpc":
 		os.exit(client.rpc(about, session, folder, options.cursor))
@@ -218,10 +245,13 @@ main :: proc() {
 		}
 	}
 	if full {
-		stood: string
-		stood, problem = tui.run({link = link, home = h, profile = options.profile, version = VERSION, session = session, folder = folder, ephemeral = options.ephemeral})
+		stood, next: string
+		stood, next, problem = tui.run({link = link, home = h, version = VERSION, session = session, folder = folder, ephemeral = options.ephemeral})
 		if stood != "" {
 			resume_with(stood)
+		}
+		if next != "" {
+			become(next, options.line)
 		}
 		if problem != "" {
 			quit(1, "%s", problem)
@@ -242,6 +272,10 @@ main :: proc() {
 		os.exit(0 if turn(&shell, prompt) else 1)
 	}
 	run_shell(&shell)
+	if shell.next != "" {
+		client.close(link)
+		become(shell.next, options.line)
+	}
 }
 
 // add_cell shows what a cell of the hub is, and installs it on a yes. Without
@@ -259,12 +293,7 @@ add_cell :: proc(link: ^client.Link, name: string, yes: bool) -> bool {
 			fmt.println("nothing is installed. --yes installs it without asking")
 			return false
 		}
-		fmt.print("Install it? [y/N] ")
-		reply: [16]byte
-		n, _ := os.read(os.stdin, reply[:])
-		switch strings.to_lower(strings.trim_space(string(reply[:n])), context.temp_allocator) {
-		case "y", "yes":
-		case:
+		if !confirmed("Install it? [y/N] ") {
 			fmt.println("nothing is installed")
 			return false
 		}
@@ -276,6 +305,70 @@ add_cell :: proc(link: ^client.Link, name: string, yes: bool) -> bool {
 	}
 	fmt.println(plain(wire.str(said, "text")))
 	return true
+}
+
+// manage is what needs no organism: the profiles, and the service that runs one.
+@(private)
+manage :: proc(options: Options, command: string, words: []string) -> ! {
+	if options.last || options.ephemeral || options.line || options.yes || options.while_used {
+		quit(2, "only -p goes before %s", command)
+	}
+	root, problem := home.locate(options.profile)
+	if problem != "" {
+		quit(2, "%s", problem)
+	}
+	said: string
+	code: int
+	if command == "gateway" {
+		if len(words) == 2 && words[0] == "logs" && (words[1] == "--follow" || words[1] == "-f") {
+			argv := service.follow_argv(root)
+			problem = replace(argv)
+			quit(1, "%s", problem)
+		}
+		h: home.Home
+		if h, problem = home.open(root); problem != "" {
+			quit(1, "%s", problem)
+		}
+		said, code = service.command(h, words)
+	} else {
+		said, code = profiles.command(root, words, confirmed if os.is_tty(os.stdin) else nil)
+	}
+	if code == 0 {
+		fmt.println(plain(strings.trim_right(said, "\n")))
+	} else {
+		fmt.eprintfln("nodecode: %s", plain(said))
+	}
+	os.exit(code)
+}
+
+@(private)
+confirmed :: proc(question: string) -> bool {
+	fmt.print(question)
+	reply: [16]byte
+	n, _ := os.read(os.stdin, reply[:])
+	said := strings.to_lower(strings.trim_space(string(reply[:n])), context.temp_allocator)
+	return said == "y" || said == "yes"
+}
+
+// become goes on as another profile, in this process's place.
+@(private)
+become :: proc(profile: string, line: bool) -> ! {
+	self, err := os.get_executable_path(context.temp_allocator)
+	if err != nil {
+		self = os.args[0]
+	}
+	quit(1, "%s", replace({self, "-p", profile, "--line"} if line else {self, "-p", profile}))
+}
+
+// replace runs a program in this process's place. It comes back only to say why not.
+@(private)
+replace :: proc(argv: []string) -> (problem: string) {
+	words := make([]cstring, len(argv) + 1, context.temp_allocator)
+	for word, i in argv {
+		words[i] = strings.clone_to_cstring(word, context.temp_allocator)
+	}
+	posix.execvp(words[0], raw_data(words))
+	return fmt.aprintf("%s cannot be run: %s", argv[0], posix.strerror(posix.errno()))
 }
 
 @(private)

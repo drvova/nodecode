@@ -5,9 +5,11 @@ package tui
 
 import "../client"
 import "../home"
+import "../profiles"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
@@ -18,7 +20,7 @@ import "core:time"
 Options :: struct {
 	link:                     ^client.Link,
 	home:                     home.Home,
-	profile, version, folder: string,
+	version, folder: string,
 	// The one to begin in; none is a new one, in folder.
 	session:                  string,
 	ephemeral:                bool,
@@ -135,6 +137,7 @@ App :: struct {
 	toast_until:     time.Tick,
 	escaped:         time.Tick,
 	quit:            bool,
+	next:            string,
 	fatal:           string,
 
 	// What the link's thread heard.
@@ -151,8 +154,9 @@ SPIN :: 150 * time.Millisecond
 ESCAPE_WAIT :: 30 * time.Millisecond
 
 // run shows the shell until the person leaves. problem says why it could not go
-// on. stood is the session it was in, when there is something to go back to.
-run :: proc(options: Options) -> (stood, problem: string) {
+// on. stood is the session it was in, when there is something to go back to, and
+// next the profile to go on in.
+run :: proc(options: Options) -> (stood, next, problem: string) {
 	app := new(App)
 	app.options = options
 	app.link.answering = true
@@ -175,7 +179,7 @@ run :: proc(options: Options) -> (stood, problem: string) {
 	send(app, .Commands, "list_commands")
 	send(app, .Prompts, "list_prompts")
 	loop(app)
-	return app.session if app.stored && !app.ephemeral else "", app.fatal
+	return app.session if app.stored && !app.ephemeral else "", app.next, app.fatal
 }
 
 @(private)
@@ -346,7 +350,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		if !app.busy {
 			keep(&app.running, "")
 			if event.again {
-				give_drafts_back(app)
+				give_drafts_back(app, event)
 			}
 		} else if app.began == {} {
 			app.began = app.heard
@@ -477,16 +481,23 @@ unqueue :: proc(app: ^App, i: int) {
 // give_drafts_back is for when the organism came anew: a prompt whose answer
 // never came, and that began no turn, was not taken.
 @(private)
-give_drafts_back :: proc(app: ^App) {
+give_drafts_back :: proc(app: ^App, event: client.Event) {
+	gone := make([dynamic]string, context.temp_allocator)
 	for id, waited in app.waiting {
+		if !client.untaken(app.link, event, id) {
+			continue
+		}
 		if waited.kind == .Prompt && len(app.editor.text) == 0 {
 			set_text(&app.editor, waited.text)
 			notice(app, "the organism stopped before it took this prompt", bad = true)
 		}
 		delete(waited.text)
+		append(&gone, id)
+	}
+	for id in gone {
+		delete_key(&app.waiting, id)
 		delete(id)
 	}
-	clear(&app.waiting)
 }
 
 // enter puts the shell in the session the link was moved to.
@@ -527,7 +538,7 @@ switch_to :: proc(app: ^App, id: string) {
 @(private)
 send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", session := "") {
 	id := client.new_command()
-	if !client.send(app.link, client.command(command, session if session != "" else app.session, ..members, id = id, raw = raw)) {
+	if !client.send(app.link, client.command(command, session if session != "" else app.session, ..members, id = id, raw = raw), id) {
 		delete(id)
 		if kind == .Prompt {
 			set_text(&app.editor, text)
@@ -716,6 +727,8 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/help", about = "the keys and the commands"},
 	{text = "/history", about = "pick a past prompt"},
 	{text = "/themes", about = "pick a theme"},
+	{text = "/profile", about = "list the profiles; switch NAME goes on in one, help tells more"},
+	{text = "/gateway", about = "whether the organism runs in the background; on, off, restart, logs"},
 	{text = "/questions", about = "answer what the organism asks"},
 	{text = "/details", about = "the viewport: standard or developer"},
 	{text = "/export", about = "write the session to a Markdown file: /export [PATH]"},
@@ -737,6 +750,30 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "history":
 		open_dialog(app, .History)
+		return
+	case "profile", "profiles", "gateway":
+		words := strings.fields(args, context.temp_allocator)
+		if name != "gateway" && len(words) == 2 && words[0] == "switch" {
+			next, why := profiles.switched(app.home.root, words[1])
+			if why != "" {
+				notice(app, why, bad = true)
+				return
+			}
+			app.next, app.quit = next, true
+			return
+		}
+		// The launcher does it, beside the session as any command would run.
+		self, _ := os.get_executable_path(context.temp_allocator)
+		argv := make([dynamic]string, context.temp_allocator)
+		append(&argv, self)
+		if own := home.name_of(app.home.root); own != "" {
+			append(&argv, "-p", own)
+		}
+		append(&argv, name)
+		append(&argv, ..words)
+		close_dialog(app)
+		app.dialog.kind = .Local
+		app.dialog.local = run_local(argv[:], app.folder, text[1:])
 		return
 	case "questions":
 		open_dialog(app, .Question)
@@ -859,7 +896,7 @@ submit :: proc(app: ^App, queue := false) {
 	case here:
 		close_dialog(app)
 		app.dialog.kind = .Local
-		app.dialog.local = run_local(strings.trim_space(text[1:]), app.folder)
+		app.dialog.local = run_local({"sh", "-c", strings.trim_space(text[1:])}, app.folder, strings.trim_space(text[1:]))
 		return
 	}
 	app.follow = true

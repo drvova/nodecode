@@ -6,6 +6,7 @@ package client
 import "../gateway"
 import "../home"
 import "../proc_run"
+import "../service"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -25,7 +26,7 @@ HELLO_LIMIT :: 10 * time.Second
 // Set for the process before the first attach.
 Options :: struct {
 	home:             home.Home,
-	profile, version: string,
+	version:          string,
 	// The gateway keeps its log in memory and has this one client.
 	ephemeral:        bool,
 }
@@ -80,9 +81,9 @@ Event :: struct {
 	wake:          bool,
 	// From a replay of the whole session, so it was there before.
 	past:          bool,
-	// Ready, Busy: the link was lost before this. A prompt no turn started for
-	// was not taken when it is Ready.
+	// Ready, Busy: the link was lost before this, and which connection it is of.
 	again:         bool,
+	connection:    int,
 }
 
 Link :: struct {
@@ -116,6 +117,10 @@ Link :: struct {
 	fd:              posix.FD,
 	lost, closed:    bool,
 	answers:         map[string]string,
+	// Counts the gateways this was attached to, and which of them each command
+	// was written to, 0 for none.
+	connection:      int,
+	sent:            map[string]int,
 }
 
 // open attaches to the organism that serves the home, starting one when none
@@ -161,7 +166,7 @@ advise :: proc(link: ^Link) {
 SETTINGS := []string{"NODECODE_PROVIDER", "NODECODE_MODEL", "NODECODE_ENDPOINT", "NODECODE_API_KEY", "NODECODE_CONTEXT_TOKENS", "NODECODE_REASONING_EFFORT"}
 
 @(private)
-attach :: proc(link: ^Link, limit: time.Duration) -> (problem: string) {
+attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: string) {
 	path := gateway.socket_path(link.options.home.root)
 	at, fits := gateway.address(path)
 	if !fits && !link.options.ephemeral {
@@ -169,6 +174,9 @@ attach :: proc(link: ^Link, limit: time.Duration) -> (problem: string) {
 	}
 	started := time.tick_now()
 	link.started = false
+	// One that the system keeps running comes back by itself, and another
+	// started here would keep it out.
+	kept := again && service.installed(link.options.home.root)
 	why := "no organism answers"
 	for time.tick_since(started) < limit {
 		fd: posix.FD = -1
@@ -179,6 +187,12 @@ attach :: proc(link: ^Link, limit: time.Duration) -> (problem: string) {
 				posix.close(fd)
 				fd = -1
 			}
+		}
+		if fd == -1 && kept {
+			time.sleep(100 * time.Millisecond)
+			// Turned off, it does not come back.
+			kept = service.installed(link.options.home.root) && time.tick_since(started) < limit / 2
+			continue
 		}
 		if fd == -1 {
 			said: string
@@ -205,6 +219,7 @@ attach :: proc(link: ^Link, limit: time.Duration) -> (problem: string) {
 		if link.version != "" {
 			sync.guard(&link.lock)
 			link.fd, link.lost = fd, false
+			link.connection += 1
 			return ""
 		}
 		posix.close(fd)
@@ -252,8 +267,9 @@ start_organism :: proc(options: Options) -> (said: string, fd: posix.FD) {
 	}
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, self)
-	if options.profile != "" {
-		append(&argv, "-p", options.profile)
+	// Another home is NODECODE_HOME's, which it inherits.
+	if name := home.name_of(options.home.root); name != "" {
+		append(&argv, "-p", name)
 	}
 	append(&argv, "serve", "--while-used")
 
@@ -345,7 +361,7 @@ pump :: proc(link: ^Link) {
 			return
 		}
 		tell(link, {kind = .Lost})
-		if problem := attach(link, REATTACH_LIMIT); problem != "" {
+		if problem := attach(link, REATTACH_LIMIT, again = true); problem != "" {
 			tell(link, {kind = .Gone, text = problem})
 			return
 		}
@@ -404,7 +420,7 @@ hear :: proc(link: ^Link, line: string) {
 			told(link, fact, !resumed)
 		}
 		link.cursor = max(link.cursor, wire.integer(frame, "cursor"))
-		tell(link, {kind = .Busy if wire.str(payload, "admission_state") == "active" else .Ready, past = !resumed, again = link.again})
+		tell(link, {kind = .Busy if wire.str(payload, "admission_state") == "active" else .Ready, past = !resumed, again = link.again, connection = link.connection})
 		link.again = false
 	case "session_stream_event":
 		told(link, wire.at(payload, "frame"), false)
@@ -526,9 +542,22 @@ questions_of :: proc(text: string) -> []Question {
 	return questions
 }
 
-send :: proc(link: ^Link, line: string) -> bool {
+send :: proc(link: ^Link, line: string, id := "") -> bool {
 	sync.guard(&link.lock)
-	return !link.lost && gateway.write_all(link.fd, line)
+	written := !link.lost && gateway.write_all(link.fd, line)
+	if id != "" {
+		link.sent[strings.clone(id)] = link.connection if written else 0
+	}
+	return written
+}
+
+// untaken says that a prompt, sent as the command id and begun by no turn, was
+// lost with an earlier gateway. One may be sent to the next before its Ready is
+// heard, and that one was not.
+untaken :: proc(link: ^Link, event: Event, id: string) -> bool {
+	sync.guard(&link.lock)
+	connection, known := link.sent[id]
+	return event.kind == .Ready && event.again && known && connection < event.connection
 }
 
 new_command :: proc() -> string {
@@ -596,7 +625,7 @@ ask :: proc(link: ^Link, kind, session: string, members: ..[2]string, id := "", 
 		sync.guard(&link.lock)
 		link.answers[id] = ""
 	}
-	sent := send(link, command(kind, session, ..members, id = id, raw = raw))
+	sent := send(link, command(kind, session, ..members, id = id, raw = raw), id)
 	sync.guard(&link.lock)
 	for sent && link.answers[id] == "" && !link.lost {
 		sync.cond_wait(&link.answered, &link.lock)

@@ -71,7 +71,7 @@ name_session :: proc(n: ^Naming) {
 
 @(private)
 asked_title :: proc(live: ^Live, prompt: string) -> string {
-	h, problem := home.open(live.g.profile)
+	h, problem := home.open(live.g.root)
 	if problem != "" {
 		return ""
 	}

@@ -264,15 +264,35 @@ credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: st
 			return
 		}
 	}
+	if key = first_set(configured, wire.str(home.auth, "api_keys", p.id, "key")); key == "" {
+		key = env(environment_key(p))
+	}
+	return key if key != "" else "public", ""
+}
+
+// environment_key is the variable that holds a provider's key, empty when none does.
+@(private)
+environment_key :: proc(p: Provider) -> string {
 	lane := LANES[p.dialect]
-	return first_set(
-		configured,
-		wire.str(home.auth, "api_keys", p.id, "key"),
-		env(key_name(p.id)),
-		env(lane.sdk_key) if same_origin(p.endpoint, lane.vendor) else "",
-		env("ANTHROPIC_AUTH_TOKEN") if p.id == "anthropic" else "",
-		"public",
-	), ""
+	for name in ([]string{key_name(p.id), lane.sdk_key if same_origin(p.endpoint, lane.vendor) else "", "ANTHROPIC_AUTH_TOKEN" if p.id == "anthropic" else ""}) {
+		if name != "" && env(name) != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+// key_from_environment is the variable the default model's key comes from,
+// empty when the home's own files hold one or none is found.
+key_from_environment :: proc(home: Home) -> string {
+	p, problem := described(home, "", "", false)
+	if problem != "" || wire.str(home.config, "providers", p.id, "api_key") != "" || wire.str(home.auth, "api_keys", p.id, "key") != "" {
+		return ""
+	}
+	if key, _ := secret(home, p.id); key != "" {
+		return ""
+	}
+	return "NODECODE_API_KEY" if env("NODECODE_API_KEY") != "" else environment_key(p)
 }
 
 // secret is a provider's key from a file of its own, its first line.

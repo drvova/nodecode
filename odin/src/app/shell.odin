@@ -1,6 +1,8 @@
 package main
 
 import "../client"
+import "../profiles"
+import "../service"
 import "../wire"
 import "base:runtime"
 import "core:bufio"
@@ -53,6 +55,8 @@ Shell :: struct {
 	shown:     client.Shown,
 	// The answer's last line has no end yet.
 	open:      bool,
+	// The profile to go on in, once this shell is left.
+	next:      string,
 
 	// The person's lines; the main thread's own.
 	reader:    bufio.Reader,
@@ -168,6 +172,25 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 		return false
 	case "help":
 		fmt.print(USAGE)
+	case "profile", "profiles", "gateway":
+		words := strings.fields(args, context.temp_allocator)
+		if name != "gateway" && len(words) == 2 && words[0] == "switch" {
+			if next, problem := profiles.switched(shell.link.options.home.root, words[1]); problem != "" {
+				fmt.println(problem)
+			} else {
+				shell.next = next
+				return false
+			}
+			break
+		}
+		// It says no to what would ask, so that a flag has to say yes.
+		said: string
+		if name == "gateway" {
+			said, _ = service.command(shell.link.options.home, words)
+		} else {
+			said, _ = profiles.command(shell.link.options.home.root, words, nil)
+		}
+		fmt.println(plain(strings.trim_right(said, "\n")))
 	case "export":
 		folder, _ := os.get_working_directory(context.temp_allocator)
 		said, _ := client.export(shell.link, args, folder)
@@ -381,7 +404,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	case .Ready:
 		shell.running, shell.busy = "", false
 		arrive(shell)
-		if event.again && shell.command != "" {
+		if client.untaken(shell.link, event, shell.command) {
 			note(shell, "the organism stopped before it took this prompt")
 			shell.command, shell.turn, shell.failed = "", "", true
 		}

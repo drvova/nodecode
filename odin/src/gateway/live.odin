@@ -143,7 +143,7 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 	s.evaluate = organism.eval
 	s.cancel, s.steered = &live.cancel, &live.steered
 	// A gateway outlives many edits of the config, so each session reads its own.
-	h, home_problem := home.open(g.profile)
+	h, home_problem := home.open(g.root)
 	if home_problem == "" {
 		// The key, and the models behind this one, are read as a turn begins.
 		p: home.Provider

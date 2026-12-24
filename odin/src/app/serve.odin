@@ -2,6 +2,7 @@ package main
 
 import "../gateway"
 import "../home"
+import "../service"
 import "../store"
 import "core:fmt"
 import "core:sys/posix"
@@ -31,7 +32,9 @@ serve :: proc(h: home.Home, options: Options) {
 		if !waited {
 			fmt.eprintfln("nodecode: process %d serves %s; this one takes over when it ends", holder, h.root)
 			waited = true
+			service.notify(fmt.tprintf("READY=1\nSTATUS=waiting for process %d", holder))
 		}
+		service.notify("WATCHDOG=1")
 		time.sleep(200 * time.Millisecond)
 	}
 	// Its client's end, before anything that is started can inherit it.
@@ -43,7 +46,11 @@ serve :: proc(h: home.Home, options: Options) {
 		posix.dup2(nowhere, posix.STDIN_FILENO)
 		posix.close(nowhere)
 	}
-	if serving, problem = gateway.create(options.profile, VERSION, h, log, options.ephemeral); problem == "" && !options.ephemeral {
+	if waited {
+		// Ready already, so the limit on a start is not on this one.
+		service.notify(fmt.tprintf("STATUS=starting\nWATCHDOG_USEC=%d", service.STARTING * 1_000_000))
+	}
+	if serving, problem = gateway.create(VERSION, h, log, options.ephemeral); problem == "" && !options.ephemeral {
 		problem = gateway.listen(serving)
 	}
 	if problem != "" {
@@ -69,7 +76,8 @@ serve :: proc(h: home.Home, options: Options) {
 	if socket != -1 {
 		gateway.adopt(serving, socket)
 	}
-	gateway.serve(serving, options.while_used)
+	service.notify(fmt.tprintf("READY=1\nSTATUS=serving\nWATCHDOG_USEC=%d", service.WATCHDOG * 1_000_000))
+	gateway.serve(serving, options.while_used, alive = proc() {service.notify("WATCHDOG=1")})
 	// Evaluated code may still run, on threads that nothing can end.
 	posix._exit(0)
 }

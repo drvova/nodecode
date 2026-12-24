@@ -603,7 +603,7 @@ session_told :: proc(s: ^Editor_Session, event: Event) -> (opening: string) {
 		}
 	case .Ready, .Busy:
 		s.show_history = false
-		if event.kind == .Ready && event.again && s.command != "" && s.turn == "" {
+		if s.turn == "" && untaken(s.link, event, s.command) {
 			respond_error(s.prompt, INTERNAL_ERROR, "the organism went before it took the prompt")
 			s.prompt, s.command = "", ""
 		}

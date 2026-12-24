@@ -160,7 +160,7 @@ mcp_event :: proc(data: rawptr, event: Event) {
 			cancel(m)
 		}
 	}
-	if event.kind == .Ready && event.again && m.command != "" && m.turn == "" {
+	if m.turn == "" && untaken(m.link, event, m.command) {
 		mcp_answer(m, "the organism went before it took the prompt", true)
 	}
 	if m.turn == "" || event.turn != m.turn {

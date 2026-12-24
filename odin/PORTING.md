@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Import, profiles' verbs, `gateway on` and its system services, remote access, channels, web, updates, installers, macOS and Windows | Next |
+| 7 | Profiles, and `gateway on` with its systemd service: done. Import from other agents: next. Then remote access, channels, web, updates, installers, macOS and Windows | Under way |
 
 ## Map
 
@@ -40,6 +40,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `organism/knowledge.lisp` | `src/knowledge`, `src/organism/kept.odin` |
 | `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
 | `organism/fork.lisp` | `src/gateway/fork.odin` |
+| `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
+| `gateway/background.lisp` | `src/service`: systemd only |
 | git, for the folders nodecode commits in | `src/vcs` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
@@ -220,8 +222,45 @@ to the composer, unless something else was typed there meanwhile.
 `general.auxiliary_model` is asked for a title behind the turn, and without one
 the session's own model at its lowest effort. A name given with `/rename` stays.
 
+## Profiles
+
+A profile is a home, and which one a process runs is settled once, as it starts:
+`-p NAME`, else `NODECODE_HOME`, else `~/.nodecode/active-profile`, else
+`~/.nodecode`. Everything after that goes by the folder, so choosing another
+active profile moves nothing that runs.
+
+`src/profiles` has one table of what a home holds and what happens to each part
+when a profile is made or exported. A new one gets a copy of the settings and of
+the hub's cells, and links to the memories and keys of the one it is made from.
+`profile` runs in the launcher, with no organism. Both builds use the same homes,
+so `delete` looks for a process or a service of either.
+
+## The background service
+
+`gateway on` writes a systemd user unit that runs `serve`, and enables it. The
+units are named `nodecode-odin-gateway…`, so the two builds' services never meet.
+`off` and `restart` touch only a unit whose first line says nodecode wrote it.
+
+The service waits its turn: while another process is the organism it tells
+systemd that it is ready and waiting, and takes over when that one ends. Then it
+gives a sign of life every five seconds, which stops if the lock that all its
+clients need is never let go. systemd starts it again after 60 s without one.
+
+A shell that loses its organism waits up to 30 s for the service to bring it
+back, as long as the unit's file is there, and only then starts its own. `off`
+removes the file before it stops the service, so shells then start one at once.
+
 ## Differences
 
+- **A profile takes none of the Lisp build's own parts along**: its cells, its
+  layer and its sessions. They stay in the home they are in, and an archive says
+  nothing of them. A profile made here has the settings, memories, keys and cells
+  of this build.
+- **The first start does not turn the gateway on.** In Lisp it does. Here only
+  `gateway on` writes a unit, since the Lisp build's may be on already.
+- **The service needs systemd.** On macOS, Windows and other Linux systems
+  `gateway` says so, and `serve` in a terminal does the same.
+- **In a shell `/profile delete` needs `--yes`.** It does not ask.
 - **The language of self-edits is Odin.** Lisp cells and the Lisp layer do not
   run here, and there is no translation. The hub's indexes list Lisp cells today,
   and one of those is refused before it is installed.

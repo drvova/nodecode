@@ -15,6 +15,8 @@ KEPT_WIDTH :: 2000
 
 // Local is a command that runs on the person's machine, beside the session.
 Local :: struct {
+	argv:            []string,
+	// What the view calls it.
 	command, folder: string,
 	stop:            bool,
 
@@ -32,11 +34,15 @@ Local :: struct {
 	closed:          bool,
 }
 
-run_local :: proc(command, folder: string) -> ^Local {
+run_local :: proc(argv: []string, folder, command: string) -> ^Local {
 	l := new(Local)
 	l.command, l.folder = strings.clone(command), strings.clone(folder)
+	l.argv = make([]string, len(argv))
+	for word, i in argv {
+		l.argv[i] = strings.clone(word)
+	}
 	thread.create_and_start_with_poly_data(l, proc(l: ^Local) {
-		how := proc_run.run({argv = {"sh", "-c", l.command}, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
+		how := proc_run.run({argv = l.argv, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
 		free_all(context.temp_allocator)
 		closed: bool
 		{
@@ -115,6 +121,10 @@ forget_local :: proc(l: ^Local) {
 	delete(l.lines)
 	strings.builder_destroy(&l.open)
 	delete(l.how.output)
+	for word in l.argv {
+		delete(word)
+	}
+	delete(l.argv)
 	delete(l.command)
 	delete(l.folder)
 	free(l)

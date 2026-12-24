@@ -40,6 +40,8 @@ echo "a prompt" | odin/build/nodecode-odin
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
+odin/build/nodecode-odin gateway on      # or have systemd keep it running, from each login on
+odin/build/nodecode-odin profile create NAME   # a home of its own; -p NAME runs it
 odin/build/nodecode-odin add nc://NAME   # a cell from the hub, once you have seen what it is
 odin/build/nodecode-odin rpc             # for programs: ../docs/rpc.mdx, less what PORTING.md lists
 odin/build/nodecode-odin mcp             # one tool for another agent
@@ -48,7 +50,7 @@ odin/build/nodecode-odin acp             # an agent for an editor
 
 One process, the organism, runs every session of a home. The first command that
 needs it starts it, any number of others join, and it ends with the last of
-them unless `serve` keeps it. Two terminals can follow the same session. If the
+them unless `serve` or `gateway on` keeps it. Two terminals can follow the same session. If the
 organism dies, its clients start another and an interrupted turn goes on.
 What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
@@ -78,7 +80,14 @@ Code that needs a yes asks you: the question comes up over the composer, with a
 number for each choice. For a job in parts the agent works as up to four copies
 of the session, which `/sessions` lists.
 
-What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. Of the
+A profile is a home of its own, with its settings and sessions. `profile create`
+makes one that shares your keys and memories, `profile use NAME` runs it by
+default and `profile help` lists the rest. The Lisp build sees the same ones.
+
+What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
+write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
+profile's name in `~/.local/bin/`, and `gateway on` a unit in
+`~/.config/systemd/user/`. Of the
 files it shares with the Lisp build it changes four: `login` writes `auth.json`
 and `config.jsonc`, `/models PROVIDER/MODEL` writes the default model to
 `config.jsonc`, both leaving the rest of the file as it is, `/themes` writes

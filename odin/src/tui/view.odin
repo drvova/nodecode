@@ -1,5 +1,6 @@
 package tui
 
+import "../home"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -164,7 +165,7 @@ draw_footer :: proc(app: ^App, x, y, width: int) {
 	append(&app.view.regions, Region{from, y, at - from, 1, .Sessions, 0, {}})
 
 	folder := short_path(app.where_)
-	right := fmt.tprintf("%s · %s", app.profile if app.profile != "" else "default", folder)
+	right := fmt.tprintf("%s · %s", home.name_of(app.home.root) if home.name_of(app.home.root) != "" else app.home.root, folder)
 	if at + 2 + width_of(right) > x + width {
 		right = folder
 	}
