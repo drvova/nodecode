@@ -96,8 +96,7 @@ is not refused as not-yet-initialized. => the initialize answer."
         (is-present answer "initialize is answered"
           (is (equal "2024-11-05" (nlk:json-value answer :string "result" "protocolVersion")))
           (is (equal "nodecode" (nlk:json-value answer :string "result" "serverInfo" "name")))
-          (is (stringp (nlk:json-value answer :string "result" "serverInfo" "version"))
-              "the version is a string -- EFFECTIVE-LABEL's answer or \"unknown\"")
+          (is (stringp (nlk:json-value answer :string "result" "serverInfo" "version")))
           ;; tools capability present; listChanged false (we never add tools at runtime).
           (is (hash-table-p (nlk:json-value answer :object "result" "capabilities" "tools")))
           (is (eq nil (nlk:json-value answer :boolean "result" "capabilities" "tools" "listChanged"))))))))
@@ -122,8 +121,7 @@ is not refused as not-yet-initialized. => the initialize answer."
                 (is (stringp (gethash "description" tool)))
                 (is (equal "object" (nlk:json-value tool :string "inputSchema" "type")))
                 (is (member "prompt" (coerce (nlk:json-array tool "inputSchema" "required") 'list)
-                            :test #'equal)
-                    "prompt is required")
+                            :test #'equal))
                 (is (equal "string"
                            (nlk:json-value tool :string "inputSchema" "properties" "prompt" "type")))))))))))
 
@@ -183,8 +181,7 @@ is not refused as not-yet-initialized. => the initialize answer."
       (send (mcp-request 99 "shutdown"))
       (let ((answer (await (:timeout 10) (mcp-answer (messages) 99))))
         (is-present answer "shutdown is answered"
-          (is (eq :null (gethash "result" answer))
-              "the result is explicit null, not an empty object")))
+          (is (eq :null (gethash "result" answer)))))
       ;; The server ends once shutdown lands.
       (is (await (:timeout 10) (and (not (eq :running (outcome))) (outcome)))))))
 
@@ -203,14 +200,12 @@ is not refused as not-yet-initialized. => the initialize answer."
                                             "arguments" (nlk:json-object "prompt" "ping"))))
         (let ((answer (await (:timeout 20) (mcp-answer (messages) 10))))
           (is-present answer "the call is answered once its turn ends"
-            (is (null (nlk:json-value answer :boolean "result" "isError"))
-                "a clean turn.completed answers without isError")
+            (is (null (nlk:json-value answer :boolean "result" "isError")))
             (let* ((content (nlk:json-value answer :array "result" "content"))
                    (first-block (and (plusp (length content)) (aref content 0))))
               (is-present first-block "the result carries one content block"
                 (is (equal "text" (gethash "type" first-block)))
-                (is (search "pong" (or (gethash "text" first-block) ""))
-                    "the assistant message is in the text")))))))))
+                (is (search "pong" (or (gethash "text" first-block) "")))))))))))
 
 (deftest mcp-a-tools-call-reaches-its-own-session ()
   ;; McpServer.Isolation: the session the server minted on attach is the only
@@ -232,10 +227,8 @@ is not refused as not-yet-initialized. => the initialize answer."
             (is-present answer "the mcp call is answered"
               (let ((text (nlk:json-value (aref (nlk:json-value answer :array "result" "content") 0)
                                           :string "text")))
-                (is (search "mine-answer" text)
-                    "the answer carries only the MCP session's stub text")
-                (is (null (search other-id text))
-                    "the other session's id never appears in the MCP answer")))))))))
+                (is (search "mine-answer" text))
+                (is (null (search other-id text)))))))))))
 
 (deftest mcp-eval-rides-start_turn-no-alternate-seam ()
   ;; McpServer.Floor: there is no bespoke eval seam -- the MCP server uses
@@ -251,12 +244,9 @@ is not refused as not-yet-initialized. => the initialize answer."
                    (with-output-to-string (out)
                      (loop for line = (read-line in nil nil) while line
                            do (write-line line out))))))
-    (is (search "\"start_turn\"" source)
-        "mcp.lisp names start_turn as the command type")
-    (is (null (search "eval_direct" source))
-        "mcp.lisp does not name any alternate eval seam")
-    (is (null (search "bypass_floor" source))
-        "mcp.lisp does not name a floor-bypass seam")))
+    (is (search "\"start_turn\"" source))
+    (is (null (search "eval_direct" source)))
+    (is (null (search "bypass_floor" source)))))
 
 (deftest mcp-a-second-call-while-one-runs-is-refused ()
   ;; McpServer.Budget + Isolation: one tools/call at a time. A second call
@@ -277,8 +267,7 @@ is not refused as not-yet-initialized. => the initialize answer."
         (let ((refusal (await (:timeout 10) (mcp-answer (messages) 21)))
               (first (await (:timeout 20) (mcp-answer (messages) 20))))
           (is-present refusal "the second call is refused"
-            (is (eql -32002 (nlk:json-value refusal :integer "error" "code"))
-                "with -32002, ask the client to retry"))
+            (is (eql -32002 (nlk:json-value refusal :integer "error" "code"))))
           (is-present first "the first call is not disturbed"
             (is (search "first" (nlk:json-value (aref (nlk:json-value first :array "result" "content") 0)
                                                 :string "text")))))))))
@@ -301,17 +290,14 @@ is not refused as not-yet-initialized. => the initialize answer."
   ;; test the slowest in the suite. The Lean proof carries the semantic; this
   ;; test carries the wiring.
   (is (and (numberp nle::*mcp-turn-seconds*)
-           (plusp nle::*mcp-turn-seconds*))
-      "*mcp-turn-seconds* is a positive number")
+           (plusp nle::*mcp-turn-seconds*)))
   (let* ((source-path (asdf:system-relative-pathname :nodecode "src/cli/mcp.lisp"))
          (source (with-open-file (in source-path :direction :input)
                    (with-output-to-string (out)
                      (loop for line = (read-line in nil nil) while line
                            do (write-line line out))))))
-    (is (search "*mcp-turn-seconds*" source)
-        "*mcp-turn-seconds* is named in mcp.lisp's source")
-    (is (search "cancel_turn" source)
-        "cancel_turn is named in mcp.lisp's source -- the deadline's action")))
+    (is (search "*mcp-turn-seconds*" source))
+    (is (search "cancel_turn" source))))
 
 ;;; --- credential non-leak sweep (the one Lean deferred) -------------------
 
