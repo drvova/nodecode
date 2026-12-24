@@ -1,10 +1,11 @@
 #!/bin/sh
 # Install a release of nodecode-odin for this account, or move an install to one.
 #
-#   sh install.sh --from HOST [--version LABEL] [--channel NAME] [--into DIR]
+#   sh install.sh [--from HOST] [--version LABEL] [--channel NAME] [--into DIR]
 #
 # HOST is where releases lie: https://… or a folder as file:///…, laid out as
-# pack.sh does it. An install remembers its host, so --from is for the first.
+# pack.sh does it. An install remembers its host. Without one it is where the
+# project's own releases are.
 #
 #   DIR/LABEL/                 a release, whole: the program and its compiler
 #   DIR/current                a link to the one that runs from now on
@@ -14,18 +15,23 @@
 # DIR is ~/.local/share/nodecode-odin. A release that does not run here is never
 # made current. The Lisp build's install has other names, and is left alone.
 #
-# On Windows this runs in the Git Bash of Git for Windows, and DIR is
+# On Windows install.ps1 runs this in the shell of Git for Windows, and DIR is
 # %LOCALAPPDATA%\Programs\nodecode-odin. DIR/current is there a file with the
 # label, and DIR/bin/nodecode-odin.exe, a copy of the program, starts the one
 # that DIR/current names.
 #
 # `nodecode-odin update` runs this with --update, which leaves DIR/host and
 # what starts the program as they are. Its last line is then the reason it gives.
+
+# Read whole before any of it runs: it may come through a pipe that breaks.
+{
 set -eu
+
+HOST=https://github.com/drvova/nodecode/releases/download/odin
 
 say() { printf 'nodecode-odin: %s\n' "$1"; }
 die() { printf 'nodecode-odin: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,24s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,25s/^# \{0,1\}//p' "$0" 2>/dev/null || die "--help needs the script as a file"; }
 
 windows='' exe='' library=so
 case "$(uname -s)" in
@@ -73,9 +79,18 @@ esac
 for tool in tar gzip sha256sum git $tools; do
   command -v "$tool" >/dev/null 2>&1 || missing="${missing:-} $tool"
 done
-[ -z "${missing:-}" ] || die "these are needed first:$missing"
+# What a system has to bring, as its own packages.
+packages() {
+  if [ -n "$windows" ]; then echo "the C++ build tools of Visual Studio with a Windows SDK: https://visualstudio.microsoft.com/visual-cpp-build-tools/"
+  elif command -v apt-get >/dev/null 2>&1; then echo "sudo apt-get install clang libc6-dev git libsqlite3-0"
+  elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install clang glibc-devel git sqlite-libs"
+  elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed clang git sqlite"
+  else echo "clang, the C library's development files, git and SQLite's library"
+  fi
+}
+[ -z "${missing:-}" ] || die "these are needed first:$missing. To install all it needs: $(packages)"
 
-[ -n "$host" ] || host=$(cat "$into/host" 2>/dev/null) || die "--from HOST says where releases lie"
+[ -n "$host" ] || host=$(cat "$into/host" 2>/dev/null) || host=$HOST
 host=${host%/}
 # Over plain http anyone on the way could hand over a program and the sum that fits it.
 case "$host" in https://?*|file:///*) ;; *) die "a release host is https://… or a folder as file:///…, not $host" ;; esac
@@ -159,6 +174,7 @@ else
   tar -xz --no-same-owner -C "$work" < "$work/$name.tar.gz" || die "$name.tar.gz cannot be unpacked"
   if ! answers "$work/$name/nodecode-odin$exe"; then
     why=$("$work/$name/nodecode-odin$exe" --version 2>&1 | head -n 1) || true
+    case "$why" in *libsqlite3*) why="$why. To install all it needs: $(packages)" ;; esac
     die "$label does not run here: ${why:-it said nothing}"
   fi
   rm -rf "$target"
@@ -174,9 +190,7 @@ import "core:fmt"
 ODIN
 if ! "$target/odin/odin$exe" build "$work/probe" -build-mode:shared -out:"$work/probe.$library" > "$work/said" 2>&1; then
   cat "$work/said" >&2
-  needs="clang and the C library's development files (Debian: clang, libc6-dev)"
-  [ -z "$windows" ] || needs="the C++ build tools of Visual Studio with a Windows SDK (https://visualstudio.microsoft.com/visual-cpp-build-tools/)"
-  die "$label cannot compile here, so it was not made current. It needs $needs"
+  die "$label cannot compile here, so it was not made current. To install all it needs: $(packages)"
 fi
 
 if [ -n "$windows" ]; then
@@ -247,3 +261,5 @@ elif [ -z "$update" ]; then
   esac
 fi
 say "$label is installed at $into"
+exit
+}

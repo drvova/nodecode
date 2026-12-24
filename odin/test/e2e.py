@@ -2247,7 +2247,6 @@ def updates(run, env, root):
         return subprocess.run([sh, posixpath.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
 
     first = pack("a1", 100)
-    assert "--from" in install().stderr
     assert "https://" in install("--from", "http://plain.example").stderr
     installed = install("--from", address)
     assert installed.returncode == 0 and "not on your PATH" in installed.stdout, installed
@@ -2255,6 +2254,35 @@ def updates(run, env, root):
     doctor = nodecode("doctor").stdout
     assert f"{first} at {into}; updated from stable of {address}" in doctor and "FAIL" not in doctor, doctor
     assert nodecode("update").stdout == f"already at {first}\n"
+
+    # A host may send the question on to another, as GitHub does.
+    certificate, tls = certified(root)
+
+    class Host(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked = f"nodecode-odin-stable-{platform}?at="
+            body = f"{first} 100\n".encode() if self.path.startswith("/kept/" + asked) else b""
+            self.send_response(200 if body else 302 if self.path.startswith("/named/" + asked) else 404)
+            self.send_header("Location", f"https://localhost:{server.server_port}{self.path.replace('named', 'kept')}")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with open(posixpath.join(into, "host"), "w") as f:
+        f.write(f"https://localhost:{server.server_port}/named\n")
+    env["SSL_CERT_FILE"] = certificate
+    looked = nodecode("update", "--check")
+    assert f"{first}, the newest of stable, is the installed one" in looked.stdout, looked
+    del env["SSL_CERT_FILE"]
+    with open(posixpath.join(into, "host"), "w") as f:
+        f.write(address + "\n")
+    server.shutdown()
 
     def goes_on():
         """What stays the same whoever keeps the gateway: by hand to a release, and back."""
@@ -2493,15 +2521,21 @@ def web(run, env, root):
     opener.wait(10)
 
 
+def certified(folder):
+    """A certificate of localhost that signs itself, and what serves with it."""
+    certificate = posixpath.join(folder, "localhost.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost", "-keyout", certificate + ".key", "-out", certificate], check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate, certificate + ".key")
+    return certificate, tls
+
+
 class Relay:
     """The relay, as far as a machine and its browsers can tell: a line on one port, browsers on another."""
 
     def __init__(self, folder):
-        self.certificate = posixpath.join(folder, "relay.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
-                        "-addext", "subjectAltName=DNS:localhost", "-keyout", self.certificate + ".key", "-out", self.certificate], check=True, capture_output=True)
-        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.load_cert_chain(self.certificate, self.certificate + ".key")
+        self.certificate, tls = certified(folder)
         self.lines, self.browsers = socket.create_server(("127.0.0.1", 0)), socket.create_server(("127.0.0.1", 0))
         self.origin = f"https://localhost:{self.browsers.getsockname()[1]}"
         self.address = f"ws://127.0.0.1:{self.lines.getsockname()[1]}/line"

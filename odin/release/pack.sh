@@ -8,7 +8,7 @@
 #   DIR/nodecode-odin-CHANNEL-PLATFORM              which one is the channel's: LABEL and
 #                                                   when its commit was made
 #
-# To publish, copy them to a web server, the last one last. DIR is
+# publish.sh puts them on GitHub. Any web server will do, the last one last. DIR is
 # odin/build/releases, CHANNEL is stable and COMMIT is HEAD.
 #
 # Odin is not in most systems' packages and still changes, so a release brings

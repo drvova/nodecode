@@ -44,7 +44,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
 | `gateway/background.lisp` | `src/service`: systemd only |
 | `src/organism/update.lisp` | `src/release` |
-| `tools/install`, `tools/release` | `release/install.sh`, `release/pack.sh` |
+| `tools/install`, `tools/release` | `release/install.sh`, `release/install.ps1`, `release/pack.sh`, `release/publish.sh` |
 | `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
 | the web page | `src/web`: a page of its own, not the Lisp build's |
 | `rooms/nodecode-link` of the cells' repository | `src/link` |
@@ -284,7 +284,8 @@ definitions as the Lisp image does. So one script does the whole of it.
 build a small library, and only then moves the link `current`. `nodecode-odin
 update` and the organism's own look at the channel both run the one that lies
 beside the program. On Windows the shell of Git for Windows runs the same
-script. `current` is a file with the label there, and `bin/nodecode-odin.exe`, a
+script, and `install.ps1` is what fetches that script there, sees to Git and the
+build tools, and sets the PATH. `current` is a file with the label there, and `bin/nodecode-odin.exe`, a
 copy of the program that no update touches, starts the release it names.
 
 No running process is changed. A background gateway compares `current` with its
@@ -292,6 +293,10 @@ own release every five seconds, whoever moved it, and ends once no turn and no
 background command runs in it. Its unit names the program by way of `current`,
 so systemd starts the new one. An organism with open shells runs on until they
 are gone.
+
+The installer's built-in host is one GitHub release, `odin`, whose files change
+while its address stays. GitHub sends each request on to another host, and the
+look at the channel follows.
 
 A pointer and a release both carry one line, the label and the time of its
 commit. That is how the older of two is known, with no list of changes on the
@@ -508,9 +513,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **An update never goes live in a running organism**, and `ask` fetches nothing
   until `update` is run. There is no release feed: the channel is read every 30
   minutes, or as `update.check_minutes` says.
-- **No release host is built in**, since nobody publishes the port. The installer
-  has to be told one.
-- **The installer takes flags, not `NODECODE_*` variables**, and leaves your
+- **The installer takes flags, not `NODECODE_*` variables**, and on Linux leaves your
   shell's startup files alone. It says so when `~/.local/bin` is not on the PATH.
 - **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
   tabs of `/usage`. What belongs to a later stage comes with it.

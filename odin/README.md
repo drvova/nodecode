@@ -8,6 +8,38 @@ The agent's one tool, `eval`, compiles Odin and runs it inside the live
 process. What it defines is kept, one file per definition, and is there at the
 next start.
 
+## Install
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.ps1 | iex
+```
+
+It needs Git for Windows and the C++ build tools named below, and offers to install
+those that are missing with winget. It puts `nodecode-odin` on your PATH.
+
+On Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.sh | sh
+```
+
+It needs glibc 2.34 or later (Debian 12, Ubuntu 22.04), `clang`, git, SQLite's
+library and the C library's development files, and says what to install where one
+is missing. The program is `~/.local/bin/nodecode-odin`. Both are for x86-64.
+
+```sh
+nodecode-odin update                # the newest of the channel
+nodecode-odin update LABEL          # that one, and stay there until a plain update
+nodecode-odin update --check        # only say what there is
+```
+
+An install looks for a newer release every half hour while the organism runs and
+moves to it. What starts afterwards runs it, and the background gateway starts
+again on it once nothing runs in it. `"update": {"mode": "ask"}` in
+`config.jsonc` has it only tell you, and `"off"` stops it looking.
+
 ## Build and test
 
 Needs Odin (built and tested with `dev-2026-12`, commit `dfb805bc`), a linker,
@@ -30,34 +62,23 @@ just odin-test      # every package's tests, then the built binary against a scr
 Odin is a run-time need too: evaluating code runs the compiler. Set
 `NODECODE_ODIN` when `odin` is not on the PATH.
 
-## Release and install
+## Release
 
-Nobody publishes this port yet, so a release is one you pack. `release/pack.sh`
-builds the commit you are on into `odin/build/releases/`, with the compiler
-beside the program. That has to be one of
+`main` is published by itself: once a commit that touches the port passes all its
+tests on both systems, `.github/workflows/odin.yml` packs it and puts it on the
+GitHub release `odin`, which keeps the ten newest. `release/pack.sh` packs the
+commit you are on into `odin/build/releases/`, with the compiler beside the
+program. That has to be one of
 [Odin's own downloads](https://odin-lang.org/docs/install/), not a build of yours.
 
 ```sh
 NODECODE_ODIN=/path/to/odin odin/release/pack.sh
 sh odin/release/install.sh --from "file://$PWD/odin/build/releases"
-nodecode-odin update                # the newest of the channel
-nodecode-odin update LABEL          # that one, and stay there until a plain update
-nodecode-odin update --check        # only say what there is
 ```
 
-To install elsewhere, put that folder on an HTTPS server and give its address to
-`--from`. The machine needs Linux on x86-64 with glibc 2.34 or later (Debian 12,
-Ubuntu 22.04), `clang`, git, SQLite's library and the C library's development
-files. On Debian that is `apt install clang libc6-dev git libsqlite3-0`.
-On Windows it needs Git for Windows and the build tools named above, a release is
-packed there too, and `--from` takes a folder as `file:///C:/…`.
-Releases are not signed: the sum beside one tells a broken download, not a host
-that means harm. Install only from one you trust.
-
-An install looks for a newer release every half hour while the organism runs and
-moves to it. What starts afterwards runs it, and the background gateway starts
-again on it once nothing runs in it. `"update": {"mode": "ask"}` in
-`config.jsonc` has it only tell you, and `"off"` stops it looking.
+`--from` takes any HTTPS address that has the files of that folder, and on Windows
+a folder as `file:///C:/…`. Releases are not signed: the sum beside one tells a
+broken download, not a host that means harm. Install only from one you trust.
 
 ## Run
 
