@@ -1,0 +1,547 @@
+// organism evaluates Odin inside the running process and keeps what it defines.
+//
+// The Lisp build evaluates forms in its own image. Odin has no eval, so an
+// evaluation here is compiled, together with everything kept so far, into a
+// shared library, loaded into this process and called. Definitions are kept
+// once the code sent with them has run without failing.
+package organism
+
+import "../../sdk/nc"
+import "../proc_run"
+import "../wire"
+import "base:runtime"
+import "core:crypto/hash"
+import "core:dynlib"
+import "core:encoding/hex"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:sys/posix"
+import "core:time"
+
+SDK_SOURCE :: #load("../../sdk/nc/nc.odin", string)
+
+DEFAULT_YIELD_MS :: 30_000
+MAX_YIELD_MS :: 600_000
+
+// What the model reads of one result; docs/eval.mdx's cap.
+RESULT_LIMIT :: 32_000
+
+// A command or hook of the layer answers within this or is given up on.
+CALL_LIMIT :: 30 * time.Second
+
+Module :: struct {
+	entry: proc "c" (api: ^nc.Host_Api),
+	call:  proc "c" (api: ^nc.Host_Api, name, arg: string),
+}
+
+Organism :: struct {
+	layer, cache, sdk:          string,
+	compiler, compiler_version: string,
+	// The session's folder: relative paths and commands start here.
+	folder:                     string,
+
+	// Guards everything below and the layer's files.
+	lock:                       sync.Mutex,
+	active:                     Module,
+	names:                      []string,
+	// Moves with every change to the layer, so a module built before one is known to be old.
+	generation:                 int,
+	state:                      map[string]string,
+	evals:                      [dynamic]^Eval,
+	next_id:                    int,
+}
+
+Input :: struct {
+	define, run: string,
+	strings:     wire.Value,
+	yield_ms:    int,
+}
+
+@(private)
+Eval :: struct {
+	id:            int,
+	o:             ^Organism,
+	module:        Module,
+	// Empty runs the module's body; else the command or hook to call with arg.
+	name, arg:     string,
+	texts:         map[string]string,
+	changed:       []Definition,
+	generation:    int,
+
+	state:         sync.Futex,
+	cancel:        bool,
+	signal:        posix.Signal,
+	fault_address: uintptr,
+	thread:        posix.pthread_t,
+	api:           nc.Host_Api,
+
+	// Guards the rest, which the evaluation writes and others read.
+	lock:          sync.Mutex,
+	output:        strings.Builder,
+	seen:          int,
+	result:        string,
+	failure:       string,
+	note:          string,
+	owned:         [dynamic]string,
+	background:    bool,
+	reported:      bool,
+}
+
+// create readies an organism whose layer lives under the home's root.
+// Problems with the layer do not stop it: it then runs without one, and says so.
+create :: proc(root, folder: string) -> (o: ^Organism, warning, problem: string) {
+	o = new(Organism)
+	o.next_id = 1
+	o.folder = strings.clone(folder)
+	o.layer = fmt.aprintf("%s/odin/layer", root)
+	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
+	if cache_home == "" {
+		cache_home = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
+	}
+	o.cache = fmt.aprintf("%s/nodecode/odin", cache_home)
+	for directory in ([]string{o.layer, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
+		// Private: these folders hold code this process will load.
+		if err := os.make_directory_all(directory, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(directory) {
+			return nil, "", fmt.aprintf("%s cannot be made: %v", directory, err)
+		}
+	}
+	o.compiler = os.get_env("NODECODE_ODIN", context.allocator)
+	if o.compiler == "" {
+		o.compiler = "odin"
+	}
+	version := proc_run.run({argv = {o.compiler, "version"}, timeout = 10 * time.Second})
+	if version.ending != .Exited || version.exit_code != 0 {
+		return nil, "", fmt.aprintf("nodecode evaluates Odin and needs its compiler: %q does not run. Install Odin (https://odin-lang.org/docs/install/) or set NODECODE_ODIN to it", o.compiler)
+	}
+	o.compiler_version = strings.trim_space(version.output)
+
+	digest := hash.hash_string(.SHA256, SDK_SOURCE, context.temp_allocator)
+	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
+	sdk_file := fmt.tprintf("%s/nc/nc.odin", o.sdk)
+	if !os.exists(sdk_file) {
+		_ = os.make_directory_all(fmt.tprintf("%s/nc", o.sdk))
+		if problem = write_atomically(sdk_file, SDK_SOURCE); problem != "" {
+			return nil, "", problem
+		}
+	}
+	guard_install()
+	if warning = reload(o); warning != "" {
+		warning = fmt.aprintf("the kept definitions in %s are not loaded: %s", o.layer, warning)
+	}
+	return o, warning, ""
+}
+
+// reload builds and loads the layer as it is on disk. The caller holds the lock,
+// or is the only thread.
+@(private)
+reload :: proc(o: ^Organism) -> (problem: string) {
+	files: []Definition
+	if files, problem = read_layer(o); problem != "" {
+		return
+	}
+	module: Module
+	if len(files) > 0 {
+		library := fmt.tprintf("%s/layers/%s.so", o.cache, layer_key(o, files))
+		if !os.exists(library) {
+			building := library_path(o)
+			defer os.remove(building)
+			if problem = compile(o, files, "", nil, building); problem != "" {
+				return
+			}
+			if problem = trial(building); problem != "" {
+				return
+			}
+			if err := os.rename(building, library); err != nil {
+				return fmt.aprintf("%s cannot be written: %v", library, err)
+			}
+		}
+		if module, problem = load(library); problem != "" {
+			return
+		}
+	}
+	adopt(o, module, files)
+	return ""
+}
+
+@(private)
+adopt :: proc(o: ^Organism, module: Module, files: []Definition) {
+	names := make([]string, len(files))
+	for file, i in files {
+		names[i] = file.name
+	}
+	o.active, o.names = module, names
+	o.generation += 1
+}
+
+// library_path is a file name never loaded before: the loader hands back what it
+// has when a name comes round again.
+@(private)
+library_path :: proc(o: ^Organism) -> string {
+	@(static)
+	count: int
+	return fmt.tprintf("%s/module-%d-%d.so", o.cache, os.get_pid(), sync.atomic_add(&count, 1))
+}
+
+// The dynamic loader is the process's, not an organism's. A fork made while
+// another thread is inside it would leave the child a lock nobody releases.
+@(private)
+loader: sync.Mutex
+
+// A library is never unloaded: a thread, or a pointer kept in another module,
+// may still lead into it.
+@(private)
+load :: proc(path: string) -> (module: Module, problem: string) {
+	sync.guard(&loader)
+	library, ok := dynlib.load_library(path)
+	if !ok {
+		return {}, fmt.aprintf("the module does not load: %s", dynlib.last_error())
+	}
+	abi, has_abi := dynlib.symbol_address(library, "nc_abi")
+	if !has_abi || (^u32)(abi)^ != nc.ABI_VERSION {
+		return {}, "the module was built for another version of nodecode"
+	}
+	entry, has_entry := dynlib.symbol_address(library, "nc_entry")
+	call, has_call := dynlib.symbol_address(library, "nc_call")
+	if !has_entry || !has_call {
+		return {}, "the module has no entry point"
+	}
+	note_range(path)
+	return {entry = auto_cast entry, call = auto_cast call}, ""
+}
+
+// eval is the one tool. It answers with the text the model reads.
+eval :: proc(o: ^Organism, input: Input) -> string {
+	if strings.trim_space(input.define) == "" && strings.trim_space(input.run) == "" {
+		return "ERROR: send `run`, `define` or both"
+	}
+	e := new(Eval)
+	e.o = o
+	for name, value in wire.object(input.strings) {
+		e.texts[strings.clone(name)] = strings.clone(value.(string) or_else "")
+	}
+
+	definitions, imports, problem := split(input.define)
+	if problem != "" {
+		return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", problem)
+	}
+	for &d in definitions {
+		d.text = source_of(d, imports)
+	}
+	e.changed = definitions
+
+	{
+		sync.guard(&o.lock)
+		files: []Definition
+		if files, problem = read_layer(o); problem == "" {
+			problem = clash(files, definitions)
+		}
+		e.generation = o.generation
+		e.id = o.next_id
+		o.next_id += 1
+		library := library_path(o)
+		// The mapping outlives the file.
+		defer os.remove(library)
+		if problem == "" {
+			problem = compile(o, overlay(files, definitions), input.run, imports, library)
+		}
+		// Even with nothing defined: a variable is only initialized in a module that
+		// uses it, so a kept one can crash for the first time here.
+		if problem == "" {
+			problem = trial(library)
+		}
+		if problem == "" {
+			e.module, problem = load(library)
+		}
+		if problem != "" {
+			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(problem))
+		}
+		append(&o.evals, e)
+	}
+
+	start(e)
+	yield := clamp(input.yield_ms, 0, MAX_YIELD_MS) if input.yield_ms != 0 else DEFAULT_YIELD_MS
+	started := time.tick_now()
+	for wait(e, 50 * time.Millisecond) == .Running {
+		if stop_requested != nil && stop_requested() {
+			stop(e)
+			break
+		}
+		if time.tick_since(started) > time.Duration(yield) * time.Millisecond {
+			break
+		}
+	}
+	return report(e)
+}
+
+// Set by the front end: whether the person asked for the turn to stop.
+stop_requested: proc "contextless" () -> bool
+
+@(private)
+start :: proc(e: ^Eval) {
+	e.api = host_api(e)
+	e.output = strings.builder_make()
+	started := thread_start(e, proc "c" (data: rawptr) -> rawptr {
+		context = runtime.default_context()
+		defer runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+		e := (^Eval)(data)
+		guard_thread(e)
+		if e.name == "" {
+			e.module.entry(&e.api)
+		} else {
+			e.module.call(&e.api, e.name, e.arg)
+		}
+		// Past here a stop would come too late to mean anything.
+		running_here = nil
+		if len(e.changed) > 0 {
+			note := keep(e)
+			sync.guard(&e.lock)
+			e.note = note
+		}
+		finish(e, .Returned)
+		return nil
+	})
+	if !started {
+		e.failure = "the system has no thread to run it on"
+		finish(e, .Failed)
+	}
+}
+
+// keep writes an evaluation's definitions to the layer and makes them live.
+@(private)
+keep :: proc(e: ^Eval) -> string {
+	o := e.o
+	sync.guard(&o.lock)
+	names := make([dynamic]string)
+	for d in e.changed {
+		if problem := write_atomically(fmt.tprintf("%s/%s.odin", o.layer, d.name), d.text); problem != "" {
+			return fmt.aprintf("[not kept: %s]", problem)
+		}
+		append(&names, d.name)
+	}
+	list := strings.join(names[:], ", ")
+	warning := commit(o, fmt.tprintf("keep %s", list))
+	if e.generation == o.generation {
+		files, problem := read_layer(o)
+		if problem == "" {
+			adopt(o, e.module, files)
+		} else {
+			warning = problem
+		}
+	} else if problem := reload(o); problem != "" {
+		// Another evaluation changed the layer after this one was built.
+		warning = fmt.tprintf("kept, but the layer no longer builds whole: %s", problem)
+	}
+	return fmt.aprintf("[layer: kept %s]%s%s", list, "\n" if warning != "" else "", warning)
+}
+
+// report is how an evaluation reads now: its unread output, then its ending.
+@(private)
+report :: proc(e: ^Eval) -> string {
+	state := State(sync.atomic_load(&e.state))
+	sync.guard(&e.lock)
+	b := strings.builder_make()
+	output := strings.to_string(e.output)[e.seen:]
+	e.seen += len(output)
+	strings.write_string(&b, clipped(output))
+	if len(output) > 0 && output[len(output) - 1] != '\n' {
+		strings.write_byte(&b, '\n')
+	}
+	unkept := "\nIts definitions were not kept." if len(e.changed) > 0 else ""
+	switch state {
+	case .Running:
+		e.background = true
+		fmt.sbprintf(&b, "[running in the background as eval %d. Its end will be reported to you; nc.eval_status(%d) looks, nc.eval_stop(%d) ends it]", e.id, e.id, e.id)
+		return strings.to_string(b)
+	case .Returned:
+		strings.write_string(&b, e.note)
+		if strings.builder_len(b) == 0 {
+			strings.write_string(&b, "[done, nothing printed]")
+		}
+	case .Failed:
+		fmt.sbprintf(&b, "ERROR: %s%s", e.failure, unkept)
+	case .Faulted:
+		fmt.sbprintf(&b, "ERROR: the code crashed: %s%s\nIts thread is parked and nodecode runs on. If the code wrote through a bad pointer, memory may be damaged: advise the operator to restart.", describe(e), unkept)
+	case .Stopped:
+		fmt.sbprintf(&b, "[stopped]%s", unkept)
+	}
+	e.reported = true
+	return strings.to_string(b)
+}
+
+@(private)
+describe :: proc(e: ^Eval) -> string {
+	#partial switch e.signal {
+	case .SIGSEGV, .SIGBUS:
+		if e.fault_address < 4096 {
+			return "it read or wrote through a nil pointer"
+		}
+		return fmt.tprintf("bad memory access at 0x%x, or its stack ran out", e.fault_address)
+	case .SIGILL, .SIGTRAP:
+		return "a runtime check failed or it trapped"
+	case .SIGFPE:
+		return "an integer was divided by zero"
+	case .SIGABRT:
+		return "it aborted, which is also how the C library reports a damaged heap"
+	}
+	return fmt.tprintf("%v", e.signal)
+}
+
+// stop ends an evaluation. Code that never leaves libc or the kernel for its
+// own module may outlast the attempts; it then stays, asked to stop.
+@(private)
+stop :: proc(e: ^Eval) -> State {
+	sync.atomic_store(&e.cancel, true)
+	for _ in 0 ..< 400 {
+		if state := wait(e, 5 * time.Millisecond); state != .Running {
+			return state
+		}
+		// Not joined yet, so the id is still this thread's even if it has ended.
+		posix.pthread_kill(e.thread, STOP_SIGNAL)
+	}
+	return .Running
+}
+
+// finished reports background evaluations that ended since the last call.
+finished :: proc(o: ^Organism) -> string {
+	b := strings.builder_make()
+	sync.guard(&o.lock)
+	running := false
+	for e in o.evals {
+		if State(sync.atomic_load(&e.state)) == .Running {
+			running = true
+		} else if e.background && !e.reported {
+			fmt.sbprintf(&b, "[eval %d ended]\n%s\n", e.id, report(e))
+		}
+	}
+	// One still running may be looking at any of the others.
+	if !running {
+		for e in o.evals {
+			release(e)
+		}
+		clear(&o.evals)
+	}
+	return strings.to_string(b)
+}
+
+// release frees what a finished evaluation holds, never the Eval itself: a
+// thread the code started may still call the host with it. A parked one is left
+// whole, since its thread stands on that memory.
+@(private)
+release :: proc(e: ^Eval) {
+	if State(sync.atomic_load(&e.state)) != .Returned {
+		return
+	}
+	posix.pthread_join(e.thread)
+	sync.guard(&e.lock)
+	for text in e.owned {
+		delete(text)
+	}
+	delete(e.owned)
+	e.owned = nil
+	strings.builder_destroy(&e.output)
+	e.output, e.seen = {}, 0
+}
+
+// call runs a command or hook of the layer. ok is false, with the reason as
+// text, when there is none by that name or it did not return.
+call :: proc(o: ^Organism, name, arg: string) -> (text: string, ok: bool) {
+	e := new(Eval)
+	{
+		sync.guard(&o.lock)
+		if !has(o, name) {
+			free(e)
+			return fmt.aprintf("no %s in the layer", name), false
+		}
+		e.o, e.module = o, o.active
+		e.name, e.arg = strings.clone(name), strings.clone(arg)
+		e.id = o.next_id
+		o.next_id += 1
+	}
+	start(e)
+	if wait(e, CALL_LIMIT) == .Running {
+		stop(e)
+	}
+	if State(sync.atomic_load(&e.state)) != .Returned {
+		return fmt.aprintf("%s: %s", name, report(e)), false
+	}
+	sync.guard(&e.lock)
+	return e.result, true
+}
+
+@(private)
+has :: proc(o: ^Organism, name: string) -> bool {
+	for known in o.names {
+		if known == name {
+			return o.active.call != nil
+		}
+	}
+	return false
+}
+
+defines :: proc(o: ^Organism, name: string) -> bool {
+	sync.guard(&o.lock)
+	return has(o, name)
+}
+
+// definitions is the kept names, and what each file says.
+definitions :: proc(o: ^Organism) -> []Definition {
+	sync.guard(&o.lock)
+	files, _ := read_layer(o)
+	return files
+}
+
+// forget takes one definition out of the layer, unless another needs it.
+forget :: proc(o: ^Organism, name: string) -> (said: string, ok: bool) {
+	sync.guard(&o.lock)
+	files, problem := read_layer(o)
+	if problem != "" {
+		return problem, false
+	}
+	rest := make([dynamic]Definition)
+	for file in files {
+		if file.name != name {
+			append(&rest, file)
+		}
+	}
+	if len(rest) == len(files) {
+		return fmt.aprintf("nothing named %s is kept", name), false
+	}
+	if len(rest) > 0 {
+		library := library_path(o)
+		defer os.remove(library)
+		if problem = compile(o, rest[:], "", nil, library); problem != "" {
+			return fmt.aprintf("%s stays: the rest does not build without it:\n%s", name, problem), false
+		}
+	}
+	if err := os.remove(fmt.tprintf("%s/%s.odin", o.layer, name)); err != nil {
+		return fmt.aprintf("%s cannot be removed: %v", name, err), false
+	}
+	warning := commit(o, fmt.tprintf("forget %s", name))
+	if problem = reload(o); problem != "" {
+		return problem, false
+	}
+	return fmt.aprintf("forgot %s; git in %s still has it%s%s", name, o.layer, "\n" if warning != "" else "", warning), true
+}
+
+// clipped keeps the head and the tail of a text over RESULT_LIMIT.
+@(private)
+clipped :: proc(text: string) -> string {
+	if len(text) <= RESULT_LIMIT {
+		return text
+	}
+	head := boundary(text, RESULT_LIMIT * 3 / 4)
+	tail := boundary(text, len(text) - RESULT_LIMIT / 4)
+	return fmt.aprintf("%s\n[... %d bytes cut; print less, or write it to a file ...]\n%s", text[:head], tail - head, text[tail:])
+}
+
+// boundary is the first index at or after `index` that does not split a rune.
+@(private)
+boundary :: proc(text: string, index: int) -> int {
+	at := index
+	for at < len(text) && text[at] & 0xc0 == 0x80 {
+		at += 1
+	}
+	return at
+}

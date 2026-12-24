@@ -1,0 +1,467 @@
+// http is the client a provider request goes through: HTTP/1.1 over
+// core:crypto/tls, one connection per request, the body handed over as it
+// arrives. Compression is never offered, since a stream is read as it comes.
+package http
+
+import "core:crypto/tls"
+import "core:encoding/base64"
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:sync"
+import "core:sys/posix"
+import "core:time"
+
+Header :: struct {
+	name, value: string,
+}
+
+Request :: struct {
+	method:  string,
+	url:     string,
+	headers: []Header,
+	body:    string,
+	// A proxy for this request alone. Empty reads HTTPS_PROXY, HTTP_PROXY and NO_PROXY.
+	proxy:   string,
+	// How long the peer may stay silent.
+	idle:    time.Duration,
+	// Receives the body of a 2xx answer, piece by piece. Returning false ends the request.
+	on_body: proc(data: rawptr, piece: []byte) -> bool,
+	data:    rawptr,
+}
+
+Failure :: enum {
+	None,
+	Bad_Url,
+	Connect,
+	Proxy,
+	Tls,
+	Send,
+	// The connection ended, or went silent, before the answer was whole.
+	Cut,
+	Bad_Answer,
+	Cancelled,
+}
+
+Response :: struct {
+	status:  int,
+	headers: [dynamic]Header,
+	// Only of an answer that is not 2xx, and at most MAX_ERROR_BODY of it.
+	body:    string,
+	failure: Failure,
+	detail:  string,
+}
+
+MAX_HEAD :: 64 * 1024
+MAX_ERROR_BODY :: 64 * 1024
+
+// The descriptor a request is on, for abort. -1 when there is none. One
+// conversation runs at a time in this process, so one slot is enough.
+@(private)
+active_fd: i32 = -1
+@(private)
+aborted: bool
+
+// abort ends the request in flight. It is async-signal-safe: Ctrl-C calls it.
+abort :: proc "contextless" () {
+	sync.atomic_store(&aborted, true)
+	if fd := sync.atomic_load(&active_fd); fd >= 0 {
+		posix.shutdown(posix.FD(fd), .RDWR)
+	}
+}
+
+// ready forgets an earlier abort. A turn calls it once, before its first request.
+ready :: proc "contextless" () {
+	sync.atomic_store(&aborted, false)
+}
+
+is_aborted :: proc "contextless" () -> bool {
+	return sync.atomic_load(&aborted)
+}
+
+Url :: struct {
+	secure:     bool,
+	host, path: string,
+	port:       int,
+	user:       string,
+}
+
+parse_url :: proc(text: string) -> (url: Url, ok: bool) {
+	scheme, mark, rest := strings.partition(text, "://")
+	if mark == "" {
+		return {}, false
+	}
+	switch strings.to_lower(scheme, context.temp_allocator) {
+	case "https":
+		url.secure, url.port = true, 443
+	case "http":
+		url.port = 80
+	case:
+		return {}, false
+	}
+	slash := strings.index_any(rest, "/?#")
+	authority := rest if slash < 0 else rest[:slash]
+	url.path = "/" if slash < 0 else rest[slash:]
+	if at := strings.last_index_byte(authority, '@'); at >= 0 {
+		url.user, authority = authority[:at], authority[at + 1:]
+	}
+	url.host = authority
+	colon := strings.last_index_byte(authority, ':')
+	if colon >= 0 && strings.index_byte(authority[colon:], ']') < 0 {
+		url.host = authority[:colon]
+		port, is_number := strconv.parse_int(authority[colon + 1:], 10)
+		if !is_number || port < 1 || port > 65535 {
+			return {}, false
+		}
+		url.port = port
+	}
+	url.host = strings.trim_suffix(strings.trim_prefix(url.host, "["), "]")
+	return url, url.host != "" && !strings.contains_any(text, " \r\n")
+}
+
+@(private)
+Connection :: struct {
+	tcp:    net.TCP_Socket,
+	secure: bool,
+	tls:    tls.Socket,
+	buffer: [16384]byte,
+	start, end: int,
+}
+
+@(private)
+receive :: proc(c: ^Connection) -> bool {
+	if c.start < c.end {
+		return true
+	}
+	c.start, c.end = 0, 0
+	n: int
+	if c.secure {
+		err: tls.Error
+		n, err = tls.recv(&c.tls, c.buffer[:])
+	} else {
+		n, _ = net.recv_tcp(c.tcp, c.buffer[:])
+	}
+	c.end = max(n, 0)
+	return c.end > 0
+}
+
+@(private)
+send_all :: proc(c: ^Connection, text: string) -> bool {
+	rest := transmute([]byte)text
+	for len(rest) > 0 {
+		n: int
+		if c.secure {
+			err: tls.Error
+			n, err = tls.send(&c.tls, rest)
+			if err != nil {
+				return false
+			}
+		} else {
+			err: net.TCP_Send_Error
+			n, err = net.send_tcp(c.tcp, rest)
+			if err != nil {
+				return false
+			}
+		}
+		if n <= 0 {
+			return false
+		}
+		rest = rest[n:]
+	}
+	return true
+}
+
+// read_line returns a line without its CRLF, from the temp allocator.
+@(private)
+read_line :: proc(c: ^Connection, limit := MAX_HEAD) -> (line: string, ok: bool) {
+	b := strings.builder_make(context.temp_allocator)
+	for strings.builder_len(b) <= limit {
+		if !receive(c) {
+			return "", false
+		}
+		ch := c.buffer[c.start]
+		c.start += 1
+		if ch == '\n' {
+			return strings.trim_suffix(strings.to_string(b), "\r"), true
+		}
+		strings.write_byte(&b, ch)
+	}
+	return "", false
+}
+
+send :: proc(request: Request) -> (response: Response) {
+	failed :: proc(r: ^Response, failure: Failure, format: string, args: ..any) {
+		r.failure = .Cancelled if is_aborted() else failure
+		r.detail = fmt.aprintf(format, ..args)
+	}
+	url, url_ok := parse_url(request.url)
+	if !url_ok {
+		failed(&response, .Bad_Url, "%q is not an http or https address", request.url)
+		return
+	}
+	proxy_text := request.proxy if request.proxy != "" else proxy_for(url)
+	proxy: Url
+	if proxy_text != "" {
+		proxy_ok: bool
+		proxy, proxy_ok = parse_url(proxy_text)
+		// The address may hold a password, so it is not repeated.
+		if !proxy_ok || proxy.secure {
+			failed(&response, .Proxy, "the proxy address is not http://HOST:PORT")
+			return
+		}
+	}
+
+	c := new(Connection)
+	defer free(c)
+	target := proxy if proxy_text != "" else url
+	dial_err: net.Network_Error
+	c.tcp, dial_err = net.dial_tcp_from_hostname_with_port_override(target.host, target.port)
+	if dial_err != nil {
+		failed(&response, .Connect, "cannot reach %s:%d: %v", target.host, target.port, dial_err)
+		return
+	}
+	sync.atomic_store(&active_fd, i32(c.tcp))
+	defer {
+		// Forgotten before it is closed: the number may be another file's at once.
+		sync.atomic_store(&active_fd, -1)
+		if c.secure {
+			tls.close(&c.tls)
+		} else {
+			net.close(c.tcp)
+		}
+	}
+	if request.idle > 0 {
+		_ = net.set_option(c.tcp, .Receive_Timeout, request.idle)
+		_ = net.set_option(c.tcp, .Send_Timeout, request.idle)
+	}
+	if is_aborted() {
+		failed(&response, .Cancelled, "stopped")
+		return
+	}
+
+	authorization := ""
+	if proxy.user != "" {
+		user, _ := net.percent_decode(proxy.user, context.temp_allocator)
+		authorization = fmt.tprintf("Proxy-Authorization: Basic %s\r\n", base64.encode(transmute([]byte)user, allocator = context.temp_allocator))
+	}
+	if url.secure {
+		if proxy_text != "" {
+			host := bracketed(url.host)
+			ok := send_all(c, fmt.tprintf("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n%s\r\n", host, url.port, host, url.port, authorization))
+			status := read_head(c, nil) if ok else 0
+			if status != 200 {
+				failed(&response, .Proxy, "the proxy at %s:%d answered %d to CONNECT %s", proxy.host, proxy.port, status, url.host)
+				return
+			}
+		}
+		if err := tls.client_handshake(&c.tls, c.tcp, url.host); err != nil {
+			failed(&response, .Tls, "TLS with %s failed: %v", url.host, err)
+			return
+		}
+		c.secure = true
+	}
+
+	head := strings.builder_make(context.temp_allocator)
+	default_port := url.port == (443 if url.secure else 80)
+	fmt.sbprintf(&head, "%s ", request.method)
+	if proxy_text != "" && !url.secure {
+		fmt.sbprintf(&head, "http://%s:%d", bracketed(url.host), url.port)
+	}
+	fmt.sbprintf(&head, "%s HTTP/1.1\r\nHost: %s", url.path, bracketed(url.host))
+	if !default_port {
+		fmt.sbprintf(&head, ":%d", url.port)
+	}
+	strings.write_string(&head, "\r\nConnection: close\r\n")
+	if !url.secure {
+		strings.write_string(&head, authorization)
+	}
+	for header in request.headers {
+		// A line break in a key would start a header of its own.
+		if strings.contains_any(header.value, "\r\n") {
+			failed(&response, .Send, "the value of the %s header holds a line break", header.name)
+			return
+		}
+		fmt.sbprintf(&head, "%s: %s\r\n", header.name, header.value)
+	}
+	if request.body != "" || request.method == "POST" {
+		fmt.sbprintf(&head, "Content-Length: %d\r\n", len(request.body))
+	}
+	strings.write_string(&head, "\r\n")
+	if !send_all(c, strings.to_string(head)) || !send_all(c, request.body) {
+		failed(&response, .Send, "%s closed the connection while the request was sent", url.host)
+		return
+	}
+
+	for {
+		clear(&response.headers)
+		response.status = read_head(c, &response.headers)
+		// 1xx answers come ahead of the real one.
+		if response.status < 100 || response.status >= 200 {
+			break
+		}
+	}
+	if response.status == 0 {
+		failed(&response, .Cut, "%s closed the connection, or stayed silent, before it answered", url.host)
+		return
+	}
+	read_body(c, request, &response, url.host)
+	if is_aborted() {
+		response.failure = .Cancelled
+	}
+	return
+}
+
+@(private)
+read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: string) {
+	good := response.status >= 200 && response.status < 300
+	kept := strings.builder_make()
+	defer response.body = strings.to_string(kept)
+
+	// deliver hands on what is buffered, at most `limit` bytes of it.
+	deliver :: proc(c: ^Connection, request: Request, good: bool, kept: ^strings.Builder, limit: int) -> (n: int, more: bool) {
+		piece := c.buffer[c.start:][:min(c.end - c.start, limit)]
+		c.start += len(piece)
+		if good {
+			return len(piece), request.on_body == nil || request.on_body(request.data, piece)
+		}
+		strings.write_bytes(kept, piece[:min(len(piece), max(0, MAX_ERROR_BODY - strings.builder_len(kept^)))])
+		return len(piece), true
+	}
+	cut :: proc(r: ^Response, host: string) {
+		r.failure = .Cut
+		r.detail = fmt.aprintf("%s closed the connection, or stayed silent, in the middle of its answer", host)
+	}
+
+	if response.status == 204 || response.status == 304 {
+		return
+	}
+	if strings.contains(strings.to_lower(header(response^, "transfer-encoding"), context.temp_allocator), "chunked") {
+		for {
+			line, ok := read_line(c, 1024)
+			if !ok {
+				cut(response, host)
+				return
+			}
+			digits, _, _ := strings.partition(line, ";")
+			size, is_hex := strconv.parse_int(strings.trim_space(digits), 16)
+			if !is_hex || size < 0 {
+				response.failure = .Bad_Answer
+				response.detail = fmt.aprintf("%s sent a chunk with no length", host)
+				return
+			}
+			if size == 0 {
+				return
+			}
+			for size > 0 {
+				if !receive(c) {
+					cut(response, host)
+					return
+				}
+				n, more := deliver(c, request, good, &kept, size)
+				if !more {
+					return
+				}
+				size -= n
+			}
+			if _, ended := read_line(c, 2); !ended {
+				cut(response, host)
+				return
+			}
+		}
+	}
+	left, sized := strconv.parse_int(header(response^, "content-length"), 10)
+	if !sized {
+		left = max(int)
+	}
+	for left > 0 {
+		if !receive(c) {
+			if sized {
+				cut(response, host)
+			}
+			return
+		}
+		n, more := deliver(c, request, good, &kept, left)
+		if !more {
+			return
+		}
+		left -= n
+	}
+}
+
+// read_head reads a status line and its headers. 0 when there was no whole head.
+@(private)
+read_head :: proc(c: ^Connection, headers: ^[dynamic]Header) -> int {
+	line, ok := read_line(c)
+	if !ok || !strings.has_prefix(line, "HTTP/1.") || len(line) < 12 {
+		return 0
+	}
+	status, is_number := strconv.parse_int(line[9:12], 10)
+	if !is_number {
+		return 0
+	}
+	total := 0
+	for {
+		line, ok = read_line(c)
+		total += len(line)
+		if !ok || total > MAX_HEAD {
+			return 0
+		}
+		if line == "" {
+			return status
+		}
+		if headers != nil {
+			name, _, value := strings.partition(line, ":")
+			append(headers, Header{strings.to_lower(name), strings.clone(strings.trim_space(value))})
+		}
+	}
+}
+
+header :: proc(response: Response, name: string) -> string {
+	for h in response.headers {
+		if h.name == name {
+			return h.value
+		}
+	}
+	return ""
+}
+
+@(private)
+bracketed :: proc(host: string) -> string {
+	return fmt.tprintf("[%s]", host) if strings.contains(host, ":") else host
+}
+
+@(private)
+proxy_for :: proc(url: Url) -> string {
+	either :: proc(lower, upper: string) -> string {
+		value := os.get_env(lower, context.temp_allocator)
+		return value if value != "" else os.get_env(upper, context.temp_allocator)
+	}
+	// Upper-case HTTP_PROXY is not read: a CGI caller can set it with a header.
+	proxy := either("https_proxy", "HTTPS_PROXY") if url.secure else os.get_env("http_proxy", context.temp_allocator)
+	if proxy == "" || no_proxy(url.host, either("no_proxy", "NO_PROXY")) {
+		return ""
+	}
+	return proxy
+}
+
+// no_proxy says whether a host is on the list: exactly, below a listed
+// domain, or "*". A loopback address never goes through a proxy.
+@(private)
+no_proxy :: proc(host, list: string) -> bool {
+	if host == "localhost" || host == "::1" || strings.has_prefix(host, "127.") {
+		return true
+	}
+	rest := list
+	for entry in strings.split_iterator(&rest, ",") {
+		name := strings.trim_prefix(strings.trim_prefix(strings.trim_space(entry), "*"), ".")
+		if strings.trim_space(entry) == "*" {
+			return true
+		}
+		if name != "" && (host == name || (strings.has_suffix(host, name) && host[len(host) - len(name) - 1] == '.')) {
+			return true
+		}
+	}
+	return false
+}
