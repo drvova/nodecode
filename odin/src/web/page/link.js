@@ -41,7 +41,7 @@ export class Link {
       const { command_id: id, status, message, response } = payload.result;
       const asked = this.waiting.get(id);
       this.waiting.delete(id);
-      if (status === "rejected") asked?.reject(new Error(message));
+      if (status === "rejected") asked?.reject(Object.assign(new Error(message), { code: payload.result.code }));
       else asked?.resolve({ ...response, session_id: response?.session_id ?? payload.result.session_id });
     } else if (payload.type === "sync_protocol_error" && payload.code === "unauthorized") {
       this.refused = true;

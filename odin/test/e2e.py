@@ -447,6 +447,11 @@ def screen(run, env, root):
 
     term.keys(" !important\r")
     term.until("heard: !important")
+    # Taken back from the history it is a prompt still.
+    term.keys(UP)
+    term.until("  !important")
+    term.keys("\r")
+    term.until(lambda text: text.count("heard: !important") == 2)
 
     # Models, then a session anew, and back through the list.
     term.keys("/models\r")
@@ -468,8 +473,7 @@ def screen(run, env, root):
 
     # The organism killed, the turn goes on in the next one.
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
-    while not os.path.exists(posixpath.join(work, "started")):
-        term.feed(0.05)
+    term.until(lambda _: os.path.exists(posixpath.join(work, "started")), 60)
     kill(organism(root))
     term.until("heard: [interrupted")
     term.keys("\x04")
@@ -1996,7 +2000,11 @@ def questions(run, env, root):
     term.keys("/lam")
     term.until("/lamp")
     os.kill(term.tty.pid, signal.SIGTERM)
-    term.leave()
+    if WINDOWS:
+        # Nothing asks a program there to end; it is ended.
+        term.tty.wait()
+    else:
+        term.leave()
 
 
 def profiles(run, env, root):
@@ -2286,8 +2294,11 @@ def updates(run, env, root):
             time.sleep(0.2)
         # It runs from the second, so that one stays; its starter goes, and it with it.
         assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "bin", "current", "host"])
+        served = organism(root)
         process.kill()
-        ended(root)
+        deadline = time.time() + 10
+        while str(served) in subprocess.run(["tasklist", "/nh", "/fi", f"pid eq {served}"], text=True, capture_output=True).stdout:
+            assert time.time() < deadline, served
         return
 
     with Systemd(env, root) as systemd:
@@ -2573,6 +2584,9 @@ class Relay:
                         flows[control["s"]].put(control)
                 elif kind == 2 and int.from_bytes(data[:4], "big") in flows:
                     flows[int.from_bytes(data[:4], "big")].put(data[4:])
+        except BaseException as error:
+            print("PROBE", repr(error), flush=True)
+            raise
         finally:
             # Its browsers go with it.
             for told in list(flows.values()):
@@ -2962,7 +2976,7 @@ def imports(run, env, root):
     said = run("import", f"file://{makers}/tools", "--yes")
     assert said.returncode == 0 and "1 imported" in said.stdout and "sharp" in said.stdout, said
     link = posixpath.join(base, "odin/memory/linked-skills")
-    copies = [os.path.realpath(posixpath.join(link, name)) for name in os.listdir(link)]
+    copies = [os.path.realpath(posixpath.join(link, name)).replace("\\", "/") for name in os.listdir(link)]
     assert any("/odin/sources/local/makers/tools@" in path and os.listdir(path) == ["sharp"] for path in copies), copies
     said = run("import", f"file://{makers}/trap", "--yes")
     assert said.returncode == 1 and "leaves it" in said.stderr and "trap" not in " ".join(os.listdir(posixpath.join(base, "odin/sources/local/makers"))), said

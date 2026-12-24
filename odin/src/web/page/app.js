@@ -369,8 +369,15 @@ async function submit(steer = false) {
   try {
     if (/^\/\w/.test(text) && !text.includes("\n")) return await slash(text);
     const content = [...shown.map(({ kind, data }) => ({ type: "image", source: { type: "base64", media_type: kind, data } })), ...(text.trim() ? [{ type: "text", text }] : [])];
-    if (steer && running) await link.ask("steer_turn", { session_id: session, request: { content, expected_turn_id: running } });
-    else await link.ask("start_turn", { session_id: session, request: { content } });
+    const at = session;
+    const start = () => link.ask("start_turn", { session_id: at, request: { content } });
+    if (steer && running) {
+      await link.ask("steer_turn", { session_id: at, request: { content, expected_turn_id: running } }).catch((error) => {
+        // The turn it was to steer ended first.
+        if (error.code === "turn_mismatch") return start();
+        throw error;
+      });
+    } else await start();
     await state();
   } catch (error) {
     // What was typed is not lost to a refusal.

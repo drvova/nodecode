@@ -52,9 +52,11 @@ Question :: struct {
 
 @(private)
 Waiting :: struct {
-	kind: Asked,
+	kind:    Asked,
 	// Prompt: the draft, should it be refused. Line: the line.
-	text: string,
+	text:    string,
+	// Prompt: what asks for it as a turn of its own.
+	request: string,
 }
 
 @(private)
@@ -374,6 +376,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 			keep(&app.own, event.turn)
 			id, _ := delete_key(&app.waiting, event.command)
 			delete(waited.text)
+			delete(waited.request)
 			delete(id)
 		}
 		for queued, i in app.queue {
@@ -461,7 +464,7 @@ return_prompt :: proc(app: ^App) {
 		gone &= row.turn != app.stopped
 	}
 	if gone && len(app.editor.text) == 0 {
-		set_text(&app.editor, app.stopped_prompt)
+		set_text(&app.editor, draft_of(app.stopped_prompt))
 	}
 	keep(&app.stopped, "")
 }
@@ -487,6 +490,7 @@ give_drafts_back :: proc(app: ^App, event: client.Event) {
 			notice(app, "the organism stopped before it took this prompt", bad = true)
 		}
 		delete(waited.text)
+		delete(waited.request)
 		append(&gone, id)
 	}
 	for id in gone {
@@ -531,7 +535,7 @@ switch_to :: proc(app: ^App, id: string) {
 
 // send asks the gateway for something, whose answer is news like any other.
 @(private)
-send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", session := "") {
+send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", request := "", session := "") {
 	id := client.new_command()
 	if !client.send(app.link, client.command(command, session if session != "" else app.session, ..members, id = id, raw = raw), id) {
 		delete(id)
@@ -543,7 +547,7 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 		}
 		return
 	}
-	app.waiting[id] = {kind, strings.clone(text)}
+	app.waiting[id] = {kind, strings.clone(text), strings.clone(request)}
 }
 
 @(private)
@@ -555,11 +559,17 @@ on_reply :: proc(app: ^App, id, text: string) {
 	defer {
 		delete(key)
 		delete(waited.text)
+		delete(waited.request)
 	}
 	result, _ := wire.parse(text, false, context.temp_allocator)
 	response := wire.at(result, "response")
 	if wire.str(result, "status") == "rejected" {
 		if waited.kind == .State {
+			return
+		}
+		if waited.kind == .Prompt && wire.str(result, "code") == "turn_mismatch" {
+			// The turn it was to steer ended first.
+			send(app, .Prompt, "start_turn", raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
 			return
 		}
 		notice(app, wire.str(result, "message"), bad = true)
@@ -584,7 +594,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 			}
 		}
 		if len(app.editor.text) == 0 {
-			set_text(&app.editor, wire.str(response, "content"))
+			set_text(&app.editor, draft_of(wire.str(response, "content")))
 		}
 	case .State:
 		if wire.str(result, "session_id") == app.session {
@@ -606,7 +616,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {return a.text < b.text})
 	case .Prompts:
 		for prompt in wire.array(response, "prompts") {
-			append(&app.prompts, strings.clone(prompt.(string) or_else ""))
+			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
 		}
 	case .Sessions, .Turns, .Models, .Cells:
 		fill_dialog(app, waited.kind, response)
@@ -882,8 +892,9 @@ submit :: proc(app: ^App, queue := false) {
 	app.quiet, app.chosen = false, 0
 	forget_files(&app.files)
 	is_line := is_slash_line(text)
-	if !is_line && (len(app.prompts) == 0 || app.prompts[0] != text) {
-		inject_at(&app.prompts, 0, strings.clone(text))
+	draft := text if here else draft_of(text)
+	if !is_line && (len(app.prompts) == 0 || app.prompts[0] != draft) {
+		inject_at(&app.prompts, 0, strings.clone(draft))
 	}
 	app.at_prompt = 0
 	switch {
@@ -904,10 +915,17 @@ submit :: proc(app: ^App, queue := false) {
 		wire.str_member(&b, "expected_turn_id", app.running)
 		strings.write_byte(&b, ',')
 		strings.write_string(&b, request[len(OPEN):])
-		send(app, .Prompt, "steer_turn", raw = strings.to_string(b), text = text)
+		send(app, .Prompt, "steer_turn", raw = strings.to_string(b), text = draft, request = request)
 		return
 	}
-	send(app, .Prompt, "start_turn", raw = request, text = text)
+	send(app, .Prompt, "start_turn", raw = request, text = draft)
+}
+
+// draft_of is a prompt as it is typed: with the mark of a command here at its
+// front, a blank goes ahead.
+@(private)
+draft_of :: proc(prompt: string) -> string {
+	return fmt.tprintf(" %s", prompt) if strings.has_prefix(prompt, "!") else prompt
 }
 
 // is_slash_line: a path that begins a prompt is no command.

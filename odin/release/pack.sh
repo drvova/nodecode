@@ -44,7 +44,7 @@ name=nodecode-odin-$label-$platform
 
 # The program keeps the paths it was built from. The temporary folder of Windows
 # is under the person's own, whose name is nobody's to know.
-[ -z "$exe" ] || export TMPDIR="$(cygpath -u "$PROGRAMDATA")"
+[ -z "$exe" ] || export TMPDIR="$(cygpath -F 35)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -C "$(git -C "$here" rev-parse --show-toplevel)" archive "$commit" | tar -x -C "$work"
@@ -74,7 +74,6 @@ fi
 folders=("$HOME/")
 [ -z "$exe" ] || folders=("$(cygpath -m "$HOME")/" "$(cygpath -w "$HOME")\\")
 if found=$(printf '%s\n' "${folders[@]}" | grep -rilF -f - "$tree"); then
-    grep -aoiE '.{0,60}runneradmin.{0,80}' $found | tr -c '[:print:]\n' '?' | head # PROBE
     die "the release has a path under $HOME in it, in ${found//$work\//}"
 fi
 
