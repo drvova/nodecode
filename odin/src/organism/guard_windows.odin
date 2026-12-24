@@ -195,6 +195,11 @@ trial_child :: proc "contextless" () {
 	SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX :: 1, 2
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX)
 	if win.LoadLibraryW(win.utf8_to_wstring(sys.native(os.args[2]))) == nil {
+		INIT_FAILED :: 1114
+		if win.GetLastError() == INIT_FAILED {
+			// The loader takes a crash of an initializer for its answer.
+			sys.exit(2)
+		}
 		sys.write_all(sys.STDOUT, sys.failure())
 		sys.exit(1)
 	}

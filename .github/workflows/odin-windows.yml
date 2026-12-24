@@ -1,5 +1,5 @@
-# The Odin port on a hosted Windows: every package's tests, and the
-# program end to end.
+# The Odin port on a hosted Windows: every package's tests, the
+# program end to end, and a release of it.
 name: odin-windows
 
 on:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [packages, e2e, probe]
+        part: [packages, e2e, release]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -45,8 +45,17 @@ jobs:
         if: matrix.part == 'e2e'
         run: pip install --quiet pywinpty==3.1.2
       - name: Test
-        if: matrix.part != 'probe'
+        if: matrix.part != 'release'
         run: odin/test.sh ${{ matrix.part }}
-      - name: Probe
-        if: matrix.part == 'probe'
-        run: cd odin && python3 -X utf8 test/windows_probe.py "$(cygpath -m "$RUNNER_TEMP")/organism"
+      - name: Pack this commit, and install it with the compiler it brings
+        if: matrix.part == 'release'
+        run: |
+          odin/release/pack.sh --into "$RUNNER_TEMP/releases"
+          unset NODECODE_ODIN
+          sh odin/release/install.sh --from "file:///$(cygpath -m "$RUNNER_TEMP")/releases"
+          program="$LOCALAPPDATA/Programs/nodecode-odin/bin/nodecode-odin.exe"
+          "$program" --version | grep "$(git rev-parse --short=9 HEAD)"
+          # No model is set, which is all that is wrong.
+          "$program" doctor | tee said || true
+          grep "^ok   release" said
+          grep "^ok   compiler .*Programs.nodecode-odin" said
