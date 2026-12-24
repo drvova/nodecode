@@ -4,7 +4,8 @@
 //	libraries SDK_LIB COMPILER INTO
 //
 // SDK_LIB is the Lib\VERSION folder of a Windows SDK, COMPILER the folder of
-// Odin's own download. Nothing of Microsoft's is copied. Each import library
+// Odin's own download, and INTO the bin\msvc of the one that is to link. There Odin
+// looks first, for folders laid out as Microsoft's are. Nothing of Microsoft's is copied. Each import library
 // there is read for the names in it and the DLL that has each, and one is made
 // anew of those; the C runtime is runtime.asm and the system's ucrtbase.dll.
 package libraries
@@ -17,11 +18,14 @@ import "core:strconv"
 import "core:strings"
 
 // What Microsoft's compiler has in a runtime of its own, and ucrtbase.dll as well.
-PRIVATE :: "LIBRARY ucrtbase.dll\nEXPORTS\nmemchr\nmemcmp\nmemcpy\nmemmove\nstrchr\nstrrchr\nstrstr\nwcschr\nwcsrchr\nwcsstr\n"
+PRIVATE :: "LIBRARY ucrtbase.dll\nEXPORTS\nmemchr\nmemcmp\nmemcpy\nmemmove\nmemset\nstrchr\nstrrchr\nstrstr\nwcschr\nwcsrchr\nwcsstr\n"
 
 main :: proc() {
 	if len(os.args) != 4 {
 		die("libraries SDK_LIB COMPILER INTO")
+	}
+	if err := os.make_directory_all(os.args[3]); err != nil && !os.exists(os.args[3]) {
+		die("%s cannot be made: %v", os.args[3], err)
 	}
 	sdk, compiler, into := whole(os.args[1]), whole(os.args[2]), whole(os.args[3])
 	linker := fmt.aprintf("%s/bin/lld-link.exe", compiler)
@@ -35,23 +39,35 @@ main :: proc() {
 	if read_err != nil {
 		die("%s/um/x64 cannot be read: %v", sdk, read_err)
 	}
+	_, version := os.split_path(sdk)
+	kit, tools := fmt.tprintf("%s/Windows Kits/10", into), fmt.tprintf("%s/VC/Tools/MSVC/14.0.0/lib/x64", into)
+	system_libraries, c_library := fmt.tprintf("%s/Lib/%s/um/x64", kit, version), fmt.tprintf("%s/Lib/%s/ucrt/x64", kit, version)
+	// Odin asks for the SDK's programs too, though it runs none.
+	for folder in ([]string{system_libraries, c_library, tools, fmt.tprintf("%s/bin/%s/x64", kit, version)}) {
+		if make_err := os.make_directory_all(folder); make_err != nil {
+			die("%s cannot be made: %v", folder, make_err)
+		}
+	}
 	made := 0
 	for file in files {
 		name := strings.to_lower(file.name)
-		if strings.has_suffix(name, ".lib") && remake(linker, file.fullpath, work, fmt.tprintf("%s/%s", into, name), {}) {
+		if strings.has_suffix(name, ".lib") && remake(linker, file.fullpath, work, fmt.tprintf("%s/%s", system_libraries, name), {}) {
 			made += 1
 		}
 	}
 
 	private, object :: "private.lib", "runtime.obj"
 	import_library(linker, PRIVATE, work, private)
+	if copy_err := os.copy_file(fmt.tprintf("%s/vcruntime.lib", tools), fmt.tprintf("%s/%s", work, private)); copy_err != nil {
+		die("vcruntime.lib cannot be written: %v", copy_err)
+	}
 	run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", object, fmt.tprintf("%s/runtime.asm", #directory)})
 	ucrt := fmt.tprintf("%s/ucrt/x64/ucrt.lib", sdk)
 	// The first is what Odin links with, the others what its core:c/libc names. The
 	// printf and scanf of C are in none: they are no functions of the DLL.
-	for name in ([]string{"libcmt", "libucrt", "legacy_stdio_definitions", "msvcprt"}) {
-		more := []string{private, object} if name == "libcmt" else []string{private}
-		if !remake(linker, ucrt, work, fmt.tprintf("%s/%s.lib", into, name), more) {
+	for file in ([][2]string{{tools, "libcmt"}, {c_library, "libucrt"}, {tools, "legacy_stdio_definitions"}, {tools, "msvcprt"}}) {
+		more := []string{private, object} if file[1] == "libcmt" else []string{private}
+		if !remake(linker, ucrt, work, fmt.tprintf("%s/%s.lib", file[0], file[1]), more) {
 			die("%s has no imports", ucrt)
 		}
 		made += 1

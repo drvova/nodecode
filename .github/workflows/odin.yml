@@ -99,7 +99,7 @@ jobs:
           grep "^ok   release" said
           grep "^ok   compiler .*nodecode-odin" said
           if [ "$RUNNER_OS" = Windows ]; then
-            ls "$LOCALAPPDATA/Programs/nodecode-odin/$(git rev-parse --short=9 HEAD)/odin/lib" | wc -l
+            du -sh "$LOCALAPPDATA/Programs/nodecode-odin/$(git rev-parse --short=9 HEAD)/odin/bin/msvc"
             python odin/test/e2e.py "$LOCALAPPDATA/Programs/nodecode-odin/$(git rev-parse --short=9 HEAD)/nodecode-odin.exe"
           fi
       - uses: actions/upload-artifact@v4

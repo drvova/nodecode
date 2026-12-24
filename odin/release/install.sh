@@ -188,8 +188,7 @@ package probe
 import "core:fmt"
 @(export) probe :: proc() -> int { return len(fmt.tprint("probe")) }
 ODIN
-if [ -n "$windows" ]; then LIB="$target/odin/lib"; export LIB; fi
-if ! "$target/odin/odin$exe" build "$work/probe" -build-mode:shared ${windows:+-ignore-vs-search} -out:"$work/probe.$library" > "$work/said" 2>&1; then
+if ! "$target/odin/odin$exe" build "$work/probe" -build-mode:shared -out:"$work/probe.$library" > "$work/said" 2>&1; then
   cat "$work/said" >&2
   die "$label cannot compile here, so it was not made current. To install all it needs: $(packages)"
 fi

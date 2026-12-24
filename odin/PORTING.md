@@ -310,14 +310,14 @@ SQLite come from the system. On Windows that is Git for Windows alone, and SQLit
 the system's `winsqlite3.dll`.
 
 To link there, Odin looks for the C++ build tools of Visual Studio and a Windows SDK,
-some GB of which it uses the import libraries and the C runtime. A release has its own
-in `odin/lib`, made by `release/windows/libraries.odin` as it is packed: the import
-libraries anew from the names in the SDK's, and `libcmt.lib` of `runtime.asm` and the
-system's `ucrtbase.dll`. Where that folder is, what is evaluated links with it and
-nothing else (`-ignore-vs-search`), Visual Studio or not. Odin's `-no-crt` would need
-no C runtime at all, but takes thread-local variables away, and with them each
-thread's own temporary allocator. What the folder lacks is C's `printf` and `scanf`,
-C++, and SDK libraries that are more than names, such as `uuid.lib`.
+some GB of which it uses the import libraries and the C runtime. It looks in its own
+`bin/msvc` first, and a release comes with that filled by
+`release/windows/libraries.odin`: with import libraries made anew from the names in
+the SDK's, and a `libcmt.lib` of `runtime.asm` and the system's `ucrtbase.dll`. So it
+links alike with Visual Studio and without. Odin's `-no-crt` would need no C runtime
+at all, but takes thread-local variables away, and with them each thread's own
+temporary allocator. What the folder lacks is C's `printf` and `scanf`, C++, and SDK
+libraries that are more than names, such as `uuid.lib`.
 
 ## Windows
 

@@ -61,8 +61,7 @@ if [ -n "$exe" ]; then
     # What it links with, so that nobody needs the build tools of Visual Studio.
     sdk=$(printf '%s\n' "$(cygpath -F 42)/Windows Kits/10/Lib"/*/um/x64/kernel32.lib | sort -V | tail -n 1)
     [ -f "$sdk" ] || die "a release for Windows is packed with a Windows SDK"
-    mkdir "$tree/odin/lib"
-    "$compiler/odin.exe" run "$work/odin/release/windows" -out:"$work/libraries.exe" -- "${sdk%/um/x64/kernel32.lib}" "$compiler" "$tree/odin/lib"
+    "$compiler/odin.exe" run "$work/odin/release/windows" -out:"$work/libraries.exe" -- "${sdk%/um/x64/kernel32.lib}" "$compiler" "$tree/odin/bin/msvc"
 elif readelf -l "$tree/odin/odin" | grep -q INTERP; then
     die "$compiler/odin needs libraries of this system. Pack with one of Odin's own downloads (https://odin-lang.org/docs/install/)"
 fi
