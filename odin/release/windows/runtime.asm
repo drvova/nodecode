@@ -1,21 +1,16 @@
-; What a library that Odin compiles for Windows needs of Microsoft's static C
-; runtime, beside the functions that the system's ucrtbase.dll has. libraries.odin
-; packs both as libcmt.lib. Only for libraries: a program would need its own start.
+; What Odin's compiler for Windows needs of Microsoft's static C runtime, beside the
+; functions that the system's ucrtbase.dll has. libraries.odin packs both as
+; libcmt.lib, with start_library.asm and start_program.asm: the linker takes the one
+; whose start it is looking for.
 bits 64
 default rel
 
-global _DllMainCRTStartup
 global __chkstk
 global _fltused
 global _tls_index
 global _tls_used
-extern DllMain
 
 section .text
-; Where the linker has a library start. Odin's DllMain sets its runtime up itself.
-_DllMainCRTStartup:
-	jmp DllMain
-
 ; Called ahead of a stack frame of more than a page, whose size is in rax: touches
 ; each page in turn, as the system maps only the next one. Changes no register.
 __chkstk:

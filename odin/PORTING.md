@@ -313,8 +313,9 @@ To link there, Odin looks for the C++ build tools of Visual Studio and a Windows
 some GB of which it uses the import libraries and the C runtime. It looks in its own
 `bin/msvc` first, and a release comes with that filled by
 `release/windows/libraries.odin`: with import libraries made anew from the names in
-the SDK's, and a `libcmt.lib` of `runtime.asm` and the system's `ucrtbase.dll`. So it
-links alike with Visual Studio and without. Odin's `-no-crt` would need no C runtime
+the SDK's, and a `libcmt.lib` of the assembly beside it and the system's
+`ucrtbase.dll`. The program of a release is linked with these too, and what it
+evaluates links alike with Visual Studio and without. Odin's `-no-crt` would need no C runtime
 at all, but takes thread-local variables away, and with them each thread's own
 temporary allocator. What the folder lacks is C's `printf` and `scanf`, C++, and SDK
 libraries that are more than names, such as `uuid.lib`.

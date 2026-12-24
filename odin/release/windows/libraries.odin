@@ -7,7 +7,7 @@
 // Odin's own download, and INTO the bin\msvc of the one that is to link. There Odin
 // looks first, for folders laid out as Microsoft's are. Nothing of Microsoft's is copied. Each import library
 // there is read for the names in it and the DLL that has each, and one is made
-// anew of those; the C runtime is runtime.asm and the system's ucrtbase.dll.
+// anew of those; the C runtime is the assembly here and the system's ucrtbase.dll.
 package libraries
 
 import "core:encoding/endian"
@@ -56,17 +56,23 @@ main :: proc() {
 		}
 	}
 
-	private, object :: "private.lib", "runtime.obj"
+	private :: "private.lib"
 	import_library(linker, PRIVATE, work, private)
 	if copy_err := os.copy_file(fmt.tprintf("%s/vcruntime.lib", tools), fmt.tprintf("%s/%s", work, private)); copy_err != nil {
 		die("vcruntime.lib cannot be written: %v", copy_err)
 	}
-	run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", object, fmt.tprintf("%s/runtime.asm", #directory)})
+	runtime := make([dynamic]string)
+	append(&runtime, private)
+	for part in ([]string{"runtime", "start_library", "start_program"}) {
+		object := fmt.tprintf("%s.obj", part)
+		run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", object, fmt.tprintf("%s/%s.asm", #directory, part)})
+		append(&runtime, object)
+	}
 	ucrt := fmt.tprintf("%s/ucrt/x64/ucrt.lib", sdk)
 	// The first is what Odin links with, the others what its core:c/libc names. The
 	// printf and scanf of C are in none: they are no functions of the DLL.
 	for file in ([][2]string{{tools, "libcmt"}, {c_library, "libucrt"}, {tools, "legacy_stdio_definitions"}, {tools, "msvcprt"}}) {
-		more := []string{private, object} if file[1] == "libcmt" else []string{private}
+		more := runtime[:] if file[1] == "libcmt" else []string{private}
 		if !remake(linker, ucrt, work, fmt.tprintf("%s/%s.lib", file[0], file[1]), more) {
 			die("%s has no imports", ucrt)
 		}
