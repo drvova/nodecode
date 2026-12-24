@@ -12,7 +12,8 @@ next start.
 
 Needs Odin (built and tested with `dev-2026-12`, commit `dfb805bc`), a linker,
 SQLite's library and its development link (`libsqlite3-dev`), git, and Python 3
-for the end-to-end test. Linux x86-64 is the only platform
+and `openssl` for the end-to-end test. It opens the web page in Chromium where Node
+finds Playwright, and says so where it does not. Linux x86-64 is the only platform
 it has run on.
 
 ```sh
@@ -41,6 +42,8 @@ odin/build/nodecode-odin -c              # go on with the session last used in t
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
 odin/build/nodecode-odin gateway on      # or have systemd keep it running, from each login on
+odin/build/nodecode-odin web             # the page of this machine, in a browser here
+odin/build/nodecode-odin link on         # that page from any browser you allow
 odin/build/nodecode-odin profile create NAME   # a home of its own; -p NAME runs it
 odin/build/nodecode-odin import          # what other agents keep here; it says what it would do, --yes does it
 odin/build/nodecode-odin add nc://NAME   # a cell from the hub, once you have seen what it is
@@ -84,6 +87,13 @@ of the session, which `/sessions` lists.
 A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by
 default and `profile help` lists the rest. The Lisp build sees the same ones.
+
+`web` opens a page with the same sessions in a browser on this machine. Whoever
+has its link can do what you can, so keep it to yourself; `web off` voids it.
+`link on` gives the page an address for your phone or another computer, through
+nodecode's relay, with a QR code for it. A browser that opens the address shows
+a code, and `link allow CODE` here lets it in. `link` lists the ones you allowed.
+Both are commands of the shells too, as `/web` and `/link`.
 
 `import` brings over what Claude Code, Codex, OpenCode, Hermes and other agents
 keep on this machine: keys and endpoints, the model in use, rules, memories,

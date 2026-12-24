@@ -5,6 +5,8 @@ usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
 """
 import base64
 import fcntl
+import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -16,6 +18,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import ssl
 import struct
 import subprocess
 import sys
@@ -1404,12 +1407,463 @@ def gateway(run, env, root):
         assert run("gateway", "off").returncode == 1 and os.path.exists(os.path.join(units, unit))
         term.keys("\x03")
         term.leave()
+        os.remove(os.path.join(units, unit))
+
+        # What is within reach from elsewhere is there with no shell open.
+        config = os.path.join(root, ".nodecode/config.jsonc")
+        with open(config) as f:
+            text = f.read()
+        with open(config, "w") as f:
+            f.write(text.replace('"general":', '"link": {"relay": "ws://127.0.0.1:1/line"}, "general":', 1))
+        said = run("link", "on").stdout
+        assert "there is no line" in said and os.listdir(units) == [unit], said
     finally:
         if os.path.exists(os.path.join(state, "pid")):
             try:
                 os.kill(kept(), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+class Socket:
+    """A browser's socket, with none of a browser's manners."""
+
+    def __init__(self, port, path="/gateway", wrap=lambda plain: plain, **headers):
+        self.socket = wrap(socket.create_connection(("127.0.0.1", port), timeout=20))
+        self.file = self.socket.makefile("rb")
+        sent = {"Host": f"127.0.0.1:{port}", "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", **headers}
+        self.socket.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in sent.items()) + "\r\n").encode())
+        self.status = int(self.file.readline().split()[1])
+        self.headers = {}
+        while (line := self.file.readline().strip().decode()):
+            name, _, value = line.partition(": ")
+            self.headers[name.lower()] = value
+
+    def frame(self, first, data):
+        size = len(data)
+        length = bytes([0x80 | size]) if size < 126 else bytes([0xFE]) + struct.pack(">H", size) if size < 65536 else bytes([0xFF]) + struct.pack(">Q", size)
+        mask = os.urandom(4)
+        self.socket.sendall(bytes([first]) + length + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data)))
+
+    def say(self, **message):
+        self.frame(0x81, json.dumps(message).encode())
+
+    def hear(self):
+        """The next message, or None once the other end is done."""
+        head = self.file.read(2)
+        if len(head) < 2 or head[0] & 15 == 8:
+            return None
+        size = head[1] & 127
+        if size > 125:
+            size = int.from_bytes(self.file.read(2 if size == 126 else 8), "big")
+        data = self.file.read(size)
+        return data if head[0] & 15 == 10 else json.loads(data)
+
+    def hear_all(self):
+        """Waits until the other end is done."""
+        while self.hear() is not None:
+            pass
+        return True
+
+
+def fetch(port, path="/web/", method="GET", **headers):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    connection.request(method, path, headers=headers)
+    answer = connection.getresponse()
+    return answer.status, dict((k.lower(), v) for k, v in answer.getheaders()), answer.read().decode()
+
+
+def browse(env, *args):
+    """Drives the page in Chromium, where Playwright is installed."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.js")
+    done = subprocess.run(["node", script, *args], env=env, text=True, capture_output=True, timeout=50)
+    if done.returncode == 77:
+        print("e2e: no Playwright here, so no browser opened the page")
+        return
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def web(run, env, root):
+    """The page: who may load it, who may speak on its socket, and the page itself."""
+    work = os.path.join(root, "a folder & more")
+    os.makedirs(work)
+    # A job in the background ignores Ctrl-C, and what it starts does as well.
+    opener = subprocess.Popen([BINARY, "web"], env=env, cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    STARTED.append(opener)
+    address = opener.stdout.readline().strip()
+    port, token = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/web/#t=([0-9a-f]{64})&in=\S+", address).groups()
+    port = int(port)
+    kept = os.path.join(root, ".nodecode/odin/web.json")
+    assert os.stat(kept).st_mode & 0o777 == 0o600
+
+    status, headers, body = fetch(port)
+    assert status == 200 and "<title>nodecode</title>" in body and token not in body
+    assert "connect-src 'self'" in headers["content-security-policy"] and headers["x-content-type-options"] == "nosniff"
+    assert fetch(port, "/")[:1] == (302,) and fetch(port, method="HEAD")[2] == ""
+    assert [fetch(port, path)[0] for path in ("/web/../web.json", "/web/none", "/odin")] == [404] * 3
+    assert fetch(port, method="POST")[0] == 405
+    # A site whose name was given this address, and one that dials it.
+    assert fetch(port, Host="evil.example")[0] == 403 and fetch(port, Host=f"evil.example:{port}")[0] == 403
+    assert Socket(port, Origin="http://evil.example").status == 403
+    assert Socket(port, Origin="null").status == 403
+
+    stranger = Socket(port)
+    assert stranger.status == 101 and stranger.headers["sec-websocket-accept"] == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    stranger.say(type="gateway_connect", token="0" * 64)
+    assert stranger.hear()["payload"]["code"] == "unauthorized" and stranger.hear() is None
+    eager = Socket(port)
+    eager.say(type="list_sessions", command_id="x")
+    assert eager.hear()["payload"]["code"] == "unauthorized"
+
+    friend = Socket(port, Origin=f"http://127.0.0.1:{port}")
+    friend.say(type="gateway_connect", token=token)
+    assert friend.hear()["payload"]["type"] == "gateway_connect_ack"
+    # In pieces, with a ping between them.
+    line = json.dumps({"type": "create_session", "command_id": "made", "cwd": work}, indent=1).encode()
+    friend.frame(0x01, line[:20])
+    friend.frame(0x89, b"still there?")
+    friend.frame(0x80, line[20:])
+    assert friend.hear() == b"still there?"
+    made = friend.hear()["payload"]["result"]
+    assert made["status"] == "accepted", made
+    # Longer than a frame's two short lengths.
+    friend.say(type="start_turn", command_id="long", session_id=made["session_id"], request={"prompt": " ".join(map(str, range(20_000)))})
+    assert friend.hear()["payload"]["result"]["status"] == "accepted"
+
+    # Nobody else's connection keeps the organism: the page is one of its clients.
+    browse(env, address)
+    # The next organism has it at the same place.
+    first = organism(root)
+    os.kill(first, signal.SIGKILL)
+    deadline = time.time() + 20
+    while True:
+        try:
+            assert fetch(port)[0] == 200 and organism(root) != first
+            break
+        except OSError:
+            assert time.time() < deadline
+            time.sleep(0.05)
+    assert run("web", "--print").stdout.startswith(address.split("&in=")[0])
+    assert run("web", "sing").returncode == 1 and run("web", "--ephemeral").returncode == 2
+
+    friend = Socket(port)
+    friend.say(type="gateway_connect", token=token)
+    assert friend.hear()["payload"]["type"] == "gateway_connect_ack"
+    assert "links are void" in run("web", "off").stdout and friend.hear() is None and not os.path.exists(kept)
+    try:
+        fetch(port)
+        raise AssertionError("the page is still served")
+    except ConnectionRefusedError:
+        pass
+    opener.send_signal(signal.SIGINT)
+    opener.wait(10)
+
+
+class Relay:
+    """The relay, as far as a machine and its browsers can tell: a line on one port, browsers on another."""
+
+    def __init__(self, folder):
+        self.certificate = os.path.join(folder, "relay.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", self.certificate + ".key", "-out", self.certificate], check=True, capture_output=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(self.certificate, self.certificate + ".key")
+        self.lines, self.browsers = socket.create_server(("127.0.0.1", 0)), socket.create_server(("127.0.0.1", 0))
+        self.origin = f"https://localhost:{self.browsers.getsockname()[1]}"
+        self.address = f"ws://127.0.0.1:{self.lines.getsockname()[1]}/line"
+        self.known, self.hellos, self.asked = {}, [], []
+        self.line, self.flows, self.last, self.lock = None, {}, 0, threading.Lock()
+        self.changed = threading.Condition()
+        threading.Thread(target=self.accept, args=(self.lines, self.serve_line), daemon=True).start()
+        threading.Thread(target=self.accept, args=(self.browsers, lambda s: self.serve_browser(tls.wrap_socket(s, server_side=True))), daemon=True).start()
+
+    def accept(self, server, serve):
+        def guarded(connection):
+            try:
+                serve(connection)
+            except OSError:
+                pass
+            finally:
+                connection.close()
+        while True:
+            threading.Thread(target=guarded, args=(server.accept()[0],), daemon=True).start()
+
+    @staticmethod
+    def head(file):
+        first = file.readline().decode().split()
+        headers = []
+        while (line := file.readline().decode().strip()):
+            headers.append(line.split(": ", 1))
+        return first, headers
+
+    @staticmethod
+    def upgrade(connection, headers):
+        key = next(value for name, value in headers if name.lower() == "sec-websocket-key")
+        proof = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        connection.sendall(f"HTTP/1.1 101 \r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {proof}\r\n\r\n".encode())
+
+    @staticmethod
+    def frame(connection, first, data):
+        size = len(data)
+        connection.sendall(bytes([0x80 | first]) + (bytes([size]) if size < 126 else b"\x7e" + struct.pack(">H", size) if size < 65536 else b"\x7f" + struct.pack(">Q", size)) + data)
+
+    @staticmethod
+    def unframe(file):
+        """A client's frame: its kind, whether it is the last of its message, and its bytes."""
+        head = file.read(2)
+        if len(head) < 2:
+            raise OSError("gone")
+        assert head[1] & 0x80, "a client's frame has no mask"
+        size = head[1] & 127
+        if size > 125:
+            size = int.from_bytes(file.read(2 if size == 126 else 8), "big")
+        mask = int.from_bytes((file.read(4) * (size // 4 + 1))[:size], "big") if size else file.read(4) and 0
+        return head[0] & 15, bool(head[0] & 0x80), (int.from_bytes(file.read(size), "big") ^ mask).to_bytes(size, "big")
+
+    def tell(self, **control):
+        with self.lock:
+            self.frame(self.line, 1, json.dumps(control).encode())
+
+    def serve_line(self, connection):
+        file = connection.makefile("rb")
+        first, headers = self.head(file)
+        self.upgrade(connection, headers)
+        hello = json.loads(self.unframe(file)[2])
+        with self.changed:
+            self.hellos.append((first[1], hello))
+            self.changed.notify_all()
+        machine = hello.get("machine")
+        if machine and self.known.get(machine) != hello.get("secret"):
+            self.frame(connection, 1, b'{"t":"refused","why":"unknown machine"}')
+            return
+        answer = {"t": "welcome", "origin": self.origin, "address": self.origin + "/"}
+        if not machine:
+            machine = f"box-{len(self.known) + 1}"
+            self.known[machine] = os.urandom(8).hex()
+            answer.update(machine=machine, secret=self.known[machine])
+        self.line = connection
+        flows = self.flows = {}
+        self.tell(**answer)
+        try:
+            while True:
+                kind, _, data = self.unframe(file)
+                if kind == 8:
+                    return
+                if kind == 1:
+                    control = json.loads(data)
+                    if control["t"] != "ping" and control.get("s") in flows:
+                        flows[control["s"]].put(control)
+                elif kind == 2 and int.from_bytes(data[:4], "big") in flows:
+                    flows[int.from_bytes(data[:4], "big")].put(data[4:])
+        finally:
+            # Its browsers go with it.
+            for told in list(flows.values()):
+                told.put({"t": "reset"})
+
+    def drop(self):
+        """The line breaks, as one does."""
+        self.line.shutdown(socket.SHUT_RDWR)
+
+    def serve_browser(self, connection):
+        file = connection.makefile("rb")
+        (method, path, _), headers = self.head(file)
+        socketed = any(name.lower() == "upgrade" for name, _ in headers)
+        with self.lock:
+            self.last += 1
+            number, told = self.last, queue.Queue()
+            self.flows[number] = told
+        self.tell(t="open", s=number, kind="ws" if socketed else "http", method=method, path=path, ip="192.0.2.7", place="Kobe, <b>Japan</b>", headers=headers)
+        if not socketed:
+            self.tell(t="end", s=number)
+        head = told.get(timeout=40)
+        if head["t"] != "head" or head["status"] != 101:
+            body = b""
+            # A refused socket is its head and nothing more.
+            while head["t"] == "head" and not socketed and not isinstance(piece := told.get(timeout=40), dict):
+                body += piece[1:]
+            status = head.get("status", 502)
+            connection.sendall(f"HTTP/1.1 {status} \r\nContent-Length: {len(body)}\r\nConnection: close\r\n".encode() + "".join(f"{n}: {v}\r\n" for n, v in head.get("headers", [])).encode() + b"\r\n" + body)
+            return
+        self.upgrade(connection, headers)
+
+        def down():
+            message = b""
+            while not isinstance(piece := told.get(), dict):
+                message += piece[1:]
+                if not piece[0] & 2:
+                    self.frame(connection, 1, message)
+                    message = b""
+            self.frame(connection, 8, b"")
+            connection.shutdown(socket.SHUT_RDWR)
+        threading.Thread(target=down, daemon=True).start()
+        try:
+            while True:
+                kind, last, data = self.unframe(file)
+                if kind == 8:
+                    break
+                with self.lock:
+                    self.frame(self.line, 2, struct.pack(">IB", number, (kind == 1) | (0 if last else 2)) + data)
+        finally:
+            self.tell(t="end", s=number)
+
+    def fetch(self, path, method="GET", **headers):
+        connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=40, context=ssl.create_default_context(cafile=self.certificate))
+        connection.request(method, path, headers=headers)
+        answer = connection.getresponse()
+        return answer.status, dict((k.lower(), v) for k, v in answer.getheaders()), answer.read().decode()
+
+    def connect(self, **headers):
+        tls = ssl.create_default_context(cafile=self.certificate)
+        return Socket(int(self.origin.rsplit(":", 1)[1]), wrap=lambda s: tls.wrap_socket(s, server_hostname="localhost"), **headers)
+
+    def dialled(self, count):
+        with self.changed:
+            assert self.changed.wait_for(lambda: len(self.hellos) >= count, 20), self.hellos
+        return self.hellos[count - 1]
+
+
+def remote(run, env, root):
+    """The link: a line out to a relay, and only allowed browsers through it."""
+    relay = Relay(root)
+    home = os.path.join(root, ".nodecode")
+    kept = os.path.join(home, "odin/link.json")
+
+    # The account, which is told the machine's address.
+    reports = queue.Queue()
+
+    class Account(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reports.put((self.path, self.headers["Authorization"], body))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    account = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Account)
+    threading.Thread(target=account.serve_forever, daemon=True).start()
+    env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{account.server_port}"
+    with open(os.path.join(home, "auth.json"), "w") as f:
+        json.dump({"machine_link": {"request": "r-1", "poll": "FAKE-poll"}}, f)
+    config = os.path.join(home, "config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"general":', json.dumps({"link": {"relay": relay.address}})[1:-1] + ', "general":', 1))
+
+    served = serving(env)
+    assert " serves " in served.stdout.readline()
+    assert run("link").stdout.startswith("link: off") and not relay.hellos
+    said = run("link", "on").stdout
+    assert relay.origin + "/" in said and "█" in said, said
+    path, hello = relay.dialled(1)
+    assert path.startswith("/line?hint=") and "machine" not in hello
+    assert os.stat(kept).st_mode & 0o777 == 0o600
+    assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
+
+    # A stranger gets the page that asks, and no more of this machine.
+    status, headers, _ = relay.fetch("/web/", Accept="text/html")
+    assert (status, headers["location"]) == (302, "/_link/pair")
+    assert relay.fetch("/web/app.js")[0] == 401 and relay.fetch("/web/", Cookie="__Host-link=" + "0" * 64)[0] == 401
+    assert "Ask to open" in relay.fetch("/_link/pair")[2]
+    assert relay.connect(Origin=relay.origin).status == 401
+    assert relay.fetch("/_link/ask", "POST")[0] == 403 and relay.fetch("/_link/ask", "POST", Origin="https://evil.example")[0] == 403
+
+    phone = {"Origin": relay.origin, "User-Agent": "Mozilla/5.0 (iPhone; CPU) <script> Safari/604.1"}
+
+    def ask():
+        status, _, body = relay.fetch("/_link/ask", "POST", **phone)
+        assert status == 200, body
+        return json.loads(body)
+
+    # Whoever is at a shell sees it, by names of this machine's choosing.
+    watcher = Program(env, root, "rpc")
+    watcher.until(lambda m: m["payload"]["type"] == "session_stream_resumed")
+    asked = ask()
+    digits = asked["code"].replace(" ", "")
+    told = watcher.until(lambda m: m["payload"]["type"] == "organism.notice")[0]["payload"]["text"]
+    assert f"Safari on iPhone in Kobe, bJapanb asks" in told and asked["code"] in told, told
+    assert relay.fetch("/_link/ask", "POST", **phone)[0] == 429
+    wrong = f"{(int(digits) + 1) % 1_000_000:06d}"
+    assert "not with that code" in run("link", "allow", wrong).stdout
+    assert "denied" in run("link", "deny").stdout and json.loads(relay.fetch(f"/_link/ask?id={asked['id']}")[2]) == {"state": "denied"}
+    assert "no browser is asking" in run("link", "allow", digits).stdout
+
+    # Let in while its page waits for the answer.
+    asked = ask()
+    answers = queue.Queue()
+    threading.Thread(target=lambda: answers.put(relay.fetch(f"/_link/ask?id={asked['id']}")), daemon=True).start()
+    assert "allowed Safari on iPhone" in run("link", "allow", *asked["code"].split()).stdout
+    status, headers, body = answers.get(timeout=20)
+    cookie, *rules = headers["set-cookie"].split("; ")
+    assert json.loads(body) == {"state": "allowed"} and {"Secure", "HttpOnly", "SameSite=Lax", "Path=/"} <= set(rules)
+    # Once: whoever learns the ask's id later gets nothing.
+    assert "set-cookie" not in relay.fetch(f"/_link/ask?id={asked['id']}")[1]
+    with open(kept) as f:
+        assert cookie.split("=")[1] not in f.read()
+
+    assert "<title>nodecode</title>" in relay.fetch("/web/", Cookie=cookie)[2]
+    # Another site's page brings the cookie along.
+    assert relay.connect(Cookie=cookie, Origin="https://evil.example").status == 403
+    friend = relay.connect(Cookie=cookie, Origin=relay.origin)
+    assert friend.status == 101 and friend.hear()["payload"]["type"] == "gateway_connect_ack"
+    friend.say(type="create_session", command_id="made", cwd=root)
+    session = friend.hear()["payload"]["result"]["session_id"]
+    friend.say(type="set_session_subscriptions", subscriptions=[{"session_id": session, "cursor": 0}])
+    long = " ".join(map(str, range(150_000)))
+    friend.say(type="start_turn", command_id="long", session_id=session, request={"prompt": long})
+    while not fact("turn.assistant_message_completed")(message := friend.hear()):
+        pass
+    assert message["payload"]["frame"]["event"]["payload"]["message"]["content"] == "heard: " + long
+
+    # A line that breaks is dialled again, as the same machine.
+    relay.drop()
+    path, hello = relay.dialled(2)
+    assert path == "/line?machine=box-1" and hello["machine"] == "box-1" and hello["secret"] == relay.known["box-1"]
+    assert friend.hear_all() and "link: on." in run("link", "retry").stdout
+    assert relay.fetch("/web/", Cookie=cookie)[0] == 200
+
+    # Removed, it is cut in the middle of what it does.
+    friend = relay.connect(Cookie=cookie, Origin=relay.origin)
+    friend.hear()
+    browser = re.search(r"allowed: (\w+)  Safari", run("link").stdout)[1]
+    assert "can no longer" in run("link", "remove", browser).stdout
+    assert friend.hear_all() and relay.fetch("/web/app.js", Cookie=cookie)[0] == 401
+
+    # The whole way with a real browser.
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_remote.js")
+    away = subprocess.Popen(["node", script, relay.origin], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    STARTED.append(away)
+    if code := away.stdout.readline().strip():
+        assert "allowed Chrome on Linux" in run("link", "allow", code).stdout
+        said = away.stdout.readline().strip()
+        assert said == "in", said + away.stderr.read()
+        browser = re.search(r"allowed: (\w+)  Chrome", run("link").stdout)[1]
+        run("link", "remove", browser)
+        assert away.wait(30) == 0, away.stderr.read()
+    else:
+        assert away.wait(10) == 77, away.stderr.read()
+        print("e2e: no Playwright here, so no browser went through the relay")
+
+    # A relay that forgot this machine gives it another name, and that is said.
+    relay.known.clear()
+    before = len(relay.hellos)
+    relay.drop()
+    assert "machine" not in relay.dialled(before + 2)[1]
+    watcher.until(lambda m: "takes a new address" in m["payload"].get("text", ""))
+
+    # Kept on by the next organism; and off is off.
+    os.kill(served.pid, signal.SIGKILL)
+    served.wait()
+    assert " serves " in serving(env).stdout.readline()
+    relay.dialled(before + 3)
+    assert "Nothing reaches" in run("link", "off").stdout
+    count = len(relay.hellos)
+    with open(kept) as f:
+        assert json.load(f)["on"] is False
+    time.sleep(1.5)
+    assert len(relay.hellos) == count and run("link", "allow", "1").stdout.startswith("link: no browser")
 
 
 FAKE = "FAKE-not-a-key-0123456789abcdef"
@@ -1631,7 +2085,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, imports)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, web, remote, imports)}
 
 
 def main():
@@ -1646,6 +2100,9 @@ def main():
         if process.returncode:
             failed = True
             print(f"e2e: {name} failed\n{said}")
+        for line in said.splitlines():
+            if not process.returncode and line.startswith("e2e:"):
+                print(line)
     if failed:
         sys.exit(1)
     print("e2e: all passed")

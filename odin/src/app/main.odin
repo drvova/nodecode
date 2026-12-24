@@ -45,6 +45,9 @@ organism all the others share, and it ends with the last of them.
   generations     list how the layer and the cells were before
   rollback N      put them back to generation N
   profile [VERB]  list, make, move and delete profiles; profile help tells more
+  web [off] [--print]   the page of this organism in a browser on this machine; it
+                  prints the link and opens it, or with --print prints it and ends
+  link [VERB]     that page from any browser: on, off, allow CODE, remove ID; link help
   gateway [VERB]  keep the organism running in the background; gateway help
   import [WORLD]  bring over what other agents keep here; it says what it would do,
                   and --yes does it; import help
@@ -74,6 +77,8 @@ In the shell:
   /cells [NAME [on|off|remove]]  /generations  /rollback N
   /profile [VERB]      as the command; /profile switch NAME goes on in another
   /gateway [VERB]      as the command
+  /web [off]           the link to this organism's page
+  /link [VERB]         as the command
   /import [WORLD]      as the command
   /usage  /help  /quit
 and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
@@ -93,6 +98,8 @@ Options :: struct {
 	has_cursor:       bool,
 	// add: the person read what it is, elsewhere.
 	yes:              bool,
+	// web: the link alone, for a program.
+	print:            bool,
 }
 
 main :: proc() {
@@ -119,10 +126,13 @@ main :: proc() {
 	case "--version":
 		fmt.println("nodecode-odin", VERSION)
 		return
-	case "forget", "resume", "rpc", "add", "rollback":
+	case "forget", "resume", "rpc", "add", "rollback", "web":
 		most = 1
 	case "cells":
 		most = 2
+	case "link":
+		// A code is read aloud as two words.
+		most = 3
 	case "", "login", "doctor", "layer", "generations", "sessions", "serve", "mcp", "acp":
 	case:
 		quit(2, "%q is not a command of the Odin port. nodecode-odin help lists them.", command)
@@ -132,6 +142,8 @@ main :: proc() {
 		quit(2, "%s takes one %s", command, "generation's number" if command == "rollback" else "NAME")
 	case options.yes && command != "add":
 		quit(2, "--yes goes with add")
+	case options.print && command != "web":
+		quit(2, "--print goes with web")
 	case len(rest) > most:
 		quit(2, "too many arguments; nodecode-odin help shows the usage")
 	case options.last && (command != "" || options.ephemeral):
@@ -239,6 +251,12 @@ main :: proc() {
 		said, line_problem := client.ask(link, "organism", "", {"line", line}, {"cwd", folder})
 		fmt.println(plain(wire.str(said, "text")) if line_problem == "" else plain(line_problem))
 		leave(link, line_problem == "")
+	case "link":
+		said, line_problem := client.ask(link, "link", "", {"line", strings.join(rest, " ", context.temp_allocator)})
+		fmt.println(plain(wire.str(said, "text")) if line_problem == "" else plain(line_problem))
+		leave(link, line_problem == "")
+	case "web":
+		web_page(link, folder, rest[0] if len(rest) > 0 else "", options.print)
 	case "add":
 		leave(link, add_cell(link, strings.trim_prefix(rest[0], "nc://"), options.yes))
 	}
@@ -279,6 +297,33 @@ main :: proc() {
 	if shell.next != "" {
 		client.close(link)
 		become(shell.next, options.line)
+	}
+}
+
+// web_page prints the page's link, opens it where there is a screen, and stays
+// while the organism would end with it. A program that asks for the link keeps
+// the organism itself.
+@(private)
+web_page :: proc(link: ^client.Link, folder, verb: string, print: bool) -> ! {
+	said, problem := client.ask(link, "web", "", {"cwd", folder}, {"line", verb})
+	address := wire.str(said, "address")
+	if problem != "" || address == "" {
+		fmt.println(plain(wire.str(said, "text")) if problem == "" else plain(problem))
+		leave(link, problem == "")
+	}
+	fmt.println(address if print else plain(wire.str(said, "text")))
+	if !print && (os.get_env("DISPLAY", context.temp_allocator) != "" || os.get_env("WAYLAND_DISPLAY", context.temp_allocator) != "") {
+		nowhere := posix.open("/dev/null", {.RDWR, .CLOEXEC})
+		proc_run.detach({"xdg-open", address}, folder, nowhere, nowhere, nowhere)
+		posix.close(nowhere)
+	}
+	if print || !(wire.at(said, "while_used").(bool) or_else false) {
+		leave(link, true)
+	}
+	fmt.println("The page is there while this or a shell runs; gateway on keeps it. Ctrl-C ends this.")
+	// The link's own thread finds the next organism when one dies.
+	for {
+		time.sleep(time.Hour)
 	}
 }
 
@@ -421,6 +466,9 @@ arguments :: proc(args: []string) -> (options: Options) {
 			continue
 		case "--yes":
 			options.yes = true
+			continue
+		case "--print":
+			options.print = true
 			continue
 		case "--while-used":
 			options.while_used = true

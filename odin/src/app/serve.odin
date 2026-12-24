@@ -4,6 +4,7 @@ import "../gateway"
 import "../home"
 import "../service"
 import "../store"
+import "../wire"
 import "core:fmt"
 import "core:sys/posix"
 import "core:time"
@@ -50,8 +51,11 @@ serve :: proc(h: home.Home, options: Options) {
 		// Ready already, so the limit on a start is not on this one.
 		service.notify(fmt.tprintf("STATUS=starting\nWATCHDOG_USEC=%d", service.STARTING * 1_000_000))
 	}
-	if serving, problem = gateway.create(VERSION, h, log, options.ephemeral); problem == "" && !options.ephemeral {
-		problem = gateway.listen(serving)
+	if serving, problem = gateway.create(VERSION, h, log, options.ephemeral); problem == "" {
+		serving.while_used = options.while_used
+		if !options.ephemeral {
+			problem = gateway.listen(serving)
+		}
 	}
 	if problem != "" {
 		refuse(options, problem)
@@ -77,7 +81,7 @@ serve :: proc(h: home.Home, options: Options) {
 		gateway.adopt(serving, socket)
 	}
 	service.notify(fmt.tprintf("READY=1\nSTATUS=serving\nWATCHDOG_USEC=%d", service.WATCHDOG * 1_000_000))
-	gateway.serve(serving, options.while_used, alive = proc() {service.notify("WATCHDOG=1")})
+	gateway.serve(serving, alive = proc() {service.notify("WATCHDOG=1")})
 	// Evaluated code may still run, on threads that nothing can end.
 	posix._exit(0)
 }
@@ -94,7 +98,7 @@ refuse :: proc(options: Options, problem: string) -> ! {
 // told answers the client that started this process, and lets its pipe go.
 @(private)
 told :: proc(text: string) {
-	gateway.write_all(posix.STDOUT_FILENO, text)
+	wire.write_all(posix.STDOUT_FILENO, text)
 	nowhere := posix.open("/dev/null", {.RDWR})
 	posix.dup2(nowhere, posix.STDOUT_FILENO)
 	posix.close(nowhere)

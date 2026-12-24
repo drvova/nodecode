@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>nodecode</title>
+  <link rel="icon" href="/web/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/web/app.css">
+  <script type="module" src="/web/app.js"></script>
+</head>
+<body>
+  <aside id="side" aria-label="Sessions">
+    <header>
+      <strong>nodecode</strong>
+      <button id="new" type="button">New</button>
+    </header>
+    <input id="look" type="search" placeholder="Find a session" aria-label="Find a session" autocomplete="off">
+    <ul id="sessions"></ul>
+    <footer>
+      <button id="cells" type="button">Cells</button>
+      <button id="remote" type="button">Remote access</button>
+    </footer>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" type="button" aria-label="Sessions" aria-controls="side" aria-expanded="false">☰</button>
+      <div class="name">
+        <h1 id="title">nodecode</h1>
+        <p id="folder"></p>
+      </div>
+      <button id="model" type="button" title="Choose the model">no model</button>
+      <select id="effort" aria-label="Effort" title="How hard the model is to think" hidden></select>
+    </header>
+    <p id="state" role="status" hidden></p>
+    <div id="log" tabindex="0" aria-label="Conversation"></div>
+    <button id="down" type="button" hidden>Newest</button>
+    <div id="notices" role="status"></div>
+    <div id="questions"></div>
+    <form id="composer">
+      <ul id="pending" aria-label="Prompts that wait"></ul>
+      <ul id="offers" role="listbox" aria-label="Commands" hidden></ul>
+      <ul id="pictures" aria-label="Pictures"></ul>
+      <textarea id="prompt" rows="1" placeholder="Ask, or / for a command" aria-label="Prompt" disabled></textarea>
+      <div class="row">
+        <button id="attach" type="button">Add picture</button>
+        <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+        <p id="meter"></p>
+        <button id="stop" type="button" hidden>Stop</button>
+        <button id="steer" type="button" hidden title="Ahead of what waits, at the end of the step that runs">Steer</button>
+        <button id="send" type="submit" disabled>Send</button>
+      </div>
+      <p id="rows"></p>
+    </form>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header>
+      <h2 id="dialog-title"></h2>
+      <button id="dialog-close" type="button">Close</button>
+    </header>
+    <div id="dialog-body"></div>
+  </dialog>
+</body>
+</html>

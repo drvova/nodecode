@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, `gateway on` with its systemd service, and import from other agents: done. Next: remote access, channels, web, updates, installers, macOS and Windows | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access: done. Next: channels, updates, installers, macOS and Windows | Under way |
 
 ## Map
 
@@ -43,6 +43,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
 | `gateway/background.lisp` | `src/service`: systemd only |
 | `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
+| the web page | `src/web`: a page of its own, not the Lisp build's |
+| `rooms/nodecode-link` of the cells' repository | `src/link` |
 | git, for the folders nodecode commits in | `src/vcs` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
@@ -108,7 +110,8 @@ what is below it. The window's size is `context_window` in the config,
 One process owns a home's log and runs its sessions. The shell, a piped prompt,
 `rpc`, `mcp` and `acp` are clients of it. They speak the Lisp gateway's sync
 protocol, a JSON object a line each way, over `~/.nodecode/odin/gateway.sock`.
-Only the owner of the socket can open it, so there is no port and no token.
+Only the owner of the socket can open it, so it needs no token. No port is open
+until somebody asks for the web page.
 
 A client that finds nobody serving starts `serve --while-used`, a process of its
 own that ends with its last client. The first client does not host it, since its
@@ -128,7 +131,7 @@ its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
 `list_commands`, `list_models`, `select_model`, `select_effort`, `list_cells`,
-`add_cell`, `organism` and `slash`. `organism` takes a `line` such as
+`add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
 questions to a person says so with `"answers": true` in
@@ -251,6 +254,49 @@ A shell that loses its organism waits up to 30 s for the service to bring it
 back, as long as the unit's file is there, and only then starts its own. `off`
 removes the file before it stops the service, so shells then start one at once.
 
+## The web page
+
+`web` opens a port on `127.0.0.1` and answers a link to the page. The page is a
+few files inside the program, with no build step and nothing fetched from
+elsewhere. All it does goes over one websocket, `/gateway`, which carries the
+gateway's own protocol. There are no routes under `/api`.
+
+- **The port opens at the first `web`**, not with the organism. The port and the
+  token are kept in `odin/web.json`, so the next organism serves the same links.
+  `web off` closes the port and voids them.
+- **The token is behind the link's `#`**, so no request carries it. The page
+  takes it out of the address and keeps it in the browser. It is the socket's
+  first message, and nothing is answered before it.
+- **Another site's page gets nothing.** A request must name `127.0.0.1` or
+  `localhost` with the port as its host, and a socket must come from the page's
+  own origin.
+- **What a model writes is never read as HTML.** The page builds elements from
+  Markdown, and its policy lets it load and reach its own origin only.
+- `web` hands the link to `xdg-open`, so for a moment the machine's other users
+  can read it in the list of processes. `web --print` starts nothing.
+
+## Remote access
+
+`link on` keeps one connection out to a relay, which gives the machine an
+address. The relay's protocol, the rules and the page that asks are those of the
+Lisp build's `nodecode-link` cell. Here it is a part of the program.
+
+- **Requests are judged here, not at the relay.** One without the cookie of an
+  allowed browser gets the page that asks, and nothing else. One that is allowed
+  gets the same page as `web`, answered in the process: no port opens for it.
+- **A browser is let in by a person.** It shows a code, the shells and the page
+  here show the same one, and `link allow CODE` takes it. The model does not see
+  the code. A code lasts two minutes, and an address may ask three times in ten.
+- **Whoever is let in can do what you can**, letting others in included.
+  `link remove ID` cuts what that browser has open. `link off` ends it all.
+- **The relay sees what passes**, for the browser's encryption ends there. This
+  holds for the Lisp build too.
+- `odin/link.json` keeps the machine's name at the relay and its secret, and of
+  each browser's cookie only a digest. The two builds have an address each, as a
+  relay holds one line a machine. `link.relay` in the config names another relay.
+- `link on` turns the background service on, so that the address answers with no
+  shell open. After a `login` it also tells nodecode.ai the address, as Lisp does.
+
 ## Import
 
 `src/adopt` reads by shape, as the Lisp does: a key beside an endpoint, a
@@ -308,7 +354,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **Package variables start over at each evaluation**, since each is a new
   library. `nc.state_set` keeps text with the session.
 - **The gateway is a private Unix socket**, not a websocket on a port. The web
-  page and remote access come with stage 7. A home whose path is over about 80
+  page has a port of its own, once asked for. A home whose path is over about 80
   bytes has no room for the socket's name, and is refused.
 - **No shell is the organism.** In Lisp the first shell of a launch is, and takes
   it along when it leaves. Here each is a client of a process of its own.
@@ -347,7 +393,11 @@ a note rather than guess. No home but the tests' own has been imported yet.
   address stands beside its text. There is no `$` lane, no `sigils.json`, no
   hover, no folding in the lists of sessions and turns, and Ctrl+V pastes images only.
 - **The header has no cost, and the footer no account, no count of running
-  sessions and no link to the web page.**
+  sessions and no link to the web page.** `/web` gives the link.
+- **The web page is the conversation and what goes with it**: sessions, the
+  composer with pictures and commands, the model, questions, cells and remote
+  access. It has no pages for settings, channels, schedules, MCP servers or
+  backups, no themes, and cells cannot add to it.
 - **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
   tabs of `/usage`. What belongs to a later stage comes with it.
 - **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.

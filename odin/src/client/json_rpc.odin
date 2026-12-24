@@ -1,6 +1,5 @@
 package client
 
-import "../gateway"
 import "../wire"
 import "base:runtime"
 import "core:encoding/json"
@@ -22,10 +21,10 @@ NOT_READY :: -32002
 // client wrote it, or empty for a notification.
 @(private)
 read_messages :: proc(data: rawptr, handle: proc(data: rawptr, id, method: string, message: wire.Value)) {
-	lines := gateway.Lines{fd = posix.STDIN_FILENO}
+	lines := wire.Lines{fd = posix.STDIN_FILENO}
 	for {
 		free_all(context.temp_allocator)
-		line, ok := gateway.next_line(&lines)
+		line, ok := wire.next_line(&lines)
 		if !ok {
 			return
 		}

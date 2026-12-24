@@ -32,6 +32,8 @@ Request :: struct {
 	data:    rawptr,
 	// Ends the request from another thread; nil when nothing will.
 	cancel:  ^Cancel,
+	// Asks for a WebSocket in place of an answer. open_websocket sets it.
+	upgrade: bool,
 }
 
 Failure :: enum {
@@ -146,7 +148,9 @@ parse_url :: proc(text: string) -> (url: Url, ok: bool) {
 @(private)
 Connection :: struct {
 	tcp:    net.TCP_Socket,
+	open:   bool,
 	secure: bool,
+	host:   string,
 	tls:    tls.Socket,
 	buffer: [16384]byte,
 	start, end: int,
@@ -214,14 +218,43 @@ read_line :: proc(c: ^Connection, limit := MAX_HEAD) -> (line: string, ok: bool)
 }
 
 send :: proc(request: Request) -> (response: Response) {
+	c := new(Connection)
+	defer hang_up(c, request.cancel)
+	if !begin(c, request, &response) {
+		return
+	}
+	read_body(c, request, &response)
+	if is_stopped(request.cancel) {
+		response.failure = .Cancelled
+	}
+	return
+}
+
+@(private)
+hang_up :: proc(c: ^Connection, cancel: ^Cancel) {
+	if c.open {
+		on_descriptor(cancel, posix.FD(c.tcp), false)
+		if c.secure {
+			tls.close(&c.tls)
+		} else {
+			net.close(c.tcp)
+		}
+	}
+	free(c)
+}
+
+// begin connects, sends the request and reads the head of its answer. false
+// when there is none, and response says why.
+@(private)
+begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 	failed :: proc(r: ^Response, cancel: ^Cancel, failure: Failure, format: string, args: ..any) {
 		r.failure = .Cancelled if is_stopped(cancel) else failure
 		r.detail = fmt.aprintf(format, ..args)
 	}
 	url, url_ok := parse_url(request.url)
 	if !url_ok {
-		failed(&response, request.cancel, .Bad_Url, "%q is not an http or https address", request.url)
-		return
+		failed(response, request.cancel, .Bad_Url, "%q is not an http or https address", request.url)
+		return false
 	}
 	proxy_text := request.proxy if request.proxy != "" else proxy_for(url)
 	proxy: Url
@@ -230,36 +263,26 @@ send :: proc(request: Request) -> (response: Response) {
 		proxy, proxy_ok = parse_url(proxy_text)
 		// The address may hold a password, so it is not repeated.
 		if !proxy_ok || proxy.secure {
-			failed(&response, request.cancel, .Proxy, "the proxy address is not http://HOST:PORT")
-			return
+			failed(response, request.cancel, .Proxy, "the proxy address is not http://HOST:PORT")
+			return false
 		}
 	}
 
-	c := new(Connection)
-	defer free(c)
 	target := proxy if proxy_text != "" else url
 	dial_err: net.Network_Error
 	c.tcp, dial_err = net.dial_tcp_from_hostname_with_port_override(target.host, target.port)
 	if dial_err != nil {
-		failed(&response, request.cancel, .Connect, "cannot reach %s:%d: %v", target.host, target.port, dial_err)
-		return
+		failed(response, request.cancel, .Connect, "cannot reach %s:%d: %v", target.host, target.port, dial_err)
+		return false
 	}
+	c.open = true
 	on_descriptor(request.cancel, posix.FD(c.tcp), true)
-	defer {
-		on_descriptor(request.cancel, posix.FD(c.tcp), false)
-		if c.secure {
-			tls.close(&c.tls)
-		} else {
-			net.close(c.tcp)
-		}
-	}
 	if request.idle > 0 {
-		_ = net.set_option(c.tcp, .Receive_Timeout, request.idle)
-		_ = net.set_option(c.tcp, .Send_Timeout, request.idle)
+		allow_silence(c, request.idle)
 	}
 	if is_stopped(request.cancel) {
-		failed(&response, request.cancel, .Cancelled, "stopped")
-		return
+		failed(response, request.cancel, .Cancelled, "stopped")
+		return false
 	}
 
 	authorization := ""
@@ -273,13 +296,13 @@ send :: proc(request: Request) -> (response: Response) {
 			ok := send_all(c, fmt.tprintf("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n%s\r\n", host, url.port, host, url.port, authorization))
 			status := read_head(c, nil) if ok else 0
 			if status != 200 {
-				failed(&response, request.cancel, .Proxy, "the proxy at %s:%d answered %d to CONNECT %s", proxy.host, proxy.port, status, url.host)
-				return
+				failed(response, request.cancel, .Proxy, "the proxy at %s:%d answered %d to CONNECT %s", proxy.host, proxy.port, status, url.host)
+				return false
 			}
 		}
 		if err := tls.client_handshake(&c.tls, c.tcp, url.host); err != nil {
-			failed(&response, request.cancel, .Tls, "TLS with %s failed: %v", url.host, err)
-			return
+			failed(response, request.cancel, .Tls, "TLS with %s failed: %v", url.host, err)
+			return false
 		}
 		c.secure = true
 	}
@@ -294,15 +317,15 @@ send :: proc(request: Request) -> (response: Response) {
 	if !default_port {
 		fmt.sbprintf(&head, ":%d", url.port)
 	}
-	strings.write_string(&head, "\r\nConnection: close\r\n")
+	strings.write_string(&head, "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" if request.upgrade else "\r\nConnection: close\r\n")
 	if !url.secure {
 		strings.write_string(&head, authorization)
 	}
 	for header in request.headers {
 		// A line break in a key would start a header of its own.
 		if strings.contains_any(header.value, "\r\n") {
-			failed(&response, request.cancel, .Send, "the value of the %s header holds a line break", header.name)
-			return
+			failed(response, request.cancel, .Send, "the value of the %s header holds a line break", header.name)
+			return false
 		}
 		fmt.sbprintf(&head, "%s: %s\r\n", header.name, header.value)
 	}
@@ -311,31 +334,35 @@ send :: proc(request: Request) -> (response: Response) {
 	}
 	strings.write_string(&head, "\r\n")
 	if !send_all(c, strings.to_string(head)) || !send_all(c, request.body) {
-		failed(&response, request.cancel, .Send, "%s closed the connection while the request was sent", url.host)
-		return
+		failed(response, request.cancel, .Send, "%s closed the connection while the request was sent", url.host)
+		return false
 	}
 
 	for {
 		clear(&response.headers)
 		response.status = read_head(c, &response.headers)
 		// 1xx answers come ahead of the real one.
-		if response.status < 100 || response.status >= 200 {
+		if response.status < 100 || response.status >= 200 || (response.status == 101 && request.upgrade) {
 			break
 		}
 	}
 	if response.status == 0 {
-		failed(&response, request.cancel, .Cut, "%s closed the connection, or stayed silent, before it answered", url.host)
-		return
+		failed(response, request.cancel, .Cut, "%s closed the connection, or stayed silent, before it answered", url.host)
+		return false
 	}
-	read_body(c, request, &response, url.host)
-	if is_stopped(request.cancel) {
-		response.failure = .Cancelled
-	}
-	return
+	c.host = url.host
+	return true
 }
 
 @(private)
-read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: string) {
+allow_silence :: proc(c: ^Connection, limit: time.Duration) {
+	_ = net.set_option(c.tcp, .Receive_Timeout, limit)
+	_ = net.set_option(c.tcp, .Send_Timeout, limit)
+}
+
+@(private)
+read_body :: proc(c: ^Connection, request: Request, response: ^Response) {
+	host := c.host
 	good := response.status >= 200 && response.status < 300
 	kept := strings.builder_make()
 	defer response.body = strings.to_string(kept)

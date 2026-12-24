@@ -15,9 +15,9 @@ import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
-// select_model, select_effort, organism, list_cells, add_cell and slash are this
-// port's own:
-// the Lisp gateway has HTTP routes for what they do, or nothing.
+// select_model, select_effort, organism, list_cells, add_cell, web, link and
+// slash are this port's own: the Lisp gateway has HTTP routes for what they do,
+// or nothing.
 
 @(private)
 Status :: enum {
@@ -110,6 +110,10 @@ obey :: proc(peer: ^Peer, line: string) {
 		} else {
 			answer = answered(said) if done else rejected("not_done", said)
 		}
+	case "web":
+		answer = web_page(peer.g, wire.str(command, "cwd"), wire.str(command, "line"))
+	case "link":
+		answer = link_page(peer.g, wire.str(command, "line"))
 	case "list_cells":
 		answer = list_cells(peer.g)
 	case "add_cell":

@@ -4,7 +4,8 @@
 //
 // The protocol is the Lisp gateway's sync protocol (gateway/protocol.schema.json),
 // a JSON object a line both ways. It goes over a Unix socket that only its
-// owner can open, so there is no port, token or challenge.
+// owner can open, so there is no port, token or challenge. The web page, once a
+// person asks for it, brings its clients to the same place (web, link).
 //
 // Locks, outermost first: Live.admission; Live.work; the Organism's; Board.lock;
 // Gateway.lock; the seat's; the history.Session's; Live.lock; Peer.lock.
@@ -13,8 +14,11 @@ package gateway
 import "../history"
 import "../home"
 import "../http"
+import "../link"
 import "../organism"
+import "../service"
 import "../store"
+import "../web"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
@@ -49,6 +53,12 @@ Gateway :: struct {
 	// Set by a signal, or by serve itself; read atomically.
 	stopping:         bool,
 	board:            Board,
+	// The page on this machine, and the way to it from others. An ephemeral
+	// organism has neither.
+	web:              web.Server,
+	link:             link.Link,
+	// It ends with its last client.
+	while_used:       bool,
 
 	// Guards the rest.
 	lock:             sync.Mutex,
@@ -129,7 +139,41 @@ listen :: proc(g: ^Gateway) -> (problem: string) {
 	if bound != .OK || posix.listen(g.listener, 64) != .OK {
 		return fmt.aprintf("%s cannot be opened: %s", g.path, posix.strerror(posix.errno()))
 	}
+	host_page(g)
 	return ""
+}
+
+// host_page readies the page and the link, and opens those an earlier
+// organism left on. A failure of either is said, and stops nothing.
+@(private)
+host_page :: proc(g: ^Gateway) {
+	take :: proc(data: rawptr, fd: posix.FD) {
+		peer_start((^Gateway)(data), fd)
+	}
+	g.web.host, g.web.file = {g, take}, fmt.aprintf("%s/odin/web.json", g.root)
+	g.link.host = {
+		data = g, root = g.root, adopt = take,
+		tell = proc(data: rawptr, text: string, warning: bool) {
+			notice((^Gateway)(data), nil, {text = text, level = .Warning if warning else .Info})
+		},
+		stay = proc(data: rawptr) -> (problem: string) {
+			g := (^Gateway)(data)
+			if !g.while_used || service.installed(g.root) {
+				return ""
+			}
+			h: home.Home
+			if h, problem = home.open(g.root); problem != "" {
+				return
+			}
+			said, code := service.command(h, {"on"})
+			return said if code != 0 else ""
+		},
+	}
+	for problem in ([]string{web.resume(&g.web), link.resume(&g.link)}) {
+		if problem != "" {
+			g.warning = fmt.aprintf("%s%s%s", g.warning, "\n" if g.warning != "" else "", problem)
+		}
+	}
 }
 
 // adopt takes a connected socket as a client.
@@ -152,10 +196,10 @@ take_up :: proc(g: ^Gateway) {
 	}
 }
 
-// serve takes clients until it is stopped or, with while_used, until the last
+// serve takes clients until it is stopped or, while_used, until the last
 // one leaves. It returns when nothing runs any more. alive is called every few
 // seconds, for whoever watches over the process.
-serve :: proc(g: ^Gateway, while_used: bool, alive: proc()) {
+serve :: proc(g: ^Gateway, alive: proc()) {
 	started := time.tick_now()
 	told := started
 	settled := false
@@ -185,7 +229,7 @@ serve :: proc(g: ^Gateway, while_used: bool, alive: proc()) {
 			settled = true
 			organism.settled(g.body)
 		}
-		if while_used {
+		if g.while_used {
 			sync.guard(&g.lock)
 			if len(g.peers) == 0 && (g.used || time.tick_since(started) > FIRST_CLIENT) {
 				break

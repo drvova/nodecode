@@ -2,8 +2,10 @@ package gateway
 
 import "../engine"
 import "../history"
+import "../link"
 import "../organism"
 import "../store"
+import "../web"
 import "../wire"
 import "core:fmt"
 import "core:strconv"
@@ -39,6 +41,8 @@ SLASHES := []Slash{
 	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it", false},
 	{"generations", "list how the layer and the cells were before", false},
 	{"rollback", "put the layer and the cells back to generation N", false},
+	{"web", "the link to this machine's page, for a browser here; off closes it", false},
+	{"link", "the page from any browser: where it stands; on, off, allow CODE, remove ID", false},
 }
 
 // list_commands is what a client may offer its person.
@@ -85,6 +89,10 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		return answered(said)
 	}
 	switch name {
+	case "web":
+		return web_page(live.g, live.past.folder, args)
+	case "link":
+		return link_page(live.g, args)
 	case "sessions":
 		text, _ := sessions_text(live.g.log, "")
 		return answered(text)
@@ -294,6 +302,48 @@ kept :: proc(seat: ^organism.Seat, name, args: string) -> (said: string, done, k
 		return
 	}
 	return said if problem == "" else problem, problem == "", true
+}
+
+@(private)
+NO_PAGE :: "an --ephemeral organism has no page"
+
+// web_page turns the page of this machine on, or off, and answers its link.
+@(private)
+web_page :: proc(g: ^Gateway, folder, args: string) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	switch {
+	case g.listener == -1:
+		return rejected("not_done", NO_PAGE)
+	case args == "off":
+		was, problem := web.close(&g.web)
+		if problem != "" {
+			return rejected("not_done", problem)
+		}
+		wire.str_member(&b, "text", "the page is closed, and its links are void" if was else "the page is not open")
+	case args != "":
+		return rejected("not_done", "web takes nothing, or off")
+	case:
+		if problem := web.open(&g.web); problem != "" {
+			return rejected("not_done", problem)
+		}
+		address := web.address(&g.web, folder, context.temp_allocator)
+		wire.str_member(&b, "text", fmt.tprintf("%s\nThis link opens the page in a browser on this machine. Whoever has it can do what you can, so keep it to yourself; /web off voids it", address))
+		wire.str_member(&b, "address", address)
+		wire.raw_member(&b, "while_used", "true" if g.while_used else "false")
+	}
+	return accepted("done", strings.to_string(b))
+}
+
+// link_page is /link: what it said, and how the link stands for the page.
+@(private)
+link_page :: proc(g: ^Gateway, args: string) -> Answer {
+	if g.listener == -1 {
+		return rejected("not_done", NO_PAGE)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "text", link.command(&g.link, args))
+	link.describe(&g.link, &b)
+	return accepted("done", strings.to_string(b))
 }
 
 @(private)

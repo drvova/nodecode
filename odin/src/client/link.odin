@@ -110,7 +110,7 @@ Link :: struct {
 	// Set to let the link go for good when the gateway does.
 	once:            bool,
 
-	lines:           gateway.Lines,
+	lines:           wire.Lines,
 	// Guards the rest.
 	lock:            sync.Mutex,
 	answered:        sync.Cond,
@@ -241,7 +241,7 @@ greet :: proc(link: ^Link, fd: posix.FD) -> (problem: string) {
 	if posix.poll(&watch, 1, i32(HELLO_LIMIT / time.Millisecond)) == 0 {
 		return fmt.aprintf("the organism that serves %s does not answer. Stop it, and try again", link.options.home.root)
 	}
-	line, ok := gateway.next_line(&link.lines)
+	line, ok := wire.next_line(&link.lines)
 	if !ok {
 		return ""
 	}
@@ -340,7 +340,7 @@ pump :: proc(link: ^Link) {
 	for {
 		for {
 			free_all(context.temp_allocator)
-			line, ok := gateway.next_line(&link.lines)
+			line, ok := wire.next_line(&link.lines)
 			if !ok {
 				break
 			}
@@ -544,7 +544,7 @@ questions_of :: proc(text: string) -> []Question {
 
 send :: proc(link: ^Link, line: string, id := "") -> bool {
 	sync.guard(&link.lock)
-	written := !link.lost && gateway.write_all(link.fd, line)
+	written := !link.lost && wire.write_all(link.fd, line)
 	if id != "" {
 		link.sent[strings.clone(id)] = link.connection if written else 0
 	}

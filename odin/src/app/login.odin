@@ -4,7 +4,6 @@ import "../home"
 import "../http"
 import "../wire"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
@@ -12,7 +11,6 @@ import "core:time"
 // Sign-in to nodecode.ai: this machine asks for a claim, a person allows it in
 // a browser, and the key comes back on the claim's own secret, once.
 
-ACCOUNT :: "https://nodecode.ai"
 ACCOUNT_PROVIDER :: "nodecode"
 // The key of the account's free models, a provider of its own beside the other.
 FREE_PROVIDER :: "nodecode-free"
@@ -30,11 +28,7 @@ Claim :: struct {
 // that must be known before a code is spent.
 @(private)
 login :: proc(h: home.Home) -> (problem: string) {
-	// Set by the end-to-end test, whose service is on this machine.
-	service := os.get_env("NODECODE_ACCOUNT_URL", context.allocator)
-	if service == "" {
-		service = ACCOUNT
-	}
+	service := home.account_url()
 	claim: Claim
 	if claim, problem = claimed(service); problem != "" {
 		return

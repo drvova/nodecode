@@ -44,10 +44,10 @@ rpc :: proc(options: Options, session, folder: string, cursor: int) -> int {
 	link.session = id
 	follow(link, cursor)
 
-	lines := gateway.Lines{fd = posix.STDIN_FILENO}
+	lines := wire.Lines{fd = posix.STDIN_FILENO}
 	for {
 		free_all(context.temp_allocator)
-		line, ok := gateway.next_line(&lines)
+		line, ok := wire.next_line(&lines)
 		if !ok {
 			break
 		}
@@ -107,7 +107,7 @@ print_lock: sync.Mutex
 print_line :: proc(line: string) -> bool {
 	sync.guard(&print_lock)
 	if strings.has_suffix(line, "\n") {
-		return gateway.write_all(posix.STDOUT_FILENO, line)
+		return wire.write_all(posix.STDOUT_FILENO, line)
 	}
-	return gateway.write_all(posix.STDOUT_FILENO, strings.concatenate({line, "\n"}, context.temp_allocator))
+	return wire.write_all(posix.STDOUT_FILENO, strings.concatenate({line, "\n"}, context.temp_allocator))
 }
