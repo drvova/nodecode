@@ -101,6 +101,19 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 	return s, ""
 }
 
+// look opens a database that is another program's, to read and nothing else.
+look :: proc(path: string) -> (s: ^Store, problem: string) {
+	s = new(Store)
+	s.locks = -1
+	if open_v2(strings.clone_to_cstring(path, context.temp_allocator), &s.db, OPEN_READONLY | OPEN_FULLMUTEX, nil) != OK {
+		problem = fmt.aprintf("cannot be opened: %s", errmsg(s.db))
+		close(s)
+		return nil, problem
+	}
+	busy_timeout(s.db, 2000)
+	return s, ""
+}
+
 // holder is the process that owns the log at path, 0 when none does. Never of
 // a log this process owns: the look would end that.
 holder :: proc(path: string) -> int {
@@ -151,7 +164,7 @@ script :: proc(s: ^Store, sql: cstring) -> (problem: string) {
 }
 
 // append_events writes events in order, all or none, and answers the first
-// one's seq. It fills in each one's seq and at.
+// one's seq. It fills in each one's seq, and the time now where at says none.
 append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: string) {
 	sync.guard(&s.lock)
 	now := time.now()
@@ -162,9 +175,12 @@ append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: strin
 		return
 	}
 	for &event in events {
+		if event.at == "" {
+			event.at = at
+		}
 		stmt: Stmt
 		stmt, problem = prepared(s, "insert into events (session, turn, kind, at, text, payload) values (?, nullif(?, ''), ?, ?, ?, ?)",
-			event.session, event.turn, event.kind, at, event.text, event.payload if event.payload != "" else "{}")
+			event.session, event.turn, event.kind, event.at, event.text, event.payload if event.payload != "" else "{}")
 		if problem == "" && step(stmt) != DONE {
 			problem = fmt.aprintf("%s", errmsg(s.db))
 		}
@@ -173,7 +189,7 @@ append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: strin
 			exec(s.db, "rollback", nil, nil, nil)
 			return 0, problem
 		}
-		event.seq, event.at = int(last_insert_rowid(s.db)), at
+		event.seq = int(last_insert_rowid(s.db))
 		if first == 0 {
 			first = event.seq
 		}

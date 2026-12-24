@@ -42,6 +42,7 @@ odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists t
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
 odin/build/nodecode-odin gateway on      # or have systemd keep it running, from each login on
 odin/build/nodecode-odin profile create NAME   # a home of its own; -p NAME runs it
+odin/build/nodecode-odin import          # what other agents keep here; it says what it would do, --yes does it
 odin/build/nodecode-odin add nc://NAME   # a cell from the hub, once you have seen what it is
 odin/build/nodecode-odin rpc             # for programs: ../docs/rpc.mdx, less what PORTING.md lists
 odin/build/nodecode-odin mcp             # one tool for another agent
@@ -84,11 +85,17 @@ A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by
 default and `profile help` lists the rest. The Lisp build sees the same ones.
 
+`import` brings over what Claude Code, Codex, OpenCode, Hermes and other agents
+keep on this machine: keys and endpoints, the model in use, rules, memories,
+skills and conversations. `import OWNER/REPO` links a repository's skills. It
+changes nothing of theirs, and nothing of yours without `--overwrite`.
+
 What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
 `~/.config/systemd/user/`. Of the
-files it shares with the Lisp build it changes four: `login` writes `auth.json`
+files it shares with the Lisp build it changes five: `import` adds to `AGENTS.md`,
+`auth.json` and `config.jsonc`, `login` writes `auth.json`
 and `config.jsonc`, `/models PROVIDER/MODEL` writes the default model to
 `config.jsonc`, both leaving the rest of the file as it is, `/themes` writes
 `theme-selection`, and the catalog's download is one for both builds.

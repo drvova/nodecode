@@ -1,5 +1,6 @@
 package main
 
+import "../adopt"
 import "../client"
 import "../profiles"
 import "../service"
@@ -190,6 +191,9 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 		} else {
 			said, _ = profiles.command(shell.link.options.home.root, words, nil)
 		}
+		fmt.println(plain(strings.trim_right(said, "\n")))
+	case "import":
+		said, _ := adopt.command(shell.link.options.home, strings.fields(args, context.temp_allocator))
 		fmt.println(plain(strings.trim_right(said, "\n")))
 	case "export":
 		folder, _ := os.get_working_directory(context.temp_allocator)

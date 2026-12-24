@@ -64,7 +64,6 @@ quoted :: proc(text: string) -> string {
 
 // write_private replaces a file whole, for its owner's eyes only. Where a link
 // stands, it is the file it leads to.
-@(private)
 write_private :: proc(file, text: string) -> (problem: string) {
 	target := file
 	if whole := posix.realpath(strings.clone_to_cstring(file, context.temp_allocator), nil); whole != nil {

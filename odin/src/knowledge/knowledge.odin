@@ -35,6 +35,9 @@ Entry :: struct {
 }
 
 DEFAULT_TOPIC :: "memory"
+// The topic whose folders are links to other agents' skills. What is kept here
+// under the same name stands ahead of them.
+LINKED_TOPIC :: "linked-skills"
 
 // is_name says whether a memory, a skill, a topic or a cell may have it.
 is_name :: proc(text: string) -> bool {
@@ -60,10 +63,11 @@ is_name :: proc(text: string) -> bool {
 read :: proc(root: string) -> []Entry {
 	found := make([dynamic]Entry)
 	for topic in listed(root) {
-		if topic.type == .Directory {
+		if topic.type == .Directory && topic.name != LINKED_TOPIC {
 			read_topic(&found, topic.fullpath, topic.name)
 		}
 	}
+	read_topic(&found, fmt.tprintf("%s/%s", root, LINKED_TOPIC), LINKED_TOPIC)
 	return found[:]
 }
 

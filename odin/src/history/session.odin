@@ -524,7 +524,7 @@ select session, cwd, coalesce(
   (select count(*) from events where session = s.session and kind = '` + STARTED + `'),
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
     and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `))
-from s where (? = '' or cwd = ?) and (? = 0 or session not like '` + FORK_PREFIX + `%') order by last desc limit ?`, folder, folder, 1 if own else 0, limit)
+from s where (? = '' or cwd = ?) and (? = 0 or session not like '` + FORK_PREFIX + `%') order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
 		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[5] != "0"}
@@ -535,7 +535,7 @@ from s where (? = '' or cwd = ?) and (? = 0 or session not like '` + FORK_PREFIX
 // prompts is what people asked last, in any session, the newest first and none twice.
 prompts :: proc(log: ^store.Store, limit: int) -> (texts: []string, problem: string) {
 	found: [][]string
-	found, problem = store.rows(log, "select text from events where kind = '" + STARTED + "' and text <> '' and json_extract(payload, '$.wake') is null group by text order by max(seq) desc limit ?", limit)
+	found, problem = store.rows(log, "select text from events where kind = '" + STARTED + "' and text <> '' and json_extract(payload, '$.wake') is null group by text order by max(at) desc, max(seq) desc limit ?", limit)
 	texts = make([]string, len(found))
 	for row, i in found {
 		texts[i] = row[0]

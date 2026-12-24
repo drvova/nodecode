@@ -18,6 +18,8 @@ ROW :: 100
 @(private)
 DONE :: 101
 @(private)
+OPEN_READONLY :: 0x1
+@(private)
 OPEN_READWRITE :: 0x2
 @(private)
 OPEN_CREATE :: 0x4

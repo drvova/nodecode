@@ -3,6 +3,7 @@
 // starts it when it is not there.
 package main
 
+import "../adopt"
 import "../client"
 import "../gateway"
 import "../history"
@@ -45,6 +46,8 @@ organism all the others share, and it ends with the last of them.
   rollback N      put them back to generation N
   profile [VERB]  list, make, move and delete profiles; profile help tells more
   gateway [VERB]  keep the organism running in the background; gateway help
+  import [WORLD]  bring over what other agents keep here; it says what it would do,
+                  and --yes does it; import help
   help            print this
   --version       print the version
 
@@ -71,6 +74,7 @@ In the shell:
   /cells [NAME [on|off|remove]]  /generations  /rollback N
   /profile [VERB]      as the command; /profile switch NAME goes on in another
   /gateway [VERB]      as the command
+  /import [WORLD]      as the command
   /usage  /help  /quit
 and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
 The full screen also has /history, /themes and /details, !COMMAND to run one here,
@@ -97,7 +101,7 @@ main :: proc() {
 	options: Options
 	// These read the words after them themselves.
 	for word, i in words {
-		if word == "profile" || word == "profiles" || word == "gateway" {
+		if word == "profile" || word == "profiles" || word == "gateway" || word == "import" {
 			if options = arguments(words[:i]); options.command == "" {
 				manage(options, word, words[i + 1:])
 			}
@@ -307,7 +311,8 @@ add_cell :: proc(link: ^client.Link, name: string, yes: bool) -> bool {
 	return true
 }
 
-// manage is what needs no organism: the profiles, and the service that runs one.
+// manage is what needs no organism: the profiles, the service that runs one, and
+// what comes from other agents.
 @(private)
 manage :: proc(options: Options, command: string, words: []string) -> ! {
 	if options.last || options.ephemeral || options.line || options.yes || options.while_used {
@@ -319,7 +324,14 @@ manage :: proc(options: Options, command: string, words: []string) -> ! {
 	}
 	said: string
 	code: int
-	if command == "gateway" {
+	switch command {
+	case "import":
+		h: home.Home
+		if h, problem = home.open(root); problem != "" {
+			quit(1, "%s", problem)
+		}
+		said, code = adopt.command(h, words)
+	case "gateway":
 		if len(words) == 2 && words[0] == "logs" && (words[1] == "--follow" || words[1] == "-f") {
 			argv := service.follow_argv(root)
 			problem = replace(argv)
@@ -330,7 +342,7 @@ manage :: proc(options: Options, command: string, words: []string) -> ! {
 			quit(1, "%s", problem)
 		}
 		said, code = service.command(h, words)
-	} else {
+	case:
 		said, code = profiles.command(root, words, confirmed if os.is_tty(os.stdin) else nil)
 	}
 	if code == 0 {

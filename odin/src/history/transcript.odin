@@ -80,7 +80,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 			append(messages, engine.Message{role = .User, seq = event.seq, text = event.text, instructions = wire.str(about, "instructions"), aside = wire.str(about, "aside"), images = images_of(about)})
 		case ANSWER:
 			settle(messages)
-			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, prefix = wire.str(about, "prefix")}
+			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, provider = wire.str(about, "provider"), model = wire.str(about, "model"), prefix = wire.str(about, "prefix")}
 			for t in wire.array(about, "thinking") {
 				append(&m.thinking, engine.Thinking{text = wire.str(t, "text"), signature = wire.str(t, "signature"), id = wire.str(t, "id"), redacted = wire.str(t, "redacted")})
 			}

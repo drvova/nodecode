@@ -30,13 +30,14 @@ settings_of :: proc(config: wire.Value) -> Settings {
 @(private)
 ledger_lock: sync.Mutex
 
-// note_use appends to the record of what is used: view, keep, call or forget.
-note_use :: proc(ledger, kind, session: string, names: ..string) {
+// note_use appends to the record of what is used: view, keep, call or forget,
+// now or, for what is brought from elsewhere, when it was.
+note_use :: proc(ledger, kind, session: string, names: ..string, at := time.Time{}) {
 	b := strings.builder_make(context.temp_allocator)
-	at, _ := time.time_to_rfc3339(time.now(), 0, false, context.temp_allocator)
+	stamp, _ := time.time_to_rfc3339(at if at != {} else time.now(), 0, false, context.temp_allocator)
 	for name in names {
 		strings.write_byte(&b, '{')
-		wire.str_member(&b, "at", at)
+		wire.str_member(&b, "at", stamp)
 		wire.str_member(&b, "name", name)
 		wire.str_member(&b, "kind", kind)
 		if session != "" {
@@ -83,7 +84,10 @@ rank :: proc(entries: []Entry, ledger: string, stale_days: int, now: time.Time) 
 				continue
 			}
 			total := uses[wire.str(use, "name")]
-			total.last = at
+			// What is brought from elsewhere stands after lines that are newer.
+			if time.diff(total.last, at) > 0 {
+				total.last = at
+			}
 			if wire.str(use, "kind") != "forget" && time.diff(since, at) > 0 {
 				total.score += 1
 			}

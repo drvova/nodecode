@@ -729,6 +729,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/themes", about = "pick a theme"},
 	{text = "/profile", about = "list the profiles; switch NAME goes on in one, help tells more"},
 	{text = "/gateway", about = "whether the organism runs in the background; on, off, restart, logs"},
+	{text = "/import", about = "bring over what other agents keep here; it asks for --yes first"},
 	{text = "/questions", about = "answer what the organism asks"},
 	{text = "/details", about = "the viewport: standard or developer"},
 	{text = "/export", about = "write the session to a Markdown file: /export [PATH]"},
@@ -751,9 +752,9 @@ line :: proc(app: ^App, text: string) {
 	case "history":
 		open_dialog(app, .History)
 		return
-	case "profile", "profiles", "gateway":
+	case "profile", "profiles", "gateway", "import":
 		words := strings.fields(args, context.temp_allocator)
-		if name != "gateway" && len(words) == 2 && words[0] == "switch" {
+		if strings.has_prefix(name, "profile") && len(words) == 2 && words[0] == "switch" {
 			next, why := profiles.switched(app.home.root, words[1])
 			if why != "" {
 				notice(app, why, bad = true)

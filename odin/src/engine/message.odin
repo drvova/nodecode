@@ -54,8 +54,8 @@ Message :: struct {
 	prefix:   string,
 	// Assistant: what the provider counted for the request it answers.
 	usage:    Usage,
-	// User: what goes ahead of the prompt. instructions is on a session's first
-	// one only, and stays in the window when that prompt has left it.
+	// User: what goes ahead of the prompt. instructions is on the first one that
+	// was given here only, and stays in the window when that prompt has left it.
 	instructions, aside: string,
 	// Where the log keeps it. Grows along the history.
 	seq:      int,

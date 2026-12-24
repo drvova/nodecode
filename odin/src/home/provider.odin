@@ -474,6 +474,7 @@ offers :: proc(home: Home) -> []Offer {
 	return found[:]
 }
 
+// listed_secrets is the providers whose key is a file of its own.
 @(private)
 listed_secrets :: proc(home: Home) -> []string {
 	ids := make([dynamic]string, context.temp_allocator)

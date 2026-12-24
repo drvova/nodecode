@@ -60,13 +60,27 @@ MAX_TOO_LONG :: 3
 // `aside` is told to the model ahead of the prompt.
 run_turn :: proc(s: ^Session, prompt, aside: string, observer: Observer, images: []Image = nil) -> (ending: Ending, problem: string) {
 	m := Message{role = .User, text = strings.clone(prompt), aside = strings.clone(aside), images = images}
-	if len(s.messages) == 0 {
+	if is_unruled(s) {
 		m.instructions = s.instructions
 	}
 	if problem = add(s, m); problem != "" {
 		return .Failed, problem
 	}
 	return continue_turn(s, observer)
+}
+
+// is_unruled says whether the next prompt is the first to run under this
+// session's instructions: a new session's, or one's that another program began.
+// Once an answer was given here they stay as they were, for what goes ahead of
+// an answer is what its thinking is signed for.
+@(private)
+is_unruled :: proc(s: ^Session) -> bool {
+	for m in s.messages {
+		if m.instructions != "" || m.provider != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // add writes a message to the journal, then to the history.

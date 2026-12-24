@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, and `gateway on` with its systemd service: done. Import from other agents: next. Then remote access, channels, web, updates, installers, macOS and Windows | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, and import from other agents: done. Next: remote access, channels, web, updates, installers, macOS and Windows | Under way |
 
 ## Map
 
@@ -42,6 +42,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `organism/fork.lisp` | `src/gateway/fork.odin` |
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
 | `gateway/background.lisp` | `src/service`: systemd only |
+| `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
 | git, for the folders nodecode commits in | `src/vcs` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
@@ -250,12 +251,37 @@ A shell that loses its organism waits up to 30 s for the service to bring it
 back, as long as the unit's file is there, and only then starts its own. `off`
 removes the file before it stops the service, so shells then start one at once.
 
+## Import
+
+`src/adopt` reads by shape, as the Lisp does: a key beside an endpoint, a
+`SKILL.md`, a table of messages. An agent is a row of `WORLDS` and has no code of
+its own. A plan says what would become of each piece, `--yes` carries it out, and
+what is here already wins unless `--overwrite` is given. The report is kept in
+`odin/import/`. Neither it nor the screen shows a key.
+
+- A key stays with the endpoint it was used at. An endpoint filed under another
+  provider's name gets an id of its own.
+- A sign-in is named and left: only the agent that made it may use it. A model
+  that ran on one is not made the default either, since here a key would pay.
+- Skills are linked, in `odin/memory/linked-skills`, and never written to. To take
+  them back, delete the link.
+- A conversation keeps its times and has only its prompts and answers. The home's
+  rules go ahead of the first prompt that is given to it here.
+- Other agents' databases are opened to be read only.
+
+Its YAML and TOML readers know what settings files use, and refuse the rest with
+a note rather than guess. No home but the tests' own has been imported yet.
+
 ## Differences
 
 - **A profile takes none of the Lisp build's own parts along**: its cells, its
   layer and its sessions. They stay in the home they are in, and an archive says
   nothing of them. A profile made here has the settings, memories, keys and cells
   of this build.
+- **Import brings no servers, bots or schedules**, for nothing here runs them. The
+  report names them. It copies no Lisp memories from before knowledge cells
+  either, and takes over no other agent's gateway.
+- **Import runs once.** In Lisp a watch goes on taking in what is new.
 - **The first start does not turn the gateway on.** In Lisp it does. Here only
   `gateway on` writes a unit, since the Lisp build's may be on already.
 - **The service needs systemd.** On macOS, Windows and other Linux systems

@@ -20,6 +20,18 @@ EVICT_AT_ONCE :: 0.95
 @(private)
 STUB_LINES :: 40
 
+// rules is the instructions the conversation runs under, which open every
+// request whichever prompt they came with.
+@(private)
+rules :: proc(s: ^Session) -> string {
+	for m in s.messages {
+		if m.instructions != "" {
+			return m.instructions
+		}
+	}
+	return ""
+}
+
 // window is what the next request carries: a stub for what the floor cut off,
 // then the rest. A turn the floor cuts through keeps its prompt. The caller
 // deletes the slice.
@@ -45,7 +57,7 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 		}
 		if len(kept) == 0 && m.role != .User {
 			// Every conversation opens with the person, though the prompt was dropped.
-			lead := joined({s.messages[0].instructions, stub})
+			lead := joined({rules(s), stub})
 			append(&kept, Message{role = .User, text = lead if lead != "" else "[the prompt that opened this was dropped]"})
 		}
 		if m.kept == .Blank {
@@ -63,7 +75,7 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 		case .User:
 			parts := make([dynamic]string, context.temp_allocator)
 			if len(kept) == 0 {
-				append(&parts, s.messages[0].instructions, stub)
+				append(&parts, rules(s), stub)
 			}
 			append(&parts, m.ahead, m.aside, m.text, note)
 			m.text = joined(parts[:])
@@ -229,9 +241,7 @@ standing :: proc(s: ^Session, system: string) -> int {
 	for tool in s.tools {
 		size += len(tool.about) + len(tool.schema)
 	}
-	if len(s.messages) > 0 {
-		size += len(s.messages[0].instructions)
-	}
+	size += len(rules(s))
 	return size / 4
 }
 

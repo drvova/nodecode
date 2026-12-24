@@ -41,12 +41,16 @@ Model :: struct {
 	efforts:          []string,
 	// It calls tools and answers in text alone, so it can run a turn.
 	works:            bool,
+	// The day it came out, as YYYY-MM-DD.
+	released:         string,
 }
 
 @(private)
 Vendor :: struct {
 	id, npm, api: string,
-	models:             []Model,
+	// The variables its key is read from.
+	env:          []string,
+	models:       []Model,
 }
 
 @(private)
@@ -127,6 +131,11 @@ vendor_of :: proc(id: string, entry: wire.Value) -> (v: Vendor) {
 	v.id = strings.clone(id)
 	v.npm = strings.clone(wire.str(entry, "npm"))
 	v.api = strings.clone(wire.str(entry, "api"))
+	names := wire.array(entry, "env")
+	v.env = make([]string, len(names))
+	for name, i in names {
+		v.env[i] = strings.clone(wire.str(name))
+	}
 	rows := make([dynamic]Model, 0, len(wire.object(entry, "models")))
 	for model, row in wire.object(entry, "models") {
 		append(&rows, model_of(model, row))
@@ -141,6 +150,7 @@ model_of :: proc(id: string, row: wire.Value) -> (m: Model) {
 	m.id = strings.clone(id)
 	m.name = strings.clone(wire.str(row, "name"))
 	m.family = strings.clone(wire.str(row, "family"))
+	m.released = strings.clone(wire.str(row, "release_date"))
 	limits := wire.at(row, "limit")
 	for key in ([]string{"context", "input", "context_input"}) {
 		if m.window = max(0, wire.integer(limits, key)); m.window > 0 {

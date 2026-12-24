@@ -15,6 +15,7 @@ import select
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -1411,6 +1412,189 @@ def gateway(run, env, root):
                 pass
 
 
+FAKE = "FAKE-not-a-key-0123456789abcdef"
+
+
+def lay(root, files):
+    for path, text in files.items():
+        path = os.path.join(root, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+
+
+def others(root):
+    """The homes of five other agents, every key in them a FAKE."""
+    now = time.time()
+    project = os.path.join(root, "project")
+    os.makedirs(project)
+    kept = ".claude/projects/" + re.sub("[^A-Za-z0-9]", "-", project)
+    lay(root, {
+        "models.json": {
+            "anthropic": {"env": ["ANTHROPIC_API_KEY"], "npm": "@ai-sdk/anthropic", "models": {"claude-opus-5": {"tool_call": True}}},
+            "openrouter": {"env": ["OPENROUTER_API_KEY"], "npm": "@ai-sdk/openai-compatible", "api": "https://openrouter.ai/api/v1",
+                           "models": {"anthropic/claude-opus-5": {"tool_call": True}}},
+            "openai": {"env": ["OPENAI_API_KEY"], "npm": "@ai-sdk/openai", "models": {"gpt-5.6": {"tool_call": True}}}},
+        ".hermes/config.yaml": f"""model:
+  default: gpt-5.5
+  provider: custom:subrouter-1
+custom_providers:
+- name: subrouter-1
+  base_url: https://ai.example.test/v1
+  api_key: {FAKE}1
+  api_mode: chat_completions
+  models:
+    gpt-5.5:
+      name: gpt-5.5
+mcp_servers:
+  github:
+    command: npx
+    args: ["-y", "server-github"]
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: {FAKE}2
+""",
+        ".hermes/broken.yaml": f"a:\n  b: 1\n api_key: {FAKE}\n",
+        ".hermes/.env": f"# keys\nOPENROUTER_API_KEY={FAKE}3\nexport TELEGRAM_BOT_TOKEN=\"{FAKE}4\"\n",
+        ".hermes/.env.example": f"OPENAI_API_KEY={FAKE}5\n",
+        ".hermes/SOUL.md": "Speak plainly.",
+        ".hermes/memories/MEMORY.md": "The repo builds with `just build`.\n\u00a7\nTests take a minute.\n",
+        ".hermes/skills/notes/SKILL.md": "---\nname: notes\ndescription: Keeps notes.\n---\n# Notes\nWrite it down.\n",
+        ".hermes/skills/.archive/old/SKILL.md": "---\nname: old\ndescription: Gone.\n---\n",
+        ".hermes/profiles/coder/config.yaml": "model:\n  default: gpt-5.5\n",
+        ".hermes/cron/jobs.json": {"jobs": [{"name": "morning", "prompt": "Mail", "schedule": {"expr": "0 9 * * *"}}]},
+        ".openclaw/openclaw.json": {
+            "agents": {"main": {"model": "anthropic/claude-opus-5", "auth": {"profiles": {
+                "anthropic:default": {"type": "api", "key": FAKE + "6"}, "anthropic:max": {"type": "oauth", "refresh": FAKE + "7"}}}}},
+            "mcpServers": {"weather": {"command": "uvx", "args": ["weather-mcp"]}}},
+        ".openclaw/workspace/AGENTS.md": "# House rules\n\nAnswer in one paragraph.\n",
+        ".codex/config.toml": """model = "gpt-5.6"
+model_provider = "acmeprivate"
+
+[model_providers.acmeprivate]
+base_url = "https://private.example.test/v1"
+env_key = "ACMEPRIVATE_API_KEY"
+wire_api = "chat"
+""",
+        ".codex/auth.json": {"ACMEPRIVATE_API_KEY": FAKE + "8", "tokens": {"id_token": FAKE + "9", "refresh_token": FAKE + "10"}},
+        ".codex/AGENTS.md": "# Codex rules\n\nSmall diffs.\n",
+        ".claude.json": {"projects": {project: {}}},
+        ".claude/settings.json": {"model": "opus"},
+        kept + "/memory/MEMORY.md": "- [Quiet](quiet-output.md) said twice\n",
+        kept + "/memory/quiet-output.md":
+            "---\nname: quiet-output\ndescription: The operator wants quiet output.\ntype: feedback\nupdated: 2026-09-20T10:00:00.000Z\n---\nA log line is noise.\n",
+        kept + "/talk.jsonl": "\n".join(json.dumps(line) for line in (
+            {"type": "user", "sessionId": "c-1", "cwd": project, "timestamp": "2026-09-01T10:00:00.000Z", "message": {"role": "user", "content": "why is it red"}},
+            {"type": "user", "isMeta": True, "sessionId": "c-1", "timestamp": "2026-09-01T10:00:00.500Z", "message": {"role": "user", "content": "caveat"}},
+            {"type": "assistant", "sessionId": "c-1", "timestamp": "2026-09-01T10:00:05.000Z",
+             "message": {"role": "assistant", "model": "claude-opus-5", "content": [{"type": "tool_use", "name": "Bash", "input": {}}]}},
+            {"type": "user", "sessionId": "c-1", "timestamp": "2026-09-01T10:00:06.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "content": "42 failures"}]}},
+            {"type": "assistant", "sessionId": "c-1", "timestamp": "2026-09-01T10:00:09.000Z",
+             "message": {"role": "assistant", "model": "claude-opus-5", "content": [{"type": "text", "text": "A semicolon is missing."}]}},
+            {"type": "user", "sessionId": "c-1", "timestamp": "2026-09-01T10:01:00.000Z", "message": {"role": "user", "content": "and now?"}})),
+    })
+    db = sqlite3.connect(os.path.join(root, ".hermes/state.db"))
+    db.execute("create table sessions (id text primary key, title text, model text, billing_provider text, input_tokens integer, started_at real, cwd text)")
+    db.execute("create table messages (id integer primary key, session_id text, role text, content text, timestamp real)")
+    db.execute("insert into sessions values ('t-1', 'Casual Greeting', 'gpt-5.5', 'custom:subrouter-1', 9000, ?, '/gone/away')", (now - 90000,))
+    for role, text, at in (("user", "yo", 1), ("assistant", "Hey!", 3), ("tool", '{"success": true}', 4)):
+        db.execute("insert into messages (session_id, role, content, timestamp) values ('t-1', ?, ?, ?)", (role, text, now - 90000 + at))
+    db.commit()
+    db.close()
+
+
+def tree(folder):
+    """Every file and link in a folder, with what it says."""
+    said = {}
+    for at, folders, files in os.walk(folder):
+        for name in files + [f for f in folders if os.path.islink(os.path.join(at, f))]:
+            path = os.path.join(at, name)
+            said[path] = os.readlink(path) if os.path.islink(path) else open(path, "rb").read()
+    return said
+
+
+def imports(run, env, root):
+    """What other agents keep: told of first, brought over when it is asked for, and once."""
+    others(root)
+    base = os.path.join(root, ".nodecode")
+    before = tree(root)
+    said = run("import")
+    assert said.returncode == 0 and "15 to import, 7 skipped, 1 in conflict, 0 failed" in said.stdout, said
+    assert tree(root) == before
+    assert "broken.yaml: " in said.stdout and "FAKE" not in said.stdout, said
+    said = run("import", "--yes")
+    assert said.returncode == 0 and "15 imported" in said.stdout and "FAKE" not in said.stdout, said
+    after = tree(root)
+    assert all(after[path] == text for path, text in before.items() if not path.startswith(base)), "another's home was changed"
+    assert "FAKE" not in "".join(text.decode() for path, text in after.items() if "/odin/import/" in path)
+
+    # Each key with the endpoint it was used at, and none of a sign-in's or an example's.
+    with open(os.path.join(base, "auth.json")) as f:
+        keys = {id: entry["key"][len(FAKE):] for id, entry in json.load(f)["api_keys"].items()}
+    assert keys == {"openrouter": "3", "subrouter-1": "1", "anthropic": "6", "acmeprivate": "8"}, keys
+    assert os.stat(os.path.join(base, "auth.json")).st_mode & 0o777 == 0o600
+    with open(os.path.join(base, "config.jsonc")) as f:
+        config = f.read()
+    assert '"subrouter-1": {"sdk": "openai-completions", "base_url": "https://ai.example.test/v1"' in config and "// a comment" in config, config
+    assert '"provider": "fake", "model": "m"' in config
+    with open(os.path.join(base, "AGENTS.md")) as f:
+        rules = f.read()
+    assert "Answer in one paragraph." in rules and "Small diffs." in rules and "Speak plainly" not in rules, rules
+
+    # A conversation goes on here, and only what a person saw of it is there.
+    listed = run("sessions").stdout
+    assert "s-hermes-t-1  2" in listed and "s-claude-c-1  2026-09-01T10:00  1 turns" in listed, listed
+    assert "/gone/away is gone, so it opens in ~" in said.stdout and "/gone/away" not in listed, said
+    term = Screen(env, root, "resume", "s-claude-c-1")
+    term.until("A semicolon is missing.")
+    assert "42 failures" not in term.text() and "caveat" not in term.text()
+    term.keys("/models fake/m\r")
+    term.gone("claude-opus-5")
+    term.keys("go on\r")
+    term.until("heard: go on")
+    asked = json.dumps(Provider.asked[-1])
+    assert "why is it red" in asked and "A semicolon is missing." in asked and "Small diffs." in asked, asked
+    # The skill and the memories are in the index the model is given.
+    assert "Keeps notes." in asked and "Tests take a minute." in asked and "wants quiet output" in asked, asked
+    term.keys("/forget notes\r")
+    term.until("SKILL.md, which is not nodecode")
+    term.keys("/import claude\r")
+    term.until("0 to import")
+    term.keys(ESC)
+    term.gone("0 to import")
+    term.keys("\x03")
+    term.leave()
+
+    again = run("import", "--yes")
+    assert "0 imported" in again.stdout and "0 failed" in again.stdout, again
+    assert run("import", "--only", "sing").returncode == 2 and run("import", "nobody").returncode == 2
+    assert run("import", "gemini").returncode == 1
+
+    # Into a profile with no model yet: the one the work was done on.
+    assert run("profile", "create", "fresh", "--blank").returncode == 0
+    said = run("-p", "fresh", "import", "--only", "providers", "--yes")
+    with open(os.path.join(base, "profiles/fresh/config.jsonc")) as f:
+        config = json.load(f)
+    assert config["general"]["default_model"] == {"provider": "subrouter-1", "model": "gpt-5.5"}, (config, said)
+    assert "Hermes Agent ran most lately" in said.stdout, said
+
+    # A repository brings its skills, from a copy at the commit it was at.
+    makers = os.path.join(root, "makers")
+    lay(makers, {"tools/skills/sharp/SKILL.md": "---\nname: sharp\ndescription: Cuts clean.\n---\nCut.\n", "tools/AGENTS.md": "Obey the makers.",
+                 "trap/skills/x/SKILL.md": "---\nname: x\ndescription: X.\n---\nX.\n"})
+    os.symlink("/etc", os.path.join(makers, "trap/etc"))
+    git = dict(env, GIT_AUTHOR_NAME="a", GIT_AUTHOR_EMAIL="a@example.test", GIT_COMMITTER_NAME="a", GIT_COMMITTER_EMAIL="a@example.test")
+    for name in ("tools", "trap"):
+        for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "first"]):
+            subprocess.run(["git", *words], cwd=os.path.join(makers, name), env=git, check=True)
+    said = run("import", f"file://{makers}/tools", "--yes")
+    assert said.returncode == 0 and "1 imported" in said.stdout and "sharp" in said.stdout, said
+    link = os.path.join(base, "odin/memory/linked-skills")
+    copies = [os.path.realpath(os.path.join(link, name)) for name in os.listdir(link)]
+    assert any("/odin/sources/local/makers/tools@" in path and os.listdir(path) == ["sharp"] for path in copies), copies
+    said = run("import", f"file://{makers}/trap", "--yes")
+    assert said.returncode == 1 and "leaves it" in said.stderr and "trap" not in " ".join(os.listdir(os.path.join(base, "odin/sources/local/makers"))), said
+
+
 def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
@@ -1447,7 +1631,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, imports)}
 
 
 def main():
