@@ -1,5 +1,6 @@
 package snapshot
 
+import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -103,10 +104,15 @@ what_the_copies_cannot_see_is_not_overwritten :: proc(t: ^testing.T) {
 @(test)
 only_a_project_is_copied :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	home := real(os.get_env("HOME", context.allocator))
-	for folder in ([]string{"/", "/tmp", "/usr", home, fmt.tprintf("%s/.nodecode", home), fmt.tprintf("%s/.nodecode/odin", home)}) {
+	home := real(sys.own_home())
+	for folder in ([]string{home[:strings.index_byte(home, '/') + 1], home, fmt.tprintf("%s/.nodecode", home), fmt.tprintf("%s/.nodecode/odin", home)}) {
 		testing.expect(t, !is_project(folder), folder)
 	}
+	for shared in sys.shared_folders() {
+		if there := real(shared); there != "" {
+			testing.expect(t, !is_project(there), there)
+		}
+	}
 	testing.expect(t, is_project(fmt.tprintf("%s/.nodecode-notes", home)))
-	testing.expect(t, is_project("/tmp/work"))
+	testing.expect(t, is_project(fmt.tprintf("%s/work", real(os.get_env("TEMP", context.temp_allocator) if ODIN_OS == .Windows else "/tmp"))))
 }

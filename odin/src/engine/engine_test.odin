@@ -342,9 +342,10 @@ a_loop_is_told_from_repetition :: proc(t: ^testing.T) {
 @(test)
 a_dialect_carries_images_its_own_way :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	file := "/tmp/nc-engine-test.png"
+	folder, _ := os.make_directory_temp("", "nc-*", context.temp_allocator)
+	defer os.remove_all(folder)
+	file := fmt.tprintf("%s/seen.png", folder)
 	_ = os.write_entire_file(file, "PNG")
-	defer os.remove(file)
 	image := []Image{{file, "image/png"}}
 	m := Message{role = .Assistant}
 	append(&m.calls, Tool_Call{id = "a", name = "eval", arguments = "{}"}, Tool_Call{id = "b", name = "eval", arguments = "{}"})

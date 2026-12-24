@@ -1,5 +1,7 @@
 package proc_run
 
+import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:thread"
@@ -18,7 +20,9 @@ output_and_status_come_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.exit_code, 3)
 	testing.expect_value(t, r.ending, Ending.Exited)
 	testing.expect_value(t, run({argv = {"no-such-program-here"}}, context.temp_allocator).exit_code, 127)
-	testing.expect_value(t, run({argv = {"pwd"}, directory = "/"}, context.temp_allocator).output, "/\n")
+	testing.expect_value(t, run({argv = {"ls", "proc_run.odin"}, directory = #directory}, context.temp_allocator).output, "proc_run.odin\n")
+	testing.expect_value(t, run({argv = {"ls"}, directory = "/no/such/folder"}, context.temp_allocator).exit_code, 126)
+	testing.expect_value(t, run({argv = {"sh", "-c", `echo "$NC_ONE" "${NC_TWO-gone}"`}, environment = {"NC_ONE=a \"b\" c\\", "NC_TWO"}}, context.temp_allocator).output, "a \"b\" c\\ gone\n")
 }
 
 @(test)
@@ -31,10 +35,12 @@ a_background_grandchild_does_not_hold_the_call :: proc(t: ^testing.T) {
 
 @(test)
 a_timeout_kills_the_whole_group :: proc(t: ^testing.T) {
-	r := sh("sleep 31.4159 & sleep 31.4159", 200 * time.Millisecond)
+	folder, _ := os.make_directory_temp("", "nc-*", context.temp_allocator)
+	defer os.remove_all(folder)
+	r := run({argv = {"sh", "-c", "(sleep 1; echo late >late) & sleep 30"}, directory = folder, timeout = 200 * time.Millisecond}, context.temp_allocator)
 	testing.expect_value(t, r.ending, Ending.Timed_Out)
-	left := sh("sleep 0.1; pgrep -f 'sleep 31[.]4159' || true")
-	testing.expect_value(t, left.output, "")
+	time.sleep(1500 * time.Millisecond)
+	testing.expect(t, os.is_directory(folder) && !os.exists(fmt.tprintf("%s/late", folder)))
 }
 
 @(test)

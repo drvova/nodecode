@@ -205,7 +205,7 @@ nc.print(nc.index("PUSH"))`})
 	begins := index(seat)
 	testing.expect(t, strings.contains(begins, "[memory]\ntabs: Use tabs.") && strings.contains(begins, "[work]\ndeploy: How to ship.") && strings.contains(begins, "[layer]\ntwice :: proc(n: int) -> int"), begins)
 	// Another project does not read this one's.
-	testing.expect(t, !strings.contains(index(sit(o, "/usr")), "deploy"))
+	testing.expect(t, !strings.contains(index(sit(o, fmt.tprintf("%s/elsewhere", o.root))), "deploy"))
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.remember("twice", "x")`}), "already the name of"))
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.remember("../x", "x")`}), "cannot name it"))
 	before := gone_count(o)

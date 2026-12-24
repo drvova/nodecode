@@ -16,11 +16,16 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	argv := make([dynamic]cstring, context.temp_allocator)
 	if len(options.environment) > 0 {
 		append(&argv, "env")
+		// It takes no option after the first variable.
 		for change in options.environment {
 			if !strings.contains_rune(change, '=') {
-				append(&argv, "-u")
+				append(&argv, "-u", strings.clone_to_cstring(change, context.temp_allocator))
 			}
-			append(&argv, strings.clone_to_cstring(change, context.temp_allocator))
+		}
+		for change in options.environment {
+			if strings.contains_rune(change, '=') {
+				append(&argv, strings.clone_to_cstring(change, context.temp_allocator))
+			}
 		}
 	}
 	for arg in options.argv {

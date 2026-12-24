@@ -30,7 +30,8 @@ jobs:
           curl -fsSL --retry 3 -o "$temp/odin.zip" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-windows-amd64-dev-2026-12.zip
           echo "d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8  $temp/odin.zip" | sha256sum -c
           mkdir "$temp/odin"
-          unzip -q "$temp/odin.zip" -d "$temp/odin"
+          # The system's own reads a zip.
+          "$SYSTEMROOT/System32/tar.exe" -xf "$temp/odin.zip" -C "$temp/odin"
           compiler=$(find "$temp/odin" -name odin.exe | head -n 1)
           "$compiler" report
           echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
