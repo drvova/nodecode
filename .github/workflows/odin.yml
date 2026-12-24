@@ -100,7 +100,9 @@ jobs:
           grep "^ok   compiler .*nodecode-odin" said
           if [ "$RUNNER_OS" = Windows ]; then
             release="$(cygpath -m "$LOCALAPPDATA")/Programs/nodecode-odin/$(git rev-parse --short=9 HEAD)"
-            NODECODE_ODIN="$release/odin/odin.exe" python odin/test/e2e.py "$release/nodecode-odin.exe"
+            # Outside its install, as the test makes installs of its own.
+            cp "$release/nodecode-odin.exe" "$RUNNER_TEMP/"
+            NODECODE_ODIN="$release/odin/odin.exe" python odin/test/e2e.py "$RUNNER_TEMP/nodecode-odin.exe"
           fi
       - uses: actions/upload-artifact@v4
         if: matrix.part == 'release' && github.ref == 'refs/heads/main'
