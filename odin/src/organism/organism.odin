@@ -49,6 +49,9 @@ Organism :: struct {
 	declared:                   string,
 	compiler, compiler_version: string,
 	root, cells_folder, memory: string,
+	// The config as it last read, for the cells that run.
+	settings_lock:              sync.Mutex,
+	settings:                   string,
 	// The record of what is used.
 	ledger:                     string,
 	service:                    Service,

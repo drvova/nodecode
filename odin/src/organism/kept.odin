@@ -42,7 +42,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		if verb == .Hear {
 			// As the config is at this message. Without the lock: the cell may be being turned off.
 			rules: string
-			if rules, problem = access_text(o, e.cell); problem != "" {
+			if rules, problem = access_text(o, e.cell, true); problem != "" {
 				return
 			}
 			joined := make([dynamic]string, 0, len(arguments) + 1, context.temp_allocator)
@@ -83,7 +83,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 				return "", "outside a cell a setting is named CELL.KEY"
 			}
 			// Without the lock: a cell asks this as it is being turned on or off.
-			return setting(o, e.cell, cell)
+			return setting(o, e.cell, cell, true)
 		}
 		sync.guard(&o.lock)
 		c := cell_named(o, cell)
@@ -93,12 +93,12 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		if type_of(wire.at(c.manifest, "settings", key)) == "secret" {
 			return "", fmt.aprintf("%s.%s is a secret, which only %s itself reads", cell, key, cell)
 		}
-		return setting(o, c, key)
+		return setting(o, c, key, true)
 	case .Settings:
 		if e.cell == nil {
 			return "", "only a cell has settings of its own"
 		}
-		return resolved_settings(o, e.cell)
+		return resolved_settings(o, e.cell, true)
 	case .Http:
 		return fetched(e, arguments[0], arguments[1], arguments[2], strconv.parse_int(arguments[3], 10) or_else 60, headers_of(arguments[4:]))
 	case .Socket_Open:

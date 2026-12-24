@@ -695,8 +695,30 @@ commands :: proc(o: ^Organism) -> []Command {
 	return found[:]
 }
 
+// settings_file is the config as it is now. For a cell that is running, one that
+// is there and does not read is as it last did: whoever saves it may be halfway,
+// and what the cell carries would end with it.
 @(private)
-settings_file :: proc(o: ^Organism) -> (config: wire.Value, problem: string) {
+settings_file :: proc(o: ^Organism, running := false) -> (config: wire.Value, problem: string) {
+	file := fmt.tprintf("%s/config.jsonc", o.root)
+	data, err := os.read_entire_file(file, context.temp_allocator)
+	if err == nil {
+		if value, ok := wire.parse(string(data), true); ok && wire.is_object(value) {
+			sync.guard(&o.settings_lock)
+			if o.settings != string(data) {
+				delete(o.settings, runtime.heap_allocator())
+				o.settings = strings.clone(string(data), runtime.heap_allocator())
+			}
+			return value, ""
+		}
+	}
+	if running && os.exists(file) {
+		sync.guard(&o.settings_lock)
+		if o.settings != "" {
+			config, _ = wire.parse(o.settings, true)
+			return
+		}
+	}
 	return home.read_settings({root = o.root}, "config.jsonc", true)
 }
 
