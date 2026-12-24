@@ -2552,7 +2552,9 @@ class Relay:
 
     def tell(self, **control):
         with self.lock:
+            print("PROBE relay", int(time.time() * 1000) % 1000000, "says", control["t"], control.get("s"), flush=True)
             self.frame(self.line, 1, json.dumps(control).encode())
+            print("PROBE relay", int(time.time() * 1000) % 1000000, "said", control["t"], control.get("s"), flush=True)
 
     def serve_line(self, connection):
         file = connection.makefile("rb")
@@ -2577,6 +2579,7 @@ class Relay:
         try:
             while True:
                 kind, _, data = self.unframe(file)
+                print("PROBE relay", int(time.time() * 1000) % 1000000, "heard", kind, data[:40], flush=True)
                 if kind == 8:
                     return
                 if kind == 1:
@@ -2941,6 +2944,8 @@ def imports(run, env, root):
     term.gone("claude-opus-5")
     term.keys("go on\r")
     term.until("heard: go on")
+    # Ctrl-C ends a turn that still runs before it leaves.
+    term.until("Completed in")
     asked = json.dumps(Provider.asked[-1])
     assert "why is it red" in asked and "A semicolon is missing." in asked and "Small diffs." in asked, asked
     # The skill and the memories are in the index the model is given.
@@ -3023,7 +3028,7 @@ def drive(part):
         try:
             part(run, env, root)
         except BaseException:
-            if os.path.exists(posixpath.join(root, "probe")): print("PROBE said", open(posixpath.join(root, "probe")).read()[-1500:], flush=True)  # PROBE
+            if os.path.exists(posixpath.join(root, "probe")): print("PROBE said", open(posixpath.join(root, "probe")).read()[-4000:], flush=True)  # PROBE
             raise
         finally:
             for process in STARTED:

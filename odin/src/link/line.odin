@@ -234,7 +234,9 @@ listen :: proc(l: ^Link) {
 	defer delete(said)
 	for {
 		free_all(context.temp_allocator)
-		switch http.next_message(l.ws, &said) {
+		PROBE_kind := http.next_message(l.ws, &said)
+		fmt.eprintln("PROBE", time.now()._nsec / 1000000 % 1000000, "heard", PROBE_kind, string(said[:min(60, len(said))]) if PROBE_kind == .Text else "")
+		switch PROBE_kind {
 		case .Closed:
 			return
 		case .Binary:

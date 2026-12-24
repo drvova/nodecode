@@ -262,5 +262,9 @@ transmit_frame :: proc(ws: ^Websocket, op: Opcode, final: bool, payload: []byte)
 	append(&frame, ..payload)
 	unmask(frame[at:], mask)
 	sync.guard(&ws.writing)
-	return ws.transmit(ws.data, frame[:])
+	PROBE_ok := ws.transmit(ws.data, frame[:])
+	if ws.client {
+		fmt.eprintln("PROBE", time.now()._nsec / 1000000 % 1000000, "transmitted", len(frame), PROBE_ok)
+	}
+	return PROBE_ok
 }

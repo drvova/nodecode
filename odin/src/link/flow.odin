@@ -171,7 +171,9 @@ run :: proc(flow: ^Flow) {
 	if flow.socket {
 		bridge(flow)
 	} else {
+		fmt.eprintln("PROBE", time.now()._nsec / 1000000 % 1000000, "flow", flow.id)
 		reply := answer(flow)
+		fmt.eprintln("PROBE", time.now()._nsec / 1000000 % 1000000, "answered", flow.id, reply.status)
 		if flow.method == "HEAD" {
 			reply.body = ""
 		}
@@ -180,6 +182,7 @@ run :: proc(flow: ^Flow) {
 			send_data(flow, transmute([]byte)reply.body)
 		}
 	}
+	fmt.eprintln("PROBE", time.now()._nsec / 1000000 % 1000000, "sent", flow.id)
 	// Not under the lock: a slow line must not keep a person from cutting it.
 	if forget(flow) {
 		control(l.ws, flow.id, "end")
