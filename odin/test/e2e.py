@@ -1898,6 +1898,8 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
                  {"name": "liar", "description": "Something else.", "git": "https://cells.test/greeter", "commit": commit}]
     term.say("/quit")
     term.tty.wait()
+    # Or the next joins it, which knows neither of these.
+    ended(root)
     env.update(NODECODE_HUB_INDEX=f"http://127.0.0.1:{server.server_port}/index", NODECODE_COMMUNITY_INDEX=f"http://127.0.0.1:{server.server_port}/community")
     looked = run("add", "nc://greeter")
     assert looked.returncode == 1 and commit in looked.stdout and "nothing is installed" in looked.stdout, looked
@@ -1924,6 +1926,7 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
         f.write("2")
     careful = run(stdin="hello")
     assert careful.returncode == 0 and "loaded nothing that is kept" in careful.stderr, careful
+    ended(root)
     assert run(stdin="hello").stderr == ""
 
     # A start without a compiler never came to what is kept, so it counts against none of it.
