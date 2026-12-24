@@ -58,7 +58,7 @@ SBCL evaluates forms in its own image. Odin has no eval, so one evaluation is:
 
 1. The call's `define` is split into declarations. They are laid over the kept
    ones, and all of it is compiled with the call's `run` as one shared library.
-2. A forked child loads the library first. A package variable's initializer runs
+2. A child process loads the library first. A package variable's initializer runs
    while loading, and a crash there would leave the dynamic loader locked.
 3. The library is loaded into this process and `run` is called on a thread of
    its own.
@@ -70,9 +70,9 @@ small evaluation takes about 0.3 s, nearly all of it the compiler.
 
 **What a failure does.** A panic, a failed bounds check, a nil pointer, runaway
 recursion and a stopped evaluation all end that evaluation only. Its thread is
-parked, not unwound, and nothing is kept. Each thread has a 64 MB guard region
-under its stack, because a frame larger than the usual one-page guard steps over
-it into the next thread's stack.
+parked, not unwound, and nothing is kept. On Linux each thread has a 64 MB guard
+region under its stack, because a frame larger than the usual one-page guard steps
+over it into the next thread's stack. Windows touches a large frame page by page.
 
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
@@ -282,7 +282,9 @@ definitions as the Lisp image does. So one script does the whole of it.
 `release/install.sh` fetches a release, checks its sum, runs it, has its compiler
 build a small library, and only then moves the link `current`. `nodecode-odin
 update` and the organism's own look at the channel both run the one that lies
-beside the program.
+beside the program. On Windows the shell of Git for Windows runs the same
+script. `current` is a file with the label there, and `bin/nodecode-odin.exe`, a
+copy of the program that no update touches, starts the release it names.
 
 No running process is changed. A background gateway compares `current` with its
 own release every five seconds, whoever moved it, and ends once no turn and no
@@ -298,7 +300,25 @@ lies in the install, not in a home.
 A release has Odin's own download of the compiler in it, 56 of its 58 MB:
 few systems package Odin, and what was kept has to compile again with the
 version it was written for. `clang`, the C library's development files, git and
-SQLite come from the system.
+SQLite come from the system. On Windows that is Git for Windows, and the C++ build
+tools of Visual Studio with a Windows SDK for their libraries; SQLite is the
+system's `winsqlite3.dll`.
+
+## Windows
+
+What each system does its own way is in `src/sys`, `src/proc_run`,
+`src/organism/guard_*.odin` and `src/service`, in files named for it. Paths have
+`/` everywhere inside, and `\` only where Windows is handed one.
+
+- **`sh` is Git for Windows'**, for the agent's commands too.
+- **A command and all it starts are one job**, which ends as a whole.
+- **A folder that profiles share is a junction.** The sign-in file is a symbolic
+  link where the account may make one, with developer mode on, and else a copy: a
+  key saved in one profile is then not in the other.
+- **Private files have the rights of the folder they are in**, which under a
+  person's own folder are theirs alone. Windows has no file modes.
+- **Nothing runs in the background by itself.** `gateway on` says so, and `serve`
+  in a terminal does the same. An update reaches it at its next start.
 
 ## The web page
 
@@ -495,5 +515,5 @@ a note rather than guess. No home but the tests' own has been imported yet.
   tabs of `/usage`. What belongs to a later stage comes with it.
 - **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.
 - **Each request opens a connection of its own.**
-- **Stopping a loop that never leaves its own code works on Linux only.** It
-  needs the thread's program counter, read from the platform's signal frame.
+- **Stopping a loop that never leaves its own code** needs the thread's program
+  counter, which is read on Linux, and on Windows on x86_64.

@@ -20,9 +20,9 @@ import "core:time"
 
 @(private)
 PROGRAM :: "nodecode-odin"
-// As in the names of a release's files. There are none for other systems yet.
+// As in the names of a release's files.
 @(private)
-PLATFORM :: "x86_64-linux"
+PLATFORM :: "x86_64-windows" when ODIN_OS == .Windows else "x86_64-linux"
 
 // How long the fetch of a release may take over a slow line.
 @(private)
@@ -67,11 +67,12 @@ install_of :: proc(program: string) -> (i: Install, ok: bool) {
 
 // current is the label of the release that runs from now on.
 current :: proc(root: string) -> string {
-	target, err := os.read_link(fmt.tprintf("%s/current", root), context.temp_allocator)
-	label := target
+	path := fmt.tprintf("%s/current", root)
 	when ODIN_OS == .Windows {
-		// A junction leads to a whole path.
-		_, label = os.split_path(target)
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		label := strings.trim_space(string(data))
+	} else {
+		label, err := os.read_link(path, context.temp_allocator)
 	}
 	return label if err == nil && is_label(label) else ""
 }
@@ -80,9 +81,27 @@ current :: proc(root: string) -> string {
 // update moves, when an install has it.
 program :: proc() -> (path: string, ok: bool) {
 	if i, found := installed(); found {
-		return fmt.tprintf("%s/current/%s", i.root, PROGRAM), true
+		return fmt.tprintf("%s/bin/%s.exe" when ODIN_OS == .Windows else "%s/current/%s", i.root, PROGRAM), true
 	}
 	return sys.own_program()
+}
+
+// launch runs the current release's program in place of this one, when this is
+// an install's bin/nodecode-odin.exe: a copy that no update has to touch while
+// it runs, and that starts what `current` names at that moment.
+launch :: proc() -> (problem: string) {
+	when ODIN_OS == .Windows {
+		self := sys.own_program() or_else ""
+		folder, _ := os.split_path(self)
+		root, name := os.split_path(folder)
+		if label := current(root); name == "bin" && label != "" {
+			argv := make([dynamic]string, context.temp_allocator)
+			append(&argv, fmt.tprintf("%s/%s/%s.exe", root, label, PROGRAM))
+			append(&argv, ..os.args[1:])
+			return sys.replace(argv[:])
+		}
+	}
+	return ""
 }
 
 // is_label has the rule of install.sh: a label becomes a folder there.
@@ -118,6 +137,11 @@ build_in :: proc(folder: string) -> (b: Build, ok: bool) {
 	}
 	return build_of(string(data))
 }
+
+// What comes before a folder's own path in a host's address. A path on Windows
+// starts with its drive.
+@(private)
+FOLDER :: "file:///" when ODIN_OS == .Windows else "file://"
 
 @(private)
 Mode :: enum {
@@ -175,7 +199,7 @@ newest :: proc(s: Settings) -> (b: Build, problem: string) {
 	pointer := fmt.tprintf("%s/%s-%s-%s", s.host, PROGRAM, s.channel, PLATFORM)
 	text: string
 	if strings.has_prefix(pointer, "file://") {
-		data, err := os.read_entire_file(pointer[len("file://"):], context.temp_allocator)
+		data, err := os.read_entire_file(pointer[len(FOLDER):], context.temp_allocator)
 		if err != nil {
 			return b, fmt.aprintf("the %s channel did not answer: %s: %v", s.channel, pointer, err)
 		}

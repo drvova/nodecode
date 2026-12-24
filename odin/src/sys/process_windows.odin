@@ -16,6 +16,8 @@ Start :: enum {
 	In_A_Job,
 	// It shows no window, and no Ctrl-C of this terminal reaches it.
 	Apart,
+	// It ends when this process does, which what it starts does not.
+	With_Us,
 }
 
 foreign import kernel32 "system:Kernel32.lib"
@@ -23,6 +25,7 @@ foreign import kernel32 "system:Kernel32.lib"
 foreign kernel32 {
 	CreateJobObjectW :: proc(attributes: rawptr, name: win.LPCWSTR) -> win.HANDLE ---
 	AssignProcessToJobObject :: proc(job, process: win.HANDLE) -> win.BOOL ---
+	SetInformationJobObject :: proc(job: win.HANDLE, class: win.DWORD, info: rawptr, size: win.DWORD) -> win.BOOL ---
 	TerminateJobObject :: proc(job: win.HANDLE, code: win.UINT) -> win.BOOL ---
 }
 
@@ -81,7 +84,7 @@ start :: proc(argv: []string, directory: string, standard: [3]FD, how: bit_set[S
 	}
 
 	flags := win.DWORD(win.EXTENDED_STARTUPINFO_PRESENT | win.CREATE_UNICODE_ENVIRONMENT)
-	if .In_A_Job in how {
+	if how & {.In_A_Job, .With_Us} != {} {
 		flags |= win.CREATE_SUSPENDED
 	}
 	if .Apart in how {
@@ -96,8 +99,24 @@ start :: proc(argv: []string, directory: string, standard: [3]FD, how: bit_set[S
 		return {}, fmt.aprintf("%s cannot be run: %s", argv[0], failure())
 	}
 	process.handle = made.hProcess
-	if .In_A_Job in how {
+	if how & {.In_A_Job, .With_Us} != {} {
 		process.job = CreateJobObjectW(nil, nil)
+		if .With_Us in how {
+			EXTENDED_LIMITS, SILENT_BREAKAWAY, KILL_ON_CLOSE :: 9, 0x1000, 0x2000
+			Limits :: struct {
+				times:    [2]i64,
+				flags:    win.DWORD,
+				sets:     [2]uint,
+				active:   win.DWORD,
+				affinity: uint,
+				classes:  [2]win.DWORD,
+				io:       [6]u64,
+				memory:   [4]uint,
+			}
+			#assert(size_of(Limits) == 144)
+			limits := Limits{flags = SILENT_BREAKAWAY | KILL_ON_CLOSE}
+			SetInformationJobObject(process.job, EXTENDED_LIMITS, &limits, size_of(limits))
+		}
 		AssignProcessToJobObject(process.job, process.handle)
 		win.ResumeThread(made.hThread)
 	}

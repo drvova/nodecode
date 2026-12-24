@@ -1,7 +1,6 @@
 package release
 
 import "../wire"
-import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -12,6 +11,17 @@ place :: proc(t: ^testing.T, file, text: string) {
 	folder, _ := os.split_path(file)
 	os.make_directory_all(folder)
 	testing.expect_value(t, os.write_entire_file(file, text), nil)
+}
+
+// point makes a release current as install.sh does.
+@(private = "file")
+point :: proc(t: ^testing.T, root, label: string) {
+	path := fmt.tprintf("%s/current", root)
+	when ODIN_OS == .Windows {
+		place(t, path, fmt.tprintf("%s\n", label))
+	} else {
+		testing.expect_value(t, os.symlink(label, path), nil)
+	}
 }
 
 @(private = "file")
@@ -41,7 +51,7 @@ test_install_is_known_by_its_layout :: proc(t: ^testing.T) {
 	// Unpacked by hand, it is no install.
 	_, ok := install_of(program)
 	testing.expect(t, !ok)
-	sys.link("abc" if ODIN_OS != .Windows else fmt.tprintf("%s/abc", root), fmt.tprintf("%s/current", root))
+	point(t, root, "abc")
 	i: Install
 	i, ok = install_of(program)
 	testing.expect(t, ok)
@@ -83,9 +93,9 @@ test_poller_only_says_what_is_not_its_to_do :: proc(t: ^testing.T) {
 	defer os.remove_all(root)
 	i := Install{root, {"abc", 100}}
 	place(t, fmt.tprintf("%s/abc/release", root), "abc 100\n")
-	sys.link("abc" if ODIN_OS != .Windows else fmt.tprintf("%s/abc", root), fmt.tprintf("%s/current", root))
+	point(t, root, "abc")
 	pointer := fmt.tprintf("%s/%s-stable-%s", root, PROGRAM, PLATFORM)
-	s := Settings{.Auto, "stable", fmt.tprintf("file://%s", root), 30}
+	s := Settings{.Auto, "stable", fmt.tprintf("%s%s", FOLDER, root), 30}
 
 	says :: proc(t: ^testing.T, i: Install, s: Settings, part: string, loc := #caller_location) {
 		said, problem := look(i, s)

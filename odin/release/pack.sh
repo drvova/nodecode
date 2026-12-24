@@ -27,8 +27,13 @@ while [ $# -gt 0 ]; do
         *) commit=$1; shift ;;
     esac
 done
-[ "$(uname -sm)" = "Linux x86_64" ] || die "only Linux on x86_64 can be packed for now"
-platform=x86_64-linux
+# A release is packed on the system it is for: on Windows in Git Bash.
+exe= platform=x86_64-linux
+case "$(uname -sm)" in
+    "Linux x86_64") ;;
+    MINGW*x86_64|MSYS*x86_64) exe=.exe platform=x86_64-windows ;;
+    *) die "only Linux and Windows on x86_64 can be packed" ;;
+esac
 # The oldest C library a release is to run on: Debian 12, Ubuntu 22.04.
 glibc=2.34
 
@@ -44,25 +49,34 @@ git -C "$(git -C "$here" rev-parse --show-toplevel)" archive "$commit" | tar -x 
 tree="$work/$name"
 compiler=$("${NODECODE_ODIN:-odin}" root)
 mkdir -p "$tree/odin"
-cp -r "$compiler"/{odin,base,core,LICENSE} "$tree/odin/"
-if readelf -l "$tree/odin/odin" | grep -q INTERP; then
+cp -r "$compiler"/{odin$exe,base,core,LICENSE} "$tree/odin/"
+if [ -n "$exe" ]; then
+    cp "$compiler"/*.dll "$tree/odin/"
+    # The one of its linkers that it uses unasked, and its assembler.
+    mkdir "$tree/odin/bin"
+    cp -r "$compiler"/bin/{radlink.exe,RAD-LICENSE,nasm} "$tree/odin/bin/"
+elif readelf -l "$tree/odin/odin" | grep -q INTERP; then
     die "$compiler/odin needs libraries of this system. Pack with one of Odin's own downloads (https://odin-lang.org/docs/install/)"
 fi
 
 # Built where nobody's folders are in the paths that the program keeps.
-NODECODE_ODIN="$tree/odin/odin" VERSION=$label "$work/odin/build.sh"
-cp "$work/odin/build/nodecode-odin" "$work/odin/release/install.sh" "$work/LICENSE" "$tree/"
+NODECODE_ODIN="$tree/odin/odin$exe" VERSION=$label "$work/odin/build.sh"
+cp "$work/odin/build/nodecode-odin$exe" "$work/odin/release/install.sh" "$work/LICENSE" "$tree/"
 printf '%s %s\n' "$label" "$made" > "$tree/release"
 
-newest=$(objdump -T "$tree/nodecode-odin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)
-[ "$(printf '%s\n' "GLIBC_$glibc" "$newest" | sort -V | tail -n 1)" = "GLIBC_$glibc" ] || die "the program needs $newest, and a release may need GLIBC_$glibc at most"
-if grep -rqF "$HOME/" "$tree"; then
+if [ -z "$exe" ]; then
+    newest=$(objdump -T "$tree/nodecode-odin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)
+    [ "$(printf '%s\n' "GLIBC_$glibc" "$newest" | sort -V | tail -n 1)" = "GLIBC_$glibc" ] || die "the program needs $newest, and a release may need GLIBC_$glibc at most"
+fi
+folders=("$HOME/")
+[ -z "$exe" ] || folders=("$(cygpath -m "$HOME")/" "$(cygpath -w "$HOME")\\")
+if printf '%s\n' "${folders[@]}" | grep -rqiF -f - "$tree"; then
     die "the release has a path under $HOME in it"
 fi
 
 mkdir -p "$into"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$made" -C "$work" -c "$name" | gzip -9n > "$work/$name.tar.gz"
-(cd "$work" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+(cd "$work" && sha256sum --text "$name.tar.gz" > "$name.tar.gz.sha256")
 mv "$work/$name.tar.gz" "$work/$name.tar.gz.sha256" "$into/"
 cp "$tree/release" "$into/.pointer"
 mv "$into/.pointer" "$into/nodecode-odin-$channel-$platform"

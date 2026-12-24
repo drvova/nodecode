@@ -112,6 +112,9 @@ Options :: struct {
 
 main :: proc() {
 	sys.begin()
+	if problem := release.launch(); problem != "" {
+		quit(1, "%s", problem)
+	}
 	words := os.args[1:]
 	options: Options
 	// These read the words after them themselves.

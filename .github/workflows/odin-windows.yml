@@ -1,5 +1,5 @@
-# The Odin port on a hosted Windows: every package's tests,
-# then the program end to end.
+# The Odin port on a hosted Windows: every package's tests, and the
+# program end to end.
 name: odin-windows
 
 on:
@@ -18,6 +18,11 @@ concurrency:
 
 jobs:
   test:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [packages, e2e, probe]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -37,6 +42,11 @@ jobs:
           "$compiler" report
           echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
       - name: Fetch a terminal for Python
+        if: matrix.part == 'e2e'
         run: pip install --quiet pywinpty==3.1.2
-      - name: Every package, then end to end
-        run: odin/test.sh
+      - name: Test
+        if: matrix.part != 'probe'
+        run: odin/test.sh ${{ matrix.part }}
+      - name: Probe
+        if: matrix.part == 'probe'
+        run: cd odin && python3 -X utf8 test/windows_probe.py "$(cygpath -m "$RUNNER_TEMP")/organism"

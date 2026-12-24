@@ -13,8 +13,14 @@ next start.
 Needs Odin (built and tested with `dev-2026-12`, commit `dfb805bc`), a linker,
 SQLite's library and its development link (`libsqlite3-dev`), git, and Python 3
 and `openssl` for the end-to-end test. It opens the web page in Chromium where Node
-finds Playwright, and says so where it does not. Linux x86-64 is the only platform
-it has run on.
+finds Playwright, and says so where it does not. It runs on Linux and Windows,
+both x86-64.
+
+On Windows run all of this in the Git Bash of
+[Git for Windows](https://gitforwindows.org). Odin needs the C++
+[build tools of Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+with a Windows SDK there, SQLite comes with the system, and the end-to-end test
+also needs `pip install pywinpty`.
 
 ```sh
 just odin-build     # odin/build/nodecode-odin
@@ -43,6 +49,8 @@ To install elsewhere, put that folder on an HTTPS server and give its address to
 `--from`. The machine needs Linux on x86-64 with glibc 2.34 or later (Debian 12,
 Ubuntu 22.04), `clang`, git, SQLite's library and the C library's development
 files. On Debian that is `apt install clang libc6-dev git libsqlite3-0`.
+On Windows it needs Git for Windows and the build tools named above, a release is
+packed there too, and `--from` takes a folder as `file:///C:/…`.
 Releases are not signed: the sum beside one tells a broken download, not a host
 that means harm. Install only from one you trust.
 

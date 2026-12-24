@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Every package's tests, then the built binary end to end.
-#   odin/test.sh            needs `odin` on PATH, or NODECODE_ODIN
+# Every package's tests, and the built binary end to end.
+#   odin/test.sh [packages | e2e]     needs `odin` on PATH, or NODECODE_ODIN
 set -euo pipefail
 cd "$(dirname "$0")"
+what=${1:-all}
 odin="${NODECODE_ODIN:-odin}"
 work=$(mktemp -d)
 suffix=
@@ -15,12 +16,12 @@ fi
 trap 'rm -rf "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache"
 
-./build.sh
 status=0
 declare -A jobs
 packages="wire home proc_run http web link store snapshot knowledge hub channel release profiles adopt engine organism port history client tui"
 # systemd runs the service, so on Windows there is none to test.
 [ -n "$suffix" ] || packages="$packages service"
+[ "$what" != e2e ] || packages=
 for package in $packages; do
     (
         "$odin" build "src/$package" -build-mode:test -vet -out:"$work/$package$suffix"
@@ -28,13 +29,17 @@ for package in $packages; do
     ) >"$work/$package.log" 2>&1 &
     jobs[$package]=$!
 done
-# The cells' own library, which finds nodecode:wire where a cell does.
-mkdir -p "$work/sdk"
-cp -r sdk/nc src/wire "$work/sdk/"
-"$odin" test "$work/sdk/nc" -vet -collection:nodecode="$work/sdk" -out:"$work/nc$suffix" >"$work/nc.log" 2>&1 &
-jobs[nc]=$!
-python3 -X utf8 test/e2e.py "build/nodecode-odin$suffix" >"$work/e2e.log" 2>&1 &
-e2e=$!
+if [ "$what" != e2e ]; then
+    # The cells' own library, which finds nodecode:wire where a cell does.
+    mkdir -p "$work/sdk"
+    cp -r sdk/nc src/wire "$work/sdk/"
+    "$odin" test "$work/sdk/nc" -vet -collection:nodecode="$work/sdk" -out:"$work/nc$suffix" >"$work/nc.log" 2>&1 &
+    jobs[nc]=$!
+fi
+if [ "$what" != packages ]; then
+    ./build.sh
+    python3 -X utf8 test/e2e.py "build/nodecode-odin$suffix" >"$work/e2e.log" 2>&1 || status=1
+fi
 for package in "${!jobs[@]}"; do
     if wait "${jobs[$package]}"; then
         echo "ok   $package: $(grep '^Finished' "$work/$package.log")"
@@ -44,6 +49,5 @@ for package in "${!jobs[@]}"; do
         cat "$work/$package.log"
     fi
 done
-wait "$e2e" || status=1
-cat "$work/e2e.log"
+[ "$what" = packages ] || cat "$work/e2e.log"
 exit $status

@@ -4,6 +4,7 @@
 usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
 """
 import base64
+import faulthandler
 import hashlib
 import http.client
 import http.server
@@ -2139,7 +2140,20 @@ def updates(run, env, root):
     """An install, the releases it takes and those it leaves, and the gateway that follows."""
     # On its own compiler, as on a machine that has none.
     compiler = os.path.realpath(shutil.which(env.pop("NODECODE_ODIN", "odin")))
-    host, into = os.path.join(root, "host"), os.path.join(root, ".local/share/nodecode-odin")
+    host, into = f"{root}/host", f"{root}/" + ("local/Programs/nodecode-odin" if WINDOWS else ".local/share/nodecode-odin")
+    exe, platform, sh = (".exe", "x86_64-windows", os.path.join(os.path.dirname(os.path.dirname(shutil.which("git"))), "bin/sh.exe")) if WINDOWS else ("", "x86_64-linux", "sh")
+    begun = f"{into}/bin/nodecode-odin.exe" if WINDOWS else f"{root}/.local/bin/nodecode-odin"
+    address = ("file:///" if WINDOWS else "file://") + host
+    if WINDOWS:
+        # Alone, a compiler finds the rest of itself so.
+        env.update(LOCALAPPDATA=f"{root}/local", ODIN_ROOT=os.path.dirname(compiler), PATH=os.path.dirname(compiler) + os.pathsep + env["PATH"])
+        with open(compiler, "rb") as f:
+            of_a_release = f.read()
+        with open(os.path.join(os.environ["SystemRoot"], "System32/hostname.exe"), "rb") as f:
+            broken = f.read()
+    else:
+        of_a_release = f'#!/bin/sh\nexec {compiler} "$@"\n'.encode()
+        broken = b"#!/bin/sh\necho broken\n"
     os.makedirs(host)
     with open(BINARY, "rb") as f:
         program = f.read()
@@ -2149,13 +2163,13 @@ def updates(run, env, root):
     def pack(sign, made, spoil=None):
         """A release that is this program under another label of the same length."""
         label = (sign * len(stamped))[:len(stamped)]
-        name = f"nodecode-odin-{label}-x86_64-linux"
+        name = f"nodecode-odin-{label}-{platform}"
         with tempfile.TemporaryDirectory() as work:
             tree = os.path.join(work, name)
             os.makedirs(os.path.join(tree, "odin"))
             for file, text in (
-                ("odin/odin", f'#!/bin/sh\nexec {compiler} "$@"\n'.encode()),
-                ("nodecode-odin", b"#!/bin/sh\necho broken\n" if spoil == "program" else program.replace(stamped.encode(), label.encode())),
+                ("odin/odin" + exe, of_a_release),
+                ("nodecode-odin" + exe, broken if spoil == "program" else program.replace(stamped.encode(), label.encode())),
             ):
                 with open(os.path.join(tree, file), "wb") as f:
                     f.write(text)
@@ -2173,27 +2187,77 @@ def updates(run, env, root):
         return label
 
     def point(label, made):
-        with open(os.path.join(host, "nodecode-odin-stable-x86_64-linux"), "w") as f:
+        with open(os.path.join(host, "nodecode-odin-stable-" + platform), "w") as f:
             f.write(f"{label} {made}\n")
 
     def current():
-        return os.readlink(os.path.join(into, "current"))
+        if not WINDOWS:
+            return os.readlink(os.path.join(into, "current"))
+        with open(os.path.join(into, "current")) as f:
+            return f.read().strip()
 
     def nodecode(*words, stdin=""):
-        return subprocess.run([os.path.join(root, ".local/bin/nodecode-odin"), *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=40)
+        return subprocess.run([begun, *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=40)
 
     def install(*words):
-        return subprocess.run(["sh", os.path.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
+        return subprocess.run([sh, os.path.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
 
     first = pack("a1", 100)
     assert "--from" in install().stderr
     assert "https://" in install("--from", "http://plain.example").stderr
-    installed = install("--from", "file://" + host)
+    installed = install("--from", address)
     assert installed.returncode == 0 and "not on your PATH" in installed.stdout, installed
     assert nodecode("--version").stdout == f"nodecode-odin {first}\n"
     doctor = nodecode("doctor").stdout
-    assert f"{first} at {into}; updated from stable of file://{host}" in doctor and "FAIL" not in doctor, doctor
+    assert f"{first} at {into}; updated from stable of {address}" in doctor and "FAIL" not in doctor, doctor
     assert nodecode("update").stdout == f"already at {first}\n"
+
+    def goes_on():
+        """What stays the same whoever keeps the gateway: by hand to a release, and back."""
+        # Back to one that is named, and held there until a plain update.
+        said = nodecode("update", first)
+        assert said.returncode == 0 and "held" in said.stdout and current() == first, said
+        assert f"held at {first}" in nodecode("update", "--check").stdout and f"held at {first}" in nodecode("doctor").stdout
+        assert nodecode("update").returncode == 0 and current() == second and "held" not in nodecode("doctor").stdout
+
+        # What does not fit its sum, does not run, or is not there, changes nothing.
+        for sign, spoil, why in (("c3", "sum", "is not what its sha256 says"), ("d4", "program", "does not run here: ")):
+            pack(sign, 300, spoil)
+            said = nodecode("update")
+            assert said.returncode == 1 and why in said.stderr and current() == second, said
+        said = nodecode("update", "e5e5")
+        assert said.returncode == 1 and "has no e5e5" in said.stderr and "held" not in nodecode("doctor").stdout, said
+        assert nodecode("update", "../up").returncode == 2
+        assert not [name for name in os.listdir(into) if name.startswith(".work")]
+        # An older one is not taken for news.
+        point(first, 100)
+        said = nodecode("update")
+        assert said.returncode == 1 and "is older than" in said.stderr and current() == second, said
+
+    if WINDOWS:
+        # Nothing keeps a gateway there. One that somebody runs updates the
+        # install, and stays what it is.
+        second = pack("b2", 200)
+        looked = nodecode("update", "--check").stdout
+        assert second in looked and "newer than " + first in looked and current() == first, looked
+        said = nodecode("update")
+        assert said.returncode == 0 and f"{second} is installed" in said.stdout and current() == second, said
+        assert "heard: after" in nodecode(stdin="after").stdout and nodecode("--version").stdout == f"nodecode-odin {second}\n"
+        goes_on()
+        ended(root)
+        os.utime(os.path.join(into, first), (0, 0))
+        process = subprocess.Popen([begun, "serve"], env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        STARTED.append(process)
+        third = pack("f6", 400)
+        deadline = time.time() + 70
+        while current() != third or os.path.exists(os.path.join(into, first)):
+            assert process.poll() is None and time.time() < deadline, (current(), os.listdir(into))
+            time.sleep(0.2)
+        # It runs from the second, so that one stays; its starter goes, and it with it.
+        assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "bin", "current", "host"])
+        process.kill()
+        ended(root)
+        return
 
     with Systemd(env, root) as systemd:
         assert nodecode("gateway", "on").returncode == 0
@@ -2237,25 +2301,7 @@ def updates(run, env, root):
         client.leave()
         assert "heard: after" in nodecode(stdin="after").stdout
 
-        # Back to one that is named, and held there until a plain update.
-        said = nodecode("update", first)
-        assert said.returncode == 0 and "held" in said.stdout and current() == first, said
-        assert f"held at {first}" in nodecode("update", "--check").stdout and f"held at {first}" in nodecode("doctor").stdout
-        assert nodecode("update").returncode == 0 and current() == second and "held" not in nodecode("doctor").stdout
-
-        # What does not fit its sum, does not run, or is not there, changes nothing.
-        for sign, spoil, why in (("c3", "sum", "is not what its sha256 says"), ("d4", "program", "does not run here: broken")):
-            pack(sign, 300, spoil)
-            said = nodecode("update")
-            assert said.returncode == 1 and why in said.stderr and current() == second, said
-        said = nodecode("update", "e5e5")
-        assert said.returncode == 1 and "has no e5e5" in said.stderr and "held" not in nodecode("doctor").stdout, said
-        assert nodecode("update", "../up").returncode == 2
-        assert not [name for name in os.listdir(into) if name.startswith(".work")]
-        # An older one is not taken for news.
-        point(first, 100)
-        said = nodecode("update")
-        assert said.returncode == 1 and "is older than" in said.stderr and current() == second, said
+        goes_on()
 
         # By itself, half a minute after a start; and what nothing uses goes.
         serves(second)
@@ -2933,31 +2979,29 @@ def drive(part):
 
 PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
 if WINDOWS:
-    # systemd keeps the gateway, and install.sh installs.
-    del PARTS["gateway"], PARTS["updates"]
+    # systemd keeps the gateway.
+    del PARTS["gateway"]
 
 
 # Seconds for all parts side by side, on a slow machine too.
-LONGEST = 480
+LONGEST = 180 if WINDOWS else 480
 
 
 def main():
     if len(sys.argv) > 2:
+        # One that hangs says where it stands, and ends.
+        faulthandler.dump_traceback_later(LONGEST, exit=True)
         drive(PARTS[sys.argv[2]])
         return
     # Side by side: each has its own home, provider and organism.
-    started = {name: subprocess.Popen([sys.executable, "-X", "faulthandler", "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
+    started = {name: subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
     failed = False
-    deadline = time.time() + LONGEST
+    deadline = time.time() + LONGEST + 10
     for name, process in started.items():
         try:
             said = process.communicate(timeout=max(1, deadline - time.time()))[0]
         except subprocess.TimeoutExpired:
-            # It says where it stands as it dies of this.
-            if WINDOWS:
-                process.kill()
-            else:
-                process.send_signal(signal.SIGABRT)
+            process.kill()
             try:
                 said = process.communicate(timeout=5)[0]
             except subprocess.TimeoutExpired as still:

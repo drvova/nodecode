@@ -478,7 +478,7 @@ exit :: proc(code: int) -> ! {
 // process here takes another's place.
 replace :: proc(argv: []string) -> (problem: string) {
 	process: Process
-	if process, problem = start(argv, "", {STDIN, STDOUT, STDERR}); problem != "" {
+	if process, problem = start(argv, "", {STDIN, STDOUT, STDERR}, {.With_Us}); problem != "" {
 		return
 	}
 	win.SetConsoleCtrlHandler(nil, true)
