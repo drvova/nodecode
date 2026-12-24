@@ -11,13 +11,13 @@ import "../release"
 import "../proc_run"
 import "../service"
 import "../store"
+import "../sys"
 import "../vcs"
 import "../wire"
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
-import "core:sys/posix"
 import "core:time"
 
 @(private)
@@ -180,7 +180,7 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 			switch {
 			case entry.fate == .Whole || !os.exists(at):
 			case entry.fate == .Shared && kind == .Like:
-				if problem = link(at, to); problem != "" {
+				if problem = home.link(at, to); problem != "" {
 					return
 				}
 				append(&shared, entry.path)
@@ -190,7 +190,7 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 				}
 			case:
 				// Of one that shares, what its links lead to.
-				problem = copy_tree(home.resolved(at), to)
+				problem = home.copy_tree(home.resolved(at), to)
 			}
 			if problem != "" {
 				return
@@ -304,15 +304,13 @@ deletable :: proc(own, name: string) -> (root, problem: string) {
 	}
 	pid := store.holder(fmt.tprintf("%s/%s", root, LOG))
 	if pid == 0 {
-		pid = store.locked_by(fmt.tprintf("%s/history.db.lock", root))
+		pid = sys.locked_by(fmt.tprintf("%s/history.db.lock", root))
 	}
 	if pid != 0 {
 		return "", fmt.aprintf("process %d serves %s; stop it first", pid, name)
 	}
-	for program in ([]string{"nodecode-odin", "nodecode"}) {
-		if unit := fmt.tprintf("%s/%s-gateway-%s.service", service.folder(), program, name); os.exists(unit) {
-			return "", fmt.aprintf("its gateway is on, and would start it again: `%s -p %s gateway off` first", program, name)
-		}
+	if program := service.keeper(name); program != "" {
+		return "", fmt.aprintf("its gateway is on, and would start it again: `%s -p %s gateway off` first", program, name)
 	}
 	return
 }
@@ -362,7 +360,7 @@ export :: proc(name, to: string, whole: bool) -> (said, problem: string) {
 		if entry.fate == .Shared {
 			at = home.resolved(at)
 		}
-		if problem = copy_tree(at, fmt.tprintf("%s/%s", folder, entry.path)); problem != "" {
+		if problem = home.copy_tree(at, fmt.tprintf("%s/%s", folder, entry.path)); problem != "" {
 			return
 		}
 		count += 1
@@ -380,7 +378,7 @@ export :: proc(name, to: string, whole: bool) -> (said, problem: string) {
 	if problem = checked("tar", "-czf", packed, "-C", work, name); problem != "" {
 		return
 	}
-	posix.chmod(strings.clone_to_cstring(packed, context.temp_allocator), {.IRUSR, .IWUSR} if whole else {.IRUSR, .IWUSR, .IRGRP, .IROTH})
+	os.chmod(packed, {.Read_User, .Write_User} if whole else {.Read_User, .Write_User, .Read_Group, .Read_Other})
 	// Beside its place first: the folder it goes to may be another disk.
 	beside := fmt.tprintf("%s.%d.tmp", target, os.get_pid())
 	defer os.remove(beside)
@@ -442,7 +440,7 @@ adopt :: proc(folder, as, fallback: string) -> (name, problem: string) {
 	if err := os.rename(folder, root); err != nil {
 		return "", fmt.aprintf("%s cannot be made: %v", root, err)
 	}
-	posix.chmod(strings.clone_to_cstring(root, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR})
+	os.chmod(root, {.Read_User, .Write_User, .Execute_User})
 	return
 }
 
@@ -506,7 +504,7 @@ MARK :: "# nodecode profile wrapper: "
 
 @(private)
 command_file :: proc(name: string) -> string {
-	return fmt.tprintf("%s/.local/bin/%s", os.get_env("HOME", context.temp_allocator), name)
+	return fmt.tprintf("%s/.local/bin/%s", sys.own_home(), name)
 }
 
 @(private)
@@ -519,6 +517,10 @@ is_our_command :: proc(name: string) -> bool {
 // that name stays.
 @(private)
 write_command :: proc(name: string) -> bool {
+	when ODIN_OS == .Windows {
+		// No shell there would run it.
+		return false
+	}
 	file := command_file(name)
 	if os.exists(file) && !is_our_command(name) {
 		return false
@@ -540,25 +542,12 @@ now :: proc() -> string {
 }
 
 @(private)
-link :: proc(at, to: string) -> (problem: string) {
-	if err := os.symlink(home.resolved(at), to); err != nil {
-		return fmt.aprintf("%s cannot be linked to %s: %v", to, at, err)
-	}
-	return ""
-}
-
-@(private)
-copy_tree :: proc(at, to: string) -> (problem: string) {
-	return checked("cp", "-a", "--", at, to)
-}
-
-@(private)
 copy_hub_cells :: proc(at, to: string) -> (problem: string) {
 	os.make_directory(to)
 	cells, _ := os.read_all_directory_by_path(at, context.temp_allocator)
 	for cell in cells {
 		if os.exists(fmt.tprintf("%s/.hub", cell.fullpath)) {
-			if problem = copy_tree(cell.fullpath, fmt.tprintf("%s/%s", to, cell.name)); problem != "" {
+			if problem = home.copy_tree(cell.fullpath, fmt.tprintf("%s/%s", to, cell.name)); problem != "" {
 				return
 			}
 		}

@@ -10,6 +10,7 @@ package web
 
 import "../home"
 import "../http"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:crypto"
@@ -19,7 +20,6 @@ import "core:net"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
@@ -30,7 +30,7 @@ MAX_VISITS :: 128
 // Host is the gateway: it takes a connected socket as a client.
 Host :: struct {
 	data:  rawptr,
-	adopt: proc(data: rawptr, fd: posix.FD),
+	adopt: proc(data: rawptr, fd: sys.FD),
 }
 
 Server :: struct {
@@ -44,9 +44,9 @@ Server :: struct {
 	on:       bool,
 	port:     int,
 	token:    string,
-	listener: posix.FD,
+	listener: sys.FD,
 	taker:    ^thread.Thread,
-	visits:   [dynamic]posix.FD,
+	visits:   [dynamic]sys.FD,
 }
 
 // resume opens the page again when an earlier process left it on.
@@ -88,8 +88,8 @@ open :: proc(s: ^Server) -> (problem: string) {
 			return
 		}
 	}
-	s.listener, s.port = posix.FD(listener), at.port
-	posix.fcntl(s.listener, .SETFD, posix.FD_CLOEXEC)
+	s.listener, s.port = sys.FD(listener), at.port
+	sys.keep(s.listener)
 	delete(s.token)
 	s.token = strings.clone(token)
 	sync.atomic_store(&s.on, true)
@@ -113,7 +113,7 @@ close :: proc(s: ^Server) -> (was: bool, problem: string) {
 	thread.destroy(taker)
 	sync.lock(&s.lock)
 	for fd in s.visits {
-		posix.shutdown(fd, .RDWR)
+		sys.hang_up(fd)
 	}
 	return true, problem
 }
@@ -142,31 +142,29 @@ new_token :: proc() -> string {
 @(private)
 Visit :: struct {
 	s:  ^Server,
-	fd: posix.FD,
+	fd: sys.FD,
 }
 
 @(private)
 take :: proc(s: ^Server) {
 	for sync.atomic_load(&s.on) {
-		watch := posix.pollfd{fd = s.listener, events = {.IN}}
-		if posix.poll(&watch, 1, 200) <= 0 {
+		if sys.wait({s.listener}, 200 * time.Millisecond) == {} {
 			continue
 		}
-		fd := posix.accept(s.listener, nil, nil)
-		if fd == -1 {
+		fd := sys.accept(s.listener)
+		if fd == sys.NONE {
 			time.sleep(50 * time.Millisecond)
 			continue
 		}
-		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
 		sync.guard(&s.lock)
 		if len(s.visits) >= MAX_VISITS {
-			posix.close(fd)
+			sys.close(fd)
 			continue
 		}
 		append(&s.visits, fd)
 		thread.create_and_start_with_poly_data(Visit{s, fd}, visit, runtime.default_context(), .Normal, true)
 	}
-	posix.close(s.listener)
+	sys.close(s.listener)
 }
 
 @(private)
@@ -177,15 +175,10 @@ visit :: proc(v: Visit) {
 	fd := v.fd
 	ws.data = &fd
 	ws.receive = proc(data: rawptr, into: []byte) -> int {
-		for {
-			n := posix.recv((^posix.FD)(data)^, raw_data(into), len(into), {})
-			if n >= 0 || posix.errno() != .EINTR {
-				return int(max(n, 0))
-			}
-		}
+		return max(sys.read((^sys.FD)(data)^, into), 0)
 	}
 	ws.transmit = proc(data: rawptr, bytes: []byte) -> bool {
-		return wire.write_all((^posix.FD)(data)^, string(bytes))
+		return sys.write_all((^sys.FD)(data)^, string(bytes))
 	}
 	patience(fd, PATIENCE)
 	if upgraded := serve(v.s, ws); upgraded {
@@ -198,12 +191,12 @@ visit :: proc(v: Visit) {
 			break
 		}
 	}
-	posix.shutdown(fd, .WR)
-	posix.close(fd)
+	sys.finish(fd)
+	sys.close(fd)
 }
 
 @(private)
-patience :: proc(fd: posix.FD, limit: time.Duration) {
+patience :: proc(fd: sys.FD, limit: time.Duration) {
 	_ = net.set_option(net.TCP_Socket(fd), .Receive_Timeout, limit)
 }
 
@@ -297,7 +290,7 @@ serve :: proc(s: ^Server, ws: ^http.Websocket) -> (upgraded: bool) {
 
 // join makes a socket that gives the token a client of the gateway, until either ends.
 @(private)
-join :: proc(s: ^Server, ws: ^http.Websocket, fd: posix.FD) {
+join :: proc(s: ^Server, ws: ^http.Websocket, fd: sys.FD) {
 	said: [dynamic]byte
 	defer delete(said)
 	if http.next_message(ws, &said, 4096) != .Text || !admitted(s, string(said[:])) {
@@ -306,38 +299,35 @@ join :: proc(s: ^Server, ws: ^http.Websocket, fd: posix.FD) {
 		return
 	}
 	patience(fd, 0)
-	pair: [2]posix.FD
-	if posix.socketpair(.UNIX, .STREAM, .IP, &pair) != .OK {
+	near, far, made := sys.pair()
+	if !made {
 		return
 	}
-	for end in pair {
-		posix.fcntl(end, .SETFD, posix.FD_CLOEXEC)
-	}
-	s.host.adopt(s.host.data, pair[0])
+	s.host.adopt(s.host.data, far)
 	Way :: struct {
 		ws:       ^http.Websocket,
-		from, to: posix.FD,
+		from, to: sys.FD,
 	}
-	out := thread.create_and_start_with_poly_data(Way{ws, pair[1], fd}, proc(way: Way) {
-		lines := wire.Lines{fd = way.from}
+	out := thread.create_and_start_with_poly_data(Way{ws, near, fd}, proc(way: Way) {
+		lines := sys.Lines{fd = way.from}
 		for {
-			line, ok := wire.next_line(&lines)
+			line, ok := sys.next_line(&lines)
 			if !ok || !http.send_text(way.ws, line) {
 				break
 			}
 		}
 		delete(lines.buffer)
-		posix.shutdown(way.to, .RDWR)
+		sys.hang_up(way.to)
 	}, runtime.default_context())
 	for http.next_message(ws, &said) == .Text {
-		if !wire.write_all(pair[1], as_line(&said)) {
+		if !sys.write_all(near, as_line(&said)) {
 			break
 		}
 	}
-	posix.shutdown(pair[1], .RDWR)
+	sys.hang_up(near)
 	thread.join(out)
 	thread.destroy(out)
-	posix.close(pair[1])
+	sys.close(near)
 }
 
 // as_line makes a message one line. JSON has a line break only where a space does as well.

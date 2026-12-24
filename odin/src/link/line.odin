@@ -2,6 +2,7 @@ package link
 
 import "../home"
 import "../http"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -9,7 +10,6 @@ import "core:math/bits"
 import "core:net"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 RELAY :: "wss://uplink.nodecode.ai/line"
@@ -140,9 +140,7 @@ dial :: proc(l: ^Link) -> (why: string) {
 	if machine != "" {
 		url = fmt.tprintf("%s?machine=%s", url, net.percent_encode(machine, context.temp_allocator))
 	} else {
-		system: posix.utsname
-		posix.uname(&system)
-		url = fmt.tprintf("%s?hint=%s", url, net.percent_encode(strings.to_lower(string(cstring(&system.nodename[0])), context.temp_allocator), context.temp_allocator))
+		url = fmt.tprintf("%s?hint=%s", url, net.percent_encode(strings.to_lower(sys.machine().name, context.temp_allocator), context.temp_allocator))
 	}
 	ws, response := http.open_websocket({url = url, idle = WELCOME, cancel = &l.cancel})
 	if ws == nil {

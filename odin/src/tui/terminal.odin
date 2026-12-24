@@ -1,7 +1,7 @@
 package tui
 
+import "../sys"
 import "core:strings"
-import "core:sys/posix"
 
 // The alternate screen, pasted text marked as such, clicks and drags told with
 // cell positions, and keys told apart that would arrive as one (kitty's
@@ -12,85 +12,31 @@ ENTER :: "\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[>1u\x1b]11
 @(private)
 LEAVE :: "\x1b[<1u\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?1049l"
 
+// Rung, it wakes the loop: news from the link, or a new size.
 @(private)
-before: posix.termios
-@(private)
-raw: bool
-// A byte in it wakes the loop: news from the link, or a new size.
-@(private)
-wake: [2]posix.FD
+wake: sys.Bell
 
-// take_terminal has the terminal give up its own ways. problem when it is none.
+// take_terminal has the terminal show nodecode. problem when it is none.
 @(private)
 take_terminal :: proc() -> (problem: string) {
-	if posix.tcgetattr(posix.STDIN_FILENO, &before) != .OK {
-		return "standard input is no terminal"
-	}
-	if posix.pipe(&wake) != .OK {
+	rings: bool
+	if wake, rings = sys.make_bell(); !rings {
 		return "the system has no pipe to give"
 	}
-	for fd in wake {
-		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
-		posix.fcntl(fd, .SETFL, posix.O_NONBLOCK)
+	if problem = sys.take_terminal(LEAVE, proc "c" () {nudge()}); problem == "" {
+		write(ENTER)
 	}
-	mode := before
-	mode.c_iflag -= {.ICRNL, .IXON, .INLCR, .IGNCR, .ISTRIP, .BRKINT}
-	mode.c_lflag -= {.ICANON, .ECHO, .ISIG, .IEXTEN}
-	mode.c_cc[.VMIN], mode.c_cc[.VTIME] = 1, 0
-	if posix.tcsetattr(posix.STDIN_FILENO, .TCSAFLUSH, &mode) != .OK {
-		return "the terminal cannot be put in raw mode"
-	}
-	raw = true
-
-	resized: posix.sigaction_t
-	resized.sa_handler = proc "c" (signal: posix.Signal) {
-		nudge()
-	}
-	resized.sa_flags = {.RESTART}
-	posix.sigaction(posix.Signal(SIGWINCH), &resized, nil)
-	// However it ends, the terminal is the shell's again.
-	ended: posix.sigaction_t
-	ended.sa_handler = proc "c" (signal: posix.Signal) {
-		give_back()
-		posix.signal(signal, auto_cast posix.SIG_DFL)
-		posix.raise(signal)
-	}
-	for signal in ([]posix.Signal{.SIGTERM, .SIGHUP, .SIGSEGV, .SIGBUS, .SIGABRT, .SIGILL, .SIGTRAP, .SIGFPE}) {
-		posix.sigaction(signal, &ended, nil)
-	}
-	write(ENTER)
-	return ""
-}
-
-// The same number on Linux and the BSDs.
-@(private)
-SIGWINCH :: 28
-
-@(private)
-give_back :: proc "contextless" () {
-	if raw {
-		raw = false
-		posix.write(posix.STDOUT_FILENO, raw_data(string(LEAVE)), len(LEAVE))
-		posix.tcsetattr(posix.STDIN_FILENO, .TCSAFLUSH, &before)
-	}
+	return
 }
 
 @(private)
 nudge :: proc "contextless" () {
-	posix.write(wake[1], raw_data(string(".")), 1)
+	sys.ring(wake)
 }
 
 @(private)
 write :: proc(text: string) {
-	rest := text
-	for len(rest) > 0 {
-		n := posix.write(posix.STDOUT_FILENO, raw_data(rest), len(rest))
-		if n > 0 {
-			rest = rest[n:]
-		} else if posix.errno() != .EINTR {
-			return
-		}
-	}
+	sys.write_all(sys.STDOUT, text)
 }
 
 // What the keyboard and the mouse say.

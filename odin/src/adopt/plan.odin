@@ -5,6 +5,7 @@ import "../home"
 import "../knowledge"
 import "../profiles"
 import "../store"
+import "../sys"
 import "../vcs"
 import "../wire"
 import "core:fmt"
@@ -748,7 +749,7 @@ plan_memories :: proc(plan: ^Plan) {
 @(private)
 link_name :: proc(folder: string) -> string {
 	path := shown(folder)
-	if path[0] == '/' {
+	if sys.is_absolute(path) {
 		parts := pieces(folder)
 		path = strings.join(parts[max(0, len(parts) - 2):], "/")
 	}
@@ -889,7 +890,7 @@ plan_conversations :: proc(plan: ^Plan) -> (problem: string) {
 				if talk.folder != "" {
 					why = fmt.aprintf("%s; %s is gone, so it opens in ~", why, talk.folder)
 				}
-				talk.folder = os.get_env("HOME", context.allocator)
+				talk.folder = strings.clone(sys.own_home())
 			}
 			add(plan, "sessions", .Import, talk.origin, talk.id, why, &talk)
 		}
@@ -972,10 +973,7 @@ land :: proc(plan: ^Plan, item: Item) -> (problem: string) {
 			return fmt.aprintf("its folder cannot be made: %v", err)
 		}
 		os.remove(it.path)
-		if err := os.symlink(it.folder, it.path); err != nil {
-			return fmt.aprintf("it cannot be linked: %v", err)
-		}
-		return
+		return home.link(it.folder, it.path)
 	case Profile:
 		said, code := profiles.command(h.root, {"create", it.name, "--blank"}, nil)
 		return said if code != 0 else ""

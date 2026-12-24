@@ -1,6 +1,7 @@
 package organism
 
 import "../proc_run"
+import "../sys"
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
@@ -253,6 +254,7 @@ compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []strin
 	if err != nil {
 		return fmt.aprintf("no folder to build in: %v", err)
 	}
+	work = sys.slashes(work)
 	defer os.remove_all(work)
 	put :: proc(work, name, text: string) -> bool {
 		return os.write_entire_file(fmt.tprintf("%s/%s.odin", work, name), text) == nil
@@ -286,14 +288,24 @@ build :: proc(o: ^Organism, work, library: string) -> (problem: string) {
 		},
 		context.temp_allocator,
 	)
+	when ODIN_OS == .Windows {
+		// The linker leaves these beside a library, for programs linked to it.
+		for suffix in ([]string{".lib", ".exp"}) {
+			os.remove(fmt.tprintf("%s%s", strings.trim_suffix(library, LIBRARY), suffix))
+		}
+	}
 	if r.ending == .Exited && r.exit_code == 0 && os.exists(library) {
 		return ""
 	}
 	if r.ending != .Exited {
 		return fmt.aprintf("the compiler did not finish: %v", r.ending)
 	}
-	message, _ := strings.replace_all(r.output, fmt.tprintf("%s/", work), "", context.temp_allocator)
-	message, _ = strings.replace_all(message, fmt.tprintf("%s/", o.cells_folder), "", context.temp_allocator)
+	message := r.output
+	for folder in ([]string{work, o.cells_folder}) {
+		for shown in ([]string{fmt.tprintf("%s/", folder), sys.native(fmt.tprintf("%s/", folder))}) {
+			message, _ = strings.replace_all(message, shown, "", context.temp_allocator)
+		}
+	}
 	if strings.contains(message, "nc_glue.odin") {
 		// The error is in generated source, which its author never saw.
 		message = fmt.tprintf("%s\n%sNAME, %s and %s must be proc(_: string) -> string; a cell's run and stop, proc(); %sNAME, proc(call: own.Name_Call) -> string with the type generated from its parameters, or proc(_: string) -> string", message, COMMAND_PREFIX, HOOK_PROMPT, HOOK_TOOL, TOOL_PREFIX)

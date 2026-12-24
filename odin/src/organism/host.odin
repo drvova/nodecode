@@ -2,12 +2,12 @@ package organism
 
 import "../../sdk/nc"
 import "../proc_run"
+import "../sys"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 // The host's side of nc.Host_Api. Each procedure may be called from any thread
@@ -286,21 +286,17 @@ resolved :: proc(seat: ^Seat, path: string) -> string {
 	switch {
 	case path == "":
 		return seat.folder
-	case path[0] == '/':
-		return path
+	case sys.is_absolute(path):
+		return strings.clone(sys.slashes(path))
 	case path == "~" || strings.has_prefix(path, "~/"):
-		return fmt.aprintf("%s%s", os.get_env("HOME", context.temp_allocator), path[1:])
+		return fmt.aprintf("%s%s", sys.own_home(), path[1:])
 	}
-	return fmt.aprintf("%s/%s", seat.folder, path)
+	return fmt.aprintf("%s/%s", seat.folder, sys.slashes(path))
 }
 
 // write_through replaces the file a link leads to, never the link.
 @(private)
 write_through :: proc(path, text: string) -> string {
-	whole := posix.realpath(strings.clone_to_cstring(path, context.temp_allocator), nil)
-	if whole == nil {
-		return write_atomically(path, text)
-	}
-	defer posix.free(rawptr(whole))
-	return write_atomically(string(whole), text)
+	whole, there := sys.real_path(path)
+	return write_atomically(whole if there else path, text)
 }

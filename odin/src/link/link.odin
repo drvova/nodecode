@@ -11,13 +11,13 @@ package link
 
 import "../home"
 import "../http"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
@@ -25,7 +25,7 @@ Host :: struct {
 	data:  rawptr,
 	root:  string,
 	// Takes a connected socket as a client of the gateway.
-	adopt: proc(data: rawptr, fd: posix.FD),
+	adopt: proc(data: rawptr, fd: sys.FD),
 	// Tells whoever is attached now. It is kept from the model: a code it could
 	// read is one it could type.
 	tell:  proc(data: rawptr, text: string, warning: bool),

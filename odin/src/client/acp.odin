@@ -1,6 +1,7 @@
 package client
 
 import "../gateway"
+import "../sys"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -178,8 +179,8 @@ drop :: proc(s: ^Editor_Session) {
 
 @(private = "file")
 folder_of :: proc(id: string, params: wire.Value) -> (folder: string, ok: bool) {
-	folder = wire.str(params, "cwd")
-	if !strings.has_prefix(folder, "/") {
+	folder = strings.clone(sys.slashes(wire.str(params, "cwd")))
+	if !sys.is_absolute(folder) {
 		respond_error(id, INVALID_PARAMS, "cwd must be an absolute path")
 		return "", false
 	}

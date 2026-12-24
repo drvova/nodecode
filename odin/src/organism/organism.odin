@@ -10,6 +10,7 @@ import "../../sdk/nc"
 import "../http"
 import "../knowledge"
 import "../proc_run"
+import "../sys"
 import "../vcs"
 import "../wire"
 import "base:runtime"
@@ -20,7 +21,6 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 // The packages evaluated code imports from "nodecode:".
@@ -145,9 +145,9 @@ Eval :: struct {
 	// It waits on a person or on forks, which is no reason to go on behind the
 	// conversation. Read atomically.
 	waiting:       bool,
-	signal:        posix.Signal,
+	fault:         Fault,
 	fault_address: uintptr,
-	thread:        posix.pthread_t,
+	thread:        Thread,
 	api:           nc.Host_Api,
 
 	// Guards the rest, which the evaluation writes and others read.
@@ -178,7 +178,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.images = fmt.aprintf("%s/odin/images", root)
 	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
 	if cache_home == "" {
-		cache_home = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
+		cache_home = fmt.tprintf("%s/.cache", sys.own_home())
 	}
 	o.cache = fmt.aprintf("%s/nodecode/odin", cache_home)
 	for directory in ([]string{o.layer, o.cells_folder, o.declared, o.memory, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
@@ -187,12 +187,15 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 			return nil, "", fmt.aprintf("%s cannot be made: %v", directory, err)
 		}
 	}
+	when ODIN_OS == .Windows {
+		clear_modules(o.cache)
+	}
 	o.compiler = os.get_env("NODECODE_ODIN", context.allocator)
 	if o.compiler == "" {
 		// A release brings its own.
-		self, _ := os.get_executable_path(context.temp_allocator)
+		self, _ := sys.own_program()
 		folder, _ := os.split_path(self)
-		o.compiler = fmt.aprintf("%s/odin/odin", folder)
+		o.compiler = fmt.aprintf("%s/odin/odin%s", folder, sys.PROGRAM_SUFFIX)
 		if !os.exists(o.compiler) {
 			o.compiler = "odin"
 		}
@@ -290,7 +293,7 @@ reload :: proc(o: ^Organism) -> (problem: string) {
 	}
 	module: Module
 	if len(files) > 0 {
-		library := fmt.tprintf("%s/layers/%s.so", o.cache, layer_key(o, files))
+		library := fmt.tprintf("%s/layers/%s%s", o.cache, layer_key(o, files), LIBRARY)
 		if !os.exists(library) {
 			building := library_path(o)
 			defer os.remove(building)
@@ -328,7 +331,7 @@ adopt :: proc(o: ^Organism, module: Module, files: []Definition) {
 library_path :: proc(o: ^Organism) -> string {
 	@(static)
 	count: int
-	return fmt.tprintf("%s/module-%d-%d.so", o.cache, os.get_pid(), sync.atomic_add(&count, 1))
+	return fmt.tprintf("%s/module-%d-%d%s", o.cache, os.get_pid(), sync.atomic_add(&count, 1), LIBRARY)
 }
 
 // The dynamic loader is the process's, not an organism's. A fork made while
@@ -354,7 +357,7 @@ load :: proc(path: string) -> (module: Module, problem: string) {
 	if !has_entry || !has_call {
 		return {}, "the module has no entry point"
 	}
-	note_range(path)
+	note_range(path, library)
 	return {entry = auto_cast entry, call = auto_cast call}, ""
 }
 
@@ -544,20 +547,21 @@ report :: proc(e: ^Eval) -> string {
 
 @(private)
 describe :: proc(e: ^Eval) -> string {
-	#partial switch e.signal {
-	case .SIGSEGV, .SIGBUS:
+	switch e.fault {
+	case .Memory:
 		if e.fault_address < 4096 {
 			return "it read or wrote through a nil pointer"
 		}
 		return fmt.tprintf("bad memory access at 0x%x, or its stack ran out", e.fault_address)
-	case .SIGILL, .SIGTRAP:
+	case .Trap:
 		return "a runtime check failed or it trapped"
-	case .SIGFPE:
+	case .Division:
 		return "an integer was divided by zero"
-	case .SIGABRT:
+	case .Abort:
 		return "it aborted, which is also how the C library reports a damaged heap"
+	case .None, .Other:
 	}
-	return fmt.tprintf("%v", e.signal)
+	return "it crashed"
 }
 
 // cancel asks an evaluation to stop, and ends what it waits for on the network.
@@ -579,8 +583,7 @@ stop :: proc(e: ^Eval) -> State {
 		if state := wait(e, 5 * time.Millisecond); state != .Running {
 			return state
 		}
-		// Not joined yet, so the id is still this thread's even if it has ended.
-		posix.pthread_kill(e.thread, STOP_SIGNAL)
+		poke(e)
 	}
 	return .Running
 }
@@ -643,7 +646,7 @@ interrupt :: proc(seat: ^Seat, id: int) -> bool {
 			if State(sync.atomic_load(&found.state)) != .Running {
 				break
 			}
-			posix.pthread_kill(found.thread, STOP_SIGNAL)
+			poke(found)
 		}
 		time.sleep(5 * time.Millisecond)
 	}
@@ -667,7 +670,7 @@ release :: proc(e: ^Eval) {
 	if State(sync.atomic_load(&e.state)) != .Returned {
 		return
 	}
-	posix.pthread_join(e.thread)
+	thread_join(e)
 	sync.guard(&e.lock)
 	for text in e.owned {
 		delete(text)

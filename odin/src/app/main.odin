@@ -14,13 +14,13 @@ import "../profiles"
 import "../release"
 import "../service"
 import "../store"
+import "../sys"
 import "../tui"
 import "../wire"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "core:sys/posix"
 import "core:time"
 
 VERSION :: #config(VERSION, "checkout")
@@ -111,7 +111,7 @@ Options :: struct {
 }
 
 main :: proc() {
-	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	sys.begin()
 	words := os.args[1:]
 	options: Options
 	// These read the words after them themselves.
@@ -194,9 +194,9 @@ main :: proc() {
 		serve(h, options)
 		return
 	}
-	folder, folder_err := os.get_working_directory(context.allocator)
-	if folder_err != nil {
-		quit(1, "the current folder cannot be read: %v", folder_err)
+	folder, there := sys.working_folder(context.allocator)
+	if !there {
+		quit(1, "the current folder cannot be read")
 	}
 	session := ""
 	switch {
@@ -320,10 +320,10 @@ web_page :: proc(link: ^client.Link, folder, verb: string, print: bool) -> ! {
 		leave(link, problem == "")
 	}
 	fmt.println(address if print else plain(wire.str(said, "text")))
-	if !print && (os.get_env("DISPLAY", context.temp_allocator) != "" || os.get_env("WAYLAND_DISPLAY", context.temp_allocator) != "") {
-		nowhere := posix.open("/dev/null", {.RDWR, .CLOEXEC})
-		proc_run.detach({"xdg-open", address}, folder, nowhere, nowhere, nowhere)
-		posix.close(nowhere)
+	if opener := sys.browser(address); !print && opener != nil {
+		nowhere := sys.nowhere()
+		proc_run.detach(opener, folder, nowhere, nowhere, nowhere)
+		sys.close(nowhere)
 	}
 	if print || !(wire.at(said, "while_used").(bool) or_else false) {
 		leave(link, true)
@@ -393,9 +393,10 @@ manage :: proc(options: Options, command: string, words: []string) -> ! {
 			join_chat(root, words[1])
 		}
 		if len(words) == 2 && words[0] == "logs" && (words[1] == "--follow" || words[1] == "-f") {
-			argv := service.follow_argv(root)
-			problem = replace(argv)
-			quit(1, "%s", problem)
+			if argv := service.follow_argv(root); argv != nil {
+				problem = sys.replace(argv)
+				quit(1, "%s", problem)
+			}
 		}
 		h: home.Home
 		if h, problem = home.open(root); problem != "" {
@@ -425,23 +426,13 @@ confirmed :: proc(question: string) -> bool {
 // become goes on as another profile, in this process's place.
 @(private)
 become :: proc(profile: string, line: bool) -> ! {
-	self, err := os.get_executable_path(context.temp_allocator)
-	if err != nil {
+	self, known := sys.own_program()
+	if !known {
 		self = os.args[0]
 	}
-	quit(1, "%s", replace({self, "-p", profile, "--line"} if line else {self, "-p", profile}))
+	quit(1, "%s", sys.replace({self, "-p", profile, "--line"} if line else {self, "-p", profile}))
 }
 
-// replace runs a program in this process's place. It comes back only to say why not.
-@(private)
-replace :: proc(argv: []string) -> (problem: string) {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for word, i in argv {
-		words[i] = strings.clone_to_cstring(word, context.temp_allocator)
-	}
-	posix.execvp(words[0], raw_data(words))
-	return fmt.aprintf("%s cannot be run: %s", argv[0], posix.strerror(posix.errno()))
-}
 
 @(private)
 leave :: proc(link: ^client.Link, well: bool) -> ! {

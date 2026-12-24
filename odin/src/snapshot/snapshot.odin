@@ -4,6 +4,7 @@
 package snapshot
 
 import "../proc_run"
+import "../sys"
 import "base:runtime"
 import "core:crypto/hash"
 import "core:encoding/hex"
@@ -12,7 +13,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 // A walk past either bound is not begun: it would copy a disk onto the home's.
@@ -66,27 +66,20 @@ open :: proc(home_root, path: string, cancel: ^bool) -> (f: Folder, problem: str
 
 @(private)
 real :: proc(path: string) -> string {
-	whole := posix.realpath(strings.clone_to_cstring(path, context.temp_allocator), nil)
-	if whole == nil {
-		return ""
-	}
-	defer posix.free(rawptr(whole))
-	return strings.clone_from_cstring(whole)
+	whole, _ := sys.real_path(path)
+	return strings.clone(whole)
 }
 
 @(private)
 is_project :: proc(whole: string) -> bool {
-	for shared in ([]string{"/tmp", "/var/tmp", "/dev/shm", "/var", "/usr", "/etc", "/opt", "/srv", "/mnt", "/media", "/boot", "/run", "/proc", "/sys", "/dev", "/home", "/Users", "/Volumes", "/private", "/private/tmp", "/private/var"}) {
-		if whole == shared {
+	for shared in sys.shared_folders() {
+		if shared != "" && whole == real(shared) {
 			return false
 		}
 	}
-	if scratch := os.get_env("TMPDIR", context.temp_allocator); scratch != "" && whole == real(scratch) {
-		return false
-	}
 	// Nor nodecode's own folder, whose log must not be rolled back by an undo it
 	// records, nor any folder that holds it.
-	home := real(os.get_env("HOME", context.temp_allocator))
+	home := real(sys.own_home())
 	own := fmt.tprintf("%s/.nodecode", home)
 	return !within(own, whole) && !within(whole, own)
 }
@@ -94,7 +87,7 @@ is_project :: proc(whole: string) -> bool {
 // within says whether path is folder or inside it.
 @(private)
 within :: proc(path, folder: string) -> bool {
-	return path == folder || folder == "/" || (strings.has_prefix(path, folder) && path[len(folder)] == '/')
+	return path == folder || strings.has_prefix(path, folder) && (folder[len(folder) - 1] == '/' || path[len(folder)] == '/')
 }
 
 @(private)
@@ -116,12 +109,14 @@ git :: proc(f: Folder, call: Call, args: ..string) -> (output: string, ok: bool)
 @(private)
 run_git :: proc(f: Folder, call: Call, args: ..string) -> proc_run.Result {
 	argv := make([dynamic]string, context.temp_allocator)
-	append(&argv, "env", "-u", "GIT_OBJECT_DIRECTORY", "-u", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "-u", "GIT_NAMESPACE", "-u", "GIT_CONFIG_PARAMETERS", "-u", "GIT_CONFIG_COUNT")
-	append(&argv, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	append(&argv, fmt.tprintf("GIT_INDEX_FILE=%s/%s", f.dir, call.index if call.index != "" else "index"))
+	index := fmt.tprintf("GIT_INDEX_FILE=%s/%s", f.dir, call.index if call.index != "" else "index")
+	environment := []string {
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", index,
+	}
 	append(&argv, "git", "-c", "core.fsmonitor=", "-c", "advice.addEmbeddedRepo=false", fmt.tprintf("--git-dir=%s", f.dir), fmt.tprintf("--work-tree=%s", f.path))
 	append(&argv, ..args)
-	return proc_run.run({argv = argv[:], directory = f.path, timeout = GIT_TIMEOUT, cancel = f.cancel, stdout_only = call.parsed, input = call.input, limit = LISTING_LIMIT})
+	return proc_run.run({argv = argv[:], environment = environment, directory = f.path, timeout = GIT_TIMEOUT, cancel = f.cancel, stdout_only = call.parsed, input = call.input, limit = LISTING_LIMIT})
 }
 
 // held waits for the folder's turn: its sessions share one index, so that a new
@@ -145,12 +140,12 @@ held :: proc(f: Folder) -> (lock: Lock, problem: string) {
 @(private)
 Lock :: struct {
 	dir:  string,
-	file: posix.FD,
+	file: sys.FD,
 }
 
 @(private)
 release :: proc(lock: Lock) {
-	posix.close(lock.file)
+	sys.close(lock.file)
 	unclaim(lock.dir)
 }
 
@@ -185,21 +180,20 @@ stopped :: proc(f: Folder) -> bool {
 }
 
 @(private)
-file_lock :: proc(f: Folder, started: time.Tick) -> (lock: posix.FD, problem: string) {
-	lock = posix.open(fmt.ctprintf("%s/nodecode.lock", f.dir), {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
-	if lock == -1 {
-		return -1, fmt.aprintf("%s cannot be locked: %s", f.dir, posix.strerror(posix.errno()))
+file_lock :: proc(f: Folder, started: time.Tick) -> (lock: sys.FD, problem: string) {
+	lock = sys.open_lock(fmt.tprintf("%s/nodecode.lock", f.dir))
+	if lock == sys.NONE {
+		return sys.NONE, fmt.aprintf("%s cannot be locked: %s", f.dir, sys.failure())
 	}
 	for {
-		whole := posix.flock{l_type = .WRLCK}
-		if posix.fcntl(lock, .SETLK, &whole) != -1 {
+		if _, ok := sys.lock(lock); ok {
 			// Whoever left git's own lock is gone.
 			os.remove(fmt.tprintf("%s/index.lock", f.dir))
 			return lock, ""
 		}
 		if stopped(f) || time.tick_since(started) > GIT_TIMEOUT {
-			posix.close(lock)
-			return -1, "another session is still copying the folder"
+			sys.close(lock)
+			return sys.NONE, "another session is still copying the folder"
 		}
 		time.sleep(10 * time.Millisecond)
 	}
@@ -238,9 +232,8 @@ staged :: proc(f: Folder) -> (tree, problem: string) {
 			continue
 		}
 		paths += 1
-		info: posix.stat_t
-		if posix.lstat(fmt.ctprintf("%s/%s", f.path, path), &info) == .OK {
-			bytes += i64(info.st_size)
+		if info, err := os.lstat(fmt.tprintf("%s/%s", f.path, path), context.temp_allocator); err == nil {
+			bytes += info.size
 		}
 		if paths > MAX_PATHS || bytes > MAX_BYTES {
 			return "", fmt.aprintf("%s has too much to copy: over %d files or %d GB", f.path, MAX_PATHS, MAX_BYTES >> 30)
@@ -345,11 +338,10 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 	// After the removals: a file may come back where a folder has just emptied.
 	list := strings.builder_make(context.temp_allocator)
 	for change in writes {
-		target := fmt.ctprintf("%s/%s", f.path, change.path)
-		info: posix.stat_t
-		if posix.lstat(target, &info) == .OK {
-			if posix.S_ISDIR(info.st_mode) {
-				if posix.rmdir(target) != .OK {
+		target := fmt.tprintf("%s/%s", f.path, change.path)
+		if info, err := os.lstat(target, context.temp_allocator); err == nil {
+			if info.type == .Directory {
+				if os.remove(target) != nil {
 					append(&theirs, change.path)
 					continue
 				}

@@ -1,6 +1,7 @@
 package organism
 
 import "../http"
+import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -307,10 +308,7 @@ secret_of :: proc(file, variable, usual: string) -> (secret, problem: string) {
 	case file != "" && variable != "":
 		return "", "is named twice, by a file and by a variable; keep one"
 	case file != "":
-		path := file
-		if strings.has_prefix(path, "~/") {
-			path = fmt.tprintf("%s%s", os.get_env("HOME", context.temp_allocator), path[1:])
-		}
+		path := sys.from_home(file)
 		data, err := os.read_entire_file(path, context.allocator)
 		if err != nil {
 			return "", fmt.aprintf("cannot be read from %s: %v", path, err)

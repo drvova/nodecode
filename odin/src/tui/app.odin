@@ -6,14 +6,13 @@ package tui
 import "../client"
 import "../home"
 import "../profiles"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
-import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:terminal"
 import "core:time"
 
@@ -174,7 +173,7 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	if problem = take_terminal(); problem != "" {
 		return
 	}
-	defer give_back()
+	defer sys.give_terminal_back()
 	enter(app, state)
 	send(app, .Commands, "list_commands")
 	send(app, .Prompts, "list_prompts")
@@ -239,27 +238,23 @@ loop :: proc(app: ^App) {
 		if len(typed) > 0 {
 			sooner(&wait, ESCAPE_WAIT - time.tick_diff(typed_at, now))
 		}
-		watched := [2]posix.pollfd{{fd = posix.STDIN_FILENO, events = {.IN}}, {fd = wake[0], events = {.IN}}}
-		posix.poll(raw_data(watched[:]), 2, -1 if wait < 0 else i32((wait + time.Millisecond - 1) / time.Millisecond))
-		if watched[1].revents != {} {
-			chunk: [256]u8
-			for posix.read(wake[0], &chunk[0], len(chunk)) > 0 {
-			}
+		ready := sys.wait({sys.STDIN, wake.from}, wait)
+		if 1 in ready {
+			sys.hush(wake)
 			hear(app)
 			dirty = true
 		}
-		if watched[0].revents != {} {
+		if 0 in ready {
 			chunk: [4096]u8
-			n := posix.read(posix.STDIN_FILENO, &chunk[0], len(chunk))
-			if n <= 0 {
-				if n == 0 || posix.errno() != .EINTR {
-					// The terminal went.
-					return
-				}
-				continue
+			n, ok := sys.read_keys(chunk[:])
+			if !ok {
+				// The terminal went.
+				return
 			}
-			append(&typed, ..chunk[:n])
-			typed_at = time.tick_now()
+			if n > 0 {
+				append(&typed, ..chunk[:n])
+				typed_at = time.tick_now()
+			}
 		}
 		for len(typed) > 0 && !app.quit {
 			input, used := read_input(string(typed[:]), time.tick_since(typed_at) >= ESCAPE_WAIT)
@@ -765,7 +760,7 @@ line :: proc(app: ^App, text: string) {
 			return
 		}
 		// The launcher does it, beside the session as any command would run.
-		self, _ := os.get_executable_path(context.temp_allocator)
+		self, _ := sys.own_program()
 		argv := make([dynamic]string, context.temp_allocator)
 		append(&argv, self)
 		if own := home.name_of(app.home.root); own != "" {

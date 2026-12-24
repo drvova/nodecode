@@ -6,6 +6,7 @@ import "../http"
 import "../organism"
 import "../release"
 import "../store"
+import "../sys"
 import "../wire"
 import "core:encoding/base64"
 import "core:fmt"
@@ -491,7 +492,7 @@ create_session :: proc(g: ^Gateway, id: ^string, folder: string) -> Answer {
 			return rejected("unknown_session", problem)
 		}
 	}
-	if !strings.has_prefix(folder, "/") || !os.is_directory(folder) {
+	if !sys.is_absolute(folder) || !os.is_directory(folder) {
 		return rejected("invalid_request", "cwd must be the absolute path of a folder that is there")
 	}
 	live, problem := hold(g, history.begin(g.log, folder, id^))

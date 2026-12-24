@@ -1,9 +1,11 @@
 package home
 
+import "../proc_run"
+import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
+import "core:time"
 
 // A profile is a home of its own: ~/.nodecode is the one named default, and
 // ~/.nodecode/profiles/NAME any other. The builds share them.
@@ -27,7 +29,7 @@ is_profile :: proc(name: string) -> bool {
 
 // base is the default home, under which the others are.
 base :: proc(allocator := context.allocator) -> (folder, problem: string) {
-	user := os.get_env("HOME", context.temp_allocator)
+	user := sys.own_home()
 	if user == "" {
 		return "", "HOME is not set"
 	}
@@ -95,20 +97,37 @@ locate :: proc(profile: string) -> (root, problem: string) {
 // absolute is a path from the root on, whether anything is there or not.
 absolute :: proc(path: string, allocator := context.allocator) -> string {
 	whole := path
-	if !strings.has_prefix(path, "/") {
-		here, _ := os.get_working_directory(context.temp_allocator)
+	if !sys.is_absolute(path) {
+		here, _ := sys.working_folder()
 		whole = fmt.tprintf("%s/%s", here, path)
 	}
-	whole, _ = os.clean_path(whole, allocator)
-	return whole
+	whole, _ = os.clean_path(whole, context.temp_allocator)
+	return strings.clone(sys.slashes(whole), allocator)
 }
 
 // resolved is where a path leads once every link in it is followed.
 resolved :: proc(path: string) -> string {
-	whole := posix.realpath(strings.clone_to_cstring(path, context.temp_allocator), nil)
-	if whole == nil {
-		return path
+	whole, there := sys.real_path(path)
+	return whole if there else path
+}
+
+// link has a path lead to what is at another, which both then share.
+link :: proc(at, to: string) -> (problem: string) {
+	err := os.symlink(resolved(at), to)
+	if err != nil && ODIN_OS == .Windows {
+		// An account there may make no link unless it was given the right to.
+		return copy_tree(resolved(at), to)
 	}
-	defer posix.free(rawptr(whole))
-	return strings.clone(string(whole), context.temp_allocator)
+	if err != nil {
+		return fmt.aprintf("%s cannot be linked to %s: %v", to, at, err)
+	}
+	return ""
+}
+
+copy_tree :: proc(at, to: string) -> (problem: string) {
+	r := proc_run.run({argv = {"cp", "-a", "--", at, to}, timeout = 10 * time.Minute}, context.temp_allocator)
+	if r.ending != .Exited || r.exit_code != 0 {
+		return fmt.aprintf("cp failed: %s", strings.trim_space(r.output) if r.ending == .Exited else fmt.tprint(r.ending))
+	}
+	return ""
 }

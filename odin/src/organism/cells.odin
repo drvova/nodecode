@@ -2,6 +2,7 @@ package organism
 
 import "../home"
 import "../port"
+import "../sys"
 import "../vcs"
 import "../wire"
 import "base:runtime"
@@ -11,7 +12,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 // A cell is a folder, <home>/odin/cells/NAME, that adds to the organism while
@@ -101,7 +101,7 @@ ready :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 		// Nothing for the host to call. Others may still import it.
 		return ""
 	}
-	library := fmt.tprintf("%s/layers/%s.so", o.cache, c.key)
+	library := fmt.tprintf("%s/layers/%s%s", o.cache, c.key, LIBRARY)
 	copied := library_path(o)
 	defer os.remove(copied)
 	if !os.exists(library) {
@@ -109,6 +109,7 @@ ready :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 		if err != nil {
 			return fmt.aprintf("no folder to build in: %v", err)
 		}
+		work = sys.slashes(work)
 		defer os.remove_all(work)
 		if err = os.write_entire_file(fmt.tprintf("%s/nc_glue.odin", work), cell_glue(c)); err != nil {
 			return fmt.aprintf("%s cannot be written: %v", work, err)
@@ -457,8 +458,8 @@ with_line :: proc(text: string) -> string {
 made :: proc(o: ^Organism, name: string) -> bool {
 	folder := fmt.tprintf("%s/%s", o.cells_folder, name)
 	_, _, from_hub := mark_of(folder)
-	info: posix.stat_t
-	is_link := posix.lstat(fmt.ctprintf("%s", folder), &info) == .OK && posix.S_ISLNK(info.st_mode)
+	info, err := os.lstat(folder, context.temp_allocator)
+	is_link := err == nil && info.type == .Symlink
 	return !from_hub && !is_link && !vcs.is_shared(folder)
 }
 

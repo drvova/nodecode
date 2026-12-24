@@ -3,11 +3,11 @@
 // nothing here is ever updated or deleted.
 package store
 
+import "../sys"
 import "core:c"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 SCHEMA_VERSION :: 1
@@ -49,9 +49,8 @@ Store :: struct {
 	db:    Db,
 	// One statement sequence at a time: evaluated code reads from its own threads.
 	lock:  sync.Mutex,
-	// Held open for the process's life. Closing any descriptor of a file drops
-	// all of the process's locks on it, so it is never opened twice.
-	locks: posix.FD,
+	// Held open for the process's life, and never opened twice.
+	locks: sys.FD,
 }
 
 Arg :: union {
@@ -62,19 +61,19 @@ Arg :: union {
 // open readies the log at path, or one that only this process sees when path is empty.
 open :: proc(path: string) -> (s: ^Store, problem: string) {
 	s = new(Store)
-	s.locks = -1
+	s.locks = sys.NONE
 	name := strings.clone_to_cstring(path if path != "" else ":memory:", context.temp_allocator)
 	if path != "" {
 		// Private, and before SQLite makes it: the log holds whatever the model
 		// read, and its -wal and -shm files take this file's mode.
-		file := posix.open(name, {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
-		if file == -1 {
-			return nil, fmt.aprintf("%s cannot be opened: %s", path, posix.strerror(posix.errno()))
+		file := sys.append_to(path)
+		if file == sys.NONE {
+			return nil, fmt.aprintf("%s cannot be opened: %s", path, sys.failure())
 		}
-		posix.close(file)
-		s.locks = posix.open(fmt.ctprintf("%s.locks", path), {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
-		if s.locks == -1 {
-			return nil, fmt.aprintf("%s.locks cannot be opened: %s", path, posix.strerror(posix.errno()))
+		sys.close(file)
+		s.locks = sys.open_lock(fmt.tprintf("%s.locks", path))
+		if s.locks == sys.NONE {
+			return nil, fmt.aprintf("%s.locks cannot be opened: %s", path, sys.failure())
 		}
 	}
 	if open_v2(name, &s.db, OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX, nil) != OK {
@@ -104,7 +103,7 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 // look opens a database that is another program's, to read and nothing else.
 look :: proc(path: string) -> (s: ^Store, problem: string) {
 	s = new(Store)
-	s.locks = -1
+	s.locks = sys.NONE
 	if open_v2(strings.clone_to_cstring(path, context.temp_allocator), &s.db, OPEN_READONLY | OPEN_FULLMUTEX, nil) != OK {
 		problem = fmt.aprintf("cannot be opened: %s", errmsg(s.db))
 		close(s)
@@ -117,21 +116,7 @@ look :: proc(path: string) -> (s: ^Store, problem: string) {
 // holder is the process that owns the log at path, 0 when none does. Never of
 // a log this process owns: the look would end that.
 holder :: proc(path: string) -> int {
-	return locked_by(fmt.tprintf("%s.locks", path))
-}
-
-// locked_by is the process that holds a file's lock, 0 when none does.
-locked_by :: proc(path: string) -> int {
-	file := posix.open(strings.clone_to_cstring(path, context.temp_allocator), {.RDWR, .CLOEXEC})
-	if file == -1 {
-		return 0
-	}
-	defer posix.close(file)
-	lock := posix.flock{l_type = .WRLCK}
-	if posix.fcntl(file, .GETLK, &lock) == -1 || lock.l_type == .UNLCK {
-		return 0
-	}
-	return int(lock.l_pid)
+	return sys.locked_by(fmt.tprintf("%s.locks", path))
 }
 
 // copy_to writes the log as it is to a new file, while its owner goes on.
@@ -147,8 +132,8 @@ copy_to :: proc(path, to: string) -> (problem: string) {
 
 close :: proc(s: ^Store) {
 	close_v2(s.db)
-	if s.locks != -1 {
-		posix.close(s.locks)
+	if s.locks != sys.NONE {
+		sys.close(s.locks)
 	}
 	free(s)
 }
@@ -299,14 +284,8 @@ events :: proc(s: ^Store, sql: string, args: ..Arg) -> (found: []Event, problem:
 // own makes this process the one that writes the log, until it exits, however
 // it ends. holder is who has it instead.
 own :: proc(s: ^Store) -> (holder: int, ok: bool) {
-	if s.locks == -1 {
+	if s.locks == sys.NONE {
 		return 0, true
 	}
-	lock := posix.flock{l_type = .WRLCK}
-	if posix.fcntl(s.locks, .SETLK, &lock) != -1 {
-		return 0, true
-	}
-	lock = {l_type = .WRLCK}
-	posix.fcntl(s.locks, .GETLK, &lock)
-	return int(lock.l_pid), false
+	return sys.lock(s.locks)
 }

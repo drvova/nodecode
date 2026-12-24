@@ -1,6 +1,7 @@
 package organism
 
 import "../hub"
+import "../sys"
 import "../vcs"
 import "core:fmt"
 import "core:os"
@@ -105,6 +106,7 @@ install :: proc(o: ^Organism, entry: hub.Entry, listed: bool) -> (problem: strin
 	if err != nil {
 		return fmt.aprintf("no folder to fetch into: %v", err)
 	}
+	work = sys.slashes(work)
 	defer os.remove_all(work)
 	folder: string
 	if folder, problem = hub.fetch(entry, fmt.tprintf("%s/clone", work)); problem != "" {

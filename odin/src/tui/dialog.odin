@@ -1,8 +1,8 @@
 package tui
 
+import "../sys"
 import "../wire"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -453,7 +453,7 @@ dialog_choose :: proc(app: ^App) {
 // short_path has the home folder as ~.
 @(private)
 short_path :: proc(path: string) -> string {
-	home := os.get_env("HOME", context.temp_allocator)
+	home := sys.own_home()
 	if home != "" && (path == home || strings.has_prefix(path, home) && path[len(home)] == '/') {
 		return fmt.tprintf("~%s", path[len(home):])
 	}

@@ -2,10 +2,10 @@ package main
 
 import "../home"
 import "../http"
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:strings"
-import "core:sys/posix"
 import "core:time"
 
 // Sign-in to nodecode.ai: this machine asks for a claim, a person allows it in
@@ -73,13 +73,12 @@ login :: proc(h: home.Home) -> (problem: string) {
 
 @(private)
 claimed :: proc(service: string) -> (claim: Claim, problem: string) {
-	system: posix.utsname
-	posix.uname(&system)
+	machine := sys.machine()
 	b := strings.builder_make()
 	strings.write_string(&b, `{"code":null,"login":"api","keys":2`)
-	wire.str_member(&b, "host", string(cstring(&system.nodename[0])))
-	wire.str_member(&b, "os", fmt.tprintf("%s %s", cstring(&system.sysname[0]), cstring(&system.release[0])))
-	wire.str_member(&b, "arch", string(cstring(&system.machine[0])))
+	wire.str_member(&b, "host", machine.name)
+	wire.str_member(&b, "os", fmt.tprintf("%s %s", machine.system, machine.release))
+	wire.str_member(&b, "arch", machine.arch)
 	wire.str_member(&b, "release", VERSION)
 	strings.write_byte(&b, '}')
 	reply: wire.Value

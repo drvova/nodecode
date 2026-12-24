@@ -1,11 +1,11 @@
 package client
 
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
-import "core:sys/posix"
 import "core:thread"
 
 // The JSON-RPC 2.0 half that mcp and acp share: one message a line each way.
@@ -21,10 +21,10 @@ NOT_READY :: -32002
 // client wrote it, or empty for a notification.
 @(private)
 read_messages :: proc(data: rawptr, handle: proc(data: rawptr, id, method: string, message: wire.Value)) {
-	lines := wire.Lines{fd = posix.STDIN_FILENO}
+	lines := sys.Lines{fd = sys.STDIN}
 	for {
 		free_all(context.temp_allocator)
-		line, ok := wire.next_line(&lines)
+		line, ok := sys.next_line(&lines)
 		if !ok {
 			return
 		}

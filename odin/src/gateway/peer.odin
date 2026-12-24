@@ -1,10 +1,9 @@
 package gateway
 
-import "../wire"
+import "../sys"
 import "base:runtime"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 
 // A client that falls this far behind is let go: it can attach again and be
@@ -16,7 +15,7 @@ MAX_BEHIND :: 64 * 1024 * 1024
 // so a client that does not read holds up nobody.
 Peer :: struct {
 	g:        ^Gateway,
-	fd:       posix.FD,
+	fd:       sys.FD,
 	// The sessions it follows. The reading thread's own.
 	follows:  [dynamic]^Live,
 	// It puts questions to a person. Guarded by Gateway.lock.
@@ -31,7 +30,7 @@ Peer :: struct {
 }
 
 @(private)
-peer_start :: proc(g: ^Gateway, fd: posix.FD) {
+peer_start :: proc(g: ^Gateway, fd: sys.FD) {
 	peer := new(Peer)
 	peer.g, peer.fd = g, fd
 	{
@@ -46,10 +45,10 @@ peer_start :: proc(g: ^Gateway, fd: posix.FD) {
 @(private)
 peer_read :: proc(peer: ^Peer) {
 	writer := thread.create_and_start_with_poly_data(peer, peer_write, runtime.default_context())
-	lines := wire.Lines{fd = peer.fd}
+	lines := sys.Lines{fd = peer.fd}
 	for {
 		free_all(context.temp_allocator)
-		line, ok := wire.next_line(&lines)
+		line, ok := sys.next_line(&lines)
 		if !ok {
 			break
 		}
@@ -63,10 +62,10 @@ peer_read :: proc(peer: ^Peer) {
 		peer.over = true
 		sync.cond_signal(&peer.more)
 	}
-	posix.shutdown(peer.fd, .RDWR)
+	sys.hang_up(peer.fd)
 	thread.join(writer)
 	thread.destroy(writer)
-	posix.close(peer.fd)
+	sys.close(peer.fd)
 	delete(lines.buffer)
 	g := peer.g
 	{
@@ -103,7 +102,7 @@ peer_write :: proc(peer: ^Peer) {
 		}
 		ok := true
 		for text in batch {
-			ok = ok && wire.write_all(peer.fd, text)
+			ok = ok && sys.write_all(peer.fd, text)
 			sync.guard(&peer.lock)
 			peer.behind -= len(text)
 			delete(text)
@@ -111,7 +110,7 @@ peer_write :: proc(peer: ^Peer) {
 		delete(batch)
 		if !ok {
 			// Its reading thread sees the end and takes the client out.
-			posix.shutdown(peer.fd, .RDWR)
+			sys.hang_up(peer.fd)
 			return
 		}
 	}
@@ -129,7 +128,7 @@ send :: proc(peer: ^Peer, text: string) {
 	if peer.behind > MAX_BEHIND {
 		peer.over = true
 		sync.cond_signal(&peer.more)
-		posix.shutdown(peer.fd, .RDWR)
+		sys.hang_up(peer.fd)
 		return
 	}
 	append(&peer.outbox, strings.clone(text))

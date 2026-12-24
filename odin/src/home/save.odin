@@ -1,11 +1,11 @@
 package home
 
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 
 // What sign-in and /models write of the files shared with the Lisp build.
 
@@ -66,9 +66,8 @@ quoted :: proc(text: string) -> string {
 // stands, it is the file it leads to.
 write_private :: proc(file, text: string) -> (problem: string) {
 	target := file
-	if whole := posix.realpath(strings.clone_to_cstring(file, context.temp_allocator), nil); whole != nil {
-		target = strings.clone(string(whole), context.temp_allocator)
-		posix.free(rawptr(whole))
+	if whole, there := sys.real_path(file); there {
+		target = whole
 	}
 	if folder := target[:max(0, strings.last_index_byte(target, '/'))]; !os.is_directory(folder) {
 		if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil {

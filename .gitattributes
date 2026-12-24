@@ -3,3 +3,5 @@
 # how the first Windows build died in Coalton (2026-09-06).
 *.lisp text eol=lf
 *.asd text eol=lf
+# So must the Odin port's: its assets go into the program as they are.
+odin/** text=auto eol=lf

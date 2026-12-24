@@ -7,6 +7,7 @@ import "../gateway"
 import "../home"
 import "../proc_run"
 import "../service"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -14,7 +15,6 @@ import "core:math/rand"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
@@ -110,11 +110,11 @@ Link :: struct {
 	// Set to let the link go for good when the gateway does.
 	once:            bool,
 
-	lines:           wire.Lines,
+	lines:           sys.Lines,
 	// Guards the rest.
 	lock:            sync.Mutex,
 	answered:        sync.Cond,
-	fd:              posix.FD,
+	fd:              sys.FD,
 	lost, closed:    bool,
 	answers:         map[string]string,
 	// Counts the gateways this was attached to, and which of them each command
@@ -136,7 +136,7 @@ open :: proc(options: Options) -> (link: ^Link, problem: string) {
 connect :: proc(options: Options) -> (link: ^Link, problem: string) {
 	link = new(Link)
 	link.options = options
-	link.fd = -1
+	link.fd = sys.NONE
 	if problem = attach(link, ATTACH_LIMIT); problem != "" {
 		return nil, problem
 	}
@@ -168,8 +168,7 @@ SETTINGS := []string{"NODECODE_PROVIDER", "NODECODE_MODEL", "NODECODE_ENDPOINT",
 @(private)
 attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: string) {
 	path := gateway.socket_path(link.options.home.root)
-	at, fits := gateway.address(path)
-	if !fits && !link.options.ephemeral {
+	if len(path) > sys.SOCKET_PATH && !link.options.ephemeral {
 		return fmt.aprintf("%s is too long a path for a socket: use a home with a shorter one", path)
 	}
 	started := time.tick_now()
@@ -179,28 +178,23 @@ attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: s
 	kept := again && service.installed(link.options.home.root)
 	why := "no organism answers"
 	for time.tick_since(started) < limit {
-		fd: posix.FD = -1
+		fd := sys.NONE
 		if !link.options.ephemeral {
-			fd = posix.socket(.UNIX, .STREAM)
-			posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
-			if posix.connect(fd, (^posix.sockaddr)(&at), size_of(at)) != .OK {
-				posix.close(fd)
-				fd = -1
-			}
+			fd = sys.dial(path)
 		}
-		if fd == -1 && kept {
+		if fd == sys.NONE && kept {
 			time.sleep(100 * time.Millisecond)
 			// Turned off, it does not come back.
 			kept = service.installed(link.options.home.root) && time.tick_since(started) < limit / 2
 			continue
 		}
-		if fd == -1 {
+		if fd == sys.NONE {
 			said: string
 			said, fd = start_organism(link.options)
 			switch {
 			case said == "ready":
 				link.started = true
-				if fd == -1 {
+				if fd == sys.NONE {
 					continue
 				}
 			case strings.has_prefix(said, "busy "):
@@ -213,7 +207,7 @@ attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: s
 			}
 		}
 		if problem = greet(link, fd); problem != "" {
-			posix.close(fd)
+			sys.close(fd)
 			return
 		}
 		if link.version != "" {
@@ -222,7 +216,7 @@ attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: s
 			link.connection += 1
 			return ""
 		}
-		posix.close(fd)
+		sys.close(fd)
 		if link.options.ephemeral {
 			return "the organism ended as it started"
 		}
@@ -234,14 +228,13 @@ attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: s
 
 // greet reads the gateway's hello. No version and no problem is one that closed.
 @(private)
-greet :: proc(link: ^Link, fd: posix.FD) -> (problem: string) {
+greet :: proc(link: ^Link, fd: sys.FD) -> (problem: string) {
 	link.lines.fd, link.lines.start, link.lines.end = fd, 0, 0
 	link.version = ""
-	watch := posix.pollfd{fd = fd, events = {.IN}}
-	if posix.poll(&watch, 1, i32(HELLO_LIMIT / time.Millisecond)) == 0 {
+	if sys.wait({fd}, HELLO_LIMIT) == {} {
 		return fmt.aprintf("the organism that serves %s does not answer. Stop it, and try again", link.options.home.root)
 	}
-	line, ok := wire.next_line(&link.lines)
+	line, ok := sys.next_line(&link.lines)
 	if !ok {
 		return ""
 	}
@@ -259,10 +252,10 @@ greet :: proc(link: ^Link, fd: posix.FD) -> (problem: string) {
 // answers what that said of its start: ready, busy PID, or why it cannot. An
 // ephemeral one is handed its client, whose end comes back as fd.
 @(private)
-start_organism :: proc(options: Options) -> (said: string, fd: posix.FD) {
-	fd = -1
-	self, err := os.get_executable_path(context.temp_allocator)
-	if err != nil || !os.exists(self) {
+start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
+	fd = sys.NONE
+	self, known := sys.own_program()
+	if !known || !os.exists(self) {
 		self = os.args[0]
 	}
 	argv := make([dynamic]string, context.temp_allocator)
@@ -275,37 +268,36 @@ start_organism :: proc(options: Options) -> (said: string, fd: posix.FD) {
 
 	folder := home.path(options.home, "odin", context.temp_allocator)
 	if make_err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); make_err != nil && !os.is_directory(folder) {
-		return fmt.aprintf("%s cannot be made: %v", folder, make_err), -1
+		return fmt.aprintf("%s cannot be made: %v", folder, make_err), sys.NONE
 	}
 	// What it has to say past its start, a crash included.
-	log := posix.open(fmt.ctprintf("%s/gateway.log", folder), {.WRONLY, .CREAT, .APPEND, .CLOEXEC}, {.IRUSR, .IWUSR})
-	pipe: [2]posix.FD
-	if log == -1 || posix.pipe(&pipe) != .OK {
-		return fmt.aprintf("%s/gateway.log cannot be opened: %s", folder, posix.strerror(posix.errno())), -1
+	log := sys.append_to(fmt.tprintf("%s/gateway.log", folder))
+	if log == sys.NONE {
+		return fmt.aprintf("%s/gateway.log cannot be opened: %s", folder, sys.failure()), sys.NONE
 	}
-	defer posix.close(log)
-	defer posix.close(pipe[0])
-	posix.fcntl(pipe[0], .SETFD, posix.FD_CLOEXEC)
-	posix.fcntl(pipe[1], .SETFD, posix.FD_CLOEXEC)
-	input := posix.open("/dev/null", {.RDWR, .CLOEXEC})
+	defer sys.close(log)
+	from, to, piped := sys.pipe()
+	if !piped {
+		return "the system has no pipe to give", sys.NONE
+	}
+	defer sys.close(from)
+	input := sys.nowhere()
 	if options.ephemeral {
 		append(&argv, "--ephemeral")
-		pair: [2]posix.FD
-		if posix.socketpair(.UNIX, .STREAM, .IP, &pair) != .OK {
-			return "the system has no socket to give", -1
+		sys.close(input)
+		paired: bool
+		if fd, input, paired = sys.pair(); !paired {
+			sys.close(to)
+			return "the system has no socket to give", sys.NONE
 		}
-		posix.fcntl(pair[0], .SETFD, posix.FD_CLOEXEC)
-		posix.fcntl(pair[1], .SETFD, posix.FD_CLOEXEC)
-		posix.close(input)
-		fd, input = pair[0], pair[1]
 	}
-	ok := proc_run.detach(argv[:], options.home.root, input, pipe[1], log)
-	posix.close(pipe[1])
-	posix.close(input)
+	ok := proc_run.detach(argv[:], options.home.root, input, to, log)
+	sys.close(to)
+	sys.close(input)
 	b := strings.builder_make(context.temp_allocator)
 	chunk: [1024]byte
 	for ok {
-		n := posix.read(pipe[0], &chunk[0], len(chunk))
+		n := sys.read(from, chunk[:])
 		if n <= 0 {
 			break
 		}
@@ -315,9 +307,9 @@ start_organism :: proc(options: Options) -> (said: string, fd: posix.FD) {
 	if said == "" {
 		said = fmt.tprintf("the organism did not start: %s/gateway.log may say why", folder)
 	}
-	if said != "ready" && fd != -1 {
-		posix.close(fd)
-		fd = -1
+	if said != "ready" && fd != sys.NONE {
+		sys.close(fd)
+		fd = sys.NONE
 	}
 	return
 }
@@ -332,7 +324,7 @@ listen :: proc(link: ^Link, data: rawptr, on_event: proc(data: rawptr, event: Ev
 close :: proc(link: ^Link) {
 	sync.guard(&link.lock)
 	link.closed = true
-	posix.shutdown(link.fd, .RDWR)
+	sys.hang_up(link.fd)
 }
 
 @(private)
@@ -340,7 +332,7 @@ pump :: proc(link: ^Link) {
 	for {
 		for {
 			free_all(context.temp_allocator)
-			line, ok := wire.next_line(&link.lines)
+			line, ok := sys.next_line(&link.lines)
 			if !ok {
 				break
 			}
@@ -349,8 +341,8 @@ pump :: proc(link: ^Link) {
 		{
 			sync.guard(&link.lock)
 			link.lost = true
-			posix.close(link.fd)
-			link.fd = -1
+			sys.close(link.fd)
+			link.fd = sys.NONE
 			sync.cond_broadcast(&link.answered)
 			if link.closed {
 				return
@@ -544,7 +536,7 @@ questions_of :: proc(text: string) -> []Question {
 
 send :: proc(link: ^Link, line: string, id := "") -> bool {
 	sync.guard(&link.lock)
-	written := !link.lost && wire.write_all(link.fd, line)
+	written := !link.lost && sys.write_all(link.fd, line)
 	if id != "" {
 		link.sent[strings.clone(id)] = link.connection if written else 0
 	}

@@ -3,6 +3,7 @@
 // arrives. Compression is never offered, since a stream is read as it comes.
 package http
 
+import "../sys"
 import "core:crypto/tls"
 import "core:encoding/base64"
 import "core:fmt"
@@ -11,7 +12,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 Header :: struct {
@@ -67,7 +67,7 @@ Cancel :: struct {
 	stopped: bool,
 	// Guards the descriptor's number, which another connection gets once it is closed.
 	lock:    sync.Mutex,
-	fd:      posix.FD,
+	fd:      sys.FD,
 	busy:    bool,
 }
 
@@ -75,7 +75,7 @@ stop :: proc(c: ^Cancel) {
 	sync.guard(&c.lock)
 	sync.atomic_store(&c.stopped, true)
 	if c.busy {
-		posix.shutdown(c.fd, .RDWR)
+		sys.hang_up(c.fd)
 	}
 }
 
@@ -84,7 +84,7 @@ stop :: proc(c: ^Cancel) {
 cut :: proc(c: ^Cancel) {
 	sync.guard(&c.lock)
 	if c.busy {
-		posix.shutdown(c.fd, .RDWR)
+		sys.hang_up(c.fd)
 	}
 }
 
@@ -98,7 +98,7 @@ is_stopped :: proc "contextless" (c: ^Cancel) -> bool {
 }
 
 @(private)
-on_descriptor :: proc(c: ^Cancel, fd: posix.FD, busy: bool) {
+on_descriptor :: proc(c: ^Cancel, fd: sys.FD, busy: bool) {
 	if c != nil {
 		sync.guard(&c.lock)
 		c.fd, c.busy = fd, busy
@@ -233,7 +233,7 @@ send :: proc(request: Request) -> (response: Response) {
 @(private)
 hang_up :: proc(c: ^Connection, cancel: ^Cancel) {
 	if c.open {
-		on_descriptor(cancel, posix.FD(c.tcp), false)
+		on_descriptor(cancel, sys.FD(c.tcp), false)
 		if c.secure {
 			tls.close(&c.tls)
 		} else {
@@ -276,7 +276,7 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 		return false
 	}
 	c.open = true
-	on_descriptor(request.cancel, posix.FD(c.tcp), true)
+	on_descriptor(request.cancel, sys.FD(c.tcp), true)
 	if request.idle > 0 {
 		allow_silence(c, request.idle)
 	}

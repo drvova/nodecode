@@ -1,12 +1,12 @@
 package client
 
 import "../gateway"
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 
 // rpc carries a program's lines to the gateway and the gateway's lines back, as
 // they are. It answers the exit code: 0 once stdin ends, 1 when the gateway goes.
@@ -44,10 +44,10 @@ rpc :: proc(options: Options, session, folder: string, cursor: int) -> int {
 	link.session = id
 	follow(link, cursor)
 
-	lines := wire.Lines{fd = posix.STDIN_FILENO}
+	lines := sys.Lines{fd = sys.STDIN}
 	for {
 		free_all(context.temp_allocator)
-		line, ok := wire.next_line(&lines)
+		line, ok := sys.next_line(&lines)
 		if !ok {
 			break
 		}
@@ -107,7 +107,7 @@ print_lock: sync.Mutex
 print_line :: proc(line: string) -> bool {
 	sync.guard(&print_lock)
 	if strings.has_suffix(line, "\n") {
-		return wire.write_all(posix.STDOUT_FILENO, line)
+		return sys.write_all(sys.STDOUT, line)
 	}
-	return wire.write_all(posix.STDOUT_FILENO, strings.concatenate({line, "\n"}, context.temp_allocator))
+	return sys.write_all(sys.STDOUT, strings.concatenate({line, "\n"}, context.temp_allocator))
 }

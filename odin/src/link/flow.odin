@@ -1,6 +1,7 @@
 package link
 
 import "../http"
+import "../sys"
 import "../web"
 import "../wire"
 import "base:runtime"
@@ -9,7 +10,6 @@ import "core:math/bits"
 import "core:mem/virtual"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
@@ -29,7 +29,7 @@ Flow :: struct {
 	// The other end is done with it, or must be: nothing more is sent.
 	over:                    bool,
 	// The gateway's end of a socket, -1 while there is none.
-	fd:                      posix.FD,
+	fd:                      sys.FD,
 	// What the browser said on it and the gateway has not been given.
 	inbox:                   [dynamic]byte,
 }
@@ -57,7 +57,7 @@ PAGES := #load_directory("page")
 @(private)
 on_open :: proc(l: ^Link, id: u32, text: string) {
 	flow := new(Flow, runtime.heap_allocator())
-	flow.l, flow.id, flow.fd = l, id, -1
+	flow.l, flow.id, flow.fd = l, id, sys.NONE
 	context.allocator = virtual.arena_allocator(&flow.arena)
 	about, _ := wire.parse(text)
 	flow.socket = wire.str(about, "kind") == "ws"
@@ -149,8 +149,8 @@ start :: proc(flow: ^Flow) {
 @(private)
 end_flow :: proc(flow: ^Flow) {
 	sync.atomic_store(&flow.over, true)
-	if flow.fd != -1 {
-		posix.shutdown(flow.fd, .RDWR)
+	if flow.fd != sys.NONE {
+		sys.hang_up(flow.fd)
 	}
 	sync.cond_broadcast(&flow.l.changed)
 	if !flow.started {
@@ -369,7 +369,8 @@ bridge :: proc(flow: ^Flow) {
 	l := flow.l
 	status := 101
 	path, _, _ := strings.partition(flow.path, "?")
-	pair: [2]posix.FD
+	near, far := sys.NONE, sys.NONE
+	made: bool
 	switch {
 	case !known(flow):
 		status = 401
@@ -377,28 +378,27 @@ bridge :: proc(flow: ^Flow) {
 		status = 403
 	case path != "/gateway":
 		status = 404
-	case posix.socketpair(.UNIX, .STREAM, .IP, &pair) != .OK:
-		status = 503
+	case:
+		if near, far, made = sys.pair(); !made {
+			status = 503
+		}
 	}
 	if status != 101 {
 		send_head(flow, status)
 		forget(flow)
 		return
 	}
-	for end in pair {
-		posix.fcntl(end, .SETFD, posix.FD_CLOEXEC)
-	}
 	{
 		sync.guard(&l.lock)
-		flow.fd = pair[1]
+		flow.fd = near
 	}
 	// Taken before the gateway's first line follows it.
 	send_head(flow, 101)
-	l.host.adopt(l.host.data, pair[0])
+	l.host.adopt(l.host.data, far)
 	out := thread.create_and_start_with_poly_data(flow, proc(flow: ^Flow) {
-		lines := wire.Lines{fd = flow.fd}
+		lines := sys.Lines{fd = flow.fd}
 		for {
-			line, ok := wire.next_line(&lines)
+			line, ok := sys.next_line(&lines)
 			if !ok || !send_data(flow, transmute([]byte)line, text = true) {
 				break
 			}
@@ -415,12 +415,12 @@ bridge :: proc(flow: ^Flow) {
 				sync.cond_wait(&l.changed, &l.lock)
 			}
 			if flow.over {
-				posix.shutdown(flow.fd, .RDWR)
+				sys.hang_up(flow.fd)
 				break
 			}
 			said, flow.inbox = flow.inbox, nil
 		}
-		written := wire.write_all(flow.fd, string(said[:]))
+		written := sys.write_all(flow.fd, string(said[:]))
 		delete(said)
 		if !written {
 			sync.guard(&l.lock)
@@ -430,6 +430,6 @@ bridge :: proc(flow: ^Flow) {
 	thread.join(out)
 	thread.destroy(out)
 	sync.guard(&l.lock)
-	posix.close(flow.fd)
-	flow.fd = -1
+	sys.close(flow.fd)
+	flow.fd = sys.NONE
 }

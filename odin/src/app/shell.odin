@@ -5,6 +5,7 @@ import "../client"
 import "../profiles"
 import "../release"
 import "../service"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:bufio"
@@ -14,7 +15,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
@@ -200,7 +200,7 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 		said, _ := release.command(shell.link.options.home, strings.fields(args, context.temp_allocator))
 		fmt.println(plain(strings.trim_right(said, "\n")))
 	case "export":
-		folder, _ := os.get_working_directory(context.temp_allocator)
+		folder, _ := sys.working_folder()
 		said, _ := client.export(shell.link, args, folder)
 		fmt.println(plain(said))
 	case "resume":
@@ -268,8 +268,7 @@ attend :: proc(shell: ^Shell) {
 	}
 	sync.unlock(&shell.lock)
 	defer sync.lock(&shell.lock)
-	input := posix.pollfd{fd = posix.STDIN_FILENO, events = {.IN}}
-	if bufio.reader_buffered(&shell.reader) == 0 && posix.poll(&input, 1, 100) <= 0 {
+	if bufio.reader_buffered(&shell.reader) == 0 && sys.wait({sys.STDIN}, 100 * time.Millisecond) == {} {
 		return
 	}
 	text, err := bufio.reader_read_string(&shell.reader, '\n', context.temp_allocator)
@@ -448,31 +447,24 @@ on_call :: proc(shell: ^Shell, call: string) {
 }
 
 @(private)
-interrupts: [2]posix.FD
+interrupts: sys.Bell
 
 // on_interrupt has Ctrl-C end the turn that runs, or the shell when none does.
 @(private)
 on_interrupt :: proc(shell: ^Shell) {
-	if posix.pipe(&interrupts) != .OK {
+	rings: bool
+	if interrupts, rings = sys.make_bell(); !rings {
 		quit(1, "the system has no pipe to give")
 	}
-	for fd in interrupts {
-		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
-	}
-	action: posix.sigaction_t
-	action.sa_handler = proc "c" (signal: posix.Signal) {
-		posix.write(interrupts[1], raw_data(string(".")), 1)
-	}
-	action.sa_flags = {.RESTART}
-	posix.sigaction(.SIGINT, &action, nil)
+	sys.on_signal({.Interrupt}, proc "c" () {
+		sys.ring(interrupts)
+	})
 	thread.create_and_start_with_poly_data(shell, proc(shell: ^Shell) {
 		asked := ""
 		for {
 			free_all(context.temp_allocator)
-			byte: [1]u8
-			if posix.read(interrupts[0], &byte[0], 1) != 1 {
-				continue
-			}
+			sys.wait({interrupts.from}, -1)
+			sys.hush(interrupts)
 			sync.lock(&shell.lock)
 			turn := shell.turn if shell.piped else shell.running
 			// Asked twice, or of nobody, it leaves.

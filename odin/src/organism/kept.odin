@@ -2,6 +2,7 @@ package organism
 
 import "../../sdk/nc"
 import "../knowledge"
+import "../sys"
 import "../vcs"
 import "../wire"
 import "core:fmt"
@@ -11,7 +12,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 // The manual's topics, for what is too long to stand in every request.
@@ -307,13 +307,9 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 // to a folder of somebody else's.
 @(private)
 ours :: proc(o: ^Organism, path: string) -> bool {
-	whole := posix.realpath(fmt.ctprintf("%s", path), nil)
-	root := posix.realpath(fmt.ctprintf("%s", o.memory), nil)
-	defer {
-		posix.free(rawptr(whole))
-		posix.free(rawptr(root))
-	}
-	return whole != nil && root != nil && strings.has_prefix(string(whole), fmt.tprintf("%s/", root))
+	whole := sys.real_path(path) or_return
+	root := sys.real_path(o.memory) or_return
+	return strings.has_prefix(whole, fmt.tprintf("%s/", root))
 }
 
 // forget takes a definition, a memory or a skill out.

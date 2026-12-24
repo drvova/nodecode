@@ -9,6 +9,7 @@ package release
 import "../home"
 import "../http"
 import "../proc_run"
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -48,10 +49,7 @@ Install :: struct {
 
 // installed is the install this program runs from. false for a source build.
 installed :: proc() -> (i: Install, ok: bool) {
-	self, err := os.get_executable_path(context.temp_allocator)
-	if err != nil {
-		return
-	}
+	self := sys.own_program() or_return
 	return install_of(self)
 }
 
@@ -79,8 +77,7 @@ program :: proc() -> (path: string, ok: bool) {
 	if i, found := installed(); found {
 		return fmt.tprintf("%s/current/%s", i.root, PROGRAM), true
 	}
-	self, err := os.get_executable_path(context.temp_allocator)
-	return self, err == nil
+	return sys.own_program()
 }
 
 // is_label has the rule of install.sh: a label becomes a folder there.

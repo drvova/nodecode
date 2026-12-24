@@ -1,6 +1,7 @@
 package home
 
 import "../http"
+import "../sys"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -90,7 +91,7 @@ cache_folder :: proc() -> string {
 	if said := os.get_env("XDG_CACHE_HOME", context.temp_allocator); said != "" {
 		return said
 	}
-	return fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
+	return fmt.tprintf("%s/.cache", sys.own_home())
 }
 
 // catalog is the file as it is now, parsed again only when it changed. The

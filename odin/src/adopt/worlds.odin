@@ -7,6 +7,7 @@
 // is applied; what this home holds already wins, unless it is told otherwise.
 package adopt
 
+import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -82,7 +83,7 @@ Source :: struct {
 
 @(private)
 under :: proc(relative: string) -> string {
-	return fmt.aprintf("%s/%s", os.get_env("HOME", context.temp_allocator), relative)
+	return fmt.aprintf("%s/%s", sys.own_home(), relative)
 }
 
 @(private)
@@ -156,7 +157,7 @@ changed :: proc(path: string) -> time.Time {
 // shown is a path as the person writes it.
 @(private)
 shown :: proc(path: string) -> string {
-	user := os.get_env("HOME", context.temp_allocator)
+	user := sys.own_home()
 	if user != "" && strings.has_prefix(path, fmt.tprintf("%s/", user)) {
 		return fmt.aprintf("~%s", path[len(user):])
 	}

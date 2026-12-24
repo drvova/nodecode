@@ -1,0 +1,38 @@
+# The Odin port on a hosted Windows: every package's tests.
+name: odin-windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "odin/**"
+      - ".github/workflows/odin-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the compiler
+        run: |
+          temp=$(cygpath -m "$RUNNER_TEMP")
+          curl -fsSL --retry 3 -o "$temp/odin.zip" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-windows-amd64-dev-2026-12.zip
+          echo "d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8  $temp/odin.zip" | sha256sum -c
+          mkdir "$temp/odin"
+          unzip -q "$temp/odin.zip" -d "$temp/odin"
+          compiler=$(find "$temp/odin" -name odin.exe | head -n 1)
+          "$compiler" report
+          echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
+      - name: Every package
+        run: odin/test.sh

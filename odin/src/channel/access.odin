@@ -3,6 +3,7 @@
 // messages. It is never asked, nor told, whether somebody may talk.
 package channel
 
+import "../sys"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -80,7 +81,7 @@ access :: proc(section: wire.Value) -> (a: Access, problem: string) {
 			ok &&= a.owner != EVERYONE
 		case "folder":
 			a.folder, ok = value.(string)
-			ok &&= strings.has_prefix(a.folder, "/") || strings.has_prefix(a.folder, "~/")
+			ok &&= sys.is_absolute(a.folder) || strings.has_prefix(a.folder, "~/")
 		case "catch_up_minutes":
 			a.catch_up, ok = wire.integer(section, key)
 			ok &&= a.catch_up > 0

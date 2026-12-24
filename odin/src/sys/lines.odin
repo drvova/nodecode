@@ -1,28 +1,11 @@
-package wire
-
-import "core:sys/posix"
+package sys
 
 // The longest line anybody is read.
 MAX_LINE :: 64 * 1024 * 1024
 
-write_all :: proc(fd: posix.FD, text: string) -> bool {
-	rest := transmute([]byte)text
-	for len(rest) > 0 {
-		n := posix.write(fd, raw_data(rest), len(rest))
-		if n < 0 && posix.errno() == .EINTR {
-			continue
-		}
-		if n <= 0 {
-			return false
-		}
-		rest = rest[n:]
-	}
-	return true
-}
-
 // Lines reads a descriptor line by line.
 Lines :: struct {
-	fd:         posix.FD,
+	fd:         FD,
 	buffer:     [dynamic]byte,
 	start, end: int,
 }
@@ -51,10 +34,7 @@ next_line :: proc(l: ^Lines) -> (line: string, ok: bool) {
 			}
 			resize(&l.buffer, max(65536, 2 * len(l.buffer)))
 		}
-		n := posix.read(l.fd, &l.buffer[l.end], len(l.buffer[l.end:]))
-		if n < 0 && posix.errno() == .EINTR {
-			continue
-		}
+		n := read(l.fd, l.buffer[l.end:])
 		if n <= 0 {
 			if l.end > l.start {
 				// A last line without its end, as a file or a careless program leaves it.
@@ -64,6 +44,6 @@ next_line :: proc(l: ^Lines) -> (line: string, ok: bool) {
 			}
 			return "", false
 		}
-		l.end += int(n)
+		l.end += n
 	}
 }

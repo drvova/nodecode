@@ -2,11 +2,11 @@ package main
 
 import "../client"
 import "../home"
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 
 // join_chat sets a channel up: it says what the chat asks of its person, takes
 // the secrets, and leaves the rest to the organism.
@@ -52,12 +52,8 @@ join_chat :: proc(root, name: string) -> ! {
 // hidden_line reads a line that a terminal does not show.
 @(private)
 hidden_line :: proc(question: string) -> string {
-	before: posix.termios
-	hides := posix.tcgetattr(posix.STDIN_FILENO, &before) == .OK
+	hides := sys.show_typing(false)
 	if hides {
-		mode := before
-		mode.c_lflag -= {.ECHO}
-		posix.tcsetattr(posix.STDIN_FILENO, .TCSAFLUSH, &mode)
 		fmt.print(question)
 	}
 	b := strings.builder_make()
@@ -70,7 +66,7 @@ hidden_line :: proc(question: string) -> string {
 		strings.write_byte(&b, one[0])
 	}
 	if hides {
-		posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &before)
+		sys.show_typing(true)
 		fmt.println()
 	}
 	return strings.trim_space(strings.to_string(b))

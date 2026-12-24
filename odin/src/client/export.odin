@@ -1,5 +1,6 @@
 package client
 
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -27,12 +28,10 @@ export :: proc(link: ^Link, asked, from: string) -> (said: string, ok: bool) {
 // resolve_path is a path a person wrote as the system takes it. The answer is
 // the temp allocator's.
 resolve_path :: proc(asked, from: string) -> string {
-	path := asked
-	if path == "~" || strings.has_prefix(path, "~/") {
-		path = fmt.tprintf("%s%s", os.get_env("HOME", context.temp_allocator), path[1:])
-	} else if !strings.has_prefix(path, "/") {
+	path := sys.slashes(sys.from_home(asked))
+	if !sys.is_absolute(path) {
 		path = fmt.tprintf("%s/%s", from, path)
 	}
 	clean, _ := filepath.clean(path, context.temp_allocator)
-	return clean
+	return sys.slashes(clean)
 }

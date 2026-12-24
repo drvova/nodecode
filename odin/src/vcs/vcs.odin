@@ -14,10 +14,10 @@ GIT_LIMIT :: 10 * time.Minute
 git :: proc(folder: string, args: ..string, cancel: ^bool = nil) -> (output: string, ok: bool) {
 	argv := make([dynamic]string, context.temp_allocator)
 	// A git that started this process must not say where the repository is.
-	append(&argv, "env", "-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	append(&argv, "git", "-C", folder, "-c", "user.name=nodecode", "-c", "user.email=nodecode@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+	environment := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
+	append(&argv, "git", "-C", folder, "-c", "user.name=nodecode", "-c", "user.email=nodecode@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false")
 	append(&argv, ..args)
-	r := proc_run.run({argv = argv[:], timeout = GIT_LIMIT, cancel = cancel})
+	r := proc_run.run({argv = argv[:], environment = environment, timeout = GIT_LIMIT, cancel = cancel})
 	return strings.trim_space(r.output), r.ending == .Exited && r.exit_code == 0
 }
 

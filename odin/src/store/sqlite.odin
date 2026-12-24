@@ -4,7 +4,12 @@ import "core:c"
 
 // The few SQLite calls the store makes. SQLite's C interface has been stable
 // since 3.0, so the system's library serves whatever its version.
-foreign import sqlite "system:sqlite3"
+when ODIN_OS == .Windows {
+	// The system's own.
+	foreign import sqlite "system:winsqlite3.lib"
+} else {
+	foreign import sqlite "system:sqlite3"
+}
 
 @(private)
 Db :: distinct rawptr

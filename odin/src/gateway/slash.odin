@@ -5,6 +5,7 @@ import "../history"
 import "../link"
 import "../organism"
 import "../store"
+import "../sys"
 import "../web"
 import "../wire"
 import "core:fmt"
@@ -326,7 +327,7 @@ NO_PAGE :: "an --ephemeral organism has no page"
 web_page :: proc(g: ^Gateway, folder, args: string) -> Answer {
 	b := strings.builder_make(context.temp_allocator)
 	switch {
-	case g.listener == -1:
+	case g.listener == sys.NONE:
 		return rejected("not_done", NO_PAGE)
 	case args == "off":
 		was, problem := web.close(&g.web)
@@ -351,7 +352,7 @@ web_page :: proc(g: ^Gateway, folder, args: string) -> Answer {
 // link_page is /link: what it said, and how the link stands for the page.
 @(private)
 link_page :: proc(g: ^Gateway, args: string) -> Answer {
-	if g.listener == -1 {
+	if g.listener == sys.NONE {
 		return rejected("not_done", NO_PAGE)
 	}
 	b := strings.builder_make(context.temp_allocator)

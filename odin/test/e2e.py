@@ -568,6 +568,14 @@ class Program:
         return self.process.wait(10)
 
 
+def ended(root):
+    """Wait for an organism to go with its last client."""
+    deadline = time.time() + 10
+    while os.path.exists(os.path.join(root, ".nodecode/odin/gateway.sock")):
+        assert time.time() < deadline
+        time.sleep(0.02)
+
+
 def serving(env):
     process = subprocess.Popen([BINARY, "serve"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     STARTED.append(process)
@@ -890,10 +898,7 @@ def shell(run, env, root):
     assert os.waitpid(term.pid, 0)[1] == 0
 
     # The shell was the last client, so the organism ends too.
-    deadline = time.time() + 10
-    while os.path.exists(os.path.join(root, ".nodecode/odin/gateway.sock")):
-        assert time.time() < deadline
-        time.sleep(0.02)
+    ended(root)
     # A layer that no longer builds is said, and does not stop the launch.
     with open(os.path.join(root, ".nodecode/odin/layer/broken.odin"), "w") as f:
         f.write("package you\nbroken :: proc( {\n")
@@ -1790,6 +1795,7 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     assert run("rollback", "99").returncode == 1
 
     # Two starts that died early: the third loads nothing, and says so.
+    ended(root)
     with open(os.path.join(root, ".nodecode/odin/starting"), "w") as f:
         f.write("2")
     careful = run(stdin="hello")

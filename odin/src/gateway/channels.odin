@@ -6,6 +6,7 @@ import "../history"
 import "../home"
 import "../http"
 import "../organism"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -301,10 +302,7 @@ live_of :: proc(g: ^Gateway, c: ^channel.Channel, rules: channel.Access, h: chan
 
 @(private)
 begin_in :: proc(g: ^Gateway, c: ^channel.Channel, rules: channel.Access, h: channel.Heard) -> (live: ^Live, problem: string) {
-	folder := rules.folder
-	if strings.has_prefix(folder, "~/") {
-		folder = fmt.tprintf("%s%s", os.get_env("HOME", context.temp_allocator), folder[1:])
-	}
+	folder := sys.slashes(sys.from_home(rules.folder))
 	if folder == "" {
 		folder = fmt.tprintf("%s/%s", channel.folder_of(g.root, context.temp_allocator), c.name)
 		os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User})
@@ -397,7 +395,7 @@ channels :: proc(g: ^Gateway, line: string) -> Answer {
 	words := strings.fields(line, context.temp_allocator)
 	names := organism.channels(g.body)
 	switch {
-	case g.listener == -1:
+	case g.listener == sys.NONE:
 		return rejected("not_done", "an --ephemeral organism answers no chat")
 	case len(words) == 0:
 	case len(words) == 1:
@@ -463,7 +461,7 @@ channels :: proc(g: ^Gateway, line: string) -> Answer {
 
 @(private)
 channel_form :: proc(g: ^Gateway, name: string) -> Answer {
-	if g.listener == -1 {
+	if g.listener == sys.NONE {
 		return rejected("not_done", "an --ephemeral organism answers no chat")
 	}
 	if names := organism.channels(g.body); !slice.contains(names, name) {

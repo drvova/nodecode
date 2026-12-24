@@ -20,14 +20,12 @@ import "../organism"
 import "../release"
 import "../service"
 import "../store"
+import "../sys"
 import "../web"
 import "base:runtime"
-import "core:c"
 import "core:fmt"
 import "core:os"
-import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:time"
 
 // Moves when a client built before cannot talk to a gateway built after.
@@ -49,9 +47,9 @@ Gateway :: struct {
 	root, path:       string,
 	log:              ^store.Store,
 	body:             ^organism.Organism,
-	listener:         posix.FD,
-	// A byte in it makes serve look around.
-	wake:             [2]posix.FD,
+	listener:         sys.FD,
+	// Rung, it makes serve look around.
+	wake:             sys.Bell,
 	// Set by a signal, or by serve itself; read atomically.
 	stopping:         bool,
 	board:            Board,
@@ -79,16 +77,6 @@ socket_path :: proc(root: string, allocator := context.allocator) -> string {
 	return fmt.aprintf("%s/odin/gateway.sock", root, allocator = allocator)
 }
 
-// address is a socket's path as the system takes it. false when it is too long.
-address :: proc(path: string) -> (at: posix.sockaddr_un, ok: bool) {
-	at.sun_family = .UNIX
-	if len(path) >= len(at.sun_path) {
-		return at, false
-	}
-	copy(at.sun_path[:], transmute([]c.char)path)
-	return at, true
-}
-
 open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: string) {
 	path := ""
 	if !ephemeral {
@@ -106,13 +94,10 @@ open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: 
 create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := false) -> (g: ^Gateway, problem: string) {
 	g = new(Gateway)
 	g.version, g.root, g.log = version, h.root, log
-	g.listener = -1
-	if posix.pipe(&g.wake) != .OK {
+	g.listener = sys.NONE
+	rings: bool
+	if g.wake, rings = sys.make_bell(); !rings {
 		return nil, "the system has no pipe to give"
-	}
-	for fd in g.wake {
-		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
-		posix.fcntl(fd, .SETFL, posix.O_Flags{.NONBLOCK})
 	}
 	pristine := !ephemeral && organism.begin_launch(h.root)
 	if g.body, g.warning, problem = organism.create(h.root, pristine); problem != "" {
@@ -137,22 +122,10 @@ create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := fa
 // dead gateway's.
 listen :: proc(g: ^Gateway) -> (problem: string) {
 	g.path = socket_path(g.root)
-	at, fits := address(g.path)
-	if !fits {
-		return fmt.aprintf("%s is too long a path for a socket (%d bytes at most): use a home with a shorter one", g.path, len(at.sun_path) - 1)
+	if g.listener, problem = sys.listen(g.path); problem == "" {
+		host_page(g)
 	}
-	posix.unlink(strings.clone_to_cstring(g.path, context.temp_allocator))
-	g.listener = posix.socket(.UNIX, .STREAM)
-	posix.fcntl(g.listener, .SETFD, posix.FD_CLOEXEC)
-	// The folder is private already; so is the socket, from its first moment.
-	mask := posix.umask({.IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH})
-	bound := posix.bind(g.listener, (^posix.sockaddr)(&at), size_of(at))
-	posix.umask(mask)
-	if bound != .OK || posix.listen(g.listener, 64) != .OK {
-		return fmt.aprintf("%s cannot be opened: %s", g.path, posix.strerror(posix.errno()))
-	}
-	host_page(g)
-	return ""
+	return
 }
 
 // host_page readies the page and the link, and opens those an earlier
@@ -160,7 +133,7 @@ listen :: proc(g: ^Gateway) -> (problem: string) {
 // or the link is said, and stops nothing.
 @(private)
 host_page :: proc(g: ^Gateway) {
-	take :: proc(data: rawptr, fd: posix.FD) {
+	take :: proc(data: rawptr, fd: sys.FD) {
 		peer_start((^Gateway)(data), fd)
 	}
 	g.web.host, g.web.file = {g, take}, fmt.aprintf("%s/odin/web.json", g.root)
@@ -197,7 +170,7 @@ stay :: proc(data: rawptr) -> (problem: string) {
 }
 
 // adopt takes a connected socket as a client.
-adopt :: proc(g: ^Gateway, fd: posix.FD) {
+adopt :: proc(g: ^Gateway, fd: sys.FD) {
 	peer_start(g, fd)
 }
 
@@ -224,15 +197,12 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 	told := started
 	settled := false
 	for !sync.atomic_load(&g.stopping) {
-		watch := [2]posix.pollfd{{fd = g.wake[0], events = {.IN}}, {fd = g.listener, events = {.IN}}}
-		posix.poll(&watch[0], 2 if g.listener != -1 else 1, 1000)
-		if .IN in watch[0].revents {
-			drained: [64]byte
-			posix.read(g.wake[0], &drained[0], len(drained))
+		ready := sys.wait({g.wake.from, g.listener} if g.listener != sys.NONE else {g.wake.from}, time.Second)
+		if 0 in ready {
+			sys.hush(g.wake)
 		}
-		if g.listener != -1 && .IN in watch[1].revents {
-			if fd := posix.accept(g.listener, nil, nil); fd != -1 {
-				posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
+		if 1 in ready {
+			if fd := sys.accept(g.listener); fd != sys.NONE {
 				peer_start(g, fd)
 			} else {
 				// Out of descriptors, most likely: some will come back.
@@ -283,7 +253,7 @@ stop :: proc "contextless" (g: ^Gateway) {
 
 @(private)
 nudge :: proc "contextless" (g: ^Gateway) {
-	posix.write(g.wake[1], raw_data(string(".")), 1)
+	sys.ring(g.wake)
 }
 
 // close stops everything in good order. Turns stay open in the log, to be
@@ -291,13 +261,14 @@ nudge :: proc "contextless" (g: ^Gateway) {
 @(private)
 close :: proc(g: ^Gateway) {
 	sync.atomic_store(&g.stopping, true)
-	if g.listener != -1 {
-		// Gone before the log's lock is, so the next gateway's is not the one removed.
-		posix.unlink(strings.clone_to_cstring(g.path, context.temp_allocator))
-		posix.close(g.listener)
-	}
 	context.allocator = runtime.heap_allocator()
+	// Before the socket goes: who finds none may start the next at once.
 	organism.settled(g.root)
+	if g.listener != sys.NONE {
+		// Gone before the log's lock is, so the next gateway's is not the one removed.
+		os.remove(g.path)
+		sys.close(g.listener)
+	}
 	organism.stop_cells(g.body)
 	sync.guard(&g.lock)
 	for _, live in g.sessions {
@@ -310,7 +281,7 @@ close :: proc(g: ^Gateway) {
 		}
 	}
 	for peer in g.peers {
-		posix.shutdown(peer.fd, .RDWR)
+		sys.hang_up(peer.fd)
 	}
 }
 
