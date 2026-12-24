@@ -1371,7 +1371,11 @@ class Upgraded(Chat):
 
     def end(self, code):
         self.frame(0x88, struct.pack(">H", code))
-        self.connection.shutdown(socket.SHUT_RDWR)
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            # The other side hung up first, and do_GET closed it.
+            pass
 
 
 class DiscordApi(Upgraded):
