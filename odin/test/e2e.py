@@ -959,6 +959,16 @@ def shell(run, env, root):
     doctor = run("doctor")
     assert doctor.returncode == 0, doctor.stdout + doctor.stderr
 
+    # What a release for Windows has a C runtime of its own for (release/windows).
+    ran = run(stdin=evaluate(
+        'import "core:c/libc"\nimport "core:math"\nimport "core:thread"\n'
+        "place :: proc() -> ^int { @(thread_local) own: int; return &own }; there: ^int; "
+        "thread.destroy(thread.create_and_start_with_data(&there, proc(data: rawptr) { (^^int)(data)^ = place() })); "
+        "big: [100000]u8; big[len(big) - 1] = 7; "
+        'nc.print(there != nil && there != place(), big[len(big) - 1], int(math.pow(f64(big[99999]), 2)), libc.atoi("42"))'
+    ))
+    assert ran.stdout == "heard: true 7 49 42\n", ran
+
     # One turn from a pipe: the answer alone on stdout.
     once = run(stdin="hello")
     assert (once.returncode, once.stdout.strip()) == (0, "heard: hello"), once

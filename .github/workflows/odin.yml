@@ -65,7 +65,7 @@ jobs:
           "$compiler" report
           echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
       - name: Fetch a terminal for Python
-        if: matrix.system == 'windows' && matrix.part == 'e2e'
+        if: matrix.system == 'windows' && matrix.part != 'packages'
         run: pip install --quiet pywinpty==3.1.2
       - name: Test
         if: matrix.part != 'release'
@@ -74,8 +74,18 @@ jobs:
         if: matrix.part == 'release'
         run: |
           odin/release/pack.sh --into "$RUNNER_TEMP/releases"
+          compiler=$NODECODE_ODIN
           unset NODECODE_ODIN
           if [ "$RUNNER_OS" = Windows ]; then
+            # From here on it is a machine without the build tools of Visual Studio.
+            programs=$(cygpath -F 42)
+            mv "$programs/Windows Kits/10/Lib" "$programs/Windows Kits/10/Lib-away"
+            for tools in "$(cygpath -F 38)" "$programs"; do
+              for each in "$tools/Microsoft Visual Studio"/*/*/VC/Tools/MSVC; do
+                [ ! -d "$each" ] || mv "$each" "$each-away"
+              done
+            done
+            if "$compiler" build odin/release/windows -out:"$RUNNER_TEMP/none.exe"; then echo "the build tools are still found"; exit 1; fi
             powershell -NoProfile -ExecutionPolicy Bypass -File odin/release/install.ps1 -From "file:///$(cygpath -m "$RUNNER_TEMP")/releases"
             powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path', 'User')" | grep -F 'Programs\nodecode-odin\bin'
             program="$LOCALAPPDATA/Programs/nodecode-odin/bin/nodecode-odin.exe"
@@ -88,6 +98,12 @@ jobs:
           "$program" doctor | tee said || true
           grep "^ok   release" said
           grep "^ok   compiler .*nodecode-odin" said
+          if [ "$RUNNER_OS" = Windows ]; then
+            release="$(cygpath -m "$LOCALAPPDATA")/Programs/nodecode-odin/$(git rev-parse --short=9 HEAD)"
+            # Outside its install, as the test makes installs of its own.
+            cp "$release/nodecode-odin.exe" "$RUNNER_TEMP/"
+            NODECODE_ODIN="$release/odin/odin.exe" python odin/test/e2e.py "$RUNNER_TEMP/nodecode-odin.exe"
+          fi
       - uses: actions/upload-artifact@v4
         if: matrix.part == 'release' && github.ref == 'refs/heads/main'
         with:

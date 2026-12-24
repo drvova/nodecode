@@ -3,9 +3,9 @@ Install nodecode-odin on Windows, or move an install to the newest release:
 
   irm https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.ps1 | iex
 
-It offers to install what the program needs and this machine lacks, has
-install.sh do the install in the shell of Git for Windows, and puts the
-program's folder on the PATH of this account.
+It offers to install Git for Windows where that is missing, has install.sh do
+the install in its shell, and puts the program's folder on the PATH of this
+account.
 
 This file stays ASCII: Windows PowerShell may read a script it fetches as Latin-1.
 #>
@@ -30,30 +30,16 @@ function Install-NodecodeOdin([string]$From, [string]$Version, [string]$Beside) 
       if ((Test-Path "$folder\usr\bin\sh.exe") -and (Test-Path "$folder\bin\sh.exe")) { return "$folder\bin\sh.exe" }
     }
   }
-  function Find-BuildTools {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (-not (Test-Path $vswhere) -or -not (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Lib\*\um\x64\kernel32.lib")) { return }
-    & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-  }
-  # Has $find find it, once winget installed it if need be and the person agrees.
-  function Get-Needed([string]$what, [string]$page, [scriptblock]$find, [string[]]$winget) {
-    $found = & $find
-    if ($found) { return $found }
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-      $answer = 'n'
-      try { $answer = Read-Host "nodecode-odin needs $what. Install with winget now? [Y/n]" } catch { }
-      if ($answer -match '^\s*(y|yes)?\s*$') {
-        & winget install --exact --source winget --accept-package-agreements --accept-source-agreements @winget | Out-Host
-        $found = & $find
-        if ($found) { return $found }
-      }
+  $shell = Find-Shell
+  if (-not $shell -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $answer = 'n'
+    try { $answer = Read-Host 'nodecode-odin needs Git for Windows. Install it with winget now? [Y/n]' } catch { }
+    if ($answer -match '^\s*(y|yes)?\s*$') {
+      & winget install --exact --id Git.Git --source winget --accept-package-agreements --accept-source-agreements | Out-Host
+      $shell = Find-Shell
     }
-    throw "nodecode-odin needs $what. Install it, then run this again: $page"
   }
-
-  $shell = Get-Needed 'Git for Windows' 'https://gitforwindows.org' ${function:Find-Shell} @('--id', 'Git.Git')
-  Get-Needed 'the C++ build tools of Visual Studio with a Windows SDK (some GB)' 'https://visualstudio.microsoft.com/visual-cpp-build-tools/' ${function:Find-BuildTools} @(
-    '--id', 'Microsoft.VisualStudio.2022.BuildTools', '--override', '--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended') | Out-Null
+  if (-not $shell) { throw 'nodecode-odin needs Git for Windows. Install it, then run this again: https://gitforwindows.org' }
 
   $bin = "$env:LOCALAPPDATA\Programs\nodecode-odin\bin"
   if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }

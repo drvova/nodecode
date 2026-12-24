@@ -81,7 +81,7 @@ for tool in tar gzip sha256sum git $tools; do
 done
 # What a system has to bring, as its own packages.
 packages() {
-  if [ -n "$windows" ]; then echo "the C++ build tools of Visual Studio with a Windows SDK: https://visualstudio.microsoft.com/visual-cpp-build-tools/"
+  if [ -n "$windows" ]; then echo "Git for Windows: https://gitforwindows.org"
   elif command -v apt-get >/dev/null 2>&1; then echo "sudo apt-get install clang libc6-dev git libsqlite3-0"
   elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install clang glibc-devel git sqlite-libs"
   elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed clang git sqlite"
@@ -181,7 +181,7 @@ else
   move "$work/$name" "$target"
 fi
 
-# What it evaluates, it compiles and links here: that needs more than its own files.
+# What it evaluates, it compiles and links here: on Linux that needs more than its own files.
 mkdir "$work/probe"
 cat > "$work/probe/probe.odin" <<'ODIN'
 package probe
