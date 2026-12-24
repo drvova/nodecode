@@ -1,17 +1,18 @@
 name: CI
 
-# Every push to main, and every pull request, is checked on GitHub's machines,
-# with the scripts a release is built by:
+# Every push to main, and every pull request from a branch of this repository,
+# is built on self-hosted runners, the same way a release is built:
 #   linux    lint, the release tarball (pack.sh), the core test suite
-#   windows  the release's Windows half: build-windows.ps1 and both smokes;
-#            then the core suite on Windows, held to the reds
-#            tools/ci/windows-known-red.txt lists -- a test not on the list
-#            going red there fails it, and a fix takes its test off. One job,
-#            as the suite runs on the quicklisp the build lays down.
+#   macos    the Mac half of the release, driven over ssh (pack-macos.sh)
+#   macos-intel  the Intel Mac's half, the same way on the same runner
+#            (pack-macos.sh --arch x86_64)
+#   windows  the release's Windows half: build-windows.ps1 and both smokes
+#   windows-suite  after windows: the core suite on Windows, held to the
+#            reds tools/ci/windows-known-red.txt lists -- a test not on the
+#            list going red there fails it, and a fix takes its test off.
+#            Not yet a required check: Windows parity is that list emptying.
 #   proofs   every Lean proof under proofs/, strict and on the classical
 #            axioms only (`just proofs')
-# And by hand only (Actions > CI > Run workflow), as a shared machine's times
-# are not steady enough to fail a change on:
 #   perf     after linux: this revision against its base on the TUI's keys
 #            and paging, the gateway's start and streamed turns -- user-space
 #            instructions, bytes consed, CPU and wall time, and what the TUI
@@ -19,8 +20,15 @@ name: CI
 #            stretch (`just perf BASE')
 #   scaling  after linux: every hot path's cost at three sizes, its growth
 #            held to its contract (`just scaling'; perf/scaling.lisp)
-# The scripts live in tools/ci/, so the same check runs by hand on any machine
-# that has what the job sets up first.
+# The scripts live in tools/ci/, so a job is one step and the same check
+# runs by hand on the same machine.
+#
+# The repository is public, so a pull request from a fork never runs on our
+# machines: its code would run there. Linux, macOS, macOS Intel and Windows
+# show as skipped; a maintainer pushes the branch into this repository to
+# build it.
+# Proofs runs on every run all the same: Lean needs no machine of ours and no
+# secret, so a fork's proofs are checked on a GitHub-hosted runner.
 on:
   push:
     branches: [main]
@@ -37,101 +45,55 @@ concurrency:
 jobs:
   linux:
     name: Linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nc-linux]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-linux
       - name: Lint, build the release tarball, run the core suite
         run: tools/ci/ci-linux.sh
-        env:
-          # A shard may take 4 GB, and the machine has 16.
-          CI_SHARDS: 4
-          CI_OUT: ${{ runner.temp }}/linux
-      - name: Keep the logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: ${{ runner.temp }}/linux/*.log
-          if-no-files-found: ignore
+
+  scaling:
+    name: Scaling
+    # After Linux, on the box Linux ran on: its release build leaves the SBCL
+    # and quicklisp this needs, and the slopes are fitted on a box that is not
+    # also running the suite.
+    needs: linux
+    runs-on: [self-hosted, nc-linux]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hold every hot path's growth to its contract
+        run: tools/ci/ci-scaling.sh
 
   proofs:
     name: Proofs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Ours on nc-linux, whose ~/.elan keeps the toolchain between runs; a
+    # fork's on a fresh GitHub-hosted runner, where ci-proofs.sh installs elan.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "nc-linux"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Check every Lean proof under proofs/
         run: tools/ci/ci-proofs.sh
 
-  windows:
-    name: Windows
-    runs-on: windows-2022
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: powershell
-    steps:
-      - uses: actions/checkout@v4
-      # The SBCL sbcl-win's runtime is patched for, and quicklisp where
-      # release-windows.ps1 looks for it.
-      - name: Install SBCL and quicklisp
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $msi = "$env:RUNNER_TEMP\sbcl.msi"
-          curl.exe -fsSL --retry 3 -o $msi https://downloads.sourceforge.net/project/sbcl/sbcl/2.6.8/sbcl-2.6.8-x86-64-windows-binary.msi
-          if ($LASTEXITCODE -ne 0) { throw "SBCL's installer did not download ($LASTEXITCODE)" }
-          if ((Get-FileHash $msi).Hash -ne '2cbb0a46d2693084bb3c14fa35d8102ae5635afcd7978425b296ef7542be4b3c') { throw "SBCL's installer is not the one pinned here" }
-          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "SBCL's installer failed ($($p.ExitCode))" }
-          $sbcl = (Get-ChildItem "$env:ProgramFiles\Steel Bank Common Lisp" -Recurse -Filter sbcl.exe | Select-Object -First 1).FullName
-          $env:SBCL_HOME = Split-Path -Parent $sbcl
-          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\quicklisp.lisp" https://beta.quicklisp.org/quicklisp.lisp
-          if ($LASTEXITCODE -ne 0) { throw "quicklisp did not download ($LASTEXITCODE)" }
-          New-Item -ItemType Directory -Force C:\nodecode-build | Out-Null
-          & $sbcl --noinform --non-interactive --no-userinit --load "$env:RUNNER_TEMP\quicklisp.lisp" --eval '(quicklisp-quickstart:install :path #P\"C:/nodecode-build/quicklisp/\")'
-          if ($LASTEXITCODE -ne 0) { throw "quicklisp did not install ($LASTEXITCODE)" }
-      - name: Build nodecode.exe and run both smokes
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\ci-windows.ps1
-      - name: Test the suite's own summary
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\ci-windows-suite-test.ps1
-      - name: Run the core suite, held to its known reds
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\ci-windows-suite.ps1
-      - name: Keep the results and load logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-suite
-          path: ${{ runner.temp }}\nodecode-suite\out
-          if-no-files-found: ignore
-
-  scaling:
-    name: Scaling
-    needs: linux
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-linux
-      - name: Hold every hot path's growth to its contract
-        run: tools/ci/ci-scaling.sh
-
   perf:
     name: Perf
+    # After Linux: its release build leaves the SBCL and quicklisp this job
+    # loads both trees on, and the box is no longer running the suite's
+    # shards beside the measurements.
     needs: linux
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nc-linux]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: ./.github/actions/setup-linux
       - name: Hold this revision to its base where a person waits
         run: tools/ci/ci-perf.sh
         env:
+          PERF_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
           CI_OUT: ${{ runner.temp }}/perf
       - name: Keep the numbers
         if: always()
@@ -139,4 +101,57 @@ jobs:
         with:
           name: perf
           path: ${{ runner.temp }}/perf/perf.json
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nc-mac-driver]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, pack and smoke the Mac release
+        run: tools/ci/ci-macos.sh
+
+  macos-intel:
+    name: macOS Intel
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nc-mac-driver]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, pack and smoke the Intel Mac release
+        run: tools/ci/ci-macos-intel.sh
+
+  windows:
+    name: Windows
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nc-windows]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build nodecode.exe and run both smokes
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\ci-windows.ps1
+
+  windows-suite:
+    name: Windows suite
+    needs: windows
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nc-windows]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the suite's own summary
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\ci-windows-suite-test.ps1
+      - name: Run the core suite, held to its known reds
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\ci-windows-suite.ps1
+      - name: Keep the results and load logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-suite
+          path: ${{ runner.temp }}\nodecode-suite\out
           if-no-files-found: ignore

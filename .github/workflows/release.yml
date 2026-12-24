@@ -5,10 +5,11 @@ name: Release
 #   git tag v0.1.2 <commit> && git push origin v0.1.2
 #
 # The tag must match :version in nodecode.asd at that commit, and the
-# commit must be on main. The two archives are built on the same
+# commit must be on main. The four archives are built on the same
 # self-hosted runners that build every CI run, with the same scripts -- the
-# Linux tarball by pack.sh, the Windows zip by release-windows.ps1 in the
-# Windows guest -- and handed to one publish
+# Linux tarball by pack.sh, the Apple Silicon and Intel Mac tarballs by
+# pack-macos.sh (--arch x86_64 for Intel), the Windows zip by
+# release-windows.ps1 in the Windows guest -- and handed to one publish
 # job, which packs nothing: publish.sh finds every archive already built,
 # ships them, proves the bytes the site serves, writes the channel pointers,
 # and lists the release on GitHub under the tag. Nothing builds on the
@@ -22,7 +23,7 @@ name: Release
 # needs it.
 #
 # Run by hand (Actions > Release > Run workflow, from main) it is a
-# rehearsal: the same two builds, the archives handed over, the Windows
+# rehearsal: the same four builds, the archives handed over, the Windows
 # tar.zst packed, and every credential the publish uses tried -- no archive is
 # shipped, no pointer moves, no release is listed.
 #
@@ -42,11 +43,9 @@ name: Release
 # and each nightly's, until the variable is deleted: no Windows archive ships,
 # every Windows pointer and install.ps1 stay where they are, and the notes say
 # so. The Windows job still builds and smokes each release; its zip is not
-# shipped (platforms.sh).
-#
-# Both Macs are held back for good, by this file's own env: nothing here
-# builds for them, their pointers stay on the last release that did, and the
-# notes say so.
+# shipped (platforms.sh). NODECODE_PUBLISH_SKIP_MACOS_INTEL holds the Intel
+# Mac the same way: no x86_64-darwin archive ships and every x86_64-darwin
+# pointer stays, while its job still builds and smokes the release.
 #
 # The Windows job signs nodecode.exe and its launcher as Foresight Labs
 # before it smokes and zips them (sign-windows.ps1: Azure Artifact Signing,
@@ -78,10 +77,6 @@ on:
 permissions:
   contents: read
 
-env:
-  NODECODE_PUBLISH_SKIP_MACOS: '1'
-  NODECODE_PUBLISH_SKIP_MACOS_INTEL: '1'
-
 # One release at a time, and never one cancelled halfway through its pointers.
 concurrency:
   group: release
@@ -112,6 +107,7 @@ jobs:
         env:
           NODECODE_RELEASE_MODE: ${{ github.event_name == 'push' && 'publish' || github.event_name == 'schedule' && 'nightly' || inputs.mode }}
           NODECODE_PUBLISH_SKIP_WINDOWS: ${{ vars.NODECODE_PUBLISH_SKIP_WINDOWS }}
+          NODECODE_PUBLISH_SKIP_MACOS_INTEL: ${{ vars.NODECODE_PUBLISH_SKIP_MACOS_INTEL }}
           GH_TOKEN: ${{ github.token }}
 
   linux:
@@ -164,6 +160,50 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  macos:
+    name: macOS
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: [self-hosted, nc-mac-driver]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+      - name: Pack the Mac tarball on the Mac (pack-macos.sh)
+        run: tools/release/pack-macos.sh HEAD "$RUNNER_TEMP/release"
+        env:
+          NODECODE_MACOS_BUILD_DIR: /Users/Shared/nodecode-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-arm64-darwin
+          path: ${{ runner.temp }}/release/nodecode-${{ needs.check.outputs.label }}-arm64-darwin.tar.gz*
+          retention-days: 7
+          if-no-files-found: error
+
+  # The Intel Mac, driven by the same runner as the Apple Silicon one, over
+  # ssh to NODECODE_MACOS_INTEL_HOST; built for macOS 10.15 and later.
+  macos-intel:
+    name: macOS Intel
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: [self-hosted, nc-mac-driver]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+      - name: Pack the Intel Mac tarball on the Intel Mac (pack-macos.sh --arch x86_64)
+        run: tools/release/pack-macos.sh --arch x86_64 HEAD "$RUNNER_TEMP/release"
+        env:
+          NODECODE_MACOS_BUILD_DIR: /Users/Shared/nodecode-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-x86_64-darwin
+          path: ${{ runner.temp }}/release/nodecode-${{ needs.check.outputs.label }}-x86_64-darwin.tar.gz*
+          retention-days: 7
+          if-no-files-found: error
+
   windows:
     name: Windows
     needs: check
@@ -210,7 +250,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [check, linux, windows, proofs]
+    needs: [check, linux, macos, macos-intel, windows, proofs]
     if: needs.check.outputs.skip != 'true'
     runs-on: [self-hosted, nc-linux]
     environment: release
@@ -240,6 +280,7 @@ jobs:
           BUNNY_DL_STORAGE_KEY: ${{ secrets.BUNNY_DL_STORAGE_KEY }}
           BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
           NODECODE_PUBLISH_SKIP_WINDOWS: ${{ vars.NODECODE_PUBLISH_SKIP_WINDOWS }}
+          NODECODE_PUBLISH_SKIP_MACOS_INTEL: ${{ vars.NODECODE_PUBLISH_SKIP_MACOS_INTEL }}
       - name: Clear the downloaded archives
         if: always()
         run: rm -rf "$RUNNER_TEMP/dist"

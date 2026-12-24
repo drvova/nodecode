@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 # shellcheck shell=bash
 #
-# Sourced by publish.sh, release-publish.sh and release-check.sh. Every platform rides every
+# Sourced by publish.sh and release-check.sh. Every platform rides every
 # release; leaving one out is said, never assumed, by the setting that names
 # it:
 #
