@@ -179,7 +179,13 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	}
 	o.compiler = os.get_env("NODECODE_ODIN", context.allocator)
 	if o.compiler == "" {
-		o.compiler = "odin"
+		// A release brings its own.
+		self, _ := os.get_executable_path(context.temp_allocator)
+		folder, _ := os.split_path(self)
+		o.compiler = fmt.aprintf("%s/odin/odin", folder)
+		if !os.exists(o.compiler) {
+			o.compiler = "odin"
+		}
 	}
 	version := proc_run.run({argv = {o.compiler, "version"}, timeout = 10 * time.Second})
 	if version.ending != .Exited || version.exit_code != 0 {

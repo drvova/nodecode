@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access: done. Next: channels, updates, installers, macOS and Windows | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux: done. Next: channels, macOS and Windows | Under way |
 
 ## Map
 
@@ -42,6 +42,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `organism/fork.lisp` | `src/gateway/fork.odin` |
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
 | `gateway/background.lisp` | `src/service`: systemd only |
+| `src/organism/update.lisp` | `src/release` |
+| `tools/install`, `tools/release` | `release/install.sh`, `release/pack.sh` |
 | `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
 | the web page | `src/web`: a page of its own, not the Lisp build's |
 | `rooms/nodecode-link` of the cells' repository | `src/link` |
@@ -254,6 +256,31 @@ A shell that loses its organism waits up to 30 s for the service to bring it
 back, as long as the unit's file is there, and only then starts its own. `off`
 removes the file before it stops the service, so shells then start one at once.
 
+## Updates
+
+An update replaces the program: a compiled one cannot take in changed
+definitions as the Lisp image does. So one script does the whole of it.
+`release/install.sh` fetches a release, checks its sum, runs it, has its compiler
+build a small library, and only then moves the link `current`. `nodecode-odin
+update` and the organism's own look at the channel both run the one that lies
+beside the program.
+
+No running process is changed. A background gateway compares `current` with its
+own release every five seconds, whoever moved it, and ends once no turn and no
+background command runs in it. Its unit names the program by way of `current`,
+so systemd starts the new one. An organism with open shells runs on until they
+are gone.
+
+A pointer and a release both carry one line, the label and the time of its
+commit. That is how the older of two is known, with no list of changes on the
+host. An install is one for all homes of an account, so the hold of `update LABEL`
+lies in the install, not in a home.
+
+A release has Odin's own download of the compiler in it, 56 of its 58 MB:
+few systems package Odin, and what was kept has to compile again with the
+version it was written for. `clang`, the C library's development files, git and
+SQLite come from the system.
+
 ## The web page
 
 `web` opens a port on `127.0.0.1` and answers a link to the page. The page is a
@@ -398,6 +425,13 @@ a note rather than guess. No home but the tests' own has been imported yet.
   composer with pictures and commands, the model, questions, cells and remote
   access. It has no pages for settings, channels, schedules, MCP servers or
   backups, no themes, and cells cannot add to it.
+- **An update never goes live in a running organism**, and `ask` fetches nothing
+  until `update` is run. There is no release feed: the channel is read every 30
+  minutes, or as `update.check_minutes` says.
+- **No release host is built in**, since nobody publishes the port. The installer
+  has to be told one.
+- **The installer takes flags, not `NODECODE_*` variables**, and leaves your
+  shell's startup files alone. It says so when `~/.local/bin` is not on the PATH.
 - **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
   tabs of `/usage`. What belongs to a later stage comes with it.
 - **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.

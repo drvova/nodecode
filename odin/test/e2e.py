@@ -22,12 +22,14 @@ import ssl
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import termios
 import threading
 import time
 
 BINARY = os.path.abspath(sys.argv[1])
+HERE = os.path.dirname(os.path.abspath(__file__))
 # What must not outlive a part that fails.
 STARTED = []
 # One dot.
@@ -1331,25 +1333,44 @@ def profiles(run, env, root):
     assert not os.path.exists(os.path.join(base, "profiles/work"))
 
 
+class Systemd:
+    """The stand-in that runs one unit for real."""
+
+    def __init__(self, env, root):
+        fakes, self.state = os.path.join(root, "fakes"), os.path.join(root, "systemd")
+        os.makedirs(fakes)
+        os.makedirs(self.state)
+        for name in ("systemctl", "loginctl", "journalctl"):
+            os.symlink(os.path.join(HERE, "systemctl"), os.path.join(fakes, name))
+        env.pop("XDG_CONFIG_HOME", None)
+        env.update(PATH=fakes + ":" + env["PATH"], FAKE_SYSTEMD=self.state)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        open(os.path.join(self.state, "stopped"), "w").close()
+        if os.path.exists(os.path.join(self.state, "pid")):
+            try:
+                os.kill(self.kept(), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def kept(self):
+        with open(os.path.join(self.state, "pid")) as f:
+            return int(f.read())
+
+
 def gateway(run, env, root):
     """The system's own service: on, the clients that outlive a restart, and off."""
-    fakes, state = os.path.join(root, "fakes"), os.path.join(root, "systemd")
-    os.makedirs(fakes)
-    os.makedirs(state)
-    for name in ("systemctl", "loginctl", "journalctl"):
-        os.symlink(os.path.join(os.path.dirname(os.path.abspath(__file__)), "systemctl"), os.path.join(fakes, name))
-    env.pop("XDG_CONFIG_HOME", None)
-    env.update(PATH=fakes + ":" + env["PATH"], FAKE_SYSTEMD=state)
-
-    def kept():
-        with open(os.path.join(state, "pid")) as f:
-            return int(f.read())
+    systemd = Systemd(env, root)
+    state, kept = systemd.state, systemd.kept
 
     def calls():
         with open(os.path.join(state, "calls")) as f:
             return f.read()
 
-    try:
+    with systemd:
         assert run("gateway").stdout.startswith("off:")
         assert run("gateway", "off").returncode == 1 and run("gateway", "sing").returncode == 2
 
@@ -1417,12 +1438,136 @@ def gateway(run, env, root):
             f.write(text.replace('"general":', '"link": {"relay": "ws://127.0.0.1:1/line"}, "general":', 1))
         said = run("link", "on").stdout
         assert "there is no line" in said and os.listdir(units) == [unit], said
-    finally:
-        if os.path.exists(os.path.join(state, "pid")):
-            try:
-                os.kill(kept(), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+
+
+def updates(run, env, root):
+    """An install, the releases it takes and those it leaves, and the gateway that follows."""
+    # On its own compiler, as on a machine that has none.
+    compiler = os.path.realpath(shutil.which(env.pop("NODECODE_ODIN", "odin")))
+    host, into = os.path.join(root, "host"), os.path.join(root, ".local/share/nodecode-odin")
+    os.makedirs(host)
+    with open(BINARY, "rb") as f:
+        program = f.read()
+    stamped = run("--version").stdout.split()[1]
+    assert run("update").returncode == 1 and "source build" in run("doctor").stdout
+
+    def pack(sign, made, spoil=None):
+        """A release that is this program under another label of the same length."""
+        label = (sign * len(stamped))[:len(stamped)]
+        name = f"nodecode-odin-{label}-x86_64-linux"
+        with tempfile.TemporaryDirectory() as work:
+            tree = os.path.join(work, name)
+            os.makedirs(os.path.join(tree, "odin"))
+            for file, text in (
+                ("odin/odin", f'#!/bin/sh\nexec {compiler} "$@"\n'.encode()),
+                ("nodecode-odin", b"#!/bin/sh\necho broken\n" if spoil == "program" else program.replace(stamped.encode(), label.encode())),
+            ):
+                with open(os.path.join(tree, file), "wb") as f:
+                    f.write(text)
+                os.chmod(f.name, 0o755)
+            with open(os.path.join(tree, "release"), "w") as f:
+                f.write(f"{label} {made}\n")
+            shutil.copy(os.path.join(HERE, "../release/install.sh"), tree)
+            with tarfile.open(os.path.join(host, name + ".tar.gz"), "w:gz", compresslevel=1) as t:
+                t.add(tree, name)
+        with open(t.name, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        with open(t.name + ".sha256", "w") as f:
+            f.write(f"{'0' * 64 if spoil == 'sum' else digest}  {name}.tar.gz\n")
+        point(label, made)
+        return label
+
+    def point(label, made):
+        with open(os.path.join(host, "nodecode-odin-stable-x86_64-linux"), "w") as f:
+            f.write(f"{label} {made}\n")
+
+    def current():
+        return os.readlink(os.path.join(into, "current"))
+
+    def nodecode(*words, stdin=""):
+        return subprocess.run([os.path.join(root, ".local/bin/nodecode-odin"), *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=40)
+
+    def install(*words):
+        return subprocess.run(["sh", os.path.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
+
+    first = pack("a1", 100)
+    assert "--from" in install().stderr
+    assert "https://" in install("--from", "http://plain.example").stderr
+    installed = install("--from", "file://" + host)
+    assert installed.returncode == 0 and "not on your PATH" in installed.stdout, installed
+    assert nodecode("--version").stdout == f"nodecode-odin {first}\n"
+    doctor = nodecode("doctor").stdout
+    assert f"{first} at {into}; updated from stable of file://{host}" in doctor and "FAIL" not in doctor, doctor
+    assert nodecode("update").stdout == f"already at {first}\n"
+
+    with Systemd(env, root) as systemd:
+        assert nodecode("gateway", "on").returncode == 0
+        deadline = time.time() + 20
+        while f"process {systemd.kept()} serves" not in nodecode("gateway").stdout:
+            assert time.time() < deadline, nodecode("gateway")
+            time.sleep(0.1)
+
+        def serves(label, seconds=20):
+            """Waits for the organism to be that release's."""
+            deadline = time.time() + seconds
+            while True:
+                try:
+                    with socket.socket(socket.AF_UNIX) as s:
+                        s.settimeout(5)
+                        s.connect(os.path.join(root, ".nodecode/odin/gateway.sock"))
+                        if json.loads(s.makefile().readline())["payload"]["version"] == label:
+                            return
+                except (OSError, ValueError):
+                    pass
+                assert time.time() < deadline, (label, current())
+                time.sleep(0.1)
+
+        # A turn that runs is let end; then the gateway starts again as the new one.
+        serves(first)
+        before = systemd.kept()
+        client = Program(env, root, "rpc")
+        client.say(type="start_turn", request={"prompt": evaluate('nc.sh("touch began; until [ -e go ]; do sleep 0.1; done")', yield_time_ms=60000)})
+        while not os.path.exists(os.path.join(root, "began")):
+            time.sleep(0.05)
+        second = pack("b2", 200)
+        looked = nodecode("update", "--check").stdout
+        assert second in looked and "newer than " + first in looked and current() == first, looked
+        said = nodecode("update")
+        assert said.returncode == 0 and f"{second} is installed" in said.stdout and current() == second, said
+        time.sleep(6)
+        assert systemd.kept() == before
+        open(os.path.join(root, "go"), "w").close()
+        client.until(fact("turn.completed"))
+        serves(second)
+        client.leave()
+        assert "heard: after" in nodecode(stdin="after").stdout
+
+        # Back to one that is named, and held there until a plain update.
+        said = nodecode("update", first)
+        assert said.returncode == 0 and "held" in said.stdout and current() == first, said
+        assert f"held at {first}" in nodecode("update", "--check").stdout and f"held at {first}" in nodecode("doctor").stdout
+        assert nodecode("update").returncode == 0 and current() == second and "held" not in nodecode("doctor").stdout
+
+        # What does not fit its sum, does not run, or is not there, changes nothing.
+        for sign, spoil, why in (("c3", "sum", "is not what its sha256 says"), ("d4", "program", "does not run here: broken")):
+            pack(sign, 300, spoil)
+            said = nodecode("update")
+            assert said.returncode == 1 and why in said.stderr and current() == second, said
+        said = nodecode("update", "e5e5")
+        assert said.returncode == 1 and "has no e5e5" in said.stderr and "held" not in nodecode("doctor").stdout, said
+        assert nodecode("update", "../up").returncode == 2
+        assert not [name for name in os.listdir(into) if name.startswith(".work")]
+        # An older one is not taken for news.
+        point(first, 100)
+        said = nodecode("update")
+        assert said.returncode == 1 and "is older than" in said.stderr and current() == second, said
+
+        # By itself, half a minute after a start; and what nothing uses goes.
+        serves(second)
+        os.utime(os.path.join(into, first), (0, 0))
+        third = pack("f6", 400)
+        serves(third, 60)
+        assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "current", "host"])
 
 
 class Socket:
@@ -2085,7 +2230,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, web, remote, imports)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports)}
 
 
 def main():

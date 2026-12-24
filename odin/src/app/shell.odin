@@ -3,6 +3,7 @@ package main
 import "../adopt"
 import "../client"
 import "../profiles"
+import "../release"
 import "../service"
 import "../wire"
 import "base:runtime"
@@ -194,6 +195,9 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 		fmt.println(plain(strings.trim_right(said, "\n")))
 	case "import":
 		said, _ := adopt.command(shell.link.options.home, strings.fields(args, context.temp_allocator))
+		fmt.println(plain(strings.trim_right(said, "\n")))
+	case "update":
+		said, _ := release.command(shell.link.options.home, strings.fields(args, context.temp_allocator))
 		fmt.println(plain(strings.trim_right(said, "\n")))
 	case "export":
 		folder, _ := os.get_working_directory(context.temp_allocator)
@@ -469,11 +473,12 @@ on_interrupt :: proc(shell: ^Shell) {
 			if posix.read(interrupts[0], &byte[0], 1) != 1 {
 				continue
 			}
-			sync.guard(&shell.lock)
+			sync.lock(&shell.lock)
 			turn := shell.turn if shell.piped else shell.running
 			// Asked twice, or of nobody, it leaves.
 			if turn != "" && turn != asked && client.send(shell.link, client.command("cancel_turn", shell.link.session, {"turn_id", turn})) {
 				asked = strings.clone(turn)
+				sync.unlock(&shell.lock)
 				continue
 			}
 			close_line(shell)

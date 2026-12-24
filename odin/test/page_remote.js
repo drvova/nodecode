@@ -30,6 +30,8 @@ async function main() {
   await page.click("#new");
   await page.locator("#dialog-body input").fill("/tmp");
   await page.locator("#dialog-body button").click();
+  // It is modal until the session is there, which fill does not mind.
+  await page.locator("#dialog").waitFor({ state: "hidden" });
   await page.fill("#prompt", "from afar");
   await page.press("#prompt", "Enter");
   await page.locator("#log", { hasText: "heard: from afar" }).waitFor();

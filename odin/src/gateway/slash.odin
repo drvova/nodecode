@@ -182,8 +182,9 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 			return answered("there is no finished turn to take out; the newest always stays")
 		}
 		return answered(fmt.tprintf("%d turns left the context. They stay in the log, and the model can read them back", turns))
+	case:
+		unreachable()
 	}
-	unreachable()
 }
 
 // moved reads the conversation again after the head moved, and says what came of the files.

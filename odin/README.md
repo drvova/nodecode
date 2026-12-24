@@ -24,6 +24,33 @@ just odin-test      # every package's tests, then the built binary against a scr
 Odin is a run-time need too: evaluating code runs the compiler. Set
 `NODECODE_ODIN` when `odin` is not on the PATH.
 
+## Release and install
+
+Nobody publishes this port yet, so a release is one you pack. `release/pack.sh`
+builds the commit you are on into `odin/build/releases/`, with the compiler
+beside the program. That has to be one of
+[Odin's own downloads](https://odin-lang.org/docs/install/), not a build of yours.
+
+```sh
+NODECODE_ODIN=/path/to/odin odin/release/pack.sh
+sh odin/release/install.sh --from "file://$PWD/odin/build/releases"
+nodecode-odin update                # the newest of the channel
+nodecode-odin update LABEL          # that one, and stay there until a plain update
+nodecode-odin update --check        # only say what there is
+```
+
+To install elsewhere, put that folder on an HTTPS server and give its address to
+`--from`. The machine needs Linux on x86-64 with glibc 2.34 or later (Debian 12,
+Ubuntu 22.04), `clang`, git, SQLite's library and the C library's development
+files. On Debian that is `apt install clang libc6-dev git libsqlite3-0`.
+Releases are not signed: the sum beside one tells a broken download, not a host
+that means harm. Install only from one you trust.
+
+An install looks for a newer release every half hour while the organism runs and
+moves to it. What starts afterwards runs it, and the background gateway starts
+again on it once nothing runs in it. `"update": {"mode": "ask"}` in
+`config.jsonc` has it only tell you, and `"off"` stops it looking.
+
 ## Run
 
 It reads the same `~/.nodecode/config.jsonc` and `auth.json` as the Lisp build.
@@ -103,7 +130,8 @@ changes nothing of theirs, and nothing of yours without `--overwrite`.
 What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
-`~/.config/systemd/user/`. Of the
+`~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in
+`~/.local/bin/`. Of the
 files it shares with the Lisp build it changes five: `import` adds to `AGENTS.md`,
 `auth.json` and `config.jsonc`, `login` writes `auth.json`
 and `config.jsonc`, `/models PROVIDER/MODEL` writes the default model to

@@ -4,6 +4,7 @@ import "../engine"
 import "../history"
 import "../http"
 import "../organism"
+import "../release"
 import "../store"
 import "../wire"
 import "core:encoding/base64"
@@ -62,8 +63,12 @@ hello :: proc(g: ^Gateway) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, `{{"type":"gateway_connect_ack","protocol":%d,"pid":%d`, PROTOCOL, os.get_pid())
 	wire.str_member(&b, "version", g.version)
-	if g.warning != "" {
-		wire.str_member(&b, "warning", g.warning)
+	warning := g.warning
+	if said := release.standing(&g.releases); said != "" {
+		warning = fmt.tprintf("%s%s%s", warning, "\n" if warning != "" else "", said)
+	}
+	if warning != "" {
+		wire.str_member(&b, "warning", warning)
 	}
 	strings.write_byte(&b, '}')
 	return frame("", strings.to_string(b))

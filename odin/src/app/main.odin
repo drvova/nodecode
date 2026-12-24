@@ -11,6 +11,7 @@ import "../home"
 import "../organism"
 import "../proc_run"
 import "../profiles"
+import "../release"
 import "../service"
 import "../store"
 import "../tui"
@@ -51,6 +52,7 @@ organism all the others share, and it ends with the last of them.
   gateway [VERB]  keep the organism running in the background; gateway help
   import [WORLD]  bring over what other agents keep here; it says what it would do,
                   and --yes does it; import help
+  update [LABEL | --check]   move this install to the newest release, or to LABEL
   help            print this
   --version       print the version
 
@@ -80,6 +82,7 @@ In the shell:
   /web [off]           the link to this organism's page
   /link [VERB]         as the command
   /import [WORLD]      as the command
+  /update              as the command
   /usage  /help  /quit
 and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
 The full screen also has /history, /themes and /details, !COMMAND to run one here,
@@ -108,7 +111,7 @@ main :: proc() {
 	options: Options
 	// These read the words after them themselves.
 	for word, i in words {
-		if word == "profile" || word == "profiles" || word == "gateway" || word == "import" {
+		if word == "profile" || word == "profiles" || word == "gateway" || word == "import" || word == "update" {
 			if options = arguments(words[:i]); options.command == "" {
 				manage(options, word, words[i + 1:])
 			}
@@ -370,12 +373,16 @@ manage :: proc(options: Options, command: string, words: []string) -> ! {
 	said: string
 	code: int
 	switch command {
-	case "import":
+	case "import", "update":
 		h: home.Home
 		if h, problem = home.open(root); problem != "" {
 			quit(1, "%s", problem)
 		}
-		said, code = adopt.command(h, words)
+		if command == "update" {
+			said, code = release.command(h, words)
+		} else {
+			said, code = adopt.command(h, words)
+		}
 	case "gateway":
 		if len(words) == 2 && words[0] == "logs" && (words[1] == "--follow" || words[1] == "-f") {
 			argv := service.follow_argv(root)
@@ -510,6 +517,8 @@ doctor :: proc(h: home.Home, problem: string) -> bool {
 		fmt.printfln("%s %-9s %s", "ok  " if ok else "FAIL", what, detail)
 	}
 	say(&healthy, problem == "", "home", problem if problem != "" else h.root)
+	at, settled := release.state(h)
+	say(&healthy, settled, "release", at)
 	git := proc_run.run({argv = {"git", "--version"}, timeout = 10 * time.Second})
 	say(&healthy, git.exit_code == 0, "git", strings.trim_space(git.output) if git.exit_code == 0 else "not found: the layer would have no history")
 	if problem != "" {

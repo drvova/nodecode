@@ -7,6 +7,7 @@
 package profiles
 
 import "../home"
+import "../release"
 import "../proc_run"
 import "../service"
 import "../store"
@@ -496,8 +497,8 @@ write_command :: proc(name: string) -> bool {
 	if os.exists(file) && !is_our_command(name) {
 		return false
 	}
-	self, err := os.get_executable_path(context.temp_allocator)
-	if err != nil {
+	self, known := release.program()
+	if !known {
 		return false
 	}
 	quoted, _ := strings.replace_all(self, "'", `'\''`, context.temp_allocator)

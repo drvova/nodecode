@@ -16,6 +16,7 @@ import "../home"
 import "../http"
 import "../link"
 import "../organism"
+import "../release"
 import "../service"
 import "../store"
 import "../web"
@@ -57,6 +58,11 @@ Gateway :: struct {
 	// organism has neither.
 	web:              web.Server,
 	link:             link.Link,
+	// Newer builds of this program. An ephemeral organism does not look for any.
+	releases:         release.Watch,
+	// The system starts it again, on the release that is current then. So it ends
+	// once an update came and nothing runs in it.
+	follows:          bool,
 	// It ends with its last client.
 	while_used:       bool,
 
@@ -144,7 +150,8 @@ listen :: proc(g: ^Gateway) -> (problem: string) {
 }
 
 // host_page readies the page and the link, and opens those an earlier
-// organism left on. A failure of either is said, and stops nothing.
+// organism left on. It has newer releases looked for, too. A failure of the page
+// or the link is said, and stops nothing.
 @(private)
 host_page :: proc(g: ^Gateway) {
 	take :: proc(data: rawptr, fd: posix.FD) {
@@ -169,6 +176,8 @@ host_page :: proc(g: ^Gateway) {
 			return said if code != 0 else ""
 		},
 	}
+	g.releases.root, g.releases.data, g.releases.tell = g.root, g, g.link.host.tell
+	release.start(&g.releases)
 	for problem in ([]string{web.resume(&g.web), link.resume(&g.link)}) {
 		if problem != "" {
 			g.warning = fmt.aprintf("%s%s%s", g.warning, "\n" if g.warning != "" else "", problem)
@@ -224,6 +233,10 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 			sync.guard(&g.lock)
 			alive()
 			told = time.tick_now()
+			if g.follows && release.overtaken() && !busy(g) {
+				fmt.println("ending, for the release that is current now to start")
+				break
+			}
 		}
 		if !settled && time.tick_since(started) > SETTLED {
 			settled = true
@@ -237,6 +250,18 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 		}
 	}
 	close(g)
+}
+
+// busy says whether a turn or background work runs. The caller holds the lock. A prompt
+// that comes right after stays in the log, and the next gateway takes it up.
+@(private)
+busy :: proc(g: ^Gateway) -> bool {
+	for _, live in g.sessions {
+		if !quiet(live) {
+			return true
+		}
+	}
+	return false
 }
 
 // stop makes serve return. It is async-signal-safe.

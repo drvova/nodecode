@@ -5,6 +5,7 @@ package service
 
 import "../home"
 import "../proc_run"
+import "../release"
 import "../store"
 import "core:crypto/hash"
 import "core:encoding/hex"
@@ -275,9 +276,9 @@ quoted_percent :: proc(text: string) -> string {
 // write_unit answers whether the unit is another than before.
 @(private)
 write_unit :: proc(s: State, root: string) -> (changed: bool, problem: string) {
-	program, err := os.get_executable_path(context.temp_allocator)
-	if err != nil {
-		return false, fmt.aprintf("this program's own file is not known: %v", err)
+	program, known := release.program()
+	if !known {
+		return false, fmt.aprintf("this program's own file is not known")
 	}
 	text := unit_text(root, program)
 	if was, _ := os.read_entire_file(s.file, context.temp_allocator); string(was) == text {
@@ -285,7 +286,7 @@ write_unit :: proc(s: State, root: string) -> (changed: bool, problem: string) {
 	}
 	os.make_directory_all(folder())
 	beside := fmt.tprintf("%s.%d.tmp", s.file, os.get_pid())
-	err = os.write_entire_file(beside, text, {.Read_User, .Write_User})
+	err := os.write_entire_file(beside, text, {.Read_User, .Write_User})
 	if err == nil {
 		err = os.rename(beside, s.file)
 	}

@@ -2,10 +2,12 @@ package main
 
 import "../gateway"
 import "../home"
+import "../release"
 import "../service"
 import "../store"
 import "../wire"
 import "core:fmt"
+import "core:os"
 import "core:sys/posix"
 import "core:time"
 
@@ -53,6 +55,9 @@ serve :: proc(h: home.Home, options: Options) {
 	}
 	if serving, problem = gateway.create(VERSION, h, log, options.ephemeral); problem == "" {
 		serving.while_used = options.while_used
+		// A unit's command names the program by way of the install's `current`.
+		path, _ := release.program()
+		serving.follows = os.get_env("NOTIFY_SOCKET", context.temp_allocator) != "" && os.args[0] == path
 		if !options.ephemeral {
 			problem = gateway.listen(serving)
 		}

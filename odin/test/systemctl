@@ -12,11 +12,14 @@ import time
 STATE = os.environ["FAKE_SYSTEMD"]
 UNITS = os.path.join(os.environ["HOME"], ".config/systemd/user")
 KEPT = os.path.join(STATE, "loaded")
+STOPPED = os.path.join(STATE, "stopped")
+# There for as long as the unit is supervised.
+PID = os.path.join(STATE, "pid")
 
 
 def pid():
     try:
-        with open(os.path.join(STATE, "pid")) as f:
+        with open(PID) as f:
             number = int(f.read())
         with open(f"/proc/{number}/stat") as f:
             return 0 if f.read().rsplit(")", 1)[1].split()[0] == "Z" else number
@@ -25,7 +28,7 @@ def pid():
 
 
 def start():
-    if pid():
+    if os.path.exists(PID):
         return
     with open(KEPT) as f:
         lines = [line.partition("=") for line in f.read().replace("%%", "%").splitlines()]
@@ -42,19 +45,40 @@ def start():
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
         s.bind(ready)
         s.settimeout(20)
-        with open(os.path.join(STATE, "log"), "a") as log:
-            process = subprocess.Popen(command, cwd=folder, env=dict(env, NOTIFY_SOCKET=ready), stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-        with open(os.path.join(STATE, "pid"), "w") as f:
-            f.write(str(process.pid))
+        if os.fork() == 0:
+            # One that nobody reads would fill up, and stop who writes to it.
+            s.close()
+            supervise(command, folder, dict(env, NOTIFY_SOCKET=ready))
         while b"READY=1" not in s.recv(4096):
             pass
 
 
+def supervise(command, folder, env):
+    """Restart=always: it starts again unless it was stopped."""
+    os.setsid()
+    log = os.open(os.path.join(STATE, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    for fd in (1, 2):
+        os.dup2(log, fd)
+    while not os.path.exists(STOPPED):
+        process = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL)
+        with open(PID + ".new", "w") as f:
+            f.write(str(process.pid))
+        os.replace(f.name, PID)
+        process.wait()
+        time.sleep(0.1)
+    os.unlink(STOPPED)
+    os.unlink(PID)
+    os._exit(0)
+
+
 def stop():
+    if not os.path.exists(PID):
+        return
+    open(STOPPED, "w").close()
     if number := pid():
         os.kill(number, signal.SIGTERM)
-        while pid():
-            time.sleep(0.02)
+    while os.path.exists(PID):
+        time.sleep(0.02)
 
 
 name, args = os.path.basename(sys.argv[0]), [a for a in sys.argv[1:] if a != "--user"]

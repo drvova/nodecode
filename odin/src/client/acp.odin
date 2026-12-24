@@ -68,7 +68,8 @@ acp :: proc(options: Options) -> int {
 // give_up fails what is still asked, and leaves.
 @(private = "file")
 give_up :: proc(a: ^Acp, why: string) {
-	sync.guard(&a.lock)
+	// Held to the end of the process, so that nothing else is said.
+	sync.lock(&a.lock)
 	for _, s in a.sessions {
 		if s.prompt != "" {
 			respond_error(s.prompt, INTERNAL_ERROR, why)
