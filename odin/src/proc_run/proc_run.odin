@@ -30,6 +30,10 @@ Options :: struct {
 	cancel:    ^bool,
 	// Keeps stderr out of the output, for a caller that parses stdout.
 	stdout_only: bool,
+	// A file to read as standard input; else the child has none.
+	input:     string,
+	// 0 is OUTPUT_LIMIT.
+	limit:     int,
 }
 
 Ending :: enum {
@@ -53,6 +57,8 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		argv[i] = strings.clone_to_cstring(arg, context.temp_allocator)
 	}
 	directory := strings.clone_to_cstring(options.directory, context.temp_allocator)
+	input := strings.clone_to_cstring(options.input if options.input != "" else "/dev/null", context.temp_allocator)
+	limit := options.limit if options.limit > 0 else OUTPUT_LIMIT
 
 	pipe: [2]posix.FD
 	if posix.pipe(&pipe) != .OK {
@@ -69,7 +75,7 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		posix.close(pipe[1])
 		return {ending = .Not_Started, exit_code = -1}
 	case 0:
-		become(raw_data(argv), directory, len(options.directory) > 0, pipe[1], options.stdout_only)
+		become(raw_data(argv), directory, len(options.directory) > 0, input, pipe[1], options.stdout_only)
 	}
 	// Both sides set the group, so neither a kill nor the exec can come first.
 	posix.setpgid(pid, pid)
@@ -89,7 +95,7 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 			n := posix.read(pipe[0], &chunk[0], len(chunk))
 			if n > 0 {
 				strings.write_bytes(&out, chunk[:n])
-				if strings.builder_len(out) > OUTPUT_LIMIT {
+				if strings.builder_len(out) > limit {
 					ending = .Output_Limit
 					break loop
 				}
@@ -141,12 +147,16 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 // become is the child's half, between fork and exec: only async-signal-safe
 // calls, because another thread may have held any lock when the fork happened.
 @(private)
-become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool, output: posix.FD, stdout_only: bool) -> ! {
+become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool, input: cstring, output: posix.FD, stdout_only: bool) -> ! {
 	posix.setpgid(0, 0)
 	// An ignored signal stays ignored across exec, and the host ignores SIGPIPE.
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
 	null := posix.open("/dev/null", {.RDWR})
-	posix.dup2(null, posix.STDIN_FILENO)
+	from := posix.open(input, {})
+	if from == -1 {
+		posix._exit(126)
+	}
+	posix.dup2(from, posix.STDIN_FILENO)
 	posix.dup2(output, posix.STDOUT_FILENO)
 	posix.dup2(null if stdout_only else output, posix.STDERR_FILENO)
 	if change && posix.chdir(directory) != .OK {

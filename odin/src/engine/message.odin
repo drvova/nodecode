@@ -32,6 +32,13 @@ Message :: struct {
 	call_id:  string,
 	// Assistant: the prefix its thinking is bound to (see thinking_prefix).
 	prefix:   string,
+	// Assistant: what the provider counted for the request it answers.
+	usage:    Usage,
+	// User: what goes ahead of the prompt. instructions is on a session's first
+	// one only, and stays in the window when that prompt has left it.
+	instructions, aside: string,
+	// Where the log keeps it. Grows along the history.
+	seq:      int,
 }
 
 Usage :: struct {
@@ -60,6 +67,17 @@ Observer :: struct {
 	part:   proc(data: rawptr, kind: Part_Kind, text: string),
 	result: proc(data: rawptr, call: Tool_Call, text: string),
 	notice: proc(data: rawptr, text: string),
+}
+
+// Journal makes a conversation durable as it happens. A turn stops at the
+// first thing that cannot be written, so nothing runs that was not recorded.
+Journal :: struct {
+	data:     rawptr,
+	wrote:    proc(data: rawptr, m: Message) -> (seq: int, problem: string),
+	// Everything up to `through` has left the window.
+	evicted:  proc(data: rawptr, through: int) -> (seq: int, problem: string),
+	// The provider refused a request of about this many tokens as too long.
+	too_long: proc(data: rawptr, tokens: int),
 }
 
 // Assembly is an answer being put together from its stream.

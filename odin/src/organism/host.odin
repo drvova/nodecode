@@ -114,12 +114,23 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		state_set = proc "c" (call: rawptr, key, value: string) {
 			e := entered(call)
 			context = runtime.default_context()
-			sync.guard(&e.o.lock)
-			if key in e.o.state {
-				delete(e.o.state[key])
-				e.o.state[key] = strings.clone(value)
-			} else {
-				e.o.state[strings.clone(key)] = strings.clone(value)
+			problem := ""
+			{
+				sync.guard(&e.o.lock)
+				if e.o.memory.set_state != nil {
+					problem = e.o.memory.set_state(e.o.memory.data, key, value)
+				}
+				if problem == "" {
+					if key in e.o.state {
+						delete(e.o.state[key])
+						e.o.state[key] = strings.clone(value)
+					} else {
+						e.o.state[strings.clone(key)] = strings.clone(value)
+					}
+				}
+			}
+			if problem != "" {
+				failed(e, "%q cannot be kept: %s", key, problem)
 			}
 		},
 		eval_status = proc "c" (call: rawptr, id: i32) -> string {
@@ -146,6 +157,22 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				return owned(e, fmt.aprintf("eval %d was asked to stop and has not yet", id))
 			}
 			return owned(e, report(target))
+		},
+		recall = proc "c" (call: rawptr, kind: nc.Recall, text: string, seq: i64, limit: i32) -> string {
+			e := entered(call)
+			context = runtime.default_context()
+			problem := "there is no session to recall"
+			found: string
+			{
+				sync.guard(&e.o.lock)
+				if e.o.memory.recall != nil {
+					found, problem = e.o.memory.recall(e.o.memory.data, kind, text, int(seq), int(limit))
+				}
+			}
+			if problem != "" {
+				failed(e, "%s", problem)
+			}
+			return owned(e, found)
 		},
 	}
 }
@@ -196,6 +223,7 @@ other :: proc(e: ^Eval, id: i32) -> ^Eval {
 
 @(private)
 resolved :: proc(o: ^Organism, path: string) -> string {
+	sync.guard(&o.lock)
 	switch {
 	case path == "":
 		return o.folder

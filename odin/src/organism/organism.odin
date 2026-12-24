@@ -39,11 +39,12 @@ Module :: struct {
 Organism :: struct {
 	layer, cache, sdk:          string,
 	compiler, compiler_version: string,
-	// The session's folder: relative paths and commands start here.
-	folder:                     string,
 
 	// Guards everything below and the layer's files.
 	lock:                       sync.Mutex,
+	// The session's folder: relative paths and commands start here.
+	folder:                     string,
+	memory:                     Memory,
 	active:                     Module,
 	names:                      []string,
 	// Moves with every change to the layer, so a module built before one is known to be old.
@@ -51,6 +52,15 @@ Organism :: struct {
 	state:                      map[string]string,
 	evals:                      [dynamic]^Eval,
 	next_id:                    int,
+}
+
+// Memory is the session behind the evaluated code. Its procedures are called
+// from the threads of that code. Without one, state lasts for the process and
+// nothing can be recalled.
+Memory :: struct {
+	data:      rawptr,
+	set_state: proc(data: rawptr, key, value: string) -> (problem: string),
+	recall:    proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> (found, problem: string),
 }
 
 Input :: struct {
@@ -131,6 +141,14 @@ create :: proc(root, folder: string) -> (o: ^Organism, warning, problem: string)
 		warning = fmt.aprintf("the kept definitions in %s are not loaded: %s", o.layer, warning)
 	}
 	return o, warning, ""
+}
+
+// inhabit puts the organism in a session: its folder, its memory and the state
+// it kept.
+inhabit :: proc(o: ^Organism, folder: string, memory: Memory, state: map[string]string) {
+	sync.guard(&o.lock)
+	o.folder = strings.clone(folder)
+	o.memory, o.state = memory, state
 }
 
 // reload builds and loads the layer as it is on disk. The caller holds the lock,

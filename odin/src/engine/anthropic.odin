@@ -44,7 +44,7 @@ adaptive :: proc(p: home.Provider) -> bool {
 // thinking_prefix names what a reply's signed thinking is bound to. The API
 // refuses a thinking block replayed behind another model, system prompt or tool
 // set, so thinking goes back only behind the prefix it was made under. The
-// messages need no part in it: this history only ever grows.
+// messages need no part in it: window drops the thinking an eviction moved.
 @(private)
 thinking_prefix :: proc(p: home.Provider, system: string) -> string {
 	text := strings.join({p.endpoint, p.model, system, EVAL_TOOL_SCHEMA, EVAL_TOOL_TEXT}, "\x00", context.temp_allocator)

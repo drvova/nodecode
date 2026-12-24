@@ -1,0 +1,218 @@
+package history
+
+import "../engine"
+import "../store"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+
+// say records a turn as the engine would: a prompt, a call with its result, an answer.
+@(private = "file")
+say :: proc(t: ^testing.T, s: ^Session, prompt: string) {
+	record_all(t, s, {role = .User, text = prompt})
+	call := engine.Message{role = .Assistant}
+	append(&call.calls, engine.Tool_Call{"c", "eval", fmt.aprintf(`{{"run":"look(\"%s\")"}}`, prompt)})
+	append(&call.thinking, engine.Thinking{text = "secret thought", signature = "sig"})
+	record_all(t, s, call, {role = .Tool, call_id = "c", text = fmt.aprintf("result of %s", prompt)})
+	record_all(t, s, {role = .Assistant, text = fmt.aprintf("answer to %s", prompt), usage = {input = 7, output = 2}})
+	_, problem := finish(s, .Completed, "")
+	testing.expect_value(t, problem, "")
+}
+
+@(private = "file")
+record_all :: proc(t: ^testing.T, s: ^Session, messages: ..engine.Message) {
+	for m in messages {
+		_, problem := wrote(s, m)
+		testing.expect_value(t, problem, "")
+	}
+}
+
+// line is what the session shows: its prompts and its state's `k`.
+@(private = "file")
+line :: proc(t: ^testing.T, s: ^Session) -> string {
+	c := new(engine.Session)
+	state, problem := load(s, c)
+	testing.expect_value(t, problem, "")
+	b := strings.builder_make()
+	for m in c.messages {
+		if m.role == .User {
+			fmt.sbprintf(&b, "%s ", m.text)
+		}
+	}
+	fmt.sbprintf(&b, "k=%s", state["k"])
+	return strings.to_string(b)
+}
+
+@(private = "file")
+fresh :: proc(t: ^testing.T, path := "") -> (log: ^store.Store, s: ^Session) {
+	log_problem: string
+	log, log_problem = store.open(path)
+	testing.expect_value(t, log_problem, "")
+	s = begin(log, "/w")
+	s.conversation = new(engine.Session)
+	return
+}
+
+@(test)
+undo_redo_and_forks_follow_the_head :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+
+	_, _, problem := undo(s)
+	testing.expect_value(t, problem, "there is nothing to undo")
+	entries, _ := list(log, "", 9)
+	testing.expect_value(t, len(entries), 0)
+
+	say(t, s, "one")
+	set_state(s, "k", "1")
+	say(t, s, "two")
+	set_state(s, "k", "2")
+	testing.expect_value(t, line(t, s), "one two k=2")
+
+	prompt: string
+	_, prompt, problem = undo(s)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, prompt, "two")
+	testing.expect_value(t, line(t, s), "one k=1")
+
+	// A fork sees what was there when it was made, whatever its parent does next.
+	child: ^Session
+	child, problem = fork(s)
+	testing.expect_value(t, problem, "")
+	set_state(s, "k", "after the fork")
+	_, problem = redo(s)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, s), "one two k=2")
+	_, problem = redo(s)
+	testing.expect_value(t, problem, "there is nothing to redo")
+	child.conversation = new(engine.Session)
+	say(t, child, "other")
+	testing.expect_value(t, line(t, child), "one other k=1")
+
+	// Reopened, both stand where they stood.
+	leave(child)
+	child, problem = open(log, child.id)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "one other k=1")
+	_, _, problem = undo(child)
+	_, _, problem = undo(child)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "k=")
+
+	// The branch that was left can still be reached by its number.
+	_, _, problem = undo(s)
+	say(t, s, "three")
+	all, _ := turns(s)
+	testing.expect_value(t, len(all), 3)
+	testing.expect_value(t, all[2].parent, 1)
+	testing.expect(t, !all[1].shown && all[2].head)
+	_, problem = go_to(s, all[1].id)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, s), "one two k=2")
+
+	testing.expect_value(t, rename(s, "a name"), "")
+	entries, problem = list(log, "/w", 9)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, len(entries), 2)
+	testing.expect_value(t, entries[0].title, "a name")
+	testing.expect_value(t, entries[1].title, "other")
+	rename(s, "")
+	entries, _ = list(log, "/w", 9)
+	testing.expect_value(t, entries[0].title, "one")
+	entries, _ = list(log, "/elsewhere", 9)
+	testing.expect_value(t, len(entries), 0)
+}
+
+@(test)
+a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	folder, _ := os.make_directory_temp("", "nodecode-history-*", context.allocator)
+	defer os.remove_all(folder)
+	path := fmt.tprintf("%s/history.db", folder)
+	log, s := fresh(t, path)
+	s.conversation.provider.id, s.conversation.provider.model = "p", "m"
+	say(t, s, "one")
+	too_long(s, 5000)
+	evicted(s, 6)
+
+	// A crash: two calls, one result, no ending.
+	record_all(t, s, {role = .User, text = "two", instructions = "RULES", aside = "news"})
+	cut := engine.Message{role = .Assistant, prefix = "pre", usage = {1, 2, 3, 4}}
+	append(&cut.calls, engine.Tool_Call{"a", "eval", "{}"}, engine.Tool_Call{"b", "eval", "{}"})
+	append(&cut.thinking, engine.Thinking{redacted = "r"})
+	record_all(t, s, cut, {role = .Tool, call_id = "a", text = "done"})
+	store.close(log)
+
+	problem: string
+	log, problem = store.open(path)
+	testing.expect_value(t, problem, "")
+	defer store.close(log)
+	s, problem = open(log, s.id)
+	testing.expect_value(t, problem, "")
+	testing.expect(t, s.turn != "")
+	_, _, undo_problem := undo(s)
+	testing.expect(t, undo_problem != "", "an open turn was undone")
+
+	c := engine.Session{provider = {id = "p", model = "m", window = 9000}}
+	_, problem = load(s, &c)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, c.provider.window, 5000)
+	testing.expect_value(t, c.floor, 6)
+	testing.expect_value(t, c.usage, engine.Usage{8, 4, 3, 4})
+	testing.expect_value(t, len(c.messages), 8)
+	testing.expect_value(t, c.messages[1].thinking[0].signature, "sig")
+	testing.expect_value(t, c.messages[4].instructions, "RULES")
+	testing.expect_value(t, c.messages[4].aside, "news")
+	testing.expect_value(t, c.messages[5].usage, cut.usage)
+	testing.expect_value(t, c.messages[5].prefix, "pre")
+	testing.expect_value(t, c.messages[5].thinking[0].redacted, "r")
+	testing.expect_value(t, c.messages[6].text, "done")
+	testing.expect_value(t, c.messages[7].call_id, "b")
+	testing.expect_value(t, c.messages[7].text, INTERRUPTED)
+
+	// Taken up too often, it is ended instead.
+	for _ in 0 ..< MAX_RESUMES {
+		note(s, RESUMED, "")
+	}
+	ending, reason := resume(s, {})
+	testing.expect_value(t, ending, engine.Ending.Failed)
+	testing.expect(t, strings.contains(reason, "cut off 4 times"), reason)
+	testing.expect_value(t, s.turn, "")
+}
+
+@(test)
+recall_reads_what_the_window_lost :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	say(t, s, "two")
+	undo(s)
+	child, _ := fork(s)
+	child.conversation = new(engine.Session)
+	say(t, s, "after the fork")
+
+	found, problem := recall(child, "answer to", 0, 20)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, strings.count(found, "\n"), 2)
+	testing.expect(t, strings.index(found, "to one") < strings.index(found, "to two"))
+	// As the call reads, not as JSON has it.
+	found, _ = recall(s, `look("one")`, 0, 20)
+	testing.expect_value(t, strings.count(found, " call "), 1)
+	found, _ = recall(s, "secret", 0, 20)
+	testing.expect_value(t, found, "nothing found")
+	found, _ = recall(s, "", 6, 2)
+	testing.expect_value(t, strings.count(found, "\n"), 2)
+	testing.expect(t, strings.has_prefix(found, "seq 4 "), found)
+
+	found, _ = search(child, "answer FORK", 20)
+	testing.expect(t, strings.contains(found, s.id) && strings.count(found, "\n") == 1, found)
+	_, problem = search(s, "  ", 20)
+	testing.expect(t, problem != "")
+	found, _ = entry(s, 5)
+	testing.expect_value(t, found, "result of one")
+	_, problem = entry(s, 9999)
+	testing.expect(t, problem != "")
+}

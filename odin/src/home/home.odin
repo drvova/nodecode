@@ -9,6 +9,7 @@ import "../proc_run"
 import "../wire"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -30,6 +31,8 @@ Provider :: struct {
 	endpoint:  string,
 	key:       string,
 	proxy:     string,
+	// The model's context in tokens; 0 when nothing says.
+	window:    int,
 	effort:    string,
 	// The rungs the config declares for the model, weakest first; empty when it declares none.
 	efforts:   []string,
@@ -62,6 +65,13 @@ open :: proc(profile := "") -> (home: Home, problem: string) {
 	}
 	home.auth, problem = read_settings(home, "auth.json", false)
 	return
+}
+
+// captures says whether a session's folder is copied for undo, which
+// workspace.captures in the config turns off.
+captures :: proc(home: Home) -> bool {
+	wanted, said := wire.at(home.config, "workspace", "captures").(bool)
+	return wanted || !said
 }
 
 path :: proc(home: Home, relative: string, allocator := context.allocator) -> string {
@@ -113,6 +123,7 @@ provider :: proc(home: Home, id := "", model := "") -> (p: Provider, problem: st
 			continue
 		}
 		sdk = first_set(wire.str(listed, "sdk"), sdk)
+		p.window = max(0, wire.integer(listed, "context_window"))
 		for option in wire.array(listed, "reasoning_options") {
 			if wire.str(option, "type") == "effort" {
 				rungs := make([dynamic]string)
@@ -151,6 +162,13 @@ provider :: proc(home: Home, id := "", model := "") -> (p: Provider, problem: st
 	}
 	if p.key, problem = credential(home, p); problem != "" {
 		return
+	}
+	if asked := env("NODECODE_CONTEXT_TOKENS"); asked != "" {
+		tokens, ok := strconv.parse_int(asked)
+		if !ok || tokens <= 0 {
+			return {}, fmt.aprintf("NODECODE_CONTEXT_TOKENS is %q, not a number of tokens", asked)
+		}
+		p.window = tokens
 	}
 	p.proxy = wire.str(entry, "proxy")
 	p.idle = time.Duration(wire.integer(entry, "stream_idle_timeout_ms") or_else DEFAULT_IDLE_MS) * time.Millisecond

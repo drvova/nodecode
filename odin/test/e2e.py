@@ -22,6 +22,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     """Answers by the last user text: a tool call for `eval: ...`, else an echo."""
 
     asked = []
+    # Refuses a request of more messages than this, as one too long for the model.
+    most = 1000
 
     def log_message(self, *args):
         pass
@@ -33,11 +35,19 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Provider.asked.append(body)
+        if len(body["messages"]) > Provider.most:
+            refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(refusal)))
+            self.end_headers()
+            self.wfile.write(refusal)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         last = body["messages"][-1]
-        text = last["content"]
+        # A prompt is one line here; what stands ahead of it may quote older ones.
+        text = last["content"].rsplit("\n", 1)[-1] if last["role"] == "user" else last["content"]
         if last["role"] == "user" and "slow" in text:
             self.event(choices=[{"delta": {"content": "thinking it over"}}])
             time.sleep(5)
@@ -54,11 +64,11 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 
 class Terminal:
-    def __init__(self, env, folder):
+    def __init__(self, env, folder, *args):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(folder)
-            os.execve(BINARY, [BINARY], env)
+            os.execve(BINARY, [BINARY, *args], env)
         self.seen = ""
 
     def until(self, text, seconds=20):
@@ -76,6 +86,112 @@ class Terminal:
 
     def say(self, line):
         os.write(self.fd, line.encode() + b"\n")
+
+
+def evaluate(run, **more):
+    return "eval: " + json.dumps({"run": run, **more})
+
+
+def sessions(run, env, root):
+    """Saved sessions: undo with files, forks, a crash, eviction and recall."""
+    work = os.path.join(root, "work")
+    os.makedirs(work)
+
+    def write(name, text):
+        with open(os.path.join(work, name), "w") as f:
+            f.write(text)
+
+    def read(name):
+        try:
+            with open(os.path.join(work, name)) as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def prompts():
+        return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
+
+    write("kept", "before")
+    write("mine", "before")
+    term = Terminal(env, work)
+    term.until("› ")
+    term.say("/undo")
+    term.until("nothing to undo")
+    term.until("› ")
+    term.say("first")
+    term.until("heard: first")
+    term.until("› ")
+    term.say(evaluate('nc.write_file("kept", "after"); nc.write_file("mine", "after"); nc.write_file("made", "after"); nc.state_set("k", "set")'))
+    term.until("heard: ")
+    term.until("› ")
+    write("mine", "edited since")
+    term.say("/undo")
+    said = term.until("› ")
+    assert "files put back: kept, made" in said and "something else: mine" in said, said
+    assert (read("kept"), read("mine"), read("made")) == ("before", "edited since", None)
+    term.say(evaluate('_, found := nc.state_get("k"); nc.print("k is there:", found)'))
+    term.until("k is there: false")
+    term.until("› ")
+    assert len(prompts()) == 2, prompts()
+    term.say("/tree")
+    said = term.until("› ")
+    assert "*   1  first" in said and "    2  eval" in said and ">   3  eval" in said and "(from 1)" in said, said
+    term.say("/tree 2")
+    said = term.until("› ")
+    assert (read("kept"), read("made")) == ("after", "after"), said
+
+    # A fork goes its own way.
+    term.say("/fork")
+    fork = term.until(" goes on from ").split()[-1]
+    original = term.until("\r\n").strip()
+    term.until("› ")
+    term.say("only in the fork")
+    term.until("heard: only in the fork")
+    term.until("› ")
+    assert len(prompts()) == 3, prompts()
+    busy = run("resume", fork, stdin="hello")
+    assert busy.returncode == 1 and f"process {term.pid}" in busy.stderr, busy
+    listed = run("sessions").stdout
+    assert fork in listed and original in listed and work in listed, listed
+
+    # Killed in the middle of an evaluation, the turn is taken up again.
+    term.say(evaluate('nc.sh("touch started; sleep 20")'))
+    while read("started") is None:
+        time.sleep(0.05)
+    os.kill(term.pid, signal.SIGKILL)
+    os.waitpid(term.pid, 0)
+    assert ", unfinished" in run("sessions").stdout
+    asked = len(Provider.asked)
+    term = Terminal(env, work, "-c")
+    term.until("cut off")
+    term.until("heard: [interrupted")
+    term.until("› ")
+    assert len(Provider.asked) == asked + 1
+    term.say(evaluate('nc.print(nc.state_get("k")); nc.print(nc.recall("only in the"))'))
+    result = term.until("› ")
+    assert "  set" in result and "answer" in result, result
+
+    # A request the provider finds too long is sent again without the oldest turns.
+    Provider.most = 6
+    term.say("squeeze")
+    term.until("the oldest history left it")
+    term.until("heard: squeeze")
+    term.until("› ")
+    assert "[history evicted: seq " in prompts()[0], prompts()
+    window = prompts()
+    Provider.most = 1000
+    os.kill(term.pid, signal.SIGINT)
+    term.until(f"To resume: nodecode-odin resume {fork}")
+    os.waitpid(term.pid, 0)
+    again = run("resume", fork, stdin="again")
+    assert again.stdout.strip() == "heard: again", again
+    assert prompts() == window + ["again"], (prompts(), window)
+
+    before = run("sessions").stdout
+    assert run("--ephemeral", stdin="hello").returncode == 0
+    assert run("sessions").stdout == before
+    assert run("resume", "s-NOSUCH00", stdin="hello").returncode == 1
+    assert run("-c", "--ephemeral").returncode == 2
 
 
 def main():
@@ -142,6 +258,8 @@ def main():
         assert "command_greet" in history[0]["content"]
         term.say("/quit")
         assert os.waitpid(term.pid, 0)[1] == 0
+
+        sessions(run, env, root)
 
         # A layer that no longer builds is said, and does not stop the launch.
         with open(os.path.join(home, "odin/layer/broken.odin"), "w") as f:

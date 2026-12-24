@@ -1,16 +1,16 @@
 // The launcher and the line shell. The full-screen TUI and the gateway are
-// not ported yet: this process is the whole organism, and a session ends with it.
+// not ported yet: this process is the whole organism, and a session is open in
+// one process at a time.
 package main
 
 import "../engine"
+import "../history"
 import "../home"
 import "../http"
 import "../organism"
 import "../proc_run"
-import "../wire"
-import "core:bufio"
+import "../store"
 import "core:fmt"
-import "core:io"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -19,11 +19,13 @@ import "core:time"
 
 VERSION :: #config(VERSION, "checkout")
 
-USAGE :: `usage: nodecode-odin [-p NAME] [COMMAND]
+USAGE :: `usage: nodecode-odin [-p NAME] [-c | --ephemeral] [COMMAND]
 
 With no command, opens the line shell. With a prompt on standard input, runs
 that one turn, prints the answer and exits.
 
+  resume [ID]     go on with a session; without ID, list the ones of this folder
+  sessions        list every session, the last used first
   doctor          check the home, the compiler, git and the model's settings
   layer           list the definitions this home keeps
   forget NAME     take one out of the layer
@@ -31,13 +33,35 @@ that one turn, prints the answer and exits.
   --version       print the version
 
   -p, --profile NAME   use ~/.nodecode/profiles/NAME
+  -c, --continue       go on with the session last used in this folder
+  --ephemeral          keep the session in memory only
 
-In the shell: /help, /layer, /forget NAME, /usage, /quit, and every kept
-command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
+In the shell:
+  /undo  /redo         step back before the last turn, or return; files follow
+  /tree [N]            list the session's turns, or go to turn N (0 is the start)
+  /fork  /new          a session that goes on from here, or an empty one
+  /sessions            list the sessions
+  /resume ID           switch to one
+  /rename [NAME]       name this one; with nothing, its first prompt names it
+  /context             how full the model's window is
+  /evict [PERCENT]     take the oldest finished turns out of it; 50 if not said
+  /layer  /forget NAME  /usage  /help  /quit
+and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
 `
 
+Options :: struct {
+	profile, command: string,
+	rest:             []string,
+	last, ephemeral:  bool,
+}
+
 Shell :: struct {
+	home:    home.Home,
+	log:     ^store.Store,
+	past:    ^history.Session,
 	session: engine.Session,
+	// What ended in the background since the last turn, for the model to hear of.
+	ended:   strings.Builder,
 	// Whether stdout is a person's terminal.
 	color:   bool,
 	// The answer's last line has no end yet.
@@ -51,7 +75,8 @@ turn_running: bool
 
 main :: proc() {
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
-	profile, command, rest := arguments(os.args[1:])
+	options := arguments(os.args[1:])
+	command, rest := options.command, options.rest
 
 	switch command {
 	case "help", "-h", "--help":
@@ -60,15 +85,20 @@ main :: proc() {
 	case "--version":
 		fmt.println("nodecode-odin", VERSION)
 		return
-	case "", "doctor", "layer", "forget":
+	case "", "doctor", "layer", "forget", "resume", "sessions":
 	case:
 		quit(2, "%q is not a command of the Odin port. nodecode-odin help lists them.", command)
 	}
-	if len(rest) != (1 if command == "forget" else 0) {
-		quit(2, "forget takes one NAME" if command == "forget" else "too many arguments; nodecode-odin help shows the usage")
+	switch {
+	case command == "forget" && len(rest) != 1:
+		quit(2, "forget takes one NAME")
+	case len(rest) > (1 if command == "forget" || command == "resume" else 0):
+		quit(2, "too many arguments; nodecode-odin help shows the usage")
+	case (options.last || options.ephemeral) && command != "" || options.last && options.ephemeral:
+		quit(2, "-c and --ephemeral each open the shell, so they take no command and not each other")
 	}
 
-	h, problem := home.open(profile)
+	h, problem := home.open(options.profile)
 	if command == "doctor" {
 		os.exit(0 if doctor(h, problem) else 1)
 	}
@@ -78,6 +108,34 @@ main :: proc() {
 	folder, folder_err := os.get_working_directory(context.allocator)
 	if folder_err != nil {
 		quit(1, "the current folder cannot be read: %v", folder_err)
+	}
+	log: ^store.Store
+	past: ^history.Session
+	if command != "layer" && command != "forget" {
+		log = open_log(h, options.ephemeral)
+	}
+	switch {
+	case command == "sessions", command == "resume" && len(rest) == 0:
+		if !print_sessions(log, "" if command == "sessions" else folder) {
+			os.exit(1)
+		}
+		return
+	case command == "resume":
+		past = open_session(log, rest[0])
+	case options.last:
+		last, list_problem := history.list(log, folder, 1)
+		if list_problem != "" {
+			quit(1, "%s", list_problem)
+		}
+		if len(last) == 0 {
+			quit(1, "no session was begun in %s", folder)
+		}
+		past = open_session(log, last[0].id)
+	case log != nil:
+		past = history.begin(log, folder)
+	}
+	if past != nil {
+		folder = past.folder
 	}
 	body, warning, body_problem := organism.create(h.root, folder)
 	if body_problem != "" {
@@ -104,9 +162,14 @@ main :: proc() {
 	on_interrupt()
 
 	shell := Shell {
-		session = {provider = provider, body = body, folder = folder, instructions = home.instructions(h, folder), evaluate = organism.eval},
+		home    = h,
+		log     = log,
+		session = {provider = provider, body = body, evaluate = organism.eval},
 		color   = os.is_tty(os.stdout) && os.get_env("NO_COLOR", context.temp_allocator) == "",
 		aside   = os.stdout,
+	}
+	if problem = enter(&shell, past); problem != "" {
+		quit(1, "%s", problem)
 	}
 	if !os.is_tty(os.stdin) {
 		text, err := os.read_entire_file(os.stdin, context.allocator)
@@ -114,6 +177,12 @@ main :: proc() {
 			quit(2, "there is no terminal and no prompt on standard input")
 		}
 		shell.aside = os.stderr
+		if past.turn != "" {
+			// Its answer is not the one this prompt is for.
+			if problem = history.abandon(past); problem != "" {
+				quit(1, "%s", problem)
+			}
+		}
 		os.exit(0 if turn(&shell, string(text)) else 1)
 	}
 	run_shell(&shell)
@@ -127,10 +196,47 @@ quit :: proc(code: int, format: string, args: ..any) -> ! {
 }
 
 @(private)
-arguments :: proc(args: []string) -> (profile, command: string, rest: []string) {
+open_log :: proc(h: home.Home, ephemeral: bool) -> ^store.Store {
+	path := ""
+	if !ephemeral {
+		path = home.path(h, "odin/history.db")
+		folder := home.path(h, "odin", context.temp_allocator)
+		if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(folder) {
+			quit(1, "%s cannot be made: %v", folder, err)
+		}
+	}
+	log, problem := store.open(path)
+	if problem != "" {
+		quit(1, "%s. --ephemeral runs without it", problem)
+	}
+	return log
+}
+
+@(private)
+open_session :: proc(log: ^store.Store, id: string) -> ^history.Session {
+	past, problem := history.open(log, id)
+	if problem != "" {
+		quit(1, "%s", problem)
+	}
+	if !os.is_directory(past.folder) {
+		quit(1, "the folder of %s, %s, is not there", id, past.folder)
+	}
+	return past
+}
+
+@(private)
+arguments :: proc(args: []string) -> (options: Options) {
 	words := make([dynamic]string)
 	for i := 0; i < len(args); i += 1 {
-		if args[i] != "-p" && args[i] != "--profile" {
+		switch args[i] {
+		case "-c", "--continue":
+			options.last = true
+			continue
+		case "--ephemeral":
+			options.ephemeral = true
+			continue
+		case "-p", "--profile":
+		case:
 			append(&words, args[i])
 			continue
 		}
@@ -138,15 +244,15 @@ arguments :: proc(args: []string) -> (profile, command: string, rest: []string) 
 			quit(2, "%s needs a profile's name", args[i])
 		}
 		i += 1
-		if profile != "" {
+		if options.profile != "" {
 			quit(2, "-p names a second profile, %s; a launch runs one", args[i])
 		}
-		profile = args[i]
+		options.profile = args[i]
 	}
-	if len(words) == 0 {
-		return profile, "", nil
+	if len(words) > 0 {
+		options.command, options.rest = words[0], words[1:]
 	}
-	return profile, words[0], words[1:]
+	return
 }
 
 // Ctrl-C ends the turn that is running, or the shell when none is.
@@ -155,187 +261,13 @@ on_interrupt :: proc() {
 	action: posix.sigaction_t
 	action.sa_handler = proc "c" (signal: posix.Signal) {
 		if !sync.atomic_load(&turn_running) {
+			posix.write(posix.STDOUT_FILENO, &farewell[0], uint(sync.atomic_load(&farewell_length)))
 			posix._exit(130)
 		}
 		http.abort()
 	}
 	action.sa_flags = {.RESTART}
 	posix.sigaction(.SIGINT, &action, nil)
-}
-
-@(private)
-run_shell :: proc(shell: ^Shell) {
-	p := shell.session.provider
-	fmt.printfln("nodecode-odin %s · %s/%s · /help", VERSION, p.id, p.model)
-	reader: bufio.Reader
-	bufio.reader_init(&reader, os.to_stream(os.stdin))
-	for {
-		free_all(context.temp_allocator)
-		if ended := organism.finished(shell.session.body); ended != "" {
-			note(shell, ended)
-		}
-		fmt.print("\n› ")
-		line, err := bufio.reader_read_string(&reader, '\n')
-		text := strings.trim_space(line)
-		if text == "" && err != nil {
-			fmt.println()
-			return
-		}
-		if text == "" {
-			continue
-		}
-		if text[0] == '/' {
-			if !slash(shell, text[1:]) {
-				return
-			}
-			continue
-		}
-		turn(shell, text)
-		if err == io.Error.EOF {
-			return
-		}
-	}
-}
-
-// slash runs a command. false leaves the shell.
-@(private)
-slash :: proc(shell: ^Shell, text: string) -> bool {
-	name, _, args := strings.partition(text, " ")
-	args = strings.trim_space(args)
-	body := shell.session.body
-	switch name {
-	case "quit", "exit":
-		return false
-	case "help":
-		fmt.print(USAGE)
-	case "layer":
-		print_layer(body)
-	case "forget":
-		said, _ := organism.forget(body, args)
-		fmt.println(said)
-	case "usage":
-		u := shell.session.usage
-		fmt.printfln("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output)
-	case:
-		kept := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
-		if !organism.defines(body, kept) {
-			fmt.printfln("there is no /%s", name)
-			break
-		}
-		said, _ := organism.call(body, kept, args)
-		fmt.println(plain(said))
-	}
-	return true
-}
-
-@(private)
-print_layer :: proc(body: ^organism.Organism) {
-	kept := organism.definitions(body)
-	if len(kept) == 0 {
-		fmt.println("nothing is kept yet")
-	}
-	for d in kept {
-		fmt.println(engine.signature(d.text))
-	}
-}
-
-@(private)
-turn :: proc(shell: ^Shell, prompt: string) -> bool {
-	http.ready()
-	sync.atomic_store(&turn_running, true)
-	defer sync.atomic_store(&turn_running, false)
-	ending, problem := engine.run_turn(&shell.session, prompt, {data = shell, part = on_part, result = on_result, notice = on_notice})
-	close_line(shell)
-	switch ending {
-	case .Completed:
-	case .Cancelled:
-		note(shell, "stopped")
-	case .Failed:
-		note(shell, problem)
-	}
-	return ending == .Completed
-}
-
-@(private)
-on_part :: proc(data: rawptr, kind: engine.Part_Kind, text: string) {
-	shell := (^Shell)(data)
-	if kind != .Text {
-		return
-	}
-	shell.open = text[len(text) - 1] != '\n'
-	fmt.print(plain(text))
-}
-
-@(private)
-on_result :: proc(data: rawptr, call: engine.Tool_Call, text: string) {
-	shell := (^Shell)(data)
-	arguments, _ := wire.parse(call.arguments, false, context.temp_allocator)
-	b := strings.builder_make(context.temp_allocator)
-	for key in ([]string{"define", "run"}) {
-		if source := strings.trim_space(wire.str(arguments, key)); source != "" {
-			fmt.sbprintfln(&b, "%s %s", key, preview(source, 1))
-		}
-	}
-	strings.write_string(&b, preview(text, 6))
-	note(shell, strings.to_string(b))
-}
-
-@(private)
-on_notice :: proc(data: rawptr, text: string) {
-	note((^Shell)(data), text)
-}
-
-@(private)
-close_line :: proc(shell: ^Shell) {
-	if shell.open {
-		fmt.println()
-		shell.open = false
-	}
-}
-
-// note prints what is not the answer, indented and dim.
-@(private)
-note :: proc(shell: ^Shell, text: string) {
-	close_line(shell)
-	rest := strings.trim_space(plain(text))
-	for line in strings.split_lines_iterator(&rest) {
-		fmt.fprintfln(shell.aside, "\x1b[2m  %s\x1b[0m" if shell.color else "  %s", line)
-	}
-}
-
-@(private)
-preview :: proc(text: string, lines: int) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	rest := strings.trim_space(text)
-	total := strings.count(rest, "\n") + 1
-	shown := 0
-	for line in strings.split_lines_iterator(&rest) {
-		if shown == lines {
-			fmt.sbprintf(&b, "\n… %d more lines", total - lines)
-			break
-		}
-		if shown > 0 {
-			strings.write_byte(&b, '\n')
-		}
-		cut, was_cut := strings.substring_to(line, 160)
-		strings.write_string(&b, cut if was_cut else line)
-		shown += 1
-	}
-	return strings.to_string(b)
-}
-
-// plain drops control characters, so neither a model nor a command's output
-// can steer the terminal.
-@(private)
-plain :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	for r in text {
-		if (r < 0x20 && r != '\n' && r != '\t') || (r >= 0x7f && r < 0xa0) {
-			continue
-		}
-		strings.write_rune(&b, r)
-	}
-	return strings.to_string(b)
 }
 
 @(private)

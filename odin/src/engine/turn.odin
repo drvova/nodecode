@@ -13,7 +13,11 @@ Session :: struct {
 	folder:       string,
 	// AGENTS.md text, sent ahead of the first prompt.
 	instructions: string,
+	// The whole history. What a request carries of it is window's to say.
 	messages:     [dynamic]Message,
+	// Messages up to floor are evicted; floor_seq is where the log says so.
+	floor, floor_seq: int,
+	journal:      Journal,
 	usage:        Usage,
 	// organism.eval, but for a test of the turn alone.
 	evaluate:     proc(body: ^organism.Organism, input: organism.Input) -> string,
@@ -25,17 +29,55 @@ Ending :: enum {
 	Cancelled,
 }
 
+MAX_TOO_LONG :: 3
+
 // run_turn gives the model a prompt and works until it stops calling the tool.
-// However it ends, every call in the history has its result, since a
+// `aside` is told to the model ahead of the prompt.
+run_turn :: proc(s: ^Session, prompt, aside: string, observer: Observer) -> (ending: Ending, problem: string) {
+	m := Message{role = .User, text = strings.clone(prompt), aside = strings.clone(aside)}
+	if len(s.messages) == 0 {
+		m.instructions = s.instructions
+	}
+	if problem = add(s, m); problem != "" {
+		return .Failed, problem
+	}
+	return continue_turn(s, observer)
+}
+
+// add writes a message to the journal, then to the history.
+@(private)
+add :: proc(s: ^Session, m: Message) -> (problem: string) {
+	m := m
+	if s.journal.wrote != nil {
+		if m.seq, problem = s.journal.wrote(s.journal.data, m); problem != "" {
+			return fmt.aprintf("the session cannot be saved, so the turn stops here: %s", problem)
+		}
+	} else {
+		m.seq = len(s.messages) + 1
+	}
+	append(&s.messages, m)
+	return ""
+}
+
+// continue_turn works on from the history as it stands. Unless the journal
+// fails, every call in the history has its result however this ends: a
 // conversation with an unanswered call is refused by every provider.
-run_turn :: proc(s: ^Session, prompt: string, observer: Observer) -> (ending: Ending, problem: string) {
+continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, problem: string) {
 	system := system_prompt(s, observer)
-	first := len(s.messages) == 0 && s.instructions != ""
-	append(&s.messages, Message{role = .User, text = fmt.aprintf("%s\n%s", s.instructions, prompt) if first else strings.clone(prompt)})
+	refusals := 0
 	for {
 		free_all(context.temp_allocator)
+		if occupied := occupancy(s, system); s.provider.window > 0 && f64(occupied) > EVICT_AT * f64(s.provider.window) {
+			if _, problem = evict_to(s, system, int(EVICT_TO * f64(s.provider.window)), observer); problem != "" {
+				return .Failed, problem
+			}
+		}
 		answer: Attempt
-		answer, problem = ask(s.provider, system, s.messages[:], observer)
+		{
+			request := window(s)
+			defer delete(request)
+			answer, problem = ask(s.provider, system, request, observer)
+		}
 		s.usage.input += answer.usage.input
 		s.usage.output += answer.usage.output
 		s.usage.cache_read += answer.usage.cache_read
@@ -43,10 +85,28 @@ run_turn :: proc(s: ^Session, prompt: string, observer: Observer) -> (ending: En
 		if answer.outcome == .Cancelled {
 			return .Cancelled, ""
 		}
+		if problem != "" && refusals < MAX_TOO_LONG && too_long(answer.status, answer.detail) {
+			refusals += 1
+			occupied := occupancy(s, system)
+			s.provider.window = min(s.provider.window, occupied) if s.provider.window > 0 else occupied
+			if s.journal.too_long != nil {
+				s.journal.too_long(s.journal.data, occupied)
+			}
+			moved, evict_problem := evict_to(s, system, int(EVICT_TO * f64(s.provider.window)), observer)
+			if evict_problem != "" {
+				return .Failed, evict_problem
+			}
+			if moved {
+				continue
+			}
+		}
 		if problem != "" {
 			return .Failed, problem
 		}
-		append(&s.messages, answer.message)
+		answer.message.usage = answer.usage
+		if problem = add(s, answer.message); problem != "" {
+			return .Failed, problem
+		}
 		if answer.finish == .Refused {
 			return .Failed, "the model refused this request"
 		}
@@ -67,19 +127,20 @@ run_turn :: proc(s: ^Session, prompt: string, observer: Observer) -> (ending: En
 			case:
 				text = evaluated(s, call)
 			}
+			if s.body != nil && i == len(answer.message.calls) - 1 {
+				if ended := organism.finished(s.body); ended != "" {
+					text = fmt.aprintf("%s\n\n%s", text, ended)
+				}
+			}
 			if observer.result != nil {
 				observer.result(observer.data, call, text)
 			}
-			append(&s.messages, Message{role = .Tool, call_id = call.id, text = text})
+			if problem = add(s, {role = .Tool, call_id = call.id, text = text}); problem != "" {
+				return .Failed, problem
+			}
 		}
 		if http.is_aborted() {
 			return .Cancelled, ""
-		}
-		if s.body != nil {
-			if ended := organism.finished(s.body); ended != "" {
-				last := &s.messages[len(s.messages) - 1]
-				last.text = fmt.aprintf("%s\n\n%s", last.text, ended)
-			}
 		}
 	}
 }

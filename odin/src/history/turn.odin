@@ -1,0 +1,186 @@
+package history
+
+import "../engine"
+import "../snapshot"
+import "../store"
+import "../wire"
+import "core:fmt"
+import "core:strconv"
+import "core:strings"
+import "core:sync"
+
+@(private)
+count :: proc(text: string) -> int {
+	number, _ := strconv.parse_f64(text)
+	return int(number)
+}
+
+// use_copies readies the copies of the session's folder that undo restores.
+use_copies :: proc(s: ^Session, home_root: string, cancel: ^bool) {
+	s.copies, s.why_not = snapshot.open(home_root, s.folder, cancel)
+	s.has_copies = s.why_not == ""
+}
+
+// run is engine.run_turn with its beginning, its end and the folder's state
+// around it recorded.
+run :: proc(s: ^Session, prompt, aside: string, observer: engine.Observer) -> (ending: engine.Ending, problem: string) {
+	s.observer = observer
+	ending, problem = engine.run_turn(s.conversation, prompt, aside, observer)
+	return finish(s, ending, problem)
+}
+
+// resume takes up the turn a crash left open.
+resume :: proc(s: ^Session, observer: engine.Observer) -> (ending: engine.Ending, problem: string) {
+	s.observer = observer
+	tries: int
+	if tries, problem = store.number(s.log, "select count(*) from events where turn = ? and kind = '" + RESUMED + "'", s.turn); problem != "" {
+		return .Failed, problem
+	}
+	if tries >= MAX_RESUMES {
+		return finish(s, .Failed, fmt.aprintf("this turn was cut off %d times, so it is not taken up again", tries + 1))
+	}
+	if _, problem = note(s, RESUMED, ""); problem != "" {
+		return .Failed, problem
+	}
+	trees: map[string]string
+	if trees, problem = captured(s, s.turn); problem != "" {
+		return .Failed, problem
+	}
+	s.before = trees["start"]
+	messages := s.conversation.messages
+	if last := messages[len(messages) - 1]; last.role == .Assistant && len(last.calls) == 0 {
+		// Only its ending was lost.
+		return finish(s, .Completed, "")
+	}
+	ending, problem = engine.continue_turn(s.conversation, observer)
+	return finish(s, ending, problem)
+}
+
+// abandon ends the turn a crash left open without asking the model again.
+abandon :: proc(s: ^Session) -> (problem: string) {
+	_, problem = finish(s, .Cancelled, "")
+	return
+}
+
+@(private)
+finish :: proc(s: ^Session, ending: engine.Ending, reason: string) -> (engine.Ending, string) {
+	if s.turn == "" {
+		return ending, reason
+	}
+	kind := COMPLETED
+	switch ending {
+	case .Completed:
+	case .Failed:
+		kind = FAILED
+	case .Cancelled:
+		kind = CANCELLED
+	}
+	if _, problem := note(s, kind, reason); problem != "" {
+		// The turn stays open, and is taken up again when the session is next opened.
+		return .Failed, reason if ending == .Failed else fmt.aprintf("the turn's end cannot be saved: %s", problem)
+	}
+	if s.before != "" {
+		capture(s, "end")
+		s.before = ""
+		snapshot.tidy(s.copies)
+	}
+	sync.guard(&s.lock)
+	s.turn = ""
+	return ending, reason
+}
+
+// capture copies the folder at a turn's start or end. A turn goes on without
+// it: undo then says that it cannot restore the files.
+@(private)
+capture :: proc(s: ^Session, boundary: string) -> string {
+	tree, problem := snapshot.capture(s.copies, fmt.tprintf("%s/%s", s.turn, boundary))
+	if problem != "" && s.observer.notice != nil {
+		s.observer.notice(s.observer.data, fmt.tprintf("undo will not restore this turn's files: %s", problem))
+	}
+	note(s, CAPTURED, problem, {"boundary-kind", boundary}, {"tree-sha", tree})
+	return tree
+}
+
+@(private)
+captured :: proc(s: ^Session, turn: string) -> (trees: map[string]string, problem: string) {
+	found: []store.Event
+	found, problem = store.events(s.log, "select " + store.EVENT_COLUMNS + " from events e where e.turn = ? and e.kind = '" + CAPTURED + "' order by e.seq", turn)
+	for event in found {
+		about, _ := wire.parse(event.payload)
+		trees[wire.str(about, "boundary-kind")] = wire.str(about, "tree-sha")
+	}
+	return
+}
+
+@(private)
+wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
+	s := (^Session)(data)
+	switch m.role {
+	case .User:
+		{
+			sync.guard(&s.lock)
+			turn := new_id("t-", 16)
+			payload := object({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside})
+			if seq, problem = record(s, {turn = turn, kind = STARTED, text = m.text, payload = payload}); problem != "" {
+				return
+			}
+			s.head, s.turn = turn, turn
+		}
+		// After the prompt is safe: a folder's first copy takes a while.
+		if s.has_copies {
+			s.before = capture(s, "start")
+		}
+	case .Assistant:
+		sync.guard(&s.lock)
+		events := make([dynamic]store.Event, context.temp_allocator)
+		append(&events, store.Event{turn = s.turn, kind = ANSWER, text = m.text, payload = answer_payload(s, m)})
+		for call in m.calls {
+			append(&events, store.Event{turn = s.turn, kind = CALL, text = call.arguments, payload = object({"id", call.id}, {"name", call.name})})
+		}
+		return record(s, ..events[:])
+	case .Tool:
+		return note(s, RESULT, m.text, {"id", m.call_id})
+	}
+	return
+}
+
+@(private)
+answer_payload :: proc(s: ^Session, m: engine.Message) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "provider", s.conversation.provider.id)
+	wire.str_member(&b, "model", s.conversation.provider.model)
+	wire.str_member(&b, "prefix", m.prefix)
+	wire.member(&b, "usage")
+	fmt.sbprintf(&b, `{{"input":%d,"output":%d,"cache-read":%d,"cache-write":%d}}`, m.usage.input, m.usage.output, m.usage.cache_read, m.usage.cache_write)
+	wire.member(&b, "thinking")
+	strings.write_byte(&b, '[')
+	for t in m.thinking {
+		wire.comma(&b)
+		strings.write_string(&b, object({"text", t.text}, {"signature", t.signature}, {"redacted", t.redacted}))
+	}
+	strings.write_string(&b, "]}")
+	return strings.to_string(b)
+}
+
+@(private)
+evicted :: proc(data: rawptr, through: int) -> (seq: int, problem: string) {
+	s := (^Session)(data)
+	sync.guard(&s.lock)
+	return record(s, {turn = s.turn if s.turn != "" else s.head, kind = EVICTED, payload = fmt.tprintf(`{{"through":%d}}`, through)})
+}
+
+// too_long remembers a window the provider taught, for every later session on that model.
+@(private)
+too_long :: proc(data: rawptr, tokens: int) {
+	s := (^Session)(data)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "provider", s.conversation.provider.id)
+	wire.str_member(&b, "model", s.conversation.provider.model)
+	wire.member(&b, "tokens")
+	fmt.sbprintf(&b, "%d}}", tokens)
+	sync.guard(&s.lock)
+	// Losing it costs one refused request more.
+	record(s, {turn = s.turn, kind = WINDOW, payload = strings.to_string(b)})
+}

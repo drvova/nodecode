@@ -22,6 +22,9 @@ nc.read_file(path) -> string   nc.write_file(path, text)   nc.edit(path, old, ne
 nc.text(name) -> string                             an entry of this call's strings
 nc.state_get(key) -> (string, bool)   nc.state_set(key, value)
 nc.eval_status(id)   nc.eval_await(id, milliseconds = 30000)   nc.eval_stop(id)
+nc.recall(match = "", before = 0, limit = 20) -> string    this session's log, clipped rows, also what has left your context
+nc.recall_entry(seq) -> string                             one entry whole
+nc.recall_search(words, limit = 20) -> string              every session, newest first
 
 Relative paths start at the session's folder. A package variable starts over at every evaluation, so keep state with nc.state_set. A kept command_NAME :: proc(args: string) -> string is the operator's /NAME, and a kept hook_prompt :: proc(prompt: string) -> string rewrites your system prompt.`
 

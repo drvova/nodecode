@@ -119,7 +119,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 		)
 		s := session(.Anthropic, f.url)
 		s.instructions = "RULES"
-		ending, problem := run_turn(&s, "go", {})
+		ending, problem := run_turn(&s, "go", "", {})
 		fake_stop(&f)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, ending, Ending.Completed)
@@ -153,7 +153,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 			ok_stream(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`),
 		)
 		s := session(.Openai_Completions, f.url)
-		ending, problem := run_turn(&s, "go", {})
+		ending, problem := run_turn(&s, "go", "", {})
 		fake_stop(&f)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, ending, Ending.Completed)
@@ -170,7 +170,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 		f: Fake
 		fake_start(&f, "HTTP/1.1 400 Bad\r\nContent-Length: 36\r\n\r\n{\"error\":{\"message\":\"model is gone\"}}")
 		s := session(.Anthropic, f.url)
-		ending, problem := run_turn(&s, "go", {})
+		ending, problem := run_turn(&s, "go", "", {})
 		fake_stop(&f)
 		testing.expect_value(t, ending, Ending.Failed)
 		testing.expect(t, strings.contains(problem, "HTTP 400: model is gone") || strings.contains(problem, "model is gone"), problem)

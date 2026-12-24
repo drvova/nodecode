@@ -8,7 +8,7 @@ import "core:fmt"
 
 // Raised whenever Host_Api changes shape. The host refuses a module that was
 // built against another number instead of calling through a wrong table.
-ABI_VERSION :: 1
+ABI_VERSION :: 2
 
 // Strings a host procedure returns live until the evaluation ends; the host
 // copies every string it is given before returning.
@@ -29,6 +29,15 @@ Host_Api :: struct {
 	eval_status: proc "c" (call: rawptr, id: i32) -> string,
 	eval_await:  proc "c" (call: rawptr, id: i32, milliseconds: i32) -> string,
 	eval_stop:   proc "c" (call: rawptr, id: i32) -> string,
+	recall:      proc "c" (call: rawptr, kind: Recall, text: string, seq: i64, limit: i32) -> string,
+}
+
+// What a recall reads. Its text, seq and limit mean what recall,
+// recall_entry and recall_search below take.
+Recall :: enum i32 {
+	Session,
+	Entry,
+	Everywhere,
 }
 
 @(private)
@@ -103,8 +112,9 @@ edit :: proc(path, old, new: string) {
 	api.edit(api.call, path, old, new)
 }
 
-// State outlives a module. A package variable does not: every evaluation
-// loads the layer afresh, and its variables start over.
+// State outlives a module, and is kept with the session: undo takes back what
+// the turn set. A package variable does not last: every evaluation loads the
+// layer afresh, and its variables start over.
 state_get :: proc(key: string) -> (value: string, found: bool) #optional_ok {
 	value = api.state_get(api.call, key, &found)
 	return
@@ -126,6 +136,23 @@ eval_await :: proc(id: int, milliseconds := 30000) -> string {
 
 eval_stop :: proc(id: int) -> string {
 	return api.eval_stop(api.call, i32(id))
+}
+
+// recall lists this session's log, oldest first, each row clipped: the newest
+// `limit` rows before seq `before` whose text has `match`, where % and _ are
+// wildcards. It also has what left the context and what an undo hid.
+recall :: proc(match := "", before := 0, limit := 20) -> string {
+	return api.recall(api.call, .Session, match, i64(before), i32(limit))
+}
+
+// recall_entry reads one entry of the log whole.
+recall_entry :: proc(seq: int) -> string {
+	return api.recall(api.call, .Entry, "", i64(seq), 0)
+}
+
+// recall_search lists the newest rows of every session that have every word.
+recall_search :: proc(words: string, limit := 20) -> string {
+	return api.recall(api.call, .Everywhere, words, 0, i32(limit))
 }
 
 // result carries a command's or hook's return value. Generated code calls it.

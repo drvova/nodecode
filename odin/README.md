@@ -11,7 +11,8 @@ next start.
 ## Build and test
 
 Needs Odin (built and tested with `dev-2026-12`, commit `dfb805bc`), a linker,
-git, and Python 3 for the end-to-end test. Linux x86-64 is the only platform
+SQLite's library and its development link (`libsqlite3-dev`), git, and Python 3
+for the end-to-end test. Linux x86-64 is the only platform
 it has run on.
 
 ```sh
@@ -34,7 +35,13 @@ It reads the same `~/.nodecode/config.jsonc` and `auth.json` as the Lisp build:
 odin/build/nodecode-odin doctor          # checks the home, the compiler and the model's settings
 odin/build/nodecode-odin                 # the line shell
 echo "a prompt" | odin/build/nodecode-odin
+odin/build/nodecode-odin -c              # go on with the session last used in this folder
+odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 ```
+
+Sessions are saved as they happen. `/undo` steps back a turn and puts back the
+files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
+off. `/help` lists the rest.
 
 What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/odin/`. It
 never writes a file the Lisp build owns.

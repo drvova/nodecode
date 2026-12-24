@@ -77,6 +77,11 @@ ready :: proc "contextless" () {
 	sync.atomic_store(&aborted, false)
 }
 
+// abort_flag is the same, for a wait that watches memory.
+abort_flag :: proc "contextless" () -> ^bool {
+	return &aborted
+}
+
 is_aborted :: proc "contextless" () -> bool {
 	return sync.atomic_load(&aborted)
 }
