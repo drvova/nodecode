@@ -1,12 +1,9 @@
 package organism
 
-import "base:intrinsics"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
-import "core:os"
 import "core:strings"
-import "core:strconv"
 import "core:sync"
 import "core:sys/posix"
 import "core:time"
@@ -170,46 +167,15 @@ in_module :: proc "contextless" (pc: uintptr) -> bool {
 	return false
 }
 
-// program_counter reads where a thread was when a signal reached it. The
-// offsets are the kernel's ABI for each platform. 0 where it is not known,
-// which leaves a busy loop there unstoppable but breaks nothing.
+// note_range has in_module know where a library was mapped. The caller holds
+// the loader's lock.
 @(private)
-program_counter :: proc "contextless" (ucontext: rawptr) -> uintptr {
-	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
-		return intrinsics.unaligned_load((^uintptr)(uintptr(ucontext) + 168))
-	} else when ODIN_OS == .Linux && ODIN_ARCH == .arm64 {
-		return intrinsics.unaligned_load((^uintptr)(uintptr(ucontext) + 440))
-	} else {
-		return 0
-	}
-}
-
-// note_range records where the library at `path` was mapped.
-@(private)
-note_range :: proc(path: string) {
-	when ODIN_OS == .Linux {
-		maps, err := os.read_entire_file("/proc/self/maps", context.temp_allocator)
-		if err != nil {
-			return
-		}
-		span := Range{max(uintptr), 0}
-		rest := string(maps)
-		for line in strings.split_lines_iterator(&rest) {
-			if !strings.has_suffix(line, path) {
-				continue
-			}
-			bounds, _, _ := strings.partition(line, " ")
-			low, _, high := strings.partition(bounds, "-")
-			from, _ := strconv.parse_u64(low, 16)
-			to, _ := strconv.parse_u64(high, 16)
-			span.low = min(span.low, uintptr(from))
-			span.high = max(span.high, uintptr(to))
-		}
-		at := range_count
-		if span.high > 0 && at < len(ranges) {
-			ranges[at] = span
-			sync.atomic_store(&range_count, at + 1)
-		}
+note_range :: proc(path: string, entry: rawptr) {
+	span, found := mapped(path, entry)
+	at := range_count
+	if found && at < len(ranges) {
+		ranges[at] = span
+		sync.atomic_store(&range_count, at + 1)
 	}
 }
 

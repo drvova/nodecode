@@ -1,0 +1,34 @@
+# The Odin port on a hosted Mac with Apple Silicon: every package's tests, then
+# the program end to end. Odin itself publishes no compiler for Intel Macs.
+name: odin-macos
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "odin/**"
+      - ".github/workflows/odin-macos.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the compiler
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/odin.tar.gz" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-macos-arm64-dev-2026-12.tar.gz
+          echo "bb143e9cfcab34212fe431d40d8b728d75e6d1fd6491d7c0fa91cf97e07ec1fe  $RUNNER_TEMP/odin.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/odin"
+          tar -xzf "$RUNNER_TEMP/odin.tar.gz" --strip-components 1 -C "$RUNNER_TEMP/odin"
+          "$RUNNER_TEMP/odin/odin" report
+          echo "NODECODE_ODIN=$RUNNER_TEMP/odin/odin" >> "$GITHUB_ENV"
+      - name: Every package, then end to end
+        run: odin/test.sh

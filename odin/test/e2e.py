@@ -30,6 +30,7 @@ import time
 
 BINARY = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
+MAC = sys.platform == "darwin"
 # What must not outlive a part that fails.
 STARTED = []
 # One dot.
@@ -2812,7 +2813,8 @@ def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory() as root:
+    # A Mac's own folder for these has a path too long for a profile's socket, and leads through a link.
+    with tempfile.TemporaryDirectory(dir="/private/tmp" if MAC else None) as root:
         home = os.path.join(root, ".nodecode")
         os.makedirs(home)
         with open(os.path.join(home, "config.jsonc"), "w") as f:
@@ -2833,6 +2835,9 @@ def drive(part):
                             "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
         env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
         env.update(HOME=root, XDG_CACHE_HOME=os.path.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
+        if MAC:
+            # As from afar, so that no browser opens.
+            env["SSH_CONNECTION"] = "test"
 
         def run(*args, stdin=""):
             return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=30)
