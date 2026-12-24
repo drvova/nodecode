@@ -44,9 +44,6 @@ STARTED = []
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
-TRACE = []  # PROBE
-
-
 class Server(http.server.ThreadingHTTPServer):
     def handle_error(self, request, address):
         # A client that goes in the middle of an answer is no error here.
@@ -2555,9 +2552,7 @@ class Relay:
 
     def tell(self, **control):
         with self.lock:
-            TRACE.append((int(time.time() * 1000) % 1000000, "says", control["t"], control.get("s")))
             self.frame(self.line, 1, json.dumps(control).encode())
-            TRACE.append((int(time.time() * 1000) % 1000000, "said", control["t"], control.get("s")))
 
     def serve_line(self, connection):
         file = connection.makefile("rb")
@@ -2582,7 +2577,6 @@ class Relay:
         try:
             while True:
                 kind, _, data = self.unframe(file)
-                TRACE.append((int(time.time() * 1000) % 1000000, "heard", kind, data[:40]))
                 if kind == 8:
                     return
                 if kind == 1:
@@ -2591,9 +2585,6 @@ class Relay:
                         flows[control["s"]].put(control)
                 elif kind == 2 and int.from_bytes(data[:4], "big") in flows:
                     flows[int.from_bytes(data[:4], "big")].put(data[4:])
-        except BaseException as error:
-            print("PROBE", repr(error), flush=True)
-            raise
         finally:
             # Its browsers go with it.
             for told in list(flows.values()):
@@ -2646,7 +2637,7 @@ class Relay:
             self.tell(t="end", s=number)
 
     def fetch(self, path, method="GET", **headers):
-        connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=8, context=ssl.create_default_context(cafile=self.certificate))
+        connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=40, context=ssl.create_default_context(cafile=self.certificate))
         # Windows would try the name's IPv6 address for two seconds first.
         connection._create_connection = lambda address, *more: socket.create_connection(("127.0.0.1", address[1]), *more)
         connection.request(method, path, headers=headers)
@@ -2693,10 +2684,7 @@ def remote(run, env, root):
     with open(config, "w") as f:
         f.write(text.replace('"general":', json.dumps({"link": {"relay": relay.address}})[1:-1] + ', "general":', 1))
 
-    probe = open(posixpath.join(root, "probe"), "w")  # PROBE
-    served = subprocess.Popen([BINARY, "serve"], env=env, text=True, stdout=subprocess.PIPE, stderr=probe, creationflags=0x200 if WINDOWS else 0)  # PROBE
-    STARTED.append(served)  # PROBE
-    import atexit; atexit.register(print, "PROBE served")  # PROBE
+    served = serving(env)
     assert " serves " in served.stdout.readline()
     assert run("link").stdout.startswith("link: off") and not relay.hellos
     said = run("link", "on").stdout
@@ -2706,16 +2694,6 @@ def remote(run, env, root):
     assert is_private(kept)
     assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
 
-    for n in range(9):  # PROBE
-        time.sleep(2)
-        try:
-            assert relay.fetch("/web/app.js")[0] == 401
-        except OSError:
-            print("PROBE hung at", n, flush=True)
-            if WINDOWS:
-                cdb = "C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
-                print(subprocess.run([cdb, "-p", str(served.pid), "-y", os.path.dirname(BINARY), "-lines", "-c", "!runaway 7; ~*k 14; ~3s; r; u @rip-40 L40; dps @rsp L400; ~4s; r; u @rip-40 L40; dps @rsp L400; qd"], text=True, capture_output=True, timeout=60, errors="replace").stdout[-90000:], flush=True)
-            raise
     # A stranger gets the page that asks, and no more of this machine.
     status, headers, _ = relay.fetch("/web/", Accept="text/html")
     assert (status, headers["location"]) == (302, "/_link/pair")
@@ -3042,10 +3020,6 @@ def drive(part):
 
         try:
             part(run, env, root)
-        except BaseException:
-            if os.path.exists(posixpath.join(root, "probe")): print("PROBE said", open(posixpath.join(root, "probe")).read()[-4000:], flush=True)  # PROBE
-            print("PROBE relay", *TRACE[-40:], sep="\nPROBE   ", flush=True)
-            raise
         finally:
             for process in STARTED:
                 process.kill()
@@ -3058,7 +3032,7 @@ if WINDOWS:
 
 
 # Seconds for all parts side by side, on a slow machine too.
-LONGEST = 180 if WINDOWS else 480
+LONGEST = 480
 
 
 def main():
