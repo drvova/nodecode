@@ -51,9 +51,25 @@ case "$into" in /*) ;; *) die "--into takes a whole path, from /" ;; esac
 
 case "$(uname -s) $(uname -m)" in
   'Linux x86_64') platform=x86_64-linux ;;
-  *) die "there are releases for Linux on x86_64 only, and this is $(uname -s) on $(uname -m)" ;;
+  'Darwin arm64') platform=arm64-macos ;;
+  *) die "there are releases for Linux on x86_64 and Macs with Apple Silicon only, and this is $(uname -s) on $(uname -m)" ;;
 esac
-for tool in tar gzip sha256sum flock git clang; do
+# What the two systems do each in their own way: replace a link, lock, and sum.
+if [ "$platform" = arm64-macos ]; then
+  # Without these a Mac has a clang and a git that only ask to install them.
+  xcode-select -p >/dev/null 2>&1 || die "Apple's command line tools are needed first: xcode-select --install"
+  tools='tar gzip shasum shlock git clang'
+  over() { mv -fh "$1" "$2"; }
+  sha256() { shasum -a 256; }
+  lock() { shlock -f "$1" -p $$; }
+else
+  tools='tar gzip sha256sum flock git clang'
+  over() { mv -T "$1" "$2"; }
+  sha256() { sha256sum; }
+  # The system lets go of it with this process.
+  lock() { exec 9>"$1"; flock -n 9; }
+fi
+for tool in $tools; do
   command -v "$tool" >/dev/null 2>&1 || missing="${missing:-} $tool"
 done
 [ -z "${missing:-}" ] || die "these are needed first:$missing"
@@ -78,14 +94,18 @@ fetch() { # URL FILE
 
 mkdir -p "$into"
 into=$(cd "$into" && pwd -P)
-# One install at a time. The system lets go of it with this process.
-exec 9>"$into/.lock"
-flock -n 9 || { say "waiting for another install into $into"; flock 9; }
+# One install at a time.
+if ! lock "$into/.lock"; then
+  say "waiting for another install into $into"
+  until lock "$into/.lock"; do sleep 1; done
+fi
 # Whatever is here, its install died.
 rm -rf "$into"/.work-*
 work="$into/.work-$$"
 mkdir "$work"
-trap 'rm -rf "$work"' EXIT
+# A lock of shlock's is its file, which nobody takes away for one that died: the
+# next finds that process gone.
+trap 'rm -rf "$work"; [ "$platform" != arm64-macos ] || rm -f "$into/.lock"' EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ -z "$label" ]; then
@@ -108,7 +128,7 @@ else
   fetch "$host/$name.tar.gz.sha256" "$work/sum" || die "$host has no $label for $platform"
   fetch "$host/$name.tar.gz" "$work/$name.tar.gz" || die "$name.tar.gz could not be fetched from $host"
   read -r sum _ < "$work/sum" || true
-  [ "$(sha256sum < "$work/$name.tar.gz")" = "$sum  -" ] || die "$name.tar.gz is not what its sha256 says, so it was thrown away"
+  [ "$(sha256 < "$work/$name.tar.gz")" = "$sum  -" ] || die "$name.tar.gz is not what its sha256 says, so it was thrown away"
   tar -xzf "$work/$name.tar.gz" --no-same-owner -C "$work" || die "$name.tar.gz cannot be unpacked"
   if ! answers "$work/$name/nodecode-odin"; then
     why=$("$work/$name/nodecode-odin" --version 2>&1 | head -n 1) || true
@@ -127,18 +147,22 @@ import "core:fmt"
 ODIN
 if ! "$target/odin/odin" build "$work/probe" -build-mode:shared -out:"$work/probe.so" > "$work/said" 2>&1; then
   cat "$work/said" >&2
-  die "$label cannot compile here, so it was not made current. It needs clang and the C library's development files (Debian: clang, libc6-dev)"
+  die "$label cannot compile here, so it was not made current. It needs clang and the C library's development files (Debian: clang, libc6-dev; a Mac: xcode-select --install)"
 fi
 
 previous=$(readlink "$into/current" 2>/dev/null) || previous=''
 ln -s "$label" "$work/current"
-mv -T "$work/current" "$into/current"
+over "$work/current" "$into/current"
 [ -n "$update" ] || printf '%s\n' "$host" > "$into/host"
 
 # Older ones go, but for the one before, what something runs from, and what was
 # laid out within the hour, which may be about to run.
 touch "$target"
-in_use=$(readlink /proc/[0-9]*/exe 2>/dev/null) || true
+if [ "$platform" = arm64-macos ]; then
+  in_use=$(lsof -Fn -d txt -c nodecode-odin 2>/dev/null) || true
+else
+  in_use=$(readlink /proc/[0-9]*/exe 2>/dev/null) || true
+fi
 for folder in "$into"/*/; do
   folder=${folder%/}
   other=${folder##*/}
@@ -162,7 +186,7 @@ if [ -z "$update" ]; then
   esac
   if [ -n "$ours" ]; then
     ln -s "$into/current/nodecode-odin" "$work/link"
-    mv -T "$work/link" "$link"
+    over "$work/link" "$link"
   else
     say "$link is not an install's, and stays; the program is $into/current/nodecode-odin"
   fi

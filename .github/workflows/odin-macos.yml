@@ -32,3 +32,9 @@ jobs:
           echo "NODECODE_ODIN=$RUNNER_TEMP/odin/odin" >> "$GITHUB_ENV"
       - name: Every package, then end to end
         run: odin/test.sh
+      - name: A release, packed and installed
+        run: |
+          odin/release/pack.sh --into "$RUNNER_TEMP/releases"
+          env -u NODECODE_ODIN HOME="$RUNNER_TEMP/home" sh odin/release/install.sh --from "file://$RUNNER_TEMP/releases"
+          env -u NODECODE_ODIN HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/home/.local/bin/nodecode-odin" --version
+          vtool -show-build odin/build/nodecode-odin

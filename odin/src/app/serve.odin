@@ -57,7 +57,7 @@ serve :: proc(h: home.Home, options: Options) {
 		serving.while_used = options.while_used
 		// A unit's command names the program by way of the install's `current`.
 		path, _ := release.program()
-		serving.follows = os.get_env("NOTIFY_SOCKET", context.temp_allocator) != "" && os.args[0] == path
+		serving.follows = service.supervised(h.root) && os.args[0] == path
 		if !options.ephemeral {
 			problem = gateway.listen(serving)
 		}
