@@ -13,8 +13,11 @@ next start.
 Needs Odin (built and tested with `dev-2026-12`, commit `dfb805bc`), a linker,
 SQLite's library and its development link (`libsqlite3-dev`), git, and Python 3
 and `openssl` for the end-to-end test. It opens the web page in Chromium where Node
-finds Playwright, and says so where it does not. Linux x86-64 is the only platform
-it has run on.
+finds Playwright, and says so where it does not. It runs on Linux on x86-64. The
+port to Macs with Apple Silicon compiles there, but its tests have not passed yet.
+On a Mac, Apple's
+command line tools (`xcode-select --install`) have all but Odin. Odin publishes no
+compiler for Intel Macs any more, and nothing has run on one.
 
 ```sh
 just odin-build     # odin/build/nodecode-odin
@@ -42,7 +45,9 @@ nodecode-odin update --check        # only say what there is
 To install elsewhere, put that folder on an HTTPS server and give its address to
 `--from`. The machine needs Linux on x86-64 with glibc 2.34 or later (Debian 12,
 Ubuntu 22.04), `clang`, git, SQLite's library and the C library's development
-files. On Debian that is `apt install clang libc6-dev git libsqlite3-0`.
+files. On Debian that is `apt install clang libc6-dev git libsqlite3-0`. Or it is
+a Mac with Apple Silicon and Apple's command line tools. A release is packed on the
+system it is for.
 Releases are not signed: the sum beside one tells a broken download, not a host
 that means harm. Install only from one you trust.
 
@@ -68,7 +73,7 @@ echo "a prompt" | odin/build/nodecode-odin
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
-odin/build/nodecode-odin gateway on      # or have systemd keep it running, from each login on
+odin/build/nodecode-odin gateway on      # or have the system keep it running, from each login on
 odin/build/nodecode-odin web             # the page of this machine, in a browser here
 odin/build/nodecode-odin link on         # that page from any browser you allow
 odin/build/nodecode-odin profile create NAME   # a home of its own; -p NAME runs it
@@ -127,7 +132,7 @@ Both are commands of the shells too, as `/web` and `/link`.
 
 `gateway setup telegram`, `discord` or `slack` joins a chat through a bot of your
 own. It says what to do there, takes the tokens without showing them, and has
-systemd keep the organism running where it can. **Whoever you let in can have the
+the system keep the organism running where it can. **Whoever you let in can have the
 agent do whatever you can on this machine.** Nobody is let in by default: a
 stranger who writes to the bot privately gets a code, and
 `channels pair NAME CODE` lets them in, `channels unpair NAME ID` takes it back,
@@ -158,7 +163,8 @@ changes nothing of theirs, and nothing of yours without `--overwrite`.
 What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
-`~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in
+`~/.config/systemd/user/`, or on a Mac in `~/Library/LaunchAgents/` with its log in
+`~/Library/Logs/nodecode-odin/`. An install is `~/.local/share/nodecode-odin/` and a link in
 `~/.local/bin/`. The tokens
 of `gateway setup` are files of their own in `~/.nodecode/odin/channels/`. Of the
 files it shares with the Lisp build it changes five: `import` adds to `AGENTS.md`,

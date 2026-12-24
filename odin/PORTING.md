@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones, chat channels: done. Next: macOS and Windows | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux and macOS, typed cells and the start of a port of the Lisp ones, chat channels: done. macOS on Apple Silicon: written, its tests not passed yet. Next: Windows | Under way |
 
 ## Map
 
@@ -42,7 +42,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
 | `organism/fork.lisp` | `src/gateway/fork.odin` |
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
-| `gateway/background.lisp` | `src/service`: systemd only |
+| `gateway/background.lisp` | `src/service`: systemd, and launchd on macOS |
 | `src/organism/update.lisp` | `src/release` |
 | `tools/install`, `tools/release` | `release/install.sh`, `release/pack.sh` |
 | `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
@@ -271,6 +271,12 @@ systemd that it is ready and waiting, and takes over when that one ends. Then it
 gives a sign of life every five seconds, which stops if the lock that all its
 clients need is never let go. systemd starts it again after 60 s without one.
 
+On macOS the unit is an agent of launchd's in `~/Library/LaunchAgents`, of the same
+name, and `service_darwin.odin` is what differs. launchd reads an agent's file
+only when it takes the agent in, so a restart lets go of it first. It ends a
+gateway that asks for its own restart part way, so then a shell of its own does the
+rest. Its log is `~/Library/Logs/nodecode-odin/NAME.log`.
+
 A shell that loses its organism waits up to 30 s for the service to bring it
 back, as long as the unit's file is there, and only then starts its own. `off`
 removes the file before it stops the service, so shells then start one at once.
@@ -287,7 +293,7 @@ beside the program.
 No running process is changed. A background gateway compares `current` with its
 own release every five seconds, whoever moved it, and ends once no turn and no
 background command runs in it. Its unit names the program by way of `current`,
-so systemd starts the new one. An organism with open shells runs on until they
+so the system's manager starts the new one. An organism with open shells runs on until they
 are gone.
 
 A pointer and a release both carry one line, the label and the time of its
@@ -408,8 +414,13 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **Import runs once.** In Lisp a watch goes on taking in what is new.
 - **The first start does not turn the gateway on.** In Lisp it does. Here only
   `gateway on` writes a unit, since the Lisp build's may be on already.
-- **The service needs systemd.** On macOS, Windows and other Linux systems
-  `gateway` says so, and `serve` in a terminal does the same.
+- **The service needs systemd or a Mac.** On other Linux systems `gateway` says
+  so, and `serve` in a terminal does the same.
+- **On a Mac the gateway has less to lean on.** launchd runs it only while the
+  account is logged in on the screen, and has no watchdog, so one that hangs is not
+  started again. In Lisp a launcher that never changes starts it, for macOS to
+  remember what folders it may read. Here that is the program itself, so after an
+  update macOS may ask again about Desktop, Documents and Downloads.
 - **In a shell `/profile delete` needs `--yes`.** It does not ask.
 - **The language of self-edits is Odin.** Lisp cells and the Lisp layer do not
   run here. `cells port` writes what a cell declares, and no more. The hub's indexes list Lisp cells today,
@@ -495,5 +506,5 @@ a note rather than guess. No home but the tests' own has been imported yet.
   tabs of `/usage`. What belongs to a later stage comes with it.
 - **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.
 - **Each request opens a connection of its own.**
-- **Stopping a loop that never leaves its own code works on Linux only.** It
-  needs the thread's program counter, read from the platform's signal frame.
+- **Stopping a loop that never leaves its own code** needs the thread's program
+  counter, read from the platform's signal frame. Linux and macOS have it.
