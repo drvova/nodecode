@@ -1,10 +1,10 @@
 // http is the client a provider request goes through: HTTP/1.1 over
-// core:crypto/tls, one connection per request, the body handed over as it
+// TLS 1.3 (../tls), one connection per request, the body handed over as it
 // arrives. Compression is never offered, since a stream is read as it comes.
 package http
 
 import "../sys"
-import "core:crypto/tls"
+import "../tls"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:net"

@@ -517,10 +517,11 @@ a note rather than guess. No home but the tests' own has been imported yet.
   shell's startup files alone. It says so when `~/.local/bin` is not on the PATH.
 - **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
   tabs of `/usage`. What belongs to a later stage comes with it.
-- **TLS is 1.3 only**, which is what `core:crypto/tls` speaks. That of
-  `dev-2026-12` also refuses a server that names the key exchanges it prefers, as
-  one with OpenSSL 3.0 does: `Illegal_Parameter`. Odin has mended it since, so the
-  next release of it ends this. Until then such a server needs a proxy before it.
+- **TLS is 1.3 only**, which is what Odin's client speaks. `src/tls` is
+  `core:crypto/tls` as it is in Odin's commit `dfb805bc`, unchanged: that of the
+  release `dev-2026-12` refuses a server that names the key exchanges it prefers, as
+  one with OpenSSL 3.0 does. Once a release of Odin has it, `src/tls` goes and
+  `src/http` imports `core:crypto/tls` again.
 - **Each request opens a connection of its own.**
 - **Stopping a loop that never leaves its own code** needs the thread's program
   counter, which is read on Linux, and on Windows on x86_64.

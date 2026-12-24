@@ -2533,8 +2533,6 @@ def certified(folder):
                     "-addext", "subjectAltName=DNS:localhost", "-keyout", certificate + ".key", "-out", certificate], check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(certificate, certificate + ".key")
-    # With one it names no preference, which core:crypto/tls would refuse (PORTING.md).
-    tls.set_ecdh_curve("prime256v1")
     return certificate, tls
 
 
