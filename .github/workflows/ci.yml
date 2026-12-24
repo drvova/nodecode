@@ -29,18 +29,6 @@ name: CI
 # build it.
 # Proofs runs on every run all the same: Lean needs no machine of ours and no
 # secret, so a fork's proofs are checked on a GitHub-hosted runner.
-#
-# The machines are the repository's, named by its variable NC_SELF_HOSTED:
-# set to `true' where the nc-linux, nc-mac-driver and nc-windows runners
-# are attached.  Unset -- a copy of this repository with none of them --
-# the jobs that need them show as skipped rather than waiting on a runner
-# that never comes, and Proofs runs on a GitHub-hosted runner.
-#   janet    the Janet port (janet/) built and its suite run on Linux and
-#            macOS (Apple silicon and Intel), GitHub-hosted, wherever this runs
-#   janet-windows
-#            the same suite on GitHub's Windows runners: the port cross-built
-#            and its test files run in four shards
-#            (.github/workflows/janet-windows.yml, called)
 on:
   push:
     branches: [main]
@@ -57,7 +45,7 @@ concurrency:
 jobs:
   linux:
     name: Linux
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, nc-linux]
     timeout-minutes: 15
     steps:
@@ -71,7 +59,6 @@ jobs:
     # and quicklisp this needs, and the slopes are fitted on a box that is not
     # also running the suite.
     needs: linux
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, nc-linux]
     timeout-minutes: 30
     steps:
@@ -82,70 +69,13 @@ jobs:
   proofs:
     name: Proofs
     # Ours on nc-linux, whose ~/.elan keeps the toolchain between runs; a
-    # fork's, or any run where NC_SELF_HOSTED names no runners, on a fresh
-    # GitHub-hosted runner, where ci-proofs.sh installs elan.
-    runs-on: ${{ (vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted", "nc-linux"]') || 'ubuntu-24.04' }}
+    # fork's on a fresh GitHub-hosted runner, where ci-proofs.sh installs elan.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "nc-linux"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Check every Lean proof under proofs/
         run: tools/ci/ci-proofs.sh
-
-  janet:
-    name: Janet (${{ matrix.name }})
-    # Hosted: nothing of ours to run on, and a fork's code runs on GitHub's
-    # machine, not ours.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux
-            os: ubuntu-24.04
-          - name: macOS
-            os: macos-15
-          - name: macOS Intel
-            os: macos-15-intel
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: Toolchain (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential libssl-dev git ffmpeg
-      - name: Toolchain (macOS)
-        if: runner.os == 'macOS'
-        # OpenSSL 3 from Homebrew, linked statically from its prefix.
-        # ffmpeg from imageio-ffmpeg's static build: Homebrew has no Intel
-        # bottles for it and builds it from source, past the job's hour.
-        run: |
-          brew install openssl@3
-          echo "NODECODE_SSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
-          python3 -m venv "$RUNNER_TEMP/ff"
-          "$RUNNER_TEMP/ff/bin/pip" install -q imageio-ffmpeg
-          mkdir -p "$RUNNER_TEMP/bin"
-          ln -sf "$("$RUNNER_TEMP/ff/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/bin/ffmpeg"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bin/ffmpeg" -hide_banner -encoders | grep -i opus
-      - name: Janet at the pinned commit, with jpm
-        working-directory: janet
-        run: |
-          sudo WORK="$RUNNER_TEMP/janet-src" tools/build-runtime.sh /usr/local
-          git clone --depth 1 https://github.com/janet-lang/jpm.git "$RUNNER_TEMP/jpm"
-          (cd "$RUNNER_TEMP/jpm" && sudo janet bootstrap.janet)
-      - name: Build
-        working-directory: janet
-        run: jpm build
-      - name: Run the suite
-        working-directory: janet
-        env:
-          NODECODE_TEST_ROOT: ${{ runner.temp }}/nodecode-tests
-        run: janet test/run.janet
-
-  janet-windows:
-    name: Janet (Windows)
-    uses: ./.github/workflows/janet-windows.yml
 
   perf:
     name: Perf
@@ -153,7 +83,7 @@ jobs:
     # loads both trees on, and the box is no longer running the suite's
     # shards beside the measurements.
     needs: linux
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, nc-linux]
     timeout-minutes: 30
     steps:
@@ -175,7 +105,7 @@ jobs:
 
   macos:
     name: macOS
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, nc-mac-driver]
     timeout-minutes: 15
     steps:
@@ -185,7 +115,7 @@ jobs:
 
   macos-intel:
     name: macOS Intel
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, nc-mac-driver]
     timeout-minutes: 30
     steps:
@@ -195,7 +125,7 @@ jobs:
 
   windows:
     name: Windows
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, nc-windows]
     timeout-minutes: 15
     steps:
@@ -207,7 +137,7 @@ jobs:
   windows-suite:
     name: Windows suite
     needs: windows
-    if: vars.NC_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, nc-windows]
     timeout-minutes: 60
     steps:

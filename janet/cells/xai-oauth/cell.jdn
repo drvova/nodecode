@@ -1,6 +1,0 @@
-{:name "xai-oauth"
- :version "0.1.0"
- :kind :peripheral
- :description "xAI Grok on a SuperGrok or X Premium+ subscription as a provider: sign in with a device code; Grok Imagine as a tool."
- :nodecode ">=0.9.0"
- :entry ["wire.janet" "image.janet" "cell.janet"]}

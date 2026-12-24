@@ -1,6 +1,0 @@
-{:name "mistral-vibe"
- :version "0.1.0"
- :kind :peripheral
- :description "Mistral Vibe as a provider: the console's browser sign-in mints a key; the relay's GLM effort vocabulary."
- :nodecode ">=0.9.0"
- :entry "cell.janet"}

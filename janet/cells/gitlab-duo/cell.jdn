@@ -1,6 +1,0 @@
-{:name "gitlab-duo"
- :version "0.1.0"
- :kind :peripheral
- :description "GitLab Duo's chat models as a provider: sign in with GitLab, each round through GitLab's AI gateway."
- :nodecode ">=0.9.0"
- :entry "cell.janet"}

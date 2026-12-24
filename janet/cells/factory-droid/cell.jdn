@@ -1,6 +1,0 @@
-{:name "factory-droid"
- :version "0.1.0"
- :kind :peripheral
- :description "Factory Droid as a provider: sign in with a WorkOS device code; each model on its upstream's wire at Factory's LLM proxy."
- :nodecode ">=0.9.0"
- :entry ["wire.janet" "cell.janet"]}

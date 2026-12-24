@@ -1,6 +1,0 @@
-{:name "gitlab-duo-agent"
- :version "0.1.0"
- :kind :peripheral
- :description "GitLab Duo Agent Platform as a provider: sign in with GitLab, each round a Duo workflow over GitLab's WebSocket."
- :nodecode ">=0.9.0"
- :entry ["wire.janet" "workflow.janet" "cell.janet"]}

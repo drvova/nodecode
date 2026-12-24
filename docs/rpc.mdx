@@ -96,7 +96,7 @@ Each line is one frame, exactly as the gateway sent it. A turn ends with <Field 
 | --- | --- |
 | <Field run="docs-2" spot="replay">session_stream_resumed</Field> | Always first. The session's replay, in `accumulated_frames`. |
 | <Field run="docs-2" spot="durable">session_stream_event</Field> | A fact as it lands. It carries `"durable":true` and a `cursor`, its place in the log. |
-| <Field run="docs-2" spot="delta">item_delta</Field> | Text or a tool call while it streams. No cursor. Attach while a reply streams and what it has said so far comes again, from its start, right after the replay. |
+| <Field run="docs-2" spot="delta">item_delta</Field> | Text or a tool call while it streams. No cursor. |
 | <Field run="docs-2" spot="status">gateway_turn_command_result</Field> | A command's answer: `accepted`, `queued` or `rejected`, with the `turn_id`. |
 | <Field run="docs-2" spot="organism">organism.activity</Field> | The organism's own frames. `sequence` 0 and no session. |
 | `sync_protocol_error` | A line that is not a command. |
@@ -118,7 +118,7 @@ The replay carries the last turn's `turn.completed`. Wait for the end whose `tur
 </Mistake>
 <Mistake>
 <What>Keeping `item_delta` text as the answer</What>
-<Why>Deltas are not facts. They have no cursor, and a resume sends again only those of a reply still streaming.</Why>
+<Why>Deltas are not facts. They have no cursor, and a resume does not send them again.</Why>
 <Instead>The answer is in `turn.assistant_message_completed`.</Instead>
 </Mistake>
 <Mistake>

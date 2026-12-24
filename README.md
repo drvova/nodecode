@@ -27,16 +27,6 @@
 
 <p align="center"><sub><i>you can't read PDFs. teach yourself.</i> It defines <code>read-pdf</code>, keeps it, and reads the invoice. The shell and every evaluation are real; the model's replies are scripted so the take repeats.</sub></p>
 
-> **Nodecode in Janet** -- this fork also carries a standalone Janet port in [`janet/`](janet/README.md): one executable with the Janet runtime embedded, no SBCL needed, and a full-screen TUI. Install it from this repository's [releases](https://github.com/drvova/nodecode/releases/latest):
->
-> ```sh
-> curl -fsSL https://github.com/drvova/nodecode/releases/latest/download/install.sh | sh
-> ```
->
-> ```powershell
-> irm https://github.com/drvova/nodecode/releases/latest/download/install.ps1 | iex
-> ```
-
 Nodecode is an agent that rewrites itself. It runs as one process in SBCL, a Common Lisp system, and shells attach to it. The model has one tool: it evaluates Lisp in the running program and keeps what it defines.
 
 ## Install

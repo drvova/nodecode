@@ -1,6 +1,0 @@
-{:name "snowflake"
- :version "0.1.0"
- :kind :peripheral
- :description "Snowflake Cortex as a provider: OAuth for local applications from the browser, or a PAT; Claude and GPT on the account's own host."
- :nodecode ">=0.9.0"
- :entry "cell.janet"}

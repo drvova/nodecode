@@ -1,6 +1,0 @@
-{:name "openrouter"
- :version "0.1.0"
- :kind :peripheral
- :description "OpenRouter as a provider: a key from the browser, omp's bundled rows, attribution headers and routing variants."
- :nodecode ">=0.9.0"
- :entry "cell.janet"}

@@ -1,6 +1,0 @@
-{:name "openai-codex"
- :version "0.1.0"
- :kind :peripheral
- :description "ChatGPT Plus/Pro (the Codex subscription) as a provider: sign in with a browser, and the Codex models on the ChatGPT backend."
- :nodecode ">=0.9.0"
- :entry ["wire.janet" "cell.janet"]}
