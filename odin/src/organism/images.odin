@@ -35,7 +35,7 @@ keep_image :: proc(o: ^Organism, data: []byte) -> (image: Image, problem: string
 	beside := fmt.tprintf("%s.%d-%d.tmp", image.file, os.get_pid(), sync.atomic_add(&count, 1))
 	err := os.write_entire_file(beside, data, {.Read_User, .Write_User})
 	if err == nil {
-		err = os.rename(beside, image.file)
+		err = place(beside, image.file)
 	}
 	if err != nil {
 		os.remove(beside)

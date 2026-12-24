@@ -382,6 +382,19 @@ write_atomically :: proc(path, text: string) -> (problem: string) {
 	return ""
 }
 
+// place gives a file its name, which is that of its contents or of what it is
+// made from. So one that is there already is as good, and Windows refuses to
+// replace one that another process reads or has loaded.
+@(private)
+place :: proc(beside, path: string) -> os.Error {
+	err := os.rename(beside, path)
+	if err != nil && os.exists(path) {
+		os.remove(beside)
+		return nil
+	}
+	return err
+}
+
 // signature is a kept file's declaration line, without the imports above it
 // and the body after it.
 signature :: proc(source: string) -> string {

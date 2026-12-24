@@ -213,9 +213,11 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 		folder := fmt.tprintf("%s/%s", o.sdk, each[0])
 		if file := fmt.tprintf("%s/%s.odin", folder, each[0]); !os.exists(file) {
 			_ = os.make_directory_all(folder)
-			if problem = write_atomically(file, each[1]); problem != "" {
+			// Another process may just have put the same one there, and read it (place).
+			if problem = write_atomically(file, each[1]); problem != "" && !os.exists(file) {
 				return nil, "", problem
 			}
+			problem = ""
 		}
 	}
 	guard_install()
@@ -303,7 +305,7 @@ reload :: proc(o: ^Organism) -> (problem: string) {
 			if problem = trial(building); problem != "" {
 				return
 			}
-			if err := os.rename(building, library); err != nil {
+			if err := place(building, library); err != nil {
 				return fmt.aprintf("%s cannot be written: %v", library, err)
 			}
 		}

@@ -170,6 +170,21 @@ nc.print("changed", bad)`}, "changed 0\n")
 }
 
 @(test)
+a_file_another_put_there_and_reads_is_as_good :: proc(t: ^testing.T) {
+	root, _ := os.make_directory_temp("", "nc-organism-*", context.temp_allocator)
+	defer os.remove_all(root)
+	beside, path := fmt.tprintf("%s/beside", root), fmt.tprintf("%s/file", root)
+	testing.expect_value(t, os.write_entire_file(beside, "same"), nil)
+	testing.expect_value(t, os.write_entire_file(path, "same"), nil)
+	reader, err := os.open(path)
+	testing.expect_value(t, err, nil)
+	defer os.close(reader)
+	testing.expect_value(t, place(beside, path), nil)
+	testing.expect(t, !os.exists(beside) && os.exists(path))
+	testing.expect(t, place(beside, fmt.tprintf("%s/none", root)) != nil)
+}
+
+@(test)
 a_kept_file_shows_as_its_declaration :: proc(t: ^testing.T) {
 	testing.expect_value(t, signature("package you; import \"core:fmt\"; \n// Doc: a :: b\ntwice :: proc(n: int) -> int { return n }\n"), "twice :: proc(n: int) -> int")
 	testing.expect_value(t, signature("package you; \nLIMIT :: 3\n"), "LIMIT :: 3")

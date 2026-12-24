@@ -122,7 +122,7 @@ ready :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 		if problem = trial(building); problem != "" {
 			return
 		}
-		if err = os.rename(building, library); err != nil {
+		if err = place(building, library); err != nil {
 			return fmt.aprintf("%s cannot be written: %v", library, err)
 		}
 	}
