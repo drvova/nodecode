@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# release-publish.sh --- the Release workflow's last job: the four archives
+# release-publish.sh --- the Release workflow's last job: the archives
 # the build jobs made, published under their label by publish.sh -- to stable
 # for a tag, to the nightly channel for a nightly -- or, for a rehearsal,
 # checked and every credential the publish uses tried, with nothing moved.
@@ -9,14 +9,14 @@
 # COMMIT is the build the jobs made (default HEAD): a nightly's is main's
 # newest green commit, which may be older than the checkout running this.
 #
-# DIST holds what the build jobs uploaded: the Linux, Apple Silicon Mac and
-# Intel Mac tarballs and the Windows zip, each beside its sidecar. publish.sh
+# DIST holds what the build jobs uploaded: the Linux tarball, the Windows zip
+# and each Mac's tarball unless that Mac is held back (platforms.sh), each
+# beside its sidecar. publish.sh
 # finds every archive already there and packs none (its `have' check), so this
 # job only transports; the Windows tar.zst is packed here from the zip first,
-# on this build host. All four arrive whatever is held back: a held platform's
-# build job still builds and smokes it, and only publish.sh leaves it out
-# (platforms.sh), so NODECODE_PUBLISH_SKIP_WINDOWS and
-# NODECODE_PUBLISH_SKIP_MACOS_INTEL hold back what ships, never what is built.
+# on this build host. The Windows zip arrives even when Windows is held back:
+# its job still builds and smokes it, and only publish.sh leaves it out, so
+# NODECODE_PUBLISH_SKIP_WINDOWS holds back what ships, not what is built.
 #
 # The settings come from the environment, which the workflow fills from the
 # `release' environment's secrets -- that environment answers only a v* tag
@@ -57,8 +57,12 @@ done
 # --- the archives -------------------------------------------------------------
 # Each arrives with its sidecar, and the two agree; an archive of another
 # label means a build job built some other commit.
-for name in "nodecode-$label-x86_64-linux.tar.gz" "nodecode-$label-arm64-darwin.tar.gz" \
-            "nodecode-$label-x86_64-darwin.tar.gz" "nodecode-$label-x86_64-windows.zip"; do
+. "$here"/platforms.sh
+archives=("nodecode-$label-x86_64-linux.tar.gz" "nodecode-$label-x86_64-windows.zip")
+for platform in arm64-darwin x86_64-darwin; do
+  release_holds "$platform" || archives+=("nodecode-$label-$platform.tar.gz")
+done
+for name in "${archives[@]}"; do
   [ -s "$dist/$name" ] && [ -s "$dist/$name.sha256" ] || {
     echo "release: $name or its sidecar did not arrive from its build job" >&2
     exit 1
@@ -179,4 +183,4 @@ if [ -n "${BUNNY_DL_STORAGE_KEY:-}" ]; then
   }
   echo "release: Bunny Storage ($bunny_zone) answers BUNNY_DL_STORAGE_KEY"
 fi
-echo "release-rehearsal-ok $label: all four archives, the Windows tar.zst, the host, the site, the commit helper and GitHub answer; nothing moved"
+echo "release-rehearsal-ok $label: ${#archives[@]} archives, the Windows tar.zst, the host, the site, the commit helper and GitHub answer; nothing moved"

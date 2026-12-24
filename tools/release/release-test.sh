@@ -341,7 +341,7 @@ rehearse() {
 
 make_dist
 rehearse || fail "the rehearsal failed: $(cat "$root/rehearse-out")"
-grep -q "^release-rehearsal-ok $label: all four archives" "$root/rehearse-out" || fail "the rehearsal did not say it passed: $(cat "$root/rehearse-out")"
+grep -q "^release-rehearsal-ok $label: 4 archives" "$root/rehearse-out" || fail "the rehearsal did not say it passed: $(cat "$root/rehearse-out")"
 grep -q "^release: nodecode-$label-x86_64-darwin.tar.gz " "$root/rehearse-out" || fail 'the rehearsal did not check the Intel Mac tarball'
 [ -s "$dist/nodecode-$label-x86_64-windows.tar.zst" ] && [ -s "$dist/nodecode-$label-x86_64-windows.tar.zst.sha256" ] \
   || fail 'the Windows tar.zst and its sidecar were not packed beside the zip'
@@ -356,16 +356,26 @@ make_dist
 rm "$dist/nodecode-$label-arm64-darwin.tar.gz.sha256"
 if rehearse; then fail 'an archive without its sidecar was taken'; fi
 grep -q "nodecode-$label-arm64-darwin.tar.gz or its sidecar did not arrive" "$root/rehearse-out" || fail "the missing sidecar was not named: $(cat "$root/rehearse-out")"
-# The Intel Mac's tarball arrives like every other, held or not: a held
-# platform's job still builds it, and only publish.sh leaves it out.
 make_dist
 rm "$dist/nodecode-$label-x86_64-darwin.tar.gz.sha256"
 if rehearse; then fail 'an Intel Mac archive without its sidecar was taken'; fi
 grep -q "nodecode-$label-x86_64-darwin.tar.gz or its sidecar did not arrive" "$root/rehearse-out" || fail "the missing Intel sidecar was not named: $(cat "$root/rehearse-out")"
 make_dist
 rm "$dist/nodecode-$label-x86_64-darwin.tar.gz" "$dist/nodecode-$label-x86_64-darwin.tar.gz.sha256"
-if rehearse NODECODE_PUBLISH_SKIP_MACOS_INTEL=1; then fail 'a held Intel Mac stood in for its archive'; fi
+if rehearse; then fail 'a missing Intel Mac archive was not asked for'; fi
 grep -q "nodecode-$label-x86_64-darwin.tar.gz or its sidecar did not arrive" "$root/rehearse-out" || fail "the missing Intel archive was not named: $(cat "$root/rehearse-out")"
+# A Mac held back is not built, so its archive is not asked for: with both
+# held, as release.yml has them, a release is Linux and Windows. Windows held
+# back is still built, so its zip must arrive.
+make_dist
+rm "$dist"/nodecode-"$label"-*-darwin.tar.gz*
+if rehearse NODECODE_PUBLISH_SKIP_MACOS_INTEL=1; then fail 'one held Mac stood in for the other'; fi
+rehearse NODECODE_PUBLISH_SKIP_MACOS=1 NODECODE_PUBLISH_SKIP_MACOS_INTEL=1 \
+  || fail "a release without the held Macs failed: $(cat "$root/rehearse-out")"
+grep -q "^release-rehearsal-ok $label: 2 archives" "$root/rehearse-out" || fail "the release of two was not said: $(cat "$root/rehearse-out")"
+make_dist
+rm "$dist/nodecode-$label-x86_64-windows.zip" "$dist/nodecode-$label-x86_64-windows.zip.sha256"
+if rehearse NODECODE_PUBLISH_SKIP_WINDOWS=1; then fail 'a held Windows stood in for its archive'; fi
 make_dist
 printf 'other\n' > "$dist/nodecode-$label-x86_64-linux.tar.gz"
 if rehearse; then fail 'an archive that disagrees with its sidecar was taken'; fi
