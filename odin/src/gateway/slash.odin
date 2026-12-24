@@ -1,0 +1,416 @@
+package gateway
+
+import "../engine"
+import "../history"
+import "../link"
+import "../organism"
+import "../store"
+import "../sys"
+import "../web"
+import "../wire"
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:sync"
+
+@(private)
+Slash :: struct {
+	name, about: string,
+	// It moves the conversation under a client's transcript, or to another session.
+	moves:       bool,
+}
+
+@(private)
+SLASHES := []Slash{
+	{"undo", "step back before the last turn; its files follow", true},
+	{"redo", "return to where the last step back came from", true},
+	{"tree", "list the session's turns, or go to turn N", true},
+	{"fork", "a session that goes on from here", true},
+	{"new", "an empty session", true},
+	{"clear", "an empty session", true},
+	{"sessions", "list the sessions", false},
+	{"rename", "name this session", false},
+	{"models", "the models there is a key for, or choose one: PROVIDER/MODEL", false},
+	{"effort", "how hard the model is to think", false},
+	{"think", "how hard the model is to think", false},
+	{"context", "how full the model's window is", false},
+	{"evict", "take the oldest finished turns out of the window", false},
+	{"usage", "the tokens this session spent", false},
+	{"layer", "list the definitions this home keeps", false},
+	{"index", "list what is kept, or what of it mentions a text", false},
+	{"forget", "take out a definition, a memory or a skill", false},
+	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it; port FOLDER begins one from a Lisp cell", false},
+	{"generations", "list how the layer and the cells were before", false},
+	{"rollback", "put the layer and the cells back to generation N", false},
+	{"channels", "the chats this organism answers in; pair NAME CODE lets somebody in, unpair NAME ID takes it back", false},
+	{"web", "the link to this machine's page, for a browser here; off closes it", false},
+	{"link", "the page from any browser: where it stands; on, off, allow CODE, remove ID", false},
+}
+
+// list_commands is what a client may offer its person.
+@(private)
+list_commands :: proc(g: ^Gateway) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"commands":[`)
+	add :: proc(b: ^strings.Builder, name, about: string, moves: bool) {
+		wire.comma(b)
+		strings.write_byte(b, '{')
+		wire.str_member(b, "name", name)
+		wire.str_member(b, "description", about)
+		wire.raw_member(b, "moves", "true" if moves else "false")
+		strings.write_byte(b, '}')
+	}
+	for s in SLASHES {
+		add(&b, s.name, s.about, s.moves)
+	}
+	for c in organism.commands(g.body) {
+		add(&b, c.name, c.about, false)
+	}
+	strings.write_byte(&b, ']')
+	return accepted("commands", strings.to_string(b))
+}
+
+@(private)
+answered :: proc(text: string, session := "") -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "text", text)
+	if session != "" {
+		wire.str_member(&b, "session_id", session)
+	}
+	return accepted("done", strings.to_string(b))
+}
+
+// slash runs a line without its slash and answers what a person reads. Where
+// it leads to another session, the response names it.
+@(private)
+slash :: proc(live: ^Live, line: string) -> Answer {
+	name, _, args := strings.partition(strings.trim_prefix(strings.trim_space(line), "/"), " ")
+	args = strings.trim_space(args)
+
+	if said, _, known := kept(live.seat, name, args); known {
+		return answered(said)
+	}
+	switch name {
+	case "web":
+		return web_page(live.g, live.past.folder, args)
+	case "link":
+		return link_page(live.g, args)
+	case "channels":
+		return channels(live.g, args)
+	case "sessions":
+		text, _ := sessions_text(live.g.log, "")
+		return answered(text)
+	case "rename":
+		if problem := history.rename(live.past, args); problem != "" {
+			return answered(problem)
+		}
+		return answered(fmt.tprintf("named %s", args) if args != "" else "its first prompt names it")
+	case "models":
+		return answered(models_text(live, args))
+	case "effort", "think":
+		return answered(effort_text(live, args))
+	case "new", "clear":
+		next, problem := hold(live.g, history.begin(live.g.log, live.past.folder))
+		if problem != "" {
+			return answered(problem)
+		}
+		defer let_go(next)
+		return answered("a new session", next.past.id)
+	case "usage":
+		u, problem := history.spent(live.past)
+		if problem != "" {
+			return answered(problem)
+		}
+		return answered(fmt.tprintf("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output))
+	case "undo", "redo", "tree", "fork", "context", "evict":
+	case:
+		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
+		if name == "" || !organism.defines(live.g.body, command) {
+			return rejected("unknown_command", fmt.tprintf("there is no /%s", name))
+		}
+		said, _ := organism.call(live.seat, command, args)
+		return answered(said)
+	}
+
+	if !at_rest(live) {
+		return answered(BUSY)
+	}
+	defer sync.unlock(&live.work)
+	c := &live.conversation
+	switch name {
+	case "undo":
+		move, prompt, problem := history.undo(live.past)
+		answer := answered(moved(live, move, problem, fmt.tprintf("back to before: %s", history.line_of(prompt, 60))))
+		if problem == "" {
+			b := strings.builder_make(context.temp_allocator)
+			strings.write_string(&b, answer.response)
+			wire.str_member(&b, "prompt", prompt)
+			answer.response = strings.to_string(b)
+		}
+		return answer
+	case "redo":
+		move, problem := history.redo(live.past)
+		return answered(moved(live, move, problem, "returned"))
+	case "tree":
+		return answered(tree(live, args))
+	case "fork":
+		past, problem := history.fork(live.past)
+		if problem != "" {
+			return answered(problem)
+		}
+		next: ^Live
+		if next, problem = hold(live.g, past); problem != "" {
+			return answered(problem)
+		}
+		defer let_go(next)
+		return answered(fmt.tprintf("%s goes on from %s", past.id, live.past.id), past.id)
+	case "context":
+		occupied := engine.occupancy(c, "")
+		if window := c.provider.window; window > 0 {
+			return answered(fmt.tprintf("~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100)))
+		}
+		return answered(fmt.tprintf("~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied))
+	case "evict":
+		percent := 50
+		if args != "" {
+			ok: bool
+			if percent, ok = strconv.parse_int(args); !ok || percent < 1 || percent > 100 {
+				return answered("/evict takes a percentage from 1 to 100")
+			}
+		}
+		turns, problem := engine.evict_share(c, percent)
+		switch {
+		case problem != "":
+			return answered(problem)
+		case turns == 0:
+			return answered("there is no finished turn to take out; the newest always stays")
+		}
+		return answered(fmt.tprintf("%d turns left the context. They stay in the log, and the model can read them back", turns))
+	case:
+		unreachable()
+	}
+}
+
+// moved reads the conversation again after the head moved, and says what came of the files.
+@(private)
+moved :: proc(live: ^Live, move: history.Move, problem, said: string) -> string {
+	if problem != "" {
+		return problem
+	}
+	b := strings.builder_make(context.temp_allocator)
+	if load_problem := remember(live); load_problem != "" {
+		// The log has the move. What is in memory is not what it says, so nothing may
+		// be recorded behind it.
+		history.freeze(live.past)
+		return fmt.tprintf("the session cannot be read back, and is closed: %s", load_problem)
+	}
+	strings.write_string(&b, said)
+	list :: proc(paths: []string) -> string {
+		text := strings.join(paths[:min(len(paths), 10)], ", ", context.temp_allocator)
+		return text if len(paths) <= 10 else fmt.tprintf("%s and %d more", text, len(paths) - 10)
+	}
+	if len(move.restored) > 0 {
+		fmt.sbprintf(&b, "\n  files put back: %s", list(move.restored))
+	}
+	if len(move.left_alone) > 0 {
+		fmt.sbprintf(&b, "\n  left alone, changed since by something else: %s", list(move.left_alone))
+	}
+	if move.note != "" {
+		fmt.sbprintf(&b, "\n  %s", move.note)
+	}
+	return strings.to_string(b)
+}
+
+@(private)
+tree :: proc(live: ^Live, args: string) -> string {
+	turns, problem := history.turns(live.past)
+	if problem != "" {
+		return problem
+	}
+	if args != "" {
+		number, ok := strconv.parse_int(args)
+		if !ok || number < 0 || number > len(turns) {
+			return fmt.tprintf("/tree takes a turn's number, from 0 to %d", len(turns))
+		}
+		move, move_problem := history.go_to(live.past, turns[number - 1].id if number > 0 else "")
+		return moved(live, move, move_problem, fmt.tprintf("at turn %d", number))
+	}
+	if len(turns) == 0 {
+		return "no turns yet"
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for t in turns {
+		branch := fmt.tprintf("  (from %d)", t.parent) if t.parent != t.number - 1 else ""
+		fmt.sbprintfln(&b, "%s %3d  %s%s", ">" if t.head else "*" if t.shown else " ", t.number, history.line_of(t.prompt, 60), branch)
+	}
+	return strings.trim_right(strings.to_string(b), "\n")
+}
+
+// sessions_text lists the stored sessions; an empty folder takes all.
+sessions_text :: proc(log: ^store.Store, folder: string) -> (text: string, ok: bool) {
+	LIMIT :: 50
+	context.allocator = context.temp_allocator
+	entries, problem := history.list(log, folder, LIMIT)
+	if problem != "" {
+		return problem, false
+	}
+	if len(entries) == 0 {
+		return "no sessions yet" if folder == "" else "no session was begun in this folder", true
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for e in entries {
+		fmt.sbprintfln(&b, "%s  %s  %s turns%s  %s%s", e.id, e.at[:min(len(e.at), 16)], e.turns, ", unfinished" if e.open else "", e.title, fmt.tprintf("  %s", e.folder) if folder == "" else "")
+	}
+	if len(entries) == LIMIT {
+		fmt.sbprintfln(&b, "the %d last used are listed", LIMIT)
+	}
+	return strings.trim_right(strings.to_string(b), "\n"), true
+}
+
+// kept is what a line does to what the organism keeps, for a slash and for the
+// launcher alike. known is false when the line is about something else.
+@(private)
+kept :: proc(seat: ^organism.Seat, name, args: string) -> (said: string, done, known: bool) {
+	o := seat.organism
+	problem: string
+	switch name {
+	case "layer":
+		return layer_text(o), true, true
+	case "forget":
+		said, done = organism.forget(seat, args)
+		return said, done, true
+	case "index":
+		return organism.index_text(seat, args), true, true
+	case "generations":
+		return organism.generations_text(o), true, true
+	case "rollback":
+		number, ok := strconv.parse_int(args, 10)
+		if !ok {
+			return "rollback takes a generation's number; generations lists them", false, true
+		}
+		said, problem = organism.rollback(o, number)
+	case "cells":
+		cell, _, act := strings.partition(args, " ")
+		if cell == "port" && act != "" {
+			from, called := strings.trim_space(act), ""
+			// A folder's name may have spaces; a cell's has none.
+			if space := strings.last_index_byte(from, ' '); space > 0 && !os.is_directory(organism.resolved(seat, from)) {
+				from, called = strings.trim_space(from[:space]), from[space + 1:]
+			}
+			said, problem = organism.cell_port(o, organism.resolved(seat, from), called)
+			break
+		}
+		switch strings.trim_space(act) {
+		case "":
+			return organism.cells_text(o) if cell == "" else organism.cell_text(o, cell), true, true
+		case "on":
+			said, problem = organism.cell_on(o, cell)
+		case "off":
+			said, problem = organism.cell_off(o, cell)
+		case "remove":
+			said, problem = organism.cell_remove(o, cell)
+		case:
+			problem = "a cell can be turned on, off, or removed"
+		}
+	case:
+		return
+	}
+	return said if problem == "" else problem, problem == "", true
+}
+
+@(private)
+NO_PAGE :: "an --ephemeral organism has no page"
+
+// web_page turns the page of this machine on, or off, and answers its link.
+@(private)
+web_page :: proc(g: ^Gateway, folder, args: string) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	switch {
+	case g.listener == sys.NONE:
+		return rejected("not_done", NO_PAGE)
+	case args == "off":
+		was, problem := web.close(&g.web)
+		if problem != "" {
+			return rejected("not_done", problem)
+		}
+		wire.str_member(&b, "text", "the page is closed, and its links are void" if was else "the page is not open")
+	case args != "":
+		return rejected("not_done", "web takes nothing, or off")
+	case:
+		if problem := web.open(&g.web); problem != "" {
+			return rejected("not_done", problem)
+		}
+		address := web.address(&g.web, folder, context.temp_allocator)
+		wire.str_member(&b, "text", fmt.tprintf("%s\nThis link opens the page in a browser on this machine. Whoever has it can do what you can, so keep it to yourself; /web off voids it", address))
+		wire.str_member(&b, "address", address)
+		wire.raw_member(&b, "while_used", "true" if g.while_used else "false")
+	}
+	return accepted("done", strings.to_string(b))
+}
+
+// link_page is /link: what it said, and how the link stands for the page.
+@(private)
+link_page :: proc(g: ^Gateway, args: string) -> Answer {
+	if g.listener == sys.NONE {
+		return rejected("not_done", NO_PAGE)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "text", link.command(&g.link, args))
+	link.describe(&g.link, &b)
+	return accepted("done", strings.to_string(b))
+}
+
+@(private)
+list_cells :: proc(g: ^Gateway) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"cells":[`)
+	for c in organism.cells(g.body) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "name", c.name)
+		wire.str_member(&b, "description", c.about)
+		wire.str_member(&b, "state", c.state)
+		wire.str_member(&b, "origin", c.origin)
+		if c.problem != "" {
+			wire.str_member(&b, "problem", c.problem)
+		}
+		if c.changed {
+			wire.raw_member(&b, "changed", "true")
+		}
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("cells", strings.to_string(b))
+}
+
+// add_cell tells of a cell of the hub, or with the commit that a person then
+// saw, installs it.
+@(private)
+add_cell :: proc(g: ^Gateway, name, commit: string) -> Answer {
+	if commit != "" {
+		said, problem := organism.add(g.body, name, commit)
+		return answered(said) if problem == "" else rejected("not_done", problem)
+	}
+	entry, said, problem := organism.look_up(g.body, name)
+	if problem != "" {
+		return rejected("unknown_cell", problem)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "text", said)
+	wire.str_member(&b, "commit", entry.commit)
+	return accepted("cell", strings.to_string(b))
+}
+
+@(private)
+layer_text :: proc(body: ^organism.Organism) -> string {
+	kept := organism.definitions(body)
+	if len(kept) == 0 {
+		return "nothing is kept yet"
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for d in kept {
+		fmt.sbprintln(&b, organism.signature(d.text))
+	}
+	return strings.trim_right(strings.to_string(b), "\n")
+}

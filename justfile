@@ -6,6 +6,7 @@
 #   just check      lint, docs, build, test -- cheapest first
 #   just proofs     check the Lean proofs under proofs/ (needs elan)
 #   just release    dump ./nodecode and warm its launch image
+#   just odin-build | odin-test    the Odin port under odin/ (needs Odin, not SBCL)
 #   just <cell>-build | <cell>-test | <cell>-check    one lane per shipped cell
 #
 # Needs SBCL, git, python3 and Quicklisp (README.md, "Build from source").
@@ -315,3 +316,13 @@ web-check: lint web-build web-test
 websearch-build: (_cell-build "nodecode-websearch")
 websearch-test: (_cell-test "run-websearch-tests" "nodecode-websearch/test")
 websearch-check: lint websearch-build websearch-test
+
+# --- the Odin port ------------------------------------------------------------
+
+# Build odin/build/nodecode-odin.
+odin-build:
+    @odin/build.sh
+
+# Test every package of the port, then its binary end to end.
+odin-test:
+    @odin/test.sh

@@ -1,0 +1,279 @@
+package organism
+
+import "../http"
+import "base:runtime"
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "../wire"
+import "core:thread"
+import "core:time"
+
+// Site answers one connection after another, by the path asked for.
+@(private = "file")
+Site :: struct {
+	socket: net.TCP_Socket,
+	heard:  [dynamic]string,
+	thread: ^thread.Thread,
+}
+
+@(private = "file")
+serve :: proc(data: rawptr) {
+	site := (^Site)(data)
+	context.allocator = runtime.heap_allocator()
+	for {
+		client, _, err := net.accept_tcp(site.socket)
+		if err != nil {
+			return
+		}
+		said: strings.Builder
+		chunk: [4096]byte
+		for !strings.contains(strings.to_string(said), "\r\n\r\n") {
+			n, _ := net.recv_tcp(client, chunk[:])
+			if n <= 0 {
+				break
+			}
+			strings.write_bytes(&said, chunk[:n])
+		}
+		asked := strings.to_string(said)
+		append(&site.heard, asked)
+		answer := "HTTP/1.1 200 OK\r\nX-Kind: plain\r\nContent-Length: 5\r\n\r\na\n\nb\x00"
+		switch {
+		case strings.has_prefix(asked, "GET /away "):
+			answer = fmt.tprintf("HTTP/1.1 302 Found\r\nLocation: http://localhost:%d/there\r\nContent-Length: 0\r\n\r\n", port_of(site))
+		case strings.has_prefix(asked, "GET /round "):
+			answer = "HTTP/1.1 302 Found\r\nLocation: round\r\nContent-Length: 0\r\n\r\n"
+		case strings.has_prefix(asked, "GET /silent "):
+			// The connection stays open: who asked has to give up.
+			continue
+		case strings.has_prefix(asked, "GET /socket "):
+			_, _, rest := strings.partition(asked, "Sec-WebSocket-Key: ")
+			key, _, _ := strings.partition(rest, "\r\n")
+			// Then the message "hi", and a goodbye of 4004 and "no".
+			answer = fmt.tprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n\x81\x02hi\x88\x04\x0f\xa4no", http.websocket_accept(key))
+		case strings.has_prefix(asked, "GET /open "):
+			_, _, rest := strings.partition(asked, "Sec-WebSocket-Key: ")
+			key, _, _ := strings.partition(rest, "\r\n")
+			answer = fmt.tprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", http.websocket_accept(key))
+			net.send_tcp(client, transmute([]byte)answer)
+			continue
+		}
+		net.send_tcp(client, transmute([]byte)answer)
+		net.close(client)
+	}
+}
+
+@(private = "file")
+port_of :: proc(site: ^Site) -> int {
+	at, _ := net.bound_endpoint(site.socket)
+	return at.port
+}
+
+@(private = "file")
+open_site :: proc(t: ^testing.T) -> ^Site {
+	site := new(Site)
+	err: net.Network_Error
+	site.socket, err = net.listen_tcp({net.IP4_Loopback, 0})
+	testing.expect_value(t, err, nil)
+	site.thread = thread.create_and_start_with_data(site, serve)
+	return site
+}
+
+@(private = "file")
+launch :: proc(t: ^testing.T, root, name, manifest, source, config: string) -> (o: ^Organism, seat: ^Seat, problem: string) {
+	o, _, problem = create(root)
+	testing.expect_value(t, problem, "")
+	start_cells(o, {})
+	folder := fmt.tprintf("%s/%s", o.cells_folder, name)
+	os.make_directory(folder)
+	_ = os.write_entire_file(fmt.tprintf("%s/cell.json", folder), manifest)
+	_ = os.write_entire_file(fmt.tprintf("%s/%s.odin", folder, name), source)
+	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), config)
+	_, problem = cell_on(o, name)
+	return o, sit(o, root), problem
+}
+
+@(test)
+a_cell_is_held_to_what_its_cell_json_declares :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-declared-*", context.allocator)
+	defer os.remove_all(root)
+	MANIFEST :: `{"name":"shop","description":"Sells.",
+"settings":{"most":{"type":"integer","default":3,"minimum":1,"doc":"how many"},"kinds":{"type":"array","items":{"type":"string"},"default":["a","b"]},
+  "key":{"type":"secret","required":true,"doc":"the shop's key"},"note":{"type":"string"},"map":{"default":{"x":1}}},
+"tools":{"sell":{"description":"Sells.","parameters":{"type":"object","required":["thing"],"additionalProperties":false,"properties":{
+  "thing":{"type":"string","minLength":1},"count":{"type":"integer","default":2,"maximum":9},"price":{"type":"number"},"kind":{"type":"string","enum":["new","old"]},
+  "in":{"type":"array","items":{"type":"object","properties":{"box-size":{"type":"number"}}}},"rest":{"type":"object"}}}}}}`
+	SOURCE :: `package shop
+import own "declared:shop"
+import "core:fmt"
+import "nodecode:nc"
+import "nodecode:wire"
+tool_sell :: proc(call: own.Sell_Call) -> string {
+	price, priced := call.price.?
+	return fmt.tprintf("%s %d %v %v %v %d %v", call.thing, call.count, priced, price, call.kind == nil, len(call.in_), wire.integer(call.rest, "a"))
+}
+command_shop :: proc(args: string) -> string {
+	s := own.settings()
+	_ = nc.data()
+	return fmt.tprintf("%d %v %s %v %d", s.most, s.kinds, s.key, s.note == nil, wire.integer(s.map_, "x"))
+}
+`
+	o, seat, problem := launch(t, root, "shop", MANIFEST, SOURCE, `{}`)
+	testing.expect(t, strings.contains(problem, "cells.shop.key is needed: the shop's key. Name its file with cells.shop.key_file"), problem)
+	key_file := fmt.tprintf("%s/key", root)
+	_ = os.write_entire_file(key_file, " s3cret\n")
+	configured :: proc(o: ^Organism, root, cells: string) -> string {
+		_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), fmt.tprintf(`{{"cells": {{"shop": {{%s}}}}}}`, cells))
+		_, why := cell_on(o, "shop")
+		return why
+	}
+	for bad in ([][2]string {
+		{`"key": "s3cret"`, "has no place in config.jsonc"},
+		{`"key_file": "/nowhere"`, "cannot be read from /nowhere"},
+		{`"key_file": "/x", "key_env": "Y"`, "is named twice"},
+		{`"most": 0, "key_env": "HOME"`, "cells.shop.most must be at least 1, in config.jsonc"},
+		{`"most": "3", "key_env": "HOME"`, "cells.shop.most must be an integer, not a string"},
+		{`"kinds": ["a", 1], "key_env": "HOME"`, "cells.shop.kinds[1] must be a string"},
+		{`"mots": 3`, "cells.shop.mots in config.jsonc is no setting of it; it has key, kinds, map, most, note"},
+	}) {
+		why := configured(o, root, bad[0])
+		testing.expect(t, strings.contains(why, bad[1]), why)
+	}
+	testing.expect_value(t, configured(o, root, fmt.tprintf(`"key_file": %q, "note": null`, key_file)), "")
+	said, _ := call(seat, "command_shop", "")
+	testing.expect_value(t, said, `3 ["a", "b"] s3cret true 1`)
+	// Nobody else is told a secret.
+	testing.expect(t, !strings.contains(cell_text(o, "shop"), "s3cret") && strings.contains(cell_text(o, "shop"), "cells.shop.key = (set)"), cell_text(o, "shop"))
+	told := eval(seat, {run = `nc.print(nc.setting("shop.key"))`})
+	testing.expect(t, strings.contains(told, "is a secret"), told)
+
+	for each in ([][2]string {
+		{`{"thing":"hat"}`, "hat 2 false 0 true 0 0"},
+		{`{"thing":"hat","count":4.0,"price":2,"kind":"old","in":[{"box-size":1.5}],"rest":{"a":7}}`, "hat 4 true 2 false 1 7"},
+		{`{"thing":"hat","count":null}`, "hat 2 false 0 true 0 0"},
+		{`{}`, "ERROR, not run: thing is missing"},
+		{`{"thing":" "}`, "ERROR, not run: thing must not be empty"},
+		{`{"thing":"hat","count":10}`, "ERROR, not run: count must be at most 9"},
+		{`{"thing":"hat","kind":"odd"}`, `ERROR, not run: kind must be one of "new", "old"`},
+		{`{"thing":"hat","in":[{"box-size":"big"}]}`, "ERROR, not run: in[0].box-size must be a number, not a string"},
+		{`{"thing":"hat","cuont":1}`, "ERROR, not run: cuont is not known here; there is count, in, kind, price, rest, thing"},
+		{`[1]`, "ERROR, not run: the arguments must be one JSON object"},
+	}) {
+		answer, known := use(seat, "sell", each[0])
+		testing.expect(t, known)
+		testing.expect_value(t, answer, each[1])
+	}
+	stop_cells(o)
+}
+
+@(test)
+what_cell_json_cannot_mean_is_refused :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	for each in ([][2]string {
+		{`{"settings":{"a":{"type":"text"}}}`, `settings.a in cell.json: "text" is no type`},
+		{`{"settings":{"a":{"type":"integer","default":"x"}}}`, "the default of settings.a must be an integer, not a string"},
+		{`{"settings":{"a":{"type":"secret","default":"x"}}}`, "a secret has no default"},
+		{`{"settings":{"a-b":{"default":1},"a_b":{"default":1}}}`, "would both be the field a_b"},
+		{`{"tools":{"t":{"parameters":{"properties":{"a":{"type":"secret"}}}}}}`, "only a setting can be a secret"},
+		{`{"tools":{"t":{"parameters":{"properties":{"a":{"type":["string","null"]}}}}}}`, "its type must be one word"},
+		{`{"tools":{"t":{"parameters":{"properties":{},"required":["a"]}}}}`, `requires "a", which it does not describe`},
+	}) {
+		c: Cell
+		ok: bool
+		c.manifest, ok = wire.parse(each[0])
+		testing.expect(t, ok, each[0])
+		_, problem := generated(&c)
+		testing.expect(t, strings.contains(problem, each[1]), problem)
+	}
+}
+
+@(test)
+a_cell_uses_the_network :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-network-*", context.allocator)
+	defer os.remove_all(root)
+	site := open_site(t)
+	defer net.close(site.socket)
+	SOURCE :: `package caller
+import "core:fmt"
+import "core:strings"
+import "nodecode:nc"
+command_get :: proc(args: string) -> string {
+	r := nc.http(args, headers = {{"Authorization", "k"}, {"Accept", "x/y"}}, seconds = 2)
+	return fmt.tprintf("%d %s %q %s", r.status, nc.header(r, "x-kind"), r.body, r.failure)
+}
+command_socket :: proc(args: string) -> string {
+	s, problem := nc.socket_open(args)
+	if problem != "" { return problem }
+	b: strings.Builder
+	for {
+		message, open := nc.socket_next(s)
+		fmt.sbprintf(&b, "%v %s;", open, message)
+		if !open { break }
+	}
+	fmt.sbprint(&b, nc.socket_send(s, "late"))
+	return strings.to_string(b)
+}
+listening: nc.Socket
+command_listen :: proc(args: string) -> string {
+	problem: string
+	listening, problem = nc.socket_open(args)
+	return problem
+}
+command_wait :: proc(args: string) -> string {
+	message, open := nc.socket_next(listening)
+	nc.write_file(args, fmt.tprint(open, message))
+	return ""
+}
+`
+	o, seat, problem := launch(t, root, "caller", `{"name":"caller","description":"Calls."}`, SOURCE, `{}`)
+	testing.expect_value(t, problem, "")
+	ask :: proc(seat: ^Seat, name: string, site: ^Site, path: string) -> string {
+		said, _ := call(seat, name, fmt.tprintf("http://127.0.0.1:%d%s", port_of(site), path))
+		return said
+	}
+	testing.expect_value(t, ask(seat, "command_get", site, "/a"), `200 plain "a\n\nb\x00" `)
+	testing.expect(t, strings.contains(site.heard[0], "Authorization: k"), site.heard[0])
+	// What was sent to one host is not another's.
+	testing.expect_value(t, ask(seat, "command_get", site, "/away"), `200 plain "a\n\nb\x00" `)
+	there := site.heard[len(site.heard) - 1]
+	testing.expect(t, strings.has_prefix(there, "GET /there ") && !strings.contains(there, "Authorization") && strings.contains(there, "x/y"), there)
+	testing.expect(t, strings.contains(ask(seat, "command_get", site, "/round"), "redirects without end"))
+	silent := ask(seat, "command_get", site, "/silent")
+	testing.expect(t, strings.has_prefix(silent, `0  "" `) && len(silent) > 6, silent)
+
+	testing.expect_value(t, ask(seat, "command_socket", site, "/socket"), "true hi;false 4004 no;false")
+	testing.expect(t, strings.contains(ask(seat, "command_socket", site, "/a"), "it answered 200"))
+	refused_ := eval(seat, {run = fmt.tprintf(`nc.socket_open("http://127.0.0.1:%d/open")`, port_of(site))})
+	testing.expect(t, strings.contains(refused_, "only a cell can hold a WebSocket"), refused_)
+
+	// Turned off, a cell's sockets end, whoever waits in them.
+	testing.expect_value(t, ask(seat, "command_listen", site, "/open"), "")
+	file := fmt.aprintf("%s/ended", root)
+	Waiter :: struct {
+		seat: ^Seat,
+		file: string,
+	}
+	waiter := Waiter{seat, file}
+	other := thread.create_and_start_with_poly_data(&waiter, proc(w: ^Waiter) {
+		context.allocator = runtime.heap_allocator()
+		call(w.seat, "command_wait", w.file)
+	})
+	time.sleep(200 * time.Millisecond)
+	started := time.tick_now()
+	stop_cells(o)
+	thread.join(other)
+	testing.expect(t, time.tick_since(started) < 3 * time.Second)
+	ended, _ := os.read_entire_file(file, context.allocator)
+	testing.expect_value(t, string(ended), "false 0 ")
+
+	// An evaluation that is stopped does not wait for its answer.
+	started = time.tick_now()
+	stopped := eval(seat, {run = fmt.tprintf(`nc.http("http://127.0.0.1:%d/silent", seconds = 60)`, port_of(site)), yield_ms = 200})
+	testing.expect(t, strings.contains(stopped, "running in the background"), stopped)
+	testing.expect(t, interrupt(seat, 1) || interrupt(seat, 2) || interrupt(seat, 3))
+	testing.expect(t, time.tick_since(started) < 10 * time.Second)
+}

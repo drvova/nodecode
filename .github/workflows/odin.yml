@@ -1,0 +1,88 @@
+# The Odin port on Linux and Windows: every package's tests, the program end to
+# end, and a release of it.
+name: odin
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "odin/**"
+      - ".github/workflows/odin.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Odin ${{ matrix.part }} (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux, windows]
+        part: [packages, e2e, release]
+    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-24.04' || 'windows-latest' }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the compiler
+        if: matrix.system == 'linux'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/odin.tar.gz" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz
+          echo "ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01  $RUNNER_TEMP/odin.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/odin"
+          tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP/odin" --strip-components=1
+          "$RUNNER_TEMP/odin/odin" report
+          echo "NODECODE_ODIN=$RUNNER_TEMP/odin/odin" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang libsqlite3-dev
+      - name: Fetch a browser for the page
+        if: matrix.system == 'linux' && matrix.part == 'e2e'
+        run: |
+          npm install --silent --global playwright@1.63.0
+          # Not in the cache folder, as each test has one of its own.
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
+          playwright install --with-deps chromium
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
+      - name: Fetch the compiler
+        if: matrix.system == 'windows'
+        run: |
+          temp=$(cygpath -m "$RUNNER_TEMP")
+          curl -fsSL --retry 3 -o "$temp/odin.zip" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-windows-amd64-dev-2026-12.zip
+          echo "d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8  $temp/odin.zip" | sha256sum -c
+          mkdir "$temp/odin"
+          # The system's own reads a zip.
+          "$SYSTEMROOT/System32/tar.exe" -xf "$temp/odin.zip" -C "$temp/odin"
+          compiler=$(find "$temp/odin" -name odin.exe | head -n 1)
+          "$compiler" report
+          echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
+      - name: Fetch a terminal for Python
+        if: matrix.system == 'windows' && matrix.part == 'e2e'
+        run: pip install --quiet pywinpty==3.1.2
+      - name: Test
+        if: matrix.part != 'release'
+        run: odin/test.sh ${{ matrix.part }}
+      - name: Pack this commit, and install it with the compiler it brings
+        if: matrix.part == 'release'
+        run: |
+          odin/release/pack.sh --into "$RUNNER_TEMP/releases"
+          unset NODECODE_ODIN
+          if [ "$RUNNER_OS" = Windows ]; then
+            sh odin/release/install.sh --from "file:///$(cygpath -m "$RUNNER_TEMP")/releases"
+            program="$LOCALAPPDATA/Programs/nodecode-odin/bin/nodecode-odin.exe"
+          else
+            sh odin/release/install.sh --from "file://$RUNNER_TEMP/releases"
+            program="$HOME/.local/bin/nodecode-odin"
+          fi
+          "$program" --version | grep "$(git rev-parse --short=9 HEAD)"
+          # No model is set, which is all that is wrong.
+          "$program" doctor | tee said || true
+          grep "^ok   release" said
+          grep "^ok   compiler .*nodecode-odin" said

@@ -1,0 +1,226 @@
+package tui
+
+import "../client"
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+
+@(private)
+reads :: proc(t: ^testing.T, text: string, wanted: Input, over := false, loc := #caller_location) {
+	input, used := read_input(text, over)
+	testing.expect_value(t, used, len(text), loc)
+	testing.expectf(t, input == wanted, "%q is %v", text, input, loc = loc)
+}
+
+@(test)
+keys_are_told_however_the_terminal_says_them :: proc(t: ^testing.T) {
+	reads(t, "a", Key{code = .Rune, r = 'a'})
+	reads(t, "é", Key{code = .Rune, r = 'é'})
+	reads(t, "\r", Key{code = .Enter})
+	reads(t, "\x03", Key{.Rune, 'c', {.Ctrl}})
+	reads(t, "\x1b\r", Key{code = .Enter, mods = {.Alt}})
+	reads(t, "\x1b[A", Key{code = .Up})
+	reads(t, "\x1bOA", Key{code = .Up})
+	reads(t, "\x1b[1;5D", Key{code = .Left, mods = {.Ctrl}})
+	reads(t, "\x1b[5~", Key{code = .Page_Up})
+	reads(t, "\x1b[13;2u", Key{code = .Enter, mods = {.Shift}})
+	reads(t, "\x1b[27;2;13~", Key{code = .Enter, mods = {.Shift}})
+	reads(t, "\x1b[<0;6;5M", Mouse{.Press, 5, 4})
+	reads(t, "\x1b[<65;1;1M", Mouse{.Wheel_Down, 0, 0})
+	reads(t, "\x1b[200~two\nlines\x1b[201~", Paste("two\nlines"))
+	reads(t, "\x1b]11;rgb:ffff/0000/8080\x1b\\", Ground(Color{255, 0, 128, true}))
+	// Begun, and nothing yet. Only an escape that nothing follows is the key.
+	for text in ([]string{"\x1b", "\x1b[", "\x1b[1;5", "\xc3", "\x1b[200~half", "\x1b]11;rgb:"}) {
+		_, used := read_input(text, false)
+		testing.expectf(t, used == 0, "%q took %d", text, used)
+	}
+	reads(t, "\x1b", Key{code = .Escape}, over = true)
+}
+
+@(test)
+a_chord_reads_back_as_it_is_written :: proc(t: ^testing.T) {
+	for about in ACTIONS {
+		rest := about.chords
+		for text in strings.split_iterator(&rest, " ") {
+			key, ok := parse_chord(text)
+			testing.expect(t, ok, text)
+			testing.expect_value(t, chord_of(key), text)
+		}
+	}
+	key, _ := parse_chord("Ctrl+Shift+C")
+	pressed, _ := read_input("\x1b[99;6u", true)
+	testing.expect_value(t, normal(pressed.(Key)), key)
+	for text in ([]string{"", "hyper+a", "f13", "word"}) {
+		_, ok := parse_chord(text)
+		testing.expect(t, !ok, text)
+	}
+}
+
+@(test)
+the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
+	e: Editor
+	defer {
+		empty(&e)
+		delete(e.text)
+		delete(e.pastes)
+		delete(e.pictures)
+	}
+	press :: proc(e: ^Editor, code: Code, mods: bit_set[Mod] = {}, r: rune = 0) {
+		edit(e, {code, r, mods})
+	}
+	insert(&e, "one two👨‍👩‍👧")
+	press(&e, .Backspace)
+	testing.expect_value(t, said(&e), "one two")
+	press(&e, .Rune, {.Ctrl}, 'w')
+	testing.expect_value(t, said(&e), "one ")
+	insert(&e, "\nnext\tline")
+	press(&e, .Home)
+	testing.expect_value(t, e.at, len("one \n"))
+	press(&e, .Rune, {.Ctrl}, 'k')
+	testing.expect_value(t, said(&e), "one \n")
+
+	set_text(&e, "see ")
+	long := strings.repeat("line\n", 20, context.temp_allocator)
+	paste(&e, long)
+	testing.expect_value(t, said(&e), "see [Paste #1]")
+	insert(&e, " ok")
+	text, _ := whole(&e)
+	testing.expect_value(t, text, fmt.tprintf("see %s ok", long))
+	set_text(&e, "see [Paste #1]")
+	press(&e, .Left)
+	testing.expect_value(t, e.at, len("see "))
+	press(&e, .Delete)
+	testing.expect_value(t, said(&e), "see ")
+}
+
+@(test)
+the_cursor_keeps_its_column_across_rows :: proc(t: ^testing.T) {
+	e: Editor
+	defer delete(e.text)
+	set_text(&e, "alpha beta gamma\nxy")
+	rows := flow(said(&e), 11)
+	testing.expect_value(t, len(rows), 3)
+	testing.expect_value(t, said(&e)[rows[1].from:rows[1].to], "gamma")
+	testing.expect(t, up_or_down(&e, 11, -1))
+	testing.expect_value(t, e.at, len("alpha beta ga"))
+	testing.expect(t, up_or_down(&e, 11, -1))
+	testing.expect_value(t, e.at, 2)
+	testing.expect(t, !up_or_down(&e, 11, -1))
+}
+
+@(private)
+shown :: proc(lines: []Line) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for line in lines {
+		fmt.sbprintln(&b, strings.trim_right_space(plain_text(line)))
+	}
+	return strings.to_string(b)
+}
+
+@(test)
+markdown_shows_without_its_marks :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	p, _ := palette_named({}, DEFAULT_THEME, {})
+	is :: proc(t: ^testing.T, p: ^Palette, text, wanted: string, width := 40, loc := #caller_location) {
+		testing.expect_value(t, shown(markdown(text, width, p)), wanted, loc)
+	}
+	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", "Top\n\nwords bold and co*de* on\n")
+	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) ~~x~~", "snake_case_name * 2 * 3 a (b_c) x\n")
+	is(t, &p, "- one\n  - two\n- [x] done\n3. three", "• one\n  • two\n☑ done\n3. three\n")
+	is(t, &p, "- one two three four", "• one two\n  three\n  four\n", 10)
+	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", "a\n\n if (x) {\n\n     y\n }\n\nb\n")
+	// It is still being written.
+	is(t, &p, "```\nopen", " open\n")
+	is(t, &p, "> quoted\n> on", "│ quoted on\n")
+	is(t, &p, "| a | b |\n|---|---|\n| long | `x|y` |", "a    │ b\n─────┼────\nlong │ x|y\n")
+}
+
+@(test)
+lines_break_between_words_and_never_through_a_sign :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	lines := wrap(one("aa bb 漢字漢字漢字", {}), 6)
+	testing.expect_value(t, shown(lines), "aa bb\n漢字漢\n字漢字\n")
+	testing.expect(t, lines[1].soft && !lines[1].glued && lines[2].soft && lines[2].glued)
+	for line in lines {
+		testing.expect(t, spans_width(line.spans) <= 6)
+	}
+	testing.expect_value(t, tabs("a\tb\n\x1b[31mred\x1b[0m\r\n10%\r20%"), "a       b\nred\n20%")
+	testing.expect_value(t, fitted("a long title", 7), "a long…")
+}
+
+@(test)
+only_what_changed_is_written :: proc(t: ^testing.T) {
+	s: Screen
+	defer {
+		delete(s.cells)
+		delete(s.there)
+		strings.builder_destroy(&s.out)
+	}
+	s.cursor_x = -1
+	resize(&s, 20, 2)
+	clear_screen(&s, {})
+	put(&s, 0, 0, "count 1 \x1b[2Jof 2", {})
+	first := strings.clone(flush(&s), context.temp_allocator)
+	testing.expect(t, strings.contains(first, "count 1 [2Jof 2"), first)
+	strings.builder_reset(&s.out)
+	clear_screen(&s, {})
+	put(&s, 0, 0, "count 3 \x1b[2Jof 2", {})
+	second := flush(&s)
+	testing.expect(t, strings.contains(second, "\x1b[1;7H") && !strings.contains(second, "count"), second)
+}
+
+@(test)
+work_folds_when_it_is_over :: proc(t: ^testing.T) {
+	tr: Transcript
+	defer {
+		for row in tr.rows {
+			discard(row)
+		}
+		delete(tr.rows)
+	}
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	hear :: proc(tr: ^Transcript, kind: type_of(client.Event{}.kind), text: string, call := "") {
+		take(tr, {kind = kind, turn = "t", text = text, call = call, name = "eval"})
+	}
+	lines :: proc(tr: ^Transcript, running: bool) -> string {
+		b := strings.builder_make(context.temp_allocator)
+		placed, _ := lay_out(tr, 60, running)
+		for part in placed {
+			strings.write_string(&b, strings.trim_space(shown(part.lines)))
+			strings.write_byte(&b, '|')
+		}
+		return strings.to_string(b)
+	}
+	hear(&tr, .Asked, "do")
+	// Some providers use an id again.
+	hear(&tr, .Call, `{"run":"// First\none()"}`, "c1")
+	hear(&tr, .Result, "1", "c1")
+	hear(&tr, .Call, `{"run":"// Second\ntwo()"}`, "c1")
+	testing.expect_value(t, lines(&tr, true), "do|▸ First|▸ Second|")
+	hear(&tr, .Result, "2", "c1")
+	hear(&tr, .Text, "half an ans")
+	hear(&tr, .Voided, "")
+	hear(&tr, .Text, "all of ")
+	hear(&tr, .Text, "it")
+	testing.expect_value(t, lines(&tr, true), "do|▸ Ran 2 evaluations|all of it|")
+	hear(&tr, .Answer, "all of it.")
+	hear(&tr, .Completed, "")
+	testing.expect_value(t, len(tr.rows), 4)
+	testing.expect_value(t, tr.rows[1].result, "1")
+	tr.developer = true
+	testing.expect(t, strings.contains(lines(&tr, false), "two()"))
+}
+
+@(test)
+every_colour_of_the_default_theme_can_be_read :: proc(t: ^testing.T) {
+	for ground in ([]Color{{}, {0, 0, 0, true}, {255, 255, 255, true}}) {
+		p, known := palette_named({}, DEFAULT_THEME, ground)
+		testing.expect(t, known)
+		under := p[.Background].bg if p[.Background].bg.set else ground
+		for tone in ([]Tone{.Foreground, .Muted, .Danger, .Success, .Tool, .Comment}) {
+			if under.set {
+				testing.expectf(t, contrast(p[tone].fg, under) >= 3, "%v on %v", tone, under)
+			}
+		}
+	}
+}

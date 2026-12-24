@@ -1,0 +1,3076 @@
+#!/usr/bin/env python3
+"""Drives the built binary as a person would, against a scripted provider.
+
+usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
+"""
+import base64
+import faulthandler
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import posixpath
+import queue
+import re
+import select
+import shutil
+import signal
+import socket
+import sqlite3
+import ssl
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    # pywinpty, the one thing here that Python does not bring.
+    import winpty
+else:
+    import fcntl
+    import pty
+    import termios
+
+BINARY = os.path.abspath(sys.argv[1])
+HERE = os.path.dirname(os.path.abspath(__file__))
+# What must not outlive a part that fails.
+STARTED = []
+# One dot.
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, address):
+        # A client that goes in the middle of an answer is no error here.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, address)
+
+
+class Provider(http.server.BaseHTTPRequestHandler):
+    """Answers by the last user text: a tool call for `eval: ...`, else an echo."""
+
+    asked = []
+    # Refuses a request of more messages than this, as one too long for the model.
+    most = 1000
+    # What it calls a conversation it is asked to name. Without one it refuses to.
+    title = None
+    named = []
+
+    def log_message(self, *args):
+        pass
+
+    def event(self, **chunk):
+        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+        self.wfile.flush()
+
+    def refuse(self, status, text):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "You name conversations." in json.dumps(body):
+            Provider.named.append(body)
+            if Provider.title is None:
+                self.refuse(404, "no such model")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.event(choices=[{"delta": {"content": Provider.title}, "finish_reason": "stop"}], usage={"prompt_tokens": 900, "completion_tokens": 9})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        Provider.asked.append(body)
+        if self.path.startswith("/down"):
+            self.refuse(503, "overloaded")
+            return
+        if not self.path.endswith("/chat/completions"):
+            self.other_dialect(body)
+            return
+        if len(body["messages"]) > Provider.most:
+            refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(refusal)))
+            self.end_headers()
+            self.wfile.write(refusal)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        last = body["messages"][-1]
+        content = last["content"]
+        if isinstance(content, list):
+            content = "".join(p.get("text", "") for p in content)
+        # A prompt is one line here; what stands ahead of it may quote older ones.
+        text = content.rsplit("\n", 1)[-1] if last["role"] == "user" else content
+        # A fork's own line is in the middle of what it is told.
+        if last["role"] == "user" and "Your one task:" in content:
+            text = content.split("Your one task:")[1].strip().split("\n")[0]
+        if last["role"] == "user" and "circles" in text:
+            for _ in range(400):
+                self.event(choices=[{"delta": {"content": "I will look at the file once more, and then again. "}}])
+        if last["role"] == "user" and "slow" in text:
+            self.event(choices=[{"delta": {"content": "thinking it over"}}])
+            time.sleep(5)
+            return
+        asks = re.search(r"(?:call (\w+)|\b(eval)): ?(.*)", text, re.S) if last["role"] == "user" else None
+        if asks:
+            call = {"index": 0, "id": "c1", "function": {"name": asks[1] or asks[2], "arguments": asks[3].strip()}}
+            self.event(choices=[{"delta": {"tool_calls": [call]}}])
+            self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
+        else:
+            self.event(choices=[{"delta": {"content": "heard: " + text}}])
+            self.event(choices=[{"delta": {}, "finish_reason": "stop"}])
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+    def other_dialect(self, body):
+        """The two that are no chat completions: a call for a prompt, then an echo of its result."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        code = '{"run": "nc.print(6 * 7)"}'
+        if self.path == "/v1/responses":
+            last = body["input"][-1]
+            if last.get("type") == "function_call_output":
+                self.event(type="response.output_text.delta", delta="responses heard " + last["output"].strip())
+            else:
+                item = {"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "eval", "arguments": code}
+                self.event(type="response.output_item.done", output_index=0, item=item)
+            self.event(type="response.completed", response={"status": "completed", "usage": {"input_tokens": 3, "output_tokens": 2}})
+            return
+        assert self.path == "/v1beta/models/m:streamGenerateContent?alt=sse", self.path
+        part = body["contents"][-1]["parts"][0]
+        if "functionResponse" in part:
+            parts = [{"text": "google heard " + json.dumps(part["functionResponse"]["response"])}]
+        else:
+            parts = [{"functionCall": {"name": "eval", "args": json.loads(code)}, "thoughtSignature": "sig"}]
+        self.event(candidates=[{"content": {"role": "model", "parts": parts}, "finishReason": "STOP"}])
+
+
+class Account(http.server.BaseHTTPRequestHandler):
+    """nodecode.ai's side of a sign-in: it is allowed at the second question."""
+
+    asked = []
+    grant = {}
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, **reply):
+        text = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def do_POST(self):
+        Account.asked = [json.loads(self.rfile.read(int(self.headers["Content-Length"])))]
+        self.answer(request="0" * 36, poll="proof", code="ABCD", confirm="https://account.test/cli?code=ABCD", expires_in=60, every=1)
+
+    def do_GET(self):
+        Account.asked.append((self.path, self.headers["Authorization"]))
+        if len(Account.asked) < 3:
+            self.answer(state="waiting")
+        else:
+            self.answer(state="linked", **Account.grant)
+
+
+class Tty:
+    """A program on a terminal of its own."""
+
+    def __init__(self, argv, env, folder, width, height):
+        if WINDOWS:
+            self.process = winpty.PtyProcess.spawn(argv, cwd=folder, env=env, dimensions=(height, width))
+            self.pid = self.process.pid
+            self.came = queue.Queue()
+            threading.Thread(target=self.listen, daemon=True).start()
+            return
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
+            os.chdir(folder)
+            os.execve(argv[0], argv, env)
+
+    def listen(self):
+        while True:
+            try:
+                self.came.put(self.process.read(65536).encode())
+            except (EOFError, OSError):
+                self.came.put(b"")
+                return
+
+    def read(self, wait):
+        """What came within the time: None when nothing did, b"" when it is over."""
+        if WINDOWS:
+            try:
+                return self.came.get(timeout=max(wait, 0.001))
+            except queue.Empty:
+                return None
+        if not select.select([self.fd], [], [], wait)[0]:
+            return None
+        try:
+            return os.read(self.fd, 65536)
+        except OSError:
+            return b""
+
+    def write(self, text):
+        if WINDOWS:
+            self.process.write(text)
+        else:
+            os.write(self.fd, text.encode())
+
+    def resize(self, width, height):
+        if WINDOWS:
+            self.process.setwinsize(height, width)
+        else:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
+
+    def wait(self):
+        """How it ended, as its exit status."""
+        if WINDOWS:
+            return self.process.wait()
+        return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
+
+
+def kill(pid):
+    # Python ends a process of Windows whatever the signal is.
+    os.kill(pid, signal.SIGTERM if WINDOWS else signal.SIGKILL)
+
+
+def git_root():
+    """Where Git for Windows is: its git may be found in more than one folder of it."""
+    root = os.path.dirname(shutil.which("git"))
+    while not os.path.exists(posixpath.join(root, "usr/bin/sh.exe")):
+        assert root != os.path.dirname(root)
+        root = os.path.dirname(root)
+    return root
+
+
+def is_private(path):
+    """Where a mode says who may read a file, it is its owner alone."""
+    return WINDOWS or os.stat(path).st_mode & 0o777 == 0o600
+
+
+class Terminal:
+    def __init__(self, env, folder, *args):
+        self.tty = Tty([BINARY, "--line", *args], env, folder, 200, 50)
+        self.seen = ""
+
+    def until(self, text, seconds=20):
+        if WINDOWS:
+            # Its terminal passes on what changed, and a blank at a line's end does not.
+            text = text.rstrip(" ")
+        deadline = time.time() + seconds
+        while text not in self.seen:
+            data = self.tty.read(max(0, deadline - time.time()))
+            if data is None:
+                raise AssertionError(f"no {text!r} on the screen:\n{self.seen}")
+            if not data:
+                raise AssertionError(f"it left before {text!r}:\n{self.seen}")
+            self.seen += data.decode(errors="replace")
+        before, _, self.seen = self.seen.partition(text)
+        return before
+
+    def say(self, line):
+        self.tty.write(line + ("\r" if WINDOWS else "\n"))
+
+    def interrupt(self):
+        """Ctrl-C."""
+        self.tty.write("\x03")
+
+
+class Screen:
+    """The full screen, and a terminal of the few things it asks of one."""
+
+    SAID = re.compile(r"\x1b\[(\d+);(\d+)H|\x1b\[2J|\x1b\[[<>?]?[\d;]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.?|[^\x1b]")
+
+    def __init__(self, env, folder, *args, width=100, height=30):
+        self.width, self.height = width, height
+        self.tty = Tty([BINARY, *args], dict(env, TERM="xterm-256color"), folder, width, height)
+        self.raw = ""
+        self.rest = b""
+        self.clear()
+
+    def clear(self):
+        self.x = self.y = 0
+        self.rows = [[" "] * self.width for _ in range(self.height)]
+
+    def feed(self, wait):
+        """Takes what comes within the time. False when nothing did."""
+        data = self.tty.read(wait)
+        if not data:
+            return False
+        data = self.rest + data
+        # Every frame ends so; the rest of one is on its way.
+        end = data.rfind(b"\x1b[?2026l")
+        end = end + 8 if end >= 0 else 0
+        text, self.rest = data[:end].decode(), data[end:]
+        self.raw += text
+        for said in self.SAID.finditer(text):
+            if said[1]:
+                self.y, self.x = int(said[1]) - 1, int(said[2]) - 1
+            elif said[0] == "\x1b[2J":
+                self.clear()
+            elif said[0][0] != "\x1b":
+                assert self.x < self.width and self.y < self.height, (said[0], self.x, self.y)
+                self.rows[self.y][self.x] = said[0]
+                self.x += 1
+        return True
+
+    def text(self):
+        return "\n".join("".join(row).rstrip() for row in self.rows)
+
+    def until(self, wanted, seconds=20):
+        """Waits for a text, or for a condition on the screen's."""
+        holds = wanted if callable(wanted) else lambda text: wanted in text
+        deadline = time.time() + seconds
+        while not holds(self.text()):
+            assert time.time() < deadline, f"no {wanted!r} on the screen:\n{self.text()}"
+            self.feed(0.05)
+        return self.text()
+
+    def gone(self, unwanted):
+        return self.until(lambda text: unwanted not in text)
+
+    def keys(self, *keys):
+        for key in keys:
+            self.tty.write(key)
+
+    def resize(self, width, height):
+        self.width, self.height = width, height
+        self.clear()
+        self.tty.resize(width, height)
+
+    def leave(self):
+        """What is written once the screen is given back."""
+        data = self.rest
+        while more := self.tty.read(20):
+            data += more
+        assert more == b"", f"it does not end; after {data} the screen is:\n{self.text()}"
+        self.tty.wait()
+        before, _, after = data.decode().rpartition("\x1b[?1049l")
+        assert "\x1b[?2004l" in before and "\x1b[?25h" in before, data
+        # What a terminal of Windows adds, it adds last.
+        return re.sub(r"\x1b\[\?[\d;]*[hl]", "", after) if WINDOWS else after
+
+
+ESC, UP, DOWN, LEFT = "\x1b", "\x1b[A", "\x1b[B", "\x1b[D"
+
+
+def screen(run, env, root):
+    """The full screen: a turn, its queue, the dialogs, a local command, a restart."""
+    work = posixpath.join(root, "work")
+    os.makedirs(posixpath.join(work, "src"))
+    os.makedirs(posixpath.join(work, "node_modules"))
+    for name in ("src/parser.odin", "node_modules/parser.js"):
+        open(posixpath.join(work, name), "w").close()
+
+    def prompts():
+        return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
+
+    term = Screen(env, work)
+    term.until("commands")
+    # A file by a part of its name; a folder of others' code is not looked in.
+    term.keys("look at @pars")
+    assert "parser.js" not in term.until("@src/parser.odin")
+    term.keys("\t", "please\r")
+    term.until("heard: look at @src/parser.odin please")
+    term.until("Completed in")
+
+    # A call is a line, which the viewport or a click opens.
+    term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
+    term.until("▸ Say one")
+    term.until("heard: 1")
+    term.keys("\x0f")
+    term.until("nc.print(1)\n")
+    term.keys("\x0f")
+    shown = term.until(lambda text: "▸ Say one" in text and "Standard viewport" in text)
+    row = [line.strip().startswith("▸ Say one") for line in shown.split("\n")].index(True) + 1
+    term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
+    term.until("▾ Say one")
+
+    # A drag copies, without what moves the text in.
+    before = len(term.raw)
+    shown = term.until("heard: 1")
+    row = [line.strip().startswith("heard: 1") for line in shown.split("\n")].index(True) + 1
+    term.keys(f"\x1b[<0;3;{row}M", f"\x1b[<32;14;{row}M", f"\x1b[<0;14;{row}m")
+    term.until("copied")
+    copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
+    assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
+
+    # What waits behind a turn is taken back, and what came to nothing returns.
+    term.keys("a slow one\r")
+    term.until("thinking it over")
+    term.keys("behind it\t")
+    term.until("next  behind it")
+    term.keys(UP)
+    term.gone("next  behind it")
+    term.until("   behind it")
+    term.keys("\x03")
+    term.until("Steer the turn")
+    term.keys(ESC)
+    term.gone("thinking it over")
+    term.until(lambda text: text.count("a slow one") == 1)
+    term.keys("\x03")
+    term.gone("a slow one")
+
+    # Escape twice: the turns. The first one is gone back to.
+    term.keys(ESC)
+    time.sleep(0.1)
+    term.keys(ESC)
+    term.until("left behind")
+    term.keys("look at\r")
+    term.until("at turn 1")
+    term.gone("heard: 1")
+    # Said of the session by this shell alone; the next prompt goes on from turn 1.
+    term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
+    term.until("[Paste #1]")
+    term.keys(" and more\r")
+    term.until("heard: many lines and more")
+    assert len(prompts()) == 2 and prompts()[-1].count("many lines") == 11, prompts()
+
+    # A command here, and what it said with a question.
+    term.keys("!echo from here; exit 3\r")
+    term.until("· exit 3")
+    term.keys("\r")
+    term.until("$ echo from here")
+    term.keys("why\r")
+    term.until("heard: why")
+    assert "$ echo from here; exit 3\nfrom here\n[exit 3]" in prompts()[-1], prompts()[-1]
+
+    term.keys(" !important\r")
+    term.until("heard: !important")
+    # Taken back from the history it is a prompt still.
+    term.keys(UP)
+    term.until("  !important")
+    term.keys("\r")
+    term.until(lambda text: text.count("heard: !important") == 2)
+
+    # Models, then a session anew, and back through the list.
+    term.keys("/models\r")
+    term.until("fake/thinker")
+    term.keys("thinker\r")
+    term.until("fake thinker")
+    term.keys("/new\r")
+    term.gone("heard:")
+    term.keys(LEFT)
+    term.until("~/work · now")
+    term.keys("\r")
+    term.until("heard: !important")
+
+    # The size changes, down to one that has room for little.
+    term.resize(40, 10)
+    term.until("heard: !important")
+    term.resize(100, 30)
+    term.until("fake thinker")
+
+    # The organism killed, the turn goes on in the next one.
+    term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
+    term.until(lambda _: os.path.exists(posixpath.join(work, "started")), 60)
+    kill(organism(root))
+    term.until("heard: [interrupted")
+    term.keys("\x04")
+    said = term.leave().split()
+    assert said[:4] == ["To", "resume:", "nodecode-odin", "resume"], said
+
+    if WINDOWS:
+        return
+    # A signal ends it, and the terminal is given back all the same.
+    term = Screen(env, work, "resume", said[4])
+    term.until("heard: [interrupted")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    assert term.leave() == ""
+
+
+def evaluate(run, **more):
+    return "eval: " + json.dumps({"run": run, **more})
+
+
+def sessions(run, env, root):
+    """Saved sessions: undo with files, forks, a crash, eviction and recall."""
+    work = posixpath.join(root, "work")
+    os.makedirs(work)
+
+    def write(name, text):
+        with open(posixpath.join(work, name), "w") as f:
+            f.write(text)
+
+    def read(name):
+        try:
+            with open(posixpath.join(work, name)) as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def prompts():
+        return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
+
+    write("kept", "before")
+    write("mine", "before")
+    term = Terminal(env, work)
+    term.until("› ")
+    term.say("/undo")
+    term.until("nothing to undo")
+    term.until("› ")
+    term.say("first")
+    term.until("heard: first")
+    term.until("› ")
+    term.say(evaluate('nc.write_file("kept", "after"); nc.write_file("mine", "after"); nc.write_file("made", "after"); nc.state_set("k", "set")'))
+    term.until("heard: ")
+    term.until("› ")
+    write("mine", "edited since")
+    term.say("/undo")
+    said = term.until("› ")
+    assert "files put back: kept, made" in said and "something else: mine" in said, said
+    assert (read("kept"), read("mine"), read("made")) == ("before", "edited since", None)
+    term.say(evaluate('_, found := nc.state_get("k"); nc.print("k is there:", found)'))
+    term.until("k is there: false")
+    term.until("› ")
+    assert len(prompts()) == 2, prompts()
+    term.say("/tree")
+    said = term.until("› ")
+    assert "*   1  first" in said and "    2  eval" in said and ">   3  eval" in said and "(from 1)" in said, said
+    term.say("/tree 2")
+    said = term.until("› ")
+    assert (read("kept"), read("made")) == ("after", "after"), said
+
+    # A fork goes its own way.
+    term.say("/fork")
+    fork = term.until(" goes on from ").split()[-1]
+    original = term.until("\r\n").strip()
+    term.until("› ")
+    term.say("only in the fork")
+    term.until("heard: only in the fork")
+    term.until("› ")
+    assert len(prompts()) == 3, prompts()
+    # A second client of the session: the shell sees its turn.
+    beside = run("resume", fork, stdin="from beside")
+    assert (beside.returncode, beside.stdout.strip()) == (0, "heard: from beside"), beside
+    term.until("› from beside")
+    term.until("heard: from beside")
+    term.until("› ")
+    listed = run("sessions").stdout
+    assert fork in listed and original in listed and work in listed, listed
+
+    # The shell killed in the middle of an evaluation, the turn is taken up again.
+    term.say(evaluate('nc.sh("touch started; sleep 20")'))
+    while read("started") is None:
+        time.sleep(0.05)
+    kill(term.tty.pid)
+    term.tty.wait()
+    assert ", unfinished" in run("sessions").stdout
+    asked = len(Provider.asked)
+    term = Terminal(env, work, "-c")
+    term.until("was not over")
+    term.until("heard: [interrupted")
+    term.until("› ")
+    assert len(Provider.asked) == asked + 1
+
+    # The organism killed, its client starts another and the turn goes on there.
+    os.remove(posixpath.join(work, "started"))
+    term.say(evaluate('nc.sh("touch started; sleep 20")'))
+    while read("started") is None:
+        time.sleep(0.05)
+    kill(organism(root))
+    term.until("the organism went")
+    term.until("heard: [interrupted")
+    term.until("› ")
+
+    # Background work that ends wakes the model.
+    term.say(evaluate('nc.sh("sleep 1"); nc.print("late")', yield_time_ms=100))
+    term.until("heard: ")
+    term.until("[a background evaluation ended]")
+    term.until("heard: [a background evaluation ended]")
+    term.until("› ")
+    assert "late" in prompts()[-1], prompts()[-1]
+    term.say(evaluate('nc.print(nc.state_get("k")); nc.print(nc.recall("only in the"))'))
+    result = term.until("› ")
+    assert "  set" in result and "answer" in result, result
+
+    # A request the provider finds too long is sent again without the oldest turns.
+    Provider.most = 6
+    term.say("squeeze")
+    term.until("the oldest history left it")
+    term.until("heard: squeeze")
+    term.until("› ")
+    assert "[history evicted: seq " in prompts()[0], prompts()
+    window = prompts()
+    Provider.most = 1000
+    term.interrupt()
+    term.until(f"To resume: nodecode-odin resume {fork}")
+    term.tty.wait()
+    again = run("resume", fork, stdin="again")
+    assert again.stdout.strip() == "heard: again", again
+    assert prompts() == window + ["again"], (prompts(), window)
+
+    before = run("sessions").stdout
+    assert run("--ephemeral", stdin="hello").stdout.strip() == "heard: hello"
+    assert run("sessions").stdout == before
+    assert run("resume", "s-NOSUCH00", stdin="hello").returncode == 1
+    assert run("-c", "--ephemeral").returncode == 2
+
+
+def organism(root):
+    """The pid of the process that serves the home."""
+    if WINDOWS:
+        # Python has no Unix sockets there. The log's owner writes itself down.
+        with open(posixpath.join(root, ".nodecode/odin/history.db.locks")) as f:
+            return int(f.read(20).strip("\0"))
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(posixpath.join(root, ".nodecode/odin/gateway.sock"))
+        return json.loads(s.makefile().readline())["payload"]["pid"]
+
+
+class Program:
+    """A client that speaks JSON lines."""
+
+    def __init__(self, env, folder, *args):
+        self.process = subprocess.Popen([BINARY, *args], env=env, cwd=folder, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.lines = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.process.stdout:
+            self.lines.put(json.loads(line))
+        self.lines.put(None)
+
+    def say(self, **message):
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def until(self, wanted, seconds=20):
+        """The first message that `wanted` holds for, and those before it."""
+        before = []
+        deadline = time.time() + seconds
+        while True:
+            try:
+                message = self.lines.get(timeout=max(0.01, deadline - time.time()))
+            except queue.Empty:
+                raise AssertionError(f"not said, after {before}")
+            assert message is not None, (before, self.process.stderr.read())
+            if wanted(message):
+                return message, before
+            before.append(message)
+
+    def leave(self):
+        self.process.stdin.close()
+        return self.process.wait(10)
+
+
+def ended(root):
+    """Wait for an organism to go with its last client."""
+    deadline = time.time() + 10
+    while os.path.exists(posixpath.join(root, ".nodecode/odin/gateway.sock")):
+        if time.time() > deadline:
+            with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
+                raise AssertionError(f"process {organism(root)} serves on; its log:\n{f.read()}")
+        time.sleep(0.02)
+
+
+def stop(process, how=signal.SIGTERM):
+    """Asks a gateway to end. Windows has Ctrl-Break for that."""
+    process.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else how)
+
+
+def serving(env):
+    process = subprocess.Popen([BINARY, "serve"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+    STARTED.append(process)
+    return process
+
+
+def fact(kind):
+    return lambda m: m["payload"].get("frame", {}).get("event", {}).get("type") == kind
+
+
+def result(command):
+    return lambda m: m["payload"].get("result", {}).get("command_id") == command
+
+
+def rpc(run, env, root):
+    """The sync protocol: replay, admission, the queue, steering, cancelling."""
+    program = Program(env, root, "rpc")
+    first = program.until(lambda m: True)[0]
+    assert first["payload"]["type"] == "session_stream_resumed" and first["payload"]["accumulated_frames"] == [], first
+    session = first["session_id"]
+    program.say(type="start_turn", command_id="one", request={"prompt": "hello"})
+    done, before = program.until(fact("turn.completed"))
+    assert any(result("one")(m) and m["payload"]["result"]["status"] == "accepted" for m in before), before
+    kinds = [m["payload"]["frame"]["event"]["type"] for m in before if "frame" in m["payload"]]
+    assert kinds == ["turn.started", "turn.input_committed", "turn.assistant_message_completed"], kinds
+    sequences = [m["sequence"] for m in [first, *before, done] if m["sequence"]]
+    assert sequences == list(range(1, len(sequences) + 1)), sequences
+
+    # One runs, one waits, one is taken back, one cuts in.
+    program.say(type="start_turn", command_id="slow", request={"prompt": "slow"})
+    program.until(lambda m: m["payload"]["type"] == "item_delta")
+    program.say(type="start_turn", command_id="next", request={"prompt": "waits"})
+    waiting = program.until(result("next"))[0]["payload"]["result"]
+    assert waiting["status"] == "queued" and waiting["response"]["queue_depth"] == 1, waiting
+    program.say(type="start_turn", command_id="gone", request={"prompt": "never"})
+    gone = program.until(result("gone"))[0]["payload"]["result"]["response"]["turn_id"]
+    program.say(type="withdraw_prompt", command_id="back", prompt_id=gone)
+    assert program.until(result("back"))[0]["payload"]["result"]["response"]["content"] == "never"
+    program.say(type="cancel_turn", command_id="no", turn_id="another")
+    assert program.until(result("no"))[0]["payload"]["result"]["code"] == "turn_mismatch"
+    program.say(type="get_state", command_id="state")
+    state = program.until(result("state"))[0]["payload"]["result"]["response"]
+    assert [p["content"] for p in state["pending_prompts"]] == ["waits"] and state["target"]["model"] == "m", state
+    program.say(type="cancel_turn", command_id="yes", turn_id=state["turn_id"])
+    cancelled = program.until(fact("turn.cancelled"))[0]
+    assert cancelled["payload"]["frame"]["turn_id"] == state["turn_id"]
+    program.until(fact("turn.completed"))
+
+    # A steering prompt goes ahead of the queue, at the end of the round that runs.
+    program.say(type="start_turn", command_id="busy", request={"prompt": evaluate('nc.sh("sleep 1")')})
+    running = program.until(fact("turn.tool_call_started"))[0]["payload"]["frame"]["turn_id"]
+    program.say(type="start_turn", command_id="later", request={"prompt": "later"})
+    program.say(type="steer_turn", command_id="steer", request={"prompt": "sooner", "expected_turn_id": running})
+    assert program.until(result("steer"))[0]["payload"]["result"]["message"] == "turn steered"
+    asked = [program.until(fact("turn.input_committed"))[0]["payload"]["frame"]["event"]["payload"]["message"]["content"] for _ in range(2)]
+    assert asked == ["sooner", "later"], asked
+    cursor = program.until(fact("turn.completed"))[0]["cursor"]
+
+    # Lines that are no commands are answered, and end nothing.
+    program.process.stdin.write("[]\n{\n")
+    program.say(type="nonsense")
+    for _ in range(3):
+        program.until(lambda m: m["payload"]["type"] == "sync_protocol_error")
+    program.say(type="navigate_checkpoint", command_id="undo", direction="undo")
+    program.until(lambda m: m["payload"]["type"] == "session_resync_required")
+    program.say(type="navigate_checkpoint", command_id="redo", direction="redo")
+    assert program.until(result("redo"))[0]["payload"]["result"]["message"] == "session head moved"
+    program.say(type="start_turn", command_id="last", request={"prompt": "last"})
+    end = program.until(fact("turn.completed"))[0]["cursor"]
+    assert program.leave() == 0
+
+    whole = Program(env, root, "rpc", session)
+    frames = whole.until(lambda m: True)[0]["payload"]["accumulated_frames"]
+    assert [f["event"]["payload"]["message"]["content"] for f in frames if f["event"]["type"] == "turn.input_committed"][-2:] == ["later", "last"]
+    # The head moved since, so what was read up to there is not what the session shows.
+    moved = Program(env, root, "rpc", session, "--cursor", str(cursor))
+    assert "resumed_after" not in moved.until(lambda m: True)[0]["payload"]
+    rest = Program(env, root, "rpc", session, "--cursor", str(end))
+    resumed = rest.until(lambda m: True)[0]["payload"]
+    assert resumed["resumed_after"] == end and resumed["accumulated_frames"] == [], resumed
+    assert (whole.leave(), moved.leave(), rest.leave()) == (0, 0, 0)
+    assert run("rpc", session, "--cursor", "five").returncode == 2
+    assert run("rpc", "s-NOSUCH00").returncode == 1
+
+
+def tools(run, env, root):
+    """Another agent asks over MCP."""
+    program = Program(env, root, "mcp")
+
+    def call(id, prompt):
+        program.say(jsonrpc="2.0", id=id, method="tools/call", params={"name": "evaluate-in-nodecode", "arguments": {"prompt": prompt}})
+
+    def answer(id):
+        return program.until(lambda m: m.get("id") == id)[0]
+
+    program.say(jsonrpc="2.0", id=0, method="initialize", params={})
+    assert answer(0)["result"]["protocolVersion"] == "2024-11-05"
+    call(1, "early")
+    assert answer(1)["error"]["code"] == -32002
+    program.say(jsonrpc="2.0", method="notifications/initialized")
+    program.say(jsonrpc="2.0", id=2, method="tools/list")
+    assert answer(2)["result"]["tools"][0]["name"] == "evaluate-in-nodecode"
+    call("three", "hello")
+    assert answer("three")["result"] == {"content": [{"type": "text", "text": "heard: hello"}]}
+    call(4, "slow")
+    call(5, "too many")
+    assert answer(5)["error"]["code"] == -32002
+    program.say(jsonrpc="2.0", method="notifications/cancelled", params={"requestId": 4})
+    deadline = time.time() + 10
+    while True:
+        call(6, "after")
+        said = answer(6)
+        if "result" in said:
+            break
+        assert time.time() < deadline, said
+        time.sleep(0.05)
+    assert said["result"]["content"][0]["text"] == "heard: after", said
+    program.say(jsonrpc="2.0", id=7, method="nonsense")
+    assert answer(7)["error"]["code"] == -32601
+    assert program.leave() == 0
+
+
+def titles(run, env, root):
+    """A session's name from the auxiliary model, and its Markdown copy."""
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        settings = f.read()
+    with open(config, "w") as f:
+        f.write(settings.replace('"general": {', '"general": {"auxiliary_model": {"provider": "fake", "model": "small"}, '))
+    Provider.title = 'Title: "Moving the parser tests."\nmore'
+    work = posixpath.join(root, "work")
+    os.makedirs(posixpath.join(work, "copies"))
+    term = Terminal(env, work)
+    term.until("› ")
+    term.say("/export")
+    term.until("nothing to export yet")
+    term.until("› ")
+    prompt = "please move the parser tests beside the parser"
+    term.say(prompt)
+    term.until("heard: " + prompt)
+    term.until("› ")
+    deadline = time.time() + 10
+    while "Moving the parser tests" not in run("sessions").stdout:
+        assert time.time() < deadline, run("sessions").stdout
+        time.sleep(0.05)
+    assert [b["model"] for b in Provider.named] == ["small"] and "tools" not in Provider.named[0], Provider.named
+    assert prompt in Provider.named[0]["messages"][-1]["content"]
+    term.say("/usage")
+    assert "900 tokens in" in term.until("› ")
+    term.say(evaluate("// Count to three\nnc.print(1 + 2)"))
+    term.until("heard: 3")
+    term.until("› ")
+    term.say("/export copies")
+    term.until("exported to " + posixpath.join(work, "copies/moving-the-parser-tests.md"))
+    term.until("› ")
+    with open(posixpath.join(work, "copies/moving-the-parser-tests.md")) as f:
+        copy = f.read()
+    for part in ("# Moving the parser tests\n", work, " · 2 turns\n", "**You** · 20", prompt, "\n**Nodecode**\n\nheard: ", "- `eval` Count to three\n", "heard: 3"):
+        assert part in copy, (part, copy)
+    # A person's name for it outranks the model's.
+    term.say("/rename Mine")
+    term.until("named Mine")
+    term.say("/new")
+    term.until("a new session")
+    term.until("› ")
+    term.say("five words need no model")
+    term.until("heard: five")
+    term.until("› ")
+    assert len(Provider.named) == 1, Provider.named
+    listed = run("sessions").stdout
+    assert "Mine" in listed and "five words need no model" in listed, listed
+
+
+def editor(run, env, root):
+    """An editor's sessions over ACP."""
+    program = Program(env, root, "acp")
+
+    def ask(id, method, **params):
+        program.say(jsonrpc="2.0", id=id, method=method, params=params)
+        return program.until(lambda m: m.get("id") == id)
+
+    def updates(messages, kind):
+        return [m["params"]["update"] for m in messages if m.get("method") == "session/update" and m["params"]["update"]["sessionUpdate"] == kind]
+
+    def text(messages, kind="agent_message_chunk"):
+        return "".join(u["content"]["text"] for u in updates(messages, kind))
+
+    assert ask(0, "initialize", protocolVersion=1)[0]["result"]["protocolVersion"] == 1
+    session = ask(1, "session/new", cwd=root, mcpServers=[])[0]["result"]["sessionId"]
+    other = ask(2, "session/new", cwd=root, mcpServers=[])[0]["result"]["sessionId"]
+    assert ask(3, "session/new", cwd="here")[0]["error"]["code"] == -32602
+    done, said = ask(4, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "hello"}])
+    assert done["result"] == {"stopReason": "end_turn"} and text(said) == "heard: hello", said
+    code = evaluate('// look around\nnc.print("seen")')
+    done, said = ask(5, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": code}])
+    assert updates(said, "tool_call")[0]["title"] == "look around", said
+    assert "seen" in updates(said, "tool_call_update")[0]["content"][0]["content"]["text"], said
+    # Two sessions at once; one is cancelled.
+    program.say(jsonrpc="2.0", id=6, method="session/prompt", params={"sessionId": session, "prompt": [{"type": "text", "text": "slow"}]})
+    program.until(lambda m: updates([m], "agent_message_chunk"))
+    assert text(ask(7, "session/prompt", sessionId=other, prompt=[{"type": "text", "text": "meanwhile"}])[1]) == "heard: meanwhile"
+    program.say(jsonrpc="2.0", method="session/cancel", params={"sessionId": session})
+    assert program.until(lambda m: m.get("id") == 6)[0]["result"] == {"stopReason": "cancelled"}
+    done, said = ask(8, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "/usage"}])
+    assert "tokens in" in text(said), said
+    # What it may choose, and an image.
+    def options(answer):
+        return {o["id"]: o for o in answer["result"]["configOptions"]}
+
+    chosen = options(ask(20, "session/set_config_option", sessionId=other, configId="model", value="fake/thinker")[0])
+    assert chosen["model"]["currentValue"] == "fake/thinker", chosen
+    assert [o["value"] for o in chosen["effort"]["options"]] == ["default", "off", "low", "high"], chosen
+    assert [g["group"] for g in chosen["model"]["options"]] == sorted(g["group"] for g in chosen["model"]["options"]), chosen
+    assert options(ask(21, "session/set_config_option", sessionId=other, configId="effort", value="high")[0])["effort"]["currentValue"] == "high"
+    for bad in ({"configId": "model", "value": "thinker"}, {"configId": "effort", "value": "huge"}, {"configId": "mode", "value": "x"}):
+        assert ask(22, "session/set_config_option", sessionId=other, **bad)[0]["error"]["code"] == -32602, bad
+    done, said = ask(23, "session/prompt", sessionId=other, prompt=[{"type": "text", "text": "look"}, {"type": "image", "mimeType": "image/png", "data": PNG}])
+    assert text(said) == "heard: look", said
+    assert Provider.asked[-1]["model"] == "thinker" and Provider.asked[-1]["reasoning_effort"] == "high", Provider.asked[-1]
+    assert Provider.asked[-1]["messages"][-1]["content"][-1]["image_url"]["url"].endswith(PNG)
+    listed = ask(9, "session/list", cwd=root)[0]["result"]["sessions"]
+    assert {session, other} <= {s["sessionId"] for s in listed}, listed
+    assert ask(10, "session/close", sessionId=session)[0]["result"] == {}
+    assert ask(11, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "x"}])[0]["error"]["code"] == -32002
+    done, said = ask(12, "session/load", sessionId=session, cwd=root, mcpServers=[])
+    assert text(said, "user_message_chunk").startswith("hello") and text(said).startswith("heard: hello"), said
+    assert options(done)["model"]["currentValue"] == "fake/m", done
+    assert options(ask(13, "session/resume", sessionId=other, cwd=root, mcpServers=[])[0])["effort"]["currentValue"] == "high"
+    assert program.leave() == 0
+
+
+def service(run, env, root):
+    """serve: it waits for its turn, outlives its clients, and stops in good order."""
+    first = serving(env)
+    assert " serves " in first.stdout.readline()
+    second = serving(env)
+    assert f"process {first.pid} serves" in second.stderr.readline()
+    assert run(stdin="hello").returncode == 0
+    assert organism(root) == first.pid
+    assert is_private(posixpath.join(root, ".nodecode/odin/gateway.sock"))
+
+    # Prompts side by side, each in a session of its own.
+    pipes = [subprocess.Popen([BINARY], env=env, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(6)]
+    for i, pipe in enumerate(pipes):
+        pipe.stdin.write(evaluate(f'nc.print("number {i}")'))
+        pipe.stdin.close()
+    for i, pipe in enumerate(pipes):
+        assert pipe.stdout.read().strip() == f"heard: number {i}" and pipe.wait(20) == 0
+
+    # Stopped in the middle of a turn, with one that waits: both are taken up by the next.
+    program = Program(env, root, "rpc")
+    session = program.until(lambda m: True)[0]["session_id"]
+    program.say(type="start_turn", request={"prompt": evaluate('nc.sh("touch halfway; sleep 20")')})
+    while not os.path.exists(posixpath.join(root, "halfway")):
+        time.sleep(0.05)
+    program.say(type="start_turn", command_id="queued", request={"prompt": "in line"})
+    program.until(result("queued"))
+    started = time.time()
+    stop(first)
+    assert first.wait(10) == 0 and time.time() - started < 5
+    assert program.process.wait(10) == 1
+    assert " serves " in second.stdout.readline()
+    deadline = time.time() + 20
+    while ", unfinished" in run("sessions").stdout or not any("in line" in str(b["messages"][-1]["content"]) for b in Provider.asked):
+        assert time.time() < deadline
+        time.sleep(0.1)
+    assert session in run("sessions").stdout
+    stop(second, signal.SIGINT)
+    assert second.wait(10) == 0
+
+
+def shell(run, env, root):
+    """A launch, a pipe, a kept command, a crash, Ctrl-C, and a layer that broke."""
+    doctor = run("doctor")
+    assert doctor.returncode == 0, doctor.stdout + doctor.stderr
+
+    # One turn from a pipe: the answer alone on stdout.
+    once = run(stdin="hello")
+    assert (once.returncode, once.stdout.strip()) == (0, "heard: hello"), once
+
+    define = json.dumps({
+        "define": 'command_greet :: proc(args: string) -> string { return fmt.tprintf("hello, %s", args) }',
+        "run": 'nc.print(command_greet("you"))'})
+    kept = run(stdin="eval: " + define)
+    assert "hello, you" in kept.stdout and "kept command_greet" in kept.stdout, kept
+    assert "command_greet :: proc(args: string) -> string" in run("layer").stdout
+
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/greet again")
+    term.until("hello, again")
+    # A crash in evaluated code is an answer; the shell goes on.
+    term.say("eval: " + json.dumps({"run": "p: ^int; x := p^; nc.print(x)"}))
+    term.until("nil pointer")
+    term.until("› ")
+    # Ctrl-C stops a stream, then an evaluation, and leaves the shell usable.
+    for busy, sign in (("slow", "thinking it over"), ("eval: " + json.dumps({"run": 'nc.sh("touch began; sleep 20")'}), None)):
+        term.say(busy)
+        if sign:
+            term.until(sign)
+        else:
+            while not os.path.exists(posixpath.join(root, "began")):
+                time.sleep(0.05)
+        started = time.time()
+        term.interrupt()
+        term.until("stopped", 5)
+        term.until("› ")
+        assert time.time() - started < 4
+    term.say("after")
+    term.until("heard: after")
+    term.until("› ")
+    # Every call in what was sent has its result.
+    history = Provider.asked[-1]["messages"]
+    calls = [c["id"] for m in history for c in m.get("tool_calls", [])]
+    results = [m["tool_call_id"] for m in history if m["role"] == "tool"]
+    assert calls == results and len(calls) == 2, history
+    assert "command_greet" in history[0]["content"]
+    term.say("/quit")
+    assert term.tty.wait() == 0
+
+    # The shell was the last client, so the organism ends too.
+    ended(root)
+    # A layer that no longer builds is said, and does not stop the launch.
+    with open(posixpath.join(root, ".nodecode/odin/layer/broken.odin"), "w") as f:
+        f.write("package you\nbroken :: proc( {\n")
+    limp = run(stdin="hello")
+    assert limp.returncode == 0 and "are not loaded" in limp.stderr, limp
+
+    assert run("nonsense").returncode == 2
+    assert run("-p", "../x", "layer").returncode == 2
+
+
+def models(run, env, root):
+    """The dialects, a turn's own model, failover, loops, images and edits of the window."""
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+
+    def turn(prompt="hello", end="turn.completed", **request):
+        """The turn's last answer or failure, and all that was told of it."""
+        program.say(type="start_turn", command_id="t", request={"prompt": prompt, **request})
+        last, before = program.until(lambda m: fact(end)(m) or m["payload"].get("result", {}).get("status") == "rejected")
+        if "result" in last["payload"]:
+            return last["payload"]["result"]["message"], before
+        if end == "turn.failed":
+            return last["payload"]["frame"]["event"]["payload"]["detail"], before
+        return [m for m in before if fact("turn.assistant_message_completed")(m)][-1]["payload"]["frame"]["event"]["payload"]["message"]["content"], before
+
+    assert turn(provider="answers", model="m")[0] == "responses heard 42"
+    assert turn(provider="gem", model="m")[0].startswith("google heard ") and "42" in turn(provider="gem", model="m")[0]
+    signed = [p for c in Provider.asked[-1]["contents"] for p in c["parts"] if "functionCall" in p]
+    assert signed[-1]["thoughtSignature"] == "sig", signed
+    # Those were for one turn each.
+    assert turn()[0] == "heard: hello"
+    turn(model="thinker", effort="low")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "low")
+    assert "the ladder: off, low, high" in turn(model="thinker", effort="huge")[0]
+    assert "does not reason" in turn(effort="low")[0]
+    assert "gives" not in turn(provider="nosuch", model="x")[0]
+
+    said, before = turn(provider="down", model="m")
+    assert said == "heard: hello", said
+    assert any("fake/thinker" in m["payload"].get("text", "") for m in before if m["payload"]["type"] == "organism.note"), before
+    assert Provider.asked[-1]["model"] == "thinker"
+
+    with open(posixpath.join(root, "dot.png"), "wb") as f:
+        f.write(base64.b64decode(PNG))
+    turn(evaluate('nc.look("dot.png")'))
+    assert any("image/png" in m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"), Provider.asked[-1]["messages"][-2:]
+    shown = [p for m in Provider.asked[-1]["messages"] if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image_url"]
+    assert len(shown) == 1 and shown[0]["image_url"]["url"].endswith(PNG), Provider.asked[-1]["messages"][-2:]
+    # Shown while its turn lasts, and as it was afterwards.
+    turn("mark this")
+    marked = turn(evaluate("nc.print(nc.window())"))[0]
+    seq = next(line.split()[0] for line in marked.splitlines() if "mark this" in line)
+    turn(evaluate(f'nc.print(nc.window_drop({seq}, {int(seq) + 1}, note = "a mark was made"))'))
+    turn("after")
+    sent = json.dumps(Provider.asked[-1]["messages"])
+    assert "a mark was made" in sent and '"mark this"' not in sent, sent
+
+    looped = turn("circles", end="turn.failed")[0]
+    assert "looped" in looped, looped
+    assert program.leave() == 0
+
+    # A person's pick is the session's, and the default from then on.
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
+        config = f.read()
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/models thin")
+    assert "fake/thinker" in term.until("› ")
+    term.say("/models fake/thinker")
+    term.until("in new sessions")
+    term.until("› ")
+    term.say("/effort high")
+    term.until("effort high")
+    term.until("› ")
+    term.say("hello")
+    term.until("heard: hello")
+    term.until("› ")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high")
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
+        assert f.read() == config.replace('"model": "m"}},', '"model": "thinker"}},')
+    term.say("/quit")
+    term.tty.wait()
+    assert run(stdin="hello").returncode == 0
+    assert Provider.asked[-1]["model"] == "thinker" and "reasoning_effort" not in Provider.asked[-1]
+
+
+def login(run, env, root):
+    """A sign-in, against an account service of its own."""
+    server = Server(("127.0.0.1", 0), Account)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{server.server_port}"
+    home = posixpath.join(root, ".nodecode")
+
+    def read(name):
+        with open(posixpath.join(home, name)) as f:
+            return f.read()
+
+    Account.grant = {"provider": "nodecode", "api_key": "granted", "base_url": "https://api.test/v1", "free_api_key": "gratis", "name": "desk", "model": "free-model"}
+    before = read("config.jsonc")
+    done = run("login")
+    assert done.returncode == 0 and "Code: ABCD" in done.stdout and "Signed in on desk." in done.stdout and "/models" in done.stdout, done
+    assert Account.asked[0]["login"] == "api" and Account.asked[1:] == [("/api/link/" + "0" * 36, "Bearer proof")] * 2, Account.asked
+    auth = json.loads(read("auth.json"))
+    assert {id: saved["key"] for id, saved in auth["api_keys"].items()} == {"nodecode": "granted", "nodecode-free": "gratis"}, auth
+    assert auth["machine_link"] == {"request": "0" * 36, "poll": "proof"}
+    assert is_private(posixpath.join(home, "auth.json"))
+    # The default that was there stays, and so does what a person wrote around it.
+    assert "// a comment" in read("config.jsonc") and '"model": "m"' in read("config.jsonc") and "https://api.test/v1" in read("config.jsonc")
+    # The next one hands over no free key, so the old one goes.
+    del Account.grant["free_api_key"]
+    assert run("login").returncode == 0
+    assert list(json.loads(read("auth.json"))["api_keys"]) == ["nodecode"] and "nodecode-free" not in read("config.jsonc")
+
+    # Where there is no default, the account's is taken.
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
+        f.write("{}")
+    done = run("login")
+    assert "Default model: nodecode free-model" in done.stdout, done
+    assert json.loads(read("config.jsonc"))["general"]["default_model"] == {"provider": "nodecode", "model": "free-model"}
+    # What cannot be trusted is not saved, and a broken file spends no code.
+    os.remove(posixpath.join(home, "auth.json"))
+    Account.grant["base_url"] = "http://api.test/v1"
+    refused = run("login")
+    assert refused.returncode == 1 and "nothing was saved" in refused.stderr and not os.path.exists(posixpath.join(home, "auth.json")), refused
+    Account.asked = []
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
+        f.write("{ broken")
+    assert run("login").returncode == 1 and Account.asked == []
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
+        f.write(before)
+
+
+def forks(run, env, root):
+    """A session works as copies of itself, whose answers go back to the call."""
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say(evaluate("nc.print(len(\"kept\"))", define="base :: 1"))
+    term.until("heard: 4")
+    term.until("› ")
+    inner = json.dumps({"define": "mine :: base + 1", "run": "nc.print(mine)"})
+    clash = json.dumps({"define": "base :: 5"})
+    again = json.dumps({"run": 'nc.fork("more")'})
+    before = len(Provider.asked)
+    term.say(evaluate(f"nc.print(nc.fork(\"look around\", `eval: {inner}`, `eval: {clash}`, `eval: {again}`))"))
+    term.until("heard: [fork 1 of 4, session s-fork-")
+    answers = term.until("› ")
+    for said in ("heard: look around", "heard: 2", "for itself alone", "mine :: base + 1", "a fork cannot change it", "cannot fork"):
+        assert said in answers, (said, answers)
+    # Each saw the conversation up to the call, which had no result there.
+    asked = [body["messages"] for body in Provider.asked[before:] if "[fork 1 of 4]" in json.dumps(body["messages"][-1])]
+    assert len(asked) == 1 and "interrupted" in asked[0][-2]["content"] and "heard: 4" in json.dumps(asked[0]), asked
+    assert "mine" not in run("layer").stdout and "base :: 1" in run("layer").stdout
+    # Ctrl-C ends them with the turn that waits.
+    started = time.time()
+    term.say(evaluate('nc.fork("sl" + "ow one", "sl" + "ow two")'))
+    while sum("[fork " in json.dumps(body["messages"][-1]) and "slow" in json.dumps(body["messages"][-1]) for body in Provider.asked) < 2:
+        assert time.time() - started < 15
+        time.sleep(0.02)
+    term.interrupt()
+    term.until("stopped", 4)
+    term.until("› ")
+    term.say("/sessions")
+    listed = term.until("› ")
+    assert listed.count("s-fork-") == 6 and "fork 1: look around" in listed and "unfinished" not in listed, listed
+    # A fork is a session to go on with, but not the one last used.
+    fork = re.search(r"s-fork-\w+", listed)[0]
+    term.say("/quit")
+    term.tty.wait()
+    assert "heard: on" in run("resume", fork, stdin="on").stdout
+    term = Terminal(env, root, "-c")
+    term.until("ow one")
+    term.until("› ")
+    # Killed while forks work: the call that waited is gone, so they end too.
+    term.say(evaluate('nc.fork("sl" + "ow three")'))
+    while "slow three" not in json.dumps(Provider.asked[-1]["messages"][-1]):
+        time.sleep(0.02)
+    kill(organism(root))
+    term.until("looking for it")
+    time.sleep(0.5)
+    third = [line for line in run("sessions").stdout.split("\n") if "slow three" in line]
+    fork = re.search(r"s-fork-\w+", third[0])[0]
+    assert "heard: more" in run("resume", fork, stdin="more").stdout
+    program = Program(env, root, "rpc", fork)
+    assert "the call that waited for this fork" in json.dumps(program.until(lambda m: True)[0])
+    assert program.leave() == 0
+
+
+class Hub(http.server.BaseHTTPRequestHandler):
+    cells = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        text = json.dumps({"format": 1, "cells": Hub.cells if "community" not in self.path else []}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+
+LAMP = """(in-package #:lamp)
+(defparameter +path+ "/set" "Where a lamp is set.")
+(nlk:define-contract set-arguments
+  (:doc "Sets a lamp.")
+  ("room" :text :required t :doc "which room")
+  ("level" :integer :default 5 :options '(1 5 9)))
+(defun light (call) (nlk:http :get (setting :url)))
+(defun report (args) (declare (ignore args)) "lit")
+(nle:define-cell :lamp
+  (:section ("lamp") ("url" :string :required t :doc "where it is") ("key_env" :env :default "LAMP_KEY") ("key_file" :path))
+  (:tool "lamp_set" (nlk:contract 'set-arguments) #'light)
+  (:command "lamp" #'report :description "how the lamp is"))
+"""
+
+
+class Lamp(http.server.BaseHTTPRequestHandler):
+    """What the ported cell calls."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        body = f"{self.path} with {self.headers['X-Key']}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class Chat(http.server.BaseHTTPRequestHandler):
+    """What the stand-ins for the chats share: JSON in and out, and what came."""
+
+    protocol_version = "HTTP/1.1"
+    came = []
+    # Paths, or their ends, that are refused for now, each with its answer.
+    refused = {}
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, **answer):
+        text = json.dumps(answer).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def do_GET(self):
+        self.do_POST()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        for path, (status, answer) in list(self.refused.items()):
+            if self.path.endswith(path):
+                self.reply(status, **answer)
+                return
+        type(self).came.append((self.path, body))
+        self.take(body)
+
+    @classmethod
+    def serve(cls):
+        server = Server(("127.0.0.1", 0), cls)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}"
+
+    @classmethod
+    def until(cls, wanted, seconds=20):
+        """Takes out the first request that `wanted` holds for."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            for i, (path, body) in enumerate(cls.came):
+                if wanted(path, body):
+                    return cls.came.pop(i)[1]
+            time.sleep(0.02)
+        raise AssertionError(f"not sent, but {cls.came}")
+
+
+def settings(root, **sections):
+    """Writes the cells' settings, those that were there stay."""
+    path = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(path) as f:
+        text = f.read()
+    kept = json.loads(re.search(r"/\*cells\*/(.*?)/\*\*/", text)[1]) if "/*cells*/" in text else {}
+    for name, section in sections.items():
+        kept.setdefault(name, {}).update(section)
+    whole = f'/*cells*/{json.dumps(kept)}/**/'
+    text = re.sub(r"/\*cells\*/.*?/\*\*/", lambda _: whole, text) if "/*cells*/" in text else text.rstrip()[:-1] + f'"cells": {whole}}}'
+    with open(path, "w") as f:
+        f.write(text)
+
+
+class BotApi(Chat):
+    """Telegram's."""
+
+    came = []
+    refused = {}
+    updates = []
+    last = 0
+
+    @classmethod
+    def write(cls, text, user=5, chat=None, **more):
+        cls.last += 1
+        chat = chat or {"id": user, "type": "private"}
+        cls.updates.append({"update_id": 1000 + cls.last, "message": {
+            "message_id": cls.last, "date": int(time.time()), "chat": chat, "text": text,
+            "from": {"id": user, "is_bot": False, "first_name": "Ana"}, **more}})
+        return cls.last
+
+    @classmethod
+    def said(cls, text, seconds=20):
+        return cls.until(lambda path, body: path.endswith("/sendRichMessage") and text in body["rich_message"]["markdown"], seconds)
+
+    def take(self, body):
+        if not self.path.startswith("/bot77:good/"):
+            self.reply(401, ok=False, error_code=401, description="Unauthorized")
+        elif self.path.endswith("/getMe"):
+            self.reply(200, ok=True, result={"id": 77, "is_bot": True, "first_name": "Nc", "username": "nc_bot"})
+        elif self.path.endswith("/getUpdates"):
+            BotApi.came.pop()
+            BotApi.updates = [u for u in BotApi.updates if u["update_id"] >= body["offset"]]
+            for _ in range(20):
+                if BotApi.updates:
+                    break
+                time.sleep(0.05)
+            self.reply(200, ok=True, result=BotApi.updates)
+        else:
+            self.reply(200, ok=True, result={"message_id": 1})
+
+
+class Upgraded(Chat):
+    """A chat whose messages come over a WebSocket, one at a time."""
+
+    socket = None
+
+    def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() != "websocket":
+            self.do_POST()
+            return
+        accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept.decode())
+        self.end_headers()
+        self.close_connection = True
+        type(self).socket = self
+        self.welcome()
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2 or head[0] & 15 == 8:
+                return
+            size = head[1] & 127
+            if size > 125:
+                size = int.from_bytes(self.rfile.read(2 if size == 126 else 8), "big")
+            mask = self.rfile.read(4)
+            data = bytes(b ^ mask[i & 3] for i, b in enumerate(self.rfile.read(size)))
+            if head[0] & 15 == 1:
+                self.heard(json.loads(data))
+
+    def frame(self, first, data):
+        size = len(data)
+        self.wfile.write(bytes([first]) + (bytes([size]) if size < 126 else bytes([126]) + struct.pack(">H", size)) + data)
+
+    def say(self, **message):
+        self.frame(0x81, json.dumps(message).encode())
+
+    def end(self, code):
+        self.frame(0x88, struct.pack(">H", code))
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            # The other side hung up first, and do_GET closed it.
+            pass
+
+
+class DiscordApi(Upgraded):
+    came = []
+    refused = {}
+    address = None
+    # What the application may ask for.
+    allowed = 1 << 9 | 1 << 12
+    begun = []
+    seq = 0
+    beats = []
+
+    def welcome(self):
+        self.say(op=10, d={"heartbeat_interval": 300})
+
+    def heard(self, message):
+        if message["op"] == 1:
+            DiscordApi.beats.append(message["d"])
+            self.say(op=11)
+            return
+        DiscordApi.begun.append(message)
+        assert message["d"]["token"] == "good", message
+        if message["op"] == 2:
+            if message["d"]["intents"] & ~DiscordApi.allowed:
+                self.end(4014)
+                return
+            self.event("READY", session_id="s1", resume_gateway_url=DiscordApi.address.replace("http", "ws"), user={"id": "77"})
+        else:
+            self.event("RESUMED")
+
+    def event(self, kind, **about):
+        DiscordApi.seq += 1
+        self.say(op=0, t=kind, s=DiscordApi.seq, d=about)
+
+    last = 0
+
+    @classmethod
+    def write(cls, text, user="5", channel="50", **more):
+        cls.last += 1
+        number = str((int(time.time() * 1000) - 1420070400000 << 22) + cls.last)
+        cls.socket.event("MESSAGE_CREATE", type=0, id=number, channel_id=channel, content=text, author={"id": user, "username": "ana", "global_name": "Ana"}, **more)
+        return number
+
+    @classmethod
+    def said(cls, text, channel="50"):
+        return cls.until(lambda path, body: path == f"/channels/{channel}/messages" and text in body["content"])
+
+    def take(self, body):
+        if self.headers["Authorization"] != "Bot good":
+            self.reply(401, message="401: Unauthorized", code=0)
+        elif self.path == "/users/@me":
+            self.reply(200, id="77", username="nc")
+        elif self.path == "/gateway":
+            self.reply(200, url=DiscordApi.address.replace("http", "ws"))
+        elif self.path == "/channels/90":
+            self.reply(200, id="90", type=0)
+        elif self.path == "/channels/91":
+            self.reply(200, id="91", type=11, parent_id="90")
+        elif self.path == "/guilds/9/members/77":
+            self.reply(200, roles=["700"])
+        else:
+            self.reply(200, id="1")
+
+
+def discord(run, env, root):
+    """A bot in a server and in private, over a connection that breaks."""
+    DiscordApi.address = DiscordApi.serve()
+    settings(root, discord={"api": DiscordApi.address, "owner": "5", "allowed_chats": ["90"]})
+    process = serving(env)
+    process.stdout.readline()
+    wrong = run("gateway", "setup", "discord", stdin="bad\n")
+    assert wrong.returncode == 1 and "does not know the token" in wrong.stderr, wrong
+    done = run("gateway", "setup", "discord", stdin="good\n")
+    assert done.returncode == 0 and "Message Content Intent is off" in done.stdout, done
+    assert [b["d"]["intents"] for b in DiscordApi.begun] == [1 << 9 | 1 << 12 | 1 << 15, 1 << 9 | 1 << 12]
+
+    asked = DiscordApi.write("hello")
+    answer = DiscordApi.said("heard: hello")
+    assert answer["message_reference"]["message_id"] == asked and answer["allowed_mentions"]["parse"] == ["users"], answer
+
+    # In a server: by a mention of the bot, or of the role it brought. Threads go by their parent's rules.
+    server = {"guild_id": "9", "member": {"nick": "Annie", "roles": ["3"]}}
+    DiscordApi.write("nobody asked it", channel="90", **server)
+    DiscordApi.write("<@77> one", channel="90", mentions=[{"id": "77"}], **server)
+    DiscordApi.said("heard: one", "90")
+    assert "Annie (id 5)" in json.dumps(Provider.asked[-1]["messages"][-1])
+    DiscordApi.write("<@&700> two", channel="91", mention_roles=["700"], **server)
+    DiscordApi.said("heard: two", "91")
+    # It goes on in a thread without being called again.
+    DiscordApi.write("three", channel="91", **server)
+    DiscordApi.said("heard: three", "91")
+    assert "nobody asked" not in json.dumps(Provider.asked)
+    DiscordApi.write("<@77> from a program", channel="90", mentions=[{"id": "77"}], webhook_id="8", **server)
+
+    # The connection breaks: the session goes on, and what was sent meanwhile comes.
+    before = DiscordApi.seq
+    DiscordApi.socket.end(1001)
+    deadline = time.time() + 15
+    while DiscordApi.begun[-1]["op"] != 6 or DiscordApi.seq == before:
+        assert time.time() < deadline, DiscordApi.begun
+        time.sleep(0.05)
+    assert DiscordApi.begun[-1]["d"]["seq"] == before and DiscordApi.begun[-1]["d"]["session_id"] == "s1", DiscordApi.begun
+    DiscordApi.refused["/channels/50/messages"] = 429, {"message": "slow down", "retry_after": 0.3}
+    DiscordApi.write("after it broke")
+    time.sleep(1)
+    DiscordApi.refused.clear()
+    DiscordApi.said("heard: after it broke")
+
+    # Long ones in parts, each with a number that tells a second try from the first.
+    words = [f"word{i}" for i in range(600)]
+    DiscordApi.write(" ".join(words))
+    parts = [DiscordApi.said("word") for _ in range(3)]
+    assert "".join(p["content"] for p in parts).split() == ["heard:"] + words and len({p["nonce"] for p in parts}) == 3, parts
+    assert all(len(p["content"]) <= 2000 for p in parts) and "message_reference" not in parts[1]
+
+    # One that can never go is given up, and the next goes.
+    DiscordApi.refused["/channels/50/messages"] = 403, {"message": "Cannot send messages to this user", "code": 50007}
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+    DiscordApi.write("unwanted")
+    program.until(lambda m: "Cannot send messages to this user" in json.dumps(m))
+    assert program.leave() == 0
+    DiscordApi.refused.clear()
+    DiscordApi.write("wanted")
+    DiscordApi.said("heard: wanted")
+    assert len(DiscordApi.beats) > 3 and DiscordApi.beats[-1] >= before, DiscordApi.beats
+    assert "from a program" not in json.dumps(Provider.asked)
+    stop(process)
+    assert process.wait(10) == 0
+    checked(env, root, "discord")
+
+
+class SlackApi(Upgraded):
+    came = []
+    refused = {}
+    address = None
+    acked = []
+    opened = 0
+    last = 0
+
+    def welcome(self):
+        self.say(type="hello", num_connections=1)
+
+    def heard(self, message):
+        SlackApi.acked.append(message["envelope_id"])
+
+    @classmethod
+    def write(cls, text, channel="D1", kind="im", **more):
+        cls.last += 1
+        ts = f"{int(time.time())}.{cls.last:06}"
+        cls.socket.say(type="events_api", envelope_id=f"e{cls.last}", accepts_response_payload=False, payload={"event": {
+            "type": "message", "channel": channel, "channel_type": kind, "user": "U5", "text": text, "ts": ts, **more}})
+        return ts
+
+    @classmethod
+    def said(cls, text):
+        return cls.until(lambda path, body: path == "/chat.postMessage" and text in body["markdown_text"])
+
+    def take(self, body):
+        app = self.path == "/apps.connections.open"
+        if self.headers["Authorization"] != ("Bearer xapp-good" if app else "Bearer xoxb-good"):
+            self.reply(200, ok=False, error="invalid_auth")
+        elif app:
+            SlackApi.opened += 1
+            self.reply(200, ok=True, url=SlackApi.address.replace("http", "ws") + "/link")
+        elif self.path == "/auth.test":
+            self.reply(200, ok=True, user="nc", user_id="U0", bot_id="B0")
+        elif self.path == "/users.info?user=U5":
+            self.reply(200, ok=True, user={"name": "ana", "profile": {"display_name": "Ana"}})
+        else:
+            self.reply(200, ok=True)
+
+
+def slack(run, env, root):
+    """An app in private and in a channel, whose threads are its conversations."""
+    SlackApi.address = SlackApi.serve()
+    settings(root, slack={"api": SlackApi.address, "allowed_users": ["U5"]})
+    process = serving(env)
+    process.stdout.readline()
+    wrong = run("gateway", "setup", "slack", stdin="xapp-good\nxoxb-bad\n")
+    assert wrong.returncode == 1 and "does not take the token for auth.test" in wrong.stderr, wrong
+    manifest = re.search(r"paste (\S+/manifest.json)\.", wrong.stdout)[1]
+    with open(manifest) as f:
+        assert json.load(f)["settings"]["socket_mode_enabled"]
+    done = run("gateway", "setup", "slack", stdin="xapp-good\nxoxb-good\n")
+    assert done.returncode == 0 and "connected as nc" in done.stdout, done
+
+    SlackApi.write("a &lt;b&gt; c")
+    answer = SlackApi.said("heard: a <b> c")
+    assert answer["channel"] == "D1" and "thread_ts" not in answer, answer
+    assert "Ana (id U5)" in json.dumps(Provider.asked[-1]["messages"][-1])
+
+    # In a channel a mention opens a thread, where it goes on without one.
+    SlackApi.write("nobody asked it", "C1", "channel")
+    root_ts = SlackApi.write("<@U0> one", "C1", "channel")
+    answer = SlackApi.said("heard: one")
+    assert (answer["channel"], answer["thread_ts"]) == ("C1", root_ts), answer
+    SlackApi.write("two", "C1", "channel", thread_ts=root_ts)
+    assert SlackApi.said("heard: two")["thread_ts"] == root_ts
+    assert "heard: one" in json.dumps(Provider.asked[-1]["messages"])
+    other = SlackApi.write("<@U0> three", "C1", "channel")
+    assert SlackApi.said("heard: three")["thread_ts"] == other
+    asked = json.dumps(Provider.asked)
+    assert "heard: one" not in json.dumps(Provider.asked[-1]["messages"]) and "nobody asked" not in asked
+
+    asked = SlackApi.write("slow")
+    SlackApi.until(lambda path, body: path == "/reactions.add" and body["timestamp"] == asked)
+    SlackApi.write("!stop")
+    SlackApi.said("Stopped.")
+
+    # Slack moves the connection now and then, and what is not acknowledged it sends again.
+    before = SlackApi.opened
+    SlackApi.socket.say(type="disconnect", reason="refresh_requested")
+    deadline = time.time() + 15
+    while SlackApi.opened == before or SlackApi.socket.close_connection is None:
+        assert time.time() < deadline
+        time.sleep(0.05)
+    time.sleep(0.3)
+    SlackApi.refused["/chat.postMessage"] = 503, {"ok": False, "error": "service_unavailable"}
+    SlackApi.write("after it moved")
+    time.sleep(0.5)
+    SlackApi.refused.clear()
+    SlackApi.said("heard: after it moved")
+    assert SlackApi.acked == [f"e{i + 1}" for i in range(SlackApi.last)], SlackApi.acked
+    SlackApi.socket.say(type="disconnect", reason="link_disabled")
+    deadline = time.time() + 10
+    while "Socket Mode is off" not in run("channels", "slack").stdout:
+        assert time.time() < deadline
+        time.sleep(0.1)
+    stop(process)
+    assert process.wait(10) == 0
+    checked(env, root, "slack")
+
+
+def telegram(run, env, root):
+    """A bot from its setup on: who is let in, what they are answered, and what a stop does to that."""
+    settings(root, telegram={"api": BotApi.serve()})
+    process = serving(env)
+    process.stdout.readline()
+    assert "telegram: not set up" in run("channels").stdout
+
+    wrong = run("gateway", "setup", "telegram", stdin="77:bad\n")
+    assert wrong.returncode == 1 and "@BotFather" in wrong.stdout and "does not know the token" in wrong.stderr, wrong
+    done = run("gateway", "setup", "telegram", stdin="77:good\n")
+    assert done.returncode == 0 and "connected as @nc_bot" in done.stdout, done
+    secret = posixpath.join(root, ".nodecode/odin/channels/telegram.token")
+    assert is_private(secret)
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
+        assert "77:good" not in f.read()
+
+    # Nobody knows them: in a group nothing is said, in private there is a code.
+    group = {"id": -9, "type": "supergroup", "title": "All"}
+    BotApi.write("@nc_bot hello from outside", chat=group)
+    asked = BotApi.write("hello")
+    met = BotApi.said("I do not know you yet")
+    assert met["chat_id"] == 5 and met["reply_parameters"]["message_id"] == asked, met
+    listed = run("channels", "telegram").stdout
+    assert "asks to be let in: Ana (id 5)" in listed and "in the chat -9" in listed, listed
+    code = re.search(r"runs me: (\w+)", met["rich_message"]["markdown"])[1]
+    assert code not in listed and not Provider.asked
+    assert run("channels", "pair", "telegram", "ABCDEFGH").returncode == 1
+    assert "Ana (id 5) may talk" in run("channels", "pair", "telegram", code).stdout
+    BotApi.said("You are let in")
+
+    asked = BotApi.write("what is up")
+    answer = BotApi.said("heard: what is up")
+    assert answer["reply_parameters"]["message_id"] == asked, answer
+    prompt = [m for m in Provider.asked[-1]["messages"] if m["role"] == "user"][-1]["content"]
+    assert "[telegram, a private chat: Ana (id 5) writes" in prompt, prompt
+    assert "message_id" not in str(BotApi.came), "it was answered twice"
+
+    # A group hears it when it is called, and is a conversation of its own.
+    BotApi.write("nobody asked it", chat=group)
+    BotApi.write("@nc_bot you there", chat=group, reply_to_message={"message_id": 1, "text": "an old story", "from": {"id": 6}})
+    assert BotApi.said("heard: you there")["chat_id"] == -9
+    asked = Provider.asked[-1]["messages"]
+    assert "> an old story" in asked[-1]["content"] and "what is up" not in json.dumps(asked) and "nobody asked" not in json.dumps(asked), asked
+    BotApi.write("in a topic", chat=group, is_topic_message=True, message_thread_id=3, reply_to_message={"message_id": 1, "from": {"id": 77}})
+    assert BotApi.said("heard: in a topic")["message_thread_id"] == 3
+
+    # What it is told to do rather than asked.
+    BotApi.write("slow")
+    BotApi.until(lambda path, body: path.endswith("/sendChatAction") and body["chat_id"] == 5)
+    BotApi.write("slow too")
+    BotApi.write("/stop")
+    # The one that runs, and the one that never came to.
+    BotApi.said("Stopped.")
+    BotApi.said("Stopped.")
+    BotApi.write("!new")
+    BotApi.said("We begin afresh")
+    BotApi.write("after that")
+    BotApi.said("heard: after that")
+    assert "what is up" not in json.dumps(Provider.asked[-1]["messages"])
+    BotApi.write("/models")
+    BotApi.said("There is no !models here")
+    settings(root, telegram={"owner": 5, "token_file": secret})
+    BotApi.write("/models")
+    BotApi.said("fake/m")
+    BotApi.write("/web")
+    BotApi.said("There is no !web here")
+    BotApi.write("", photo=[{"file_id": "p"}])
+    BotApi.said("I can only read text")
+
+    # Too much for one message, and more than Telegram can show as it is meant.
+    # Numbered, as what repeats itself is taken for a model that lost its way.
+    words = [f"word{i}" for i in range(1000)]
+    BotApi.write(" ".join(words))
+    BotApi.said("word1 word2")
+    BotApi.refused["/sendRichMessage"] = 400, {"ok": False, "error_code": 400, "description": "too many blocks"}
+    BotApi.write(" ".join(words))
+    plain = [BotApi.until(lambda path, body: path.endswith("/sendMessage"))["text"] for _ in range(2)]
+    assert "".join(plain).split() == ["heard:"] + words and max(map(len, plain)) <= 4096
+    BotApi.refused.clear()
+
+    # An answer that could not go out, and a turn cut off, both outlast the process.
+    BotApi.refused.update({"/sendRichMessage": (500, {"ok": False}), "/sendMessage": (500, {"ok": False})})
+    BotApi.write("keep this")
+    BotApi.write("@nc_bot " + evaluate('nc.print(nc.sh("touch began; sleep 30"))'), chat=group)
+    began = posixpath.join(root, ".nodecode/odin/channels/telegram/began")
+    deadline = time.time() + 20
+    while not os.path.exists(began) or "heard: keep this" not in open(secret.replace(".token", ".json")).read():
+        assert time.time() < deadline, "it never came to that"
+        time.sleep(0.05)
+    process.kill()
+    process.wait()
+    BotApi.refused.clear()
+    BotApi.came.clear()
+    # As an older program would have left the cell: this one brings its own.
+    cell = posixpath.join(root, ".nodecode/odin/cells/telegram")
+
+    def from_older():
+        with open(cell + "/.bundled") as f:
+            digest = f.readline()
+        with open(cell + "/.bundled", "w") as f:
+            f.write(digest + "older\n")
+
+    from_older()
+    process = serving(env)
+    process.stdout.readline()
+    with open(cell + "/.bundled") as f:
+        assert "older" not in f.read()
+    assert BotApi.said("heard: keep this")["chat_id"] == 5
+    assert BotApi.said("[interrupted")["chat_id"] == -9
+    time.sleep(0.5)
+    assert not [p for p, _ in BotApi.came if "Message" in p], BotApi.came
+
+    # Taken back; and only a channel's cell speaks for a chat.
+    assert "may not talk" in run("channels", "unpair", "telegram", "5").stdout
+    settings(root, telegram={"owner": 6})
+    BotApi.write("still there")
+    BotApi.said("I do not know you yet")
+    out = run(stdin=evaluate("nc.hear({room = \"5\", user = \"6\", id = \"1\", text = \"hi\"})"))
+    assert "speaks for a chat" in out.stdout, out
+    settings(root, telegram={"pairing": "yes"})
+    assert "pairing must be true or false" in run("cells", "telegram", "on").stdout
+    settings(root, telegram={"pairing": True})
+
+    # Another home's organism, or one kept in memory, does not answer for this one.
+    assert run("--ephemeral", stdin="alone").returncode == 0
+    assert "telegram" not in run("--ephemeral", stdin="alone").stderr
+    assert run("profile", "create", "other", "--clone-all").returncode == 0
+    with open(posixpath.join(root, ".nodecode/profiles/other/odin/cells.off")) as f:
+        assert "telegram" in f.read().split()
+    stop(process)
+    assert process.wait(10) == 0
+
+    # One that was edited is its person's.
+    from_older()
+    with open(cell + "/telegram.odin", "a") as f:
+        f.write("// mine\n")
+
+    # With nothing running, a setup leaves the system's service behind it.
+    settings(root, telegram={"owner": 5})
+    if WINDOWS:
+        done = run("gateway", "setup", "telegram", stdin="77:good\n")
+        assert done.returncode == 0 and "only while" in done.stdout, done
+    else:
+        with Systemd(env, root):
+            done = run("gateway", "setup", "telegram", stdin="77:good\n")
+            assert done.returncode == 0 and "only while" not in done.stdout, done
+            BotApi.write("anybody home")
+            BotApi.said("heard: anybody home")
+    with open(cell + "/telegram.odin") as f:
+        assert f.read().endswith("// mine\n")
+    checked(env, root, "telegram")
+
+
+def checked(env, root, name):
+    """The unit tests of a cell that comes with nodecode, against what was generated for it."""
+    sdk = posixpath.join(root, "cache/nodecode/odin/sdk")
+    if not os.path.isdir(posixpath.join(sdk, "nc")):
+        sdk = next(os.path.dirname(folder) for folder, _, files in os.walk(posixpath.join(root, "cache")) if "nc.odin" in files)
+    out = subprocess.run([env.get("NODECODE_ODIN", "odin"), "test", posixpath.join(HERE, "../cells", name), "-vet", f"-out:{root}/{name}-test",
+                          f"-collection:nodecode={sdk}", f"-collection:declared={root}/.nodecode/odin/declared"], env=env, text=True, capture_output=True, timeout=120)
+    assert out.returncode == 0, out
+
+
+def cells(run, env, root):
+    """A cell from its first file to its end, one from the hub, and the way back."""
+    folder = posixpath.join(root, ".nodecode/odin/cells")
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say(evaluate('nc.print(nc.cell_make("clock", "Tells the time."))'))
+    term.until("heard: " + folder + "/clock")
+    term.until("› ")
+    with open(folder + "/clock/cell.json", "w") as f:
+        json.dump({"name": "clock", "description": "Tells the time.", "settings": {"zone": {"default": "UTC"}},
+                   "tools": {"clock": {"description": "The time in a place.", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}}}}}, f)
+    with open(folder + "/clock/clock.odin", "w") as f:
+        f.write("""package clock
+import "nodecode:nc"
+import "core:strings"
+command_clock :: proc(args: string) -> string { return nc.setting("zone") }
+tool_clock :: proc(arguments: string) -> string { return arguments }
+hook_tool :: proc(call: string) -> string { return "no deleting here" if strings.contains(call, "rm -rf") else "" }
+run :: proc() {
+	nc.row("clock", "it is noon")
+	nc.notice("the battery is low", .Warning, key = "battery")
+}
+""")
+    term.say(evaluate('nc.print(nc.cell_on("clock"))'))
+    term.until("warning: clock: the battery is low")
+    term.until("heard: clock is on")
+    term.until("› ")
+    term.say('call clock: {"place":"Oslo"}')
+    term.until('heard: {"place":"Oslo"}')
+    asked = Provider.asked[-1]
+    assert [t["function"]["name"] for t in asked["tools"]] == ["eval", "clock"], asked["tools"]
+    prompt = [m for m in asked["messages"] if m["role"] == "user"][-1]["content"]
+    assert "warning: clock.battery: the battery is low" in prompt, prompt
+    term.until("› ")
+    term.say(evaluate('nc.sh("rm -rf nothing")'))
+    term.until("heard: ERROR, not run: no deleting here")
+    term.until("› ")
+    term.say("/clock")
+    term.until("UTC")
+    term.say("/cells clock off")
+    term.until("clock is off")
+    term.say("/clock")
+    term.until("there is no /clock")
+    term.say("without it")
+    term.until("heard: without it")
+    assert len(Provider.asked[-1]["tools"]) == 1 and "battery" not in Provider.asked[-1]["messages"][-1]["content"]
+    term.until("› ")
+
+    # A cell of the Lisp build: what it declares is written, and the rest is asked for.
+    lisp = posixpath.join(root, "nodecode-lamp")
+    os.makedirs(lisp)
+    with open(lisp + "/cell.lisp", "w") as f:
+        f.write(LAMP)
+    shop = Server(("127.0.0.1", 0), Lamp)
+    threading.Thread(target=shop.serve_forever, daemon=True).start()
+    ported = run("cells", "port", lisp)
+    assert ported.returncode == 0 and "2 settings, 1 tools, 1 commands, and 1 constants" in ported.stdout, ported
+    assert "is there already" in run("cells", "port", lisp).stdout
+    with open(root + "/lamp-key", "w") as f:
+        f.write("sesame\n")
+    path = root + "/.nodecode/config.jsonc"
+    with open(path) as f:
+        config = f.read()
+    lamp = {"lamp": {"url": f"http://127.0.0.1:{shop.server_port}", "key_file": root + "/lamp-key"}}
+    with open(path, "w") as f:
+        f.write(config[:config.rindex("}")].rstrip().rstrip(",") + ', "cells": ' + json.dumps(lamp) + "}")
+    unfinished = run("cells", "lamp", "on")
+    assert "Undeclared name: light" in unfinished.stdout, unfinished
+    with open(folder + "/lamp/rest.odin", "w") as f:
+        f.write("""package lamp
+import own "declared:lamp"
+import "core:fmt"
+import "nodecode:nc"
+light :: proc(call: own.Lamp_Set_Call) -> string {
+	s := own.settings()
+	r := nc.http(fmt.tprintf("%s%s?%s=%d", s.url, PATH, call.room, call.level), headers = {{"X-Key", s.key.? or_else ""}})
+	return fmt.tprintf("%d %s", r.status, r.body)
+}
+report :: proc(args: string) -> string { return "the lamp is lit" }
+""")
+    finished = run("cells", "lamp", "on")
+    assert "lamp is on" in finished.stdout, finished
+    term.say('call lamp_set: {"room":"hall"}')
+    term.until("heard: 200 /set?hall=5 with sesame")
+    term.until("› ")
+    term.say('call lamp_set: {"room":"hall","level":11}')
+    term.until("heard: ERROR, not run: level must be one of")
+    term.until("› ")
+    term.say(evaluate(f'nc.print(nc.cell_port("{lisp}"))'))
+    term.until("lamp is there already")
+    term.until("› ")
+    term.say("/lamp")
+    term.until("the lamp is lit")
+
+    # The hub: what is shown is what is installed.
+    server = Server(("127.0.0.1", 0), Hub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    far = posixpath.join(root, "far")
+    os.makedirs(far)
+    with open(far + "/cell.json", "w") as f:
+        json.dump({"name": "greeter", "description": "Greets."}, f)
+    with open(far + "/greeter.odin", "w") as f:
+        f.write('package greeter\ncommand_hail :: proc(args: string) -> string { return "hail" }\n')
+    git = ["git", "-C", far, "-c", "user.name=x", "-c", "user.email=x@localhost"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"]):
+        subprocess.run([*git, *args], check=True)
+    commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "config", "--file", root + "/.gitconfig", f"url.file://{far}.insteadOf", "https://cells.test/greeter"], check=True)
+    Hub.cells = [{"name": "greeter", "description": "Greets.", "git": "https://cells.test/greeter", "commit": commit},
+                 {"name": "liar", "description": "Something else.", "git": "https://cells.test/greeter", "commit": commit}]
+    term.say("/quit")
+    term.tty.wait()
+    env.update(NODECODE_HUB_INDEX=f"http://127.0.0.1:{server.server_port}/index", NODECODE_COMMUNITY_INDEX=f"http://127.0.0.1:{server.server_port}/community")
+    looked = run("add", "nc://greeter")
+    assert looked.returncode == 1 and commit in looked.stdout and "nothing is installed" in looked.stdout, looked
+    assert not os.path.exists(folder + "/greeter")
+    assert run("add", "nobody", "--yes").returncode == 1
+    lied = run("add", "liar", "--yes")
+    assert lied.returncode == 1 and "is not installed: cell.json names it" in lied.stdout, lied
+    added = run("add", "greeter", "--yes")
+    assert added.returncode == 0 and "greeter is on" in added.stdout, added
+    listed = run("cells").stdout
+    assert re.search(r"clock +off", listed) and re.search(r"greeter +on +Greets.; from https://cells.test/greeter", listed), listed
+    # Back to before it, in a home whose organism ended in between.
+    states = run("generations").stdout
+    number = re.search(r"(\d+)  \S+  clock turned on", states)[1]
+    back = run("rollback", number)
+    assert back.returncode == 0 and "greeter came later, and is off" in back.stdout, back
+    listed = run("cells").stdout
+    assert re.search(r"clock +on", listed) and re.search(r"greeter +off", listed), listed
+    assert run("rollback", "99").returncode == 1
+
+    # Two starts that died early: the third loads nothing, and says so.
+    ended(root)
+    with open(posixpath.join(root, ".nodecode/odin/starting"), "w") as f:
+        f.write("2")
+    careful = run(stdin="hello")
+    assert careful.returncode == 0 and "loaded nothing that is kept" in careful.stderr, careful
+    assert run(stdin="hello").stderr == ""
+
+    # A start without a compiler never came to what is kept, so it counts against none of it.
+    compiler = env.get("NODECODE_ODIN", "odin")
+    env["NODECODE_ODIN"] = "/nowhere"
+    for _ in range(3):
+        assert "needs its compiler" in run("cells").stderr
+    env["NODECODE_ODIN"] = compiler
+    listed = run("cells")
+    assert "lamp" in listed.stdout and "died early" not in listed.stdout + listed.stderr, listed
+
+
+def memory(run, env, root):
+    """What one session keeps, the next begins with."""
+    kept = run(stdin=evaluate('nc.remember("deploy-day", "Deploys happen on Tuesdays.", "Never on a Friday.")'))
+    assert kept.returncode == 0, kept
+    run(stdin="hello")
+    assert "deploy-day" in Provider.asked[-1]["messages"][0]["content"], Provider.asked[-1]["messages"][0]
+    assert "Never on a Friday." in run(stdin=evaluate('nc.print(nc.help("deploy-day"))')).stdout
+    assert run("forget", "deploy-day").returncode == 0
+    assert run("forget", "deploy-day").returncode == 1
+    run(stdin="hello")
+    assert "deploy-day" not in Provider.asked[-1]["messages"][0]["content"]
+
+
+def questions(run, env, root):
+    """Evaluated code asks the person, and a pipe has nobody to ask."""
+    ask = evaluate('said, ok := nc.ask("Send it?", "yes", "not now", detail = "to everyone"); nc.print(said, ok)')
+    assert "heard:  false" in run(stdin=ask).stdout
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say(ask)
+    term.until("? Send it?")
+    assert "to everyone" in term.until("2  not now")
+    term.say("7")
+    term.until("answer with the number")
+    # Another client may answer, and only with one of the choices.
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+    program.say(type="set_session_subscriptions", subscriptions=[], answers=True)
+    asked = program.until(lambda m: m["payload"]["type"] == "organism.questions")[0]["payload"]["questions"][0]
+    assert asked["choices"] == ["yes", "not now"] and asked["title"] == "Send it?", asked
+
+    def reply(command, **more):
+        program.say(type="answer_question", command_id=command, **more)
+        return program.until(result(command))[0]["payload"]["result"]["code"]
+
+    question = asked["question_id"]
+    assert reply("a", question_id=question, session_id=asked["session_id"], answer="maybe") == "unknown_choice"
+    assert reply("b", question_id="q-99", answer="yes") == "unknown_question"
+    assert reply("c", question_id=question, session_id="s-other", answer="yes") == "question_session_mismatch"
+    term.say("2")
+    term.until("heard: not now true")
+    term.until("› ")
+    assert program.until(lambda m: m["payload"]["type"] == "organism.questions")[0]["payload"]["questions"] == []
+    assert program.leave() == 0
+    # Nobody answers: the code goes on without.
+    term.say(evaluate('nc.print(nc.ask("Quick?", seconds = 1) == "")'))
+    term.until("that question is closed")
+    term.until("heard: true")
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+
+    # The full screen puts it up by itself; the row stands over the footer.
+    term = Screen(env, root)
+    term.until("commands")
+    term.keys(evaluate('nc.row("tide", "high at nine"); nc.print(nc.ask("Send it?", "yes", "not now", detail = "to everyone"))') + "\r")
+    term.until("1  yes")
+    term.until("to everyone")
+    term.until("high at nine")
+    term.keys(ESC)
+    term.until("a question waits")
+    term.keys("/questions\r")
+    term.until("2  not now")
+    # An Enter that was typed before it could be read is not an answer.
+    term.keys("\r")
+    time.sleep(0.3)
+    term.until("2  not now")
+    term.keys("2")
+    term.until("heard: not now")
+    # A cell is turned on from its list.
+    term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
+    term.until("lamp")
+    term.until("Completed in")
+    term.keys("/cells\r")
+    term.until("off · Lights up.")
+    term.keys("\r")
+    term.until("on · Lights up.")
+    term.keys(ESC)
+    term.gone("on · Lights up.")
+    term.keys("/lam")
+    term.until("/lamp")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    if WINDOWS:
+        # Nothing asks a program there to end; it is ended.
+        term.tty.wait()
+    else:
+        term.leave()
+
+
+def profiles(run, env, root):
+    """Homes of their own: which one a launch runs, and going from one to another."""
+    base = posixpath.join(root, ".nodecode")
+
+    def runs_in(*args, **more):
+        said = subprocess.run([BINARY, *args, "profile"], env=dict(env, **more), text=True, capture_output=True, timeout=30).stdout
+        return next((line.split()[1] for line in said.splitlines() if line.startswith("*")), None)
+
+    assert run("profile", "create", "work").returncode == 0
+    assert run("-p", "gone", "doctor").returncode == 2
+    assert run("profile", "sing").returncode == 2
+    assert runs_in() == "default" and runs_in("-p", "work") == "work"
+    assert run("profile", "use", "work").returncode == 0
+    assert runs_in() == "work" and runs_in("-p", "default") == "default" and runs_in(NODECODE_HOME=base) == "default"
+
+    # A session of the active profile is that home's, and holds it while it runs.
+    program = Program(env, root, "rpc")
+    session = program.until(lambda m: True)[0]["session_id"]
+    program.say(type="start_turn", request={"prompt": "for work"})
+    program.until(fact("turn.completed"))
+    assert "serves work" in run("-p", "default", "profile", "delete", "work", "--yes").stderr
+    # Another active profile does not move it.
+    assert run("profile", "use", "default").returncode == 0
+    program.say(type="start_turn", request={"prompt": "still for work"})
+    program.until(fact("turn.completed"))
+    assert program.leave() == 0
+    assert session in run("-p", "work", "sessions").stdout and session not in run("sessions").stdout
+
+    # A home of the person's own, that no profile has the name of.
+    own = posixpath.join(root, "own")
+    os.makedirs(own)
+    with open(posixpath.join(base, "config.jsonc")) as f, open(posixpath.join(own, "config.jsonc"), "w") as g:
+        g.write(f.read())
+    said = subprocess.run([BINARY], input="hello", env=dict(env, NODECODE_HOME="own"), cwd=root, text=True, capture_output=True, timeout=30)
+    assert "heard: hello" in said.stdout and os.path.exists(posixpath.join(own, "odin/history.db")), said
+
+    # From a shell into another, in its place.
+    term = Screen(env, root)
+    term.until("default ·")
+    term.keys("/profile switch gone\r")
+    term.until("there is no profile gone")
+    term.keys("/profile\r")
+    term.until(posixpath.join(base, "profiles/work"))
+    term.until("exit 0")
+    term.keys(ESC)
+    term.gone("exit 0")
+    term.keys("/profile switch work\r")
+    term.until("work ·")
+    term.keys("\x03")
+    term.leave()
+
+    if not WINDOWS:
+        wrapper = subprocess.run([posixpath.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
+        assert session in wrapper.stdout, wrapper
+    deadline = time.time() + 10
+    while (said := run("profile", "delete", "work", "--yes")).returncode:
+        assert "serves work" in said.stderr and time.time() < deadline, said
+        time.sleep(0.1)
+    assert not os.path.exists(posixpath.join(base, "profiles/work"))
+
+
+class Systemd:
+    """The stand-in that runs one unit for real."""
+
+    def __init__(self, env, root):
+        fakes, self.state = posixpath.join(root, "fakes"), posixpath.join(root, "systemd")
+        os.makedirs(fakes)
+        os.makedirs(self.state)
+        for name in ("systemctl", "loginctl", "journalctl"):
+            os.symlink(posixpath.join(HERE, "systemctl"), posixpath.join(fakes, name))
+        env.pop("XDG_CONFIG_HOME", None)
+        env.update(PATH=fakes + ":" + env["PATH"], FAKE_SYSTEMD=self.state)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        open(posixpath.join(self.state, "stopped"), "w").close()
+        if os.path.exists(posixpath.join(self.state, "pid")):
+            try:
+                kill(self.kept())
+            except ProcessLookupError:
+                pass
+
+    def kept(self):
+        with open(posixpath.join(self.state, "pid")) as f:
+            return int(f.read())
+
+
+def gateway(run, env, root):
+    """The system's own service: on, the clients that outlive a restart, and off."""
+    systemd = Systemd(env, root)
+    state, kept = systemd.state, systemd.kept
+
+    def calls():
+        with open(posixpath.join(state, "calls")) as f:
+            return f.read()
+
+    with systemd:
+        assert run("gateway").stdout.startswith("off:")
+        assert run("gateway", "off").returncode == 1 and run("gateway", "sing").returncode == 2
+
+        # Turned on beside a shell, it waits for that one's organism to end.
+        program = Program(env, root, "rpc")
+        program.until(lambda m: True)
+        first = organism(root)
+        said = run("gateway", "on")
+        assert said.returncode == 0 and f"waiting: process {first} is the organism" in said.stdout, said
+        assert "goes on after you log out" in said.stdout
+        assert program.leave() == 0
+        deadline = time.time() + 20
+        while f"process {kept()} serves" not in run("gateway").stdout:
+            assert time.time() < deadline, run("gateway")
+            time.sleep(0.1)
+        assert run(stdin="hello").returncode == 0 and organism(root) == kept()
+        units = posixpath.join(root, ".config/systemd/user")
+        unit, = os.listdir(units)
+        checked = subprocess.run(["systemd-analyze", "verify", "--user", posixpath.join(units, unit)], env=dict(env, XDG_RUNTIME_DIR=state), text=True, capture_output=True) if shutil.which("systemd-analyze") else None
+        assert checked is None or checked.returncode == 0 and unit not in checked.stderr, checked
+
+        # A shell goes on with the one that comes back, and starts none of its own.
+        term = Screen(env, root)
+        term.until("commands")
+        before = kept()
+        assert run("gateway", "restart").returncode == 0
+        assert kept() != before
+        term.until("the organism is back")
+        term.keys("after\r")
+        term.until("heard: after")
+        assert organism(root) == kept()
+
+        # From inside it, a stop would end what asked for it.
+        with open("/proc/self/cgroup") as f:
+            group = next((line.strip().split("::")[1] for line in f if "::" in line), None)
+        if group:
+            env["FAKE_GROUP"] = group
+            assert "runs inside that gateway" in run("gateway", "off").stderr
+            env.pop("FAKE_GROUP")
+
+        # Off, the client's own organism takes over at once.
+        term.gone("the organism is back")
+        started = time.time()
+        assert run("gateway", "off").returncode == 0
+        term.until("the organism is back")
+        term.keys("without it\r")
+        term.until("heard: without it")
+        assert time.time() - started < 10 and os.listdir(units) == []
+        assert "loginctl enable-linger" in calls()
+
+        # Somebody else's unit of that name is left alone.
+        with open(posixpath.join(units, unit), "w") as f:
+            f.write("[Unit]\n")
+        assert "did not write" in run("gateway", "on").stderr
+        assert run("gateway", "off").returncode == 1 and os.path.exists(posixpath.join(units, unit))
+        term.keys("\x03")
+        term.leave()
+        os.remove(posixpath.join(units, unit))
+
+        # What is within reach from elsewhere is there with no shell open.
+        config = posixpath.join(root, ".nodecode/config.jsonc")
+        with open(config) as f:
+            text = f.read()
+        with open(config, "w") as f:
+            f.write(text.replace('"general":', '"link": {"relay": "ws://127.0.0.1:1/line"}, "general":', 1))
+        said = run("link", "on").stdout
+        assert "there is no line" in said and os.listdir(units) == [unit], said
+
+
+def updates(run, env, root):
+    """An install, the releases it takes and those it leaves, and the gateway that follows."""
+    # On its own compiler, as on a machine that has none.
+    compiler = os.path.realpath(shutil.which(env.pop("NODECODE_ODIN", "odin")))
+    host, into = f"{root}/host", f"{root}/" + ("local/Programs/nodecode-odin" if WINDOWS else ".local/share/nodecode-odin")
+    exe, platform, sh = (".exe", "x86_64-windows", posixpath.join(git_root(), "bin/sh.exe")) if WINDOWS else ("", "x86_64-linux", "sh")
+    begun = f"{into}/bin/nodecode-odin.exe" if WINDOWS else f"{root}/.local/bin/nodecode-odin"
+    address = ("file:///" if WINDOWS else "file://") + host
+    if WINDOWS:
+        # Alone, a compiler finds the rest of itself so.
+        env.update(LOCALAPPDATA=f"{root}/local", ODIN_ROOT=os.path.dirname(compiler), PATH=os.path.dirname(compiler) + os.pathsep + env["PATH"])
+        with open(compiler, "rb") as f:
+            of_a_release = f.read()
+        with open(posixpath.join(os.environ["SystemRoot"], "System32/hostname.exe"), "rb") as f:
+            broken = f.read()
+    else:
+        of_a_release = f'#!/bin/sh\nexec {compiler} "$@"\n'.encode()
+        broken = b"#!/bin/sh\necho broken\n"
+    os.makedirs(host)
+    with open(BINARY, "rb") as f:
+        program = f.read()
+    stamped = run("--version").stdout.split()[1]
+    assert run("update").returncode == 1 and "source build" in run("doctor").stdout
+
+    def pack(sign, made, spoil=None):
+        """A release that is this program under another label of the same length."""
+        label = (sign * len(stamped))[:len(stamped)]
+        name = f"nodecode-odin-{label}-{platform}"
+        with tempfile.TemporaryDirectory() as work:
+            tree = posixpath.join(work, name)
+            os.makedirs(posixpath.join(tree, "odin"))
+            for file, text in (
+                ("odin/odin" + exe, of_a_release),
+                ("nodecode-odin" + exe, broken if spoil == "program" else program.replace(stamped.encode(), label.encode())),
+            ):
+                with open(posixpath.join(tree, file), "wb") as f:
+                    f.write(text)
+                os.chmod(f.name, 0o755)
+            with open(posixpath.join(tree, "release"), "w") as f:
+                f.write(f"{label} {made}\n")
+            shutil.copy(posixpath.join(HERE, "../release/install.sh"), tree)
+            with tarfile.open(posixpath.join(host, name + ".tar.gz"), "w:gz", compresslevel=1) as t:
+                t.add(tree, name)
+        with open(t.name, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        with open(t.name + ".sha256", "w") as f:
+            f.write(f"{'0' * 64 if spoil == 'sum' else digest}  {name}.tar.gz\n")
+        point(label, made)
+        return label
+
+    def point(label, made):
+        with open(posixpath.join(host, "nodecode-odin-stable-" + platform), "w") as f:
+            f.write(f"{label} {made}\n")
+
+    def current():
+        if not WINDOWS:
+            return os.readlink(posixpath.join(into, "current"))
+        with open(posixpath.join(into, "current")) as f:
+            return f.read().strip()
+
+    def nodecode(*words, stdin=""):
+        return subprocess.run([begun, *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=40)
+
+    def install(*words):
+        return subprocess.run([sh, posixpath.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
+
+    first = pack("a1", 100)
+    assert "--from" in install().stderr
+    assert "https://" in install("--from", "http://plain.example").stderr
+    installed = install("--from", address)
+    assert installed.returncode == 0 and "not on your PATH" in installed.stdout, installed
+    assert nodecode("--version").stdout == f"nodecode-odin {first}\n"
+    doctor = nodecode("doctor").stdout
+    assert f"{first} at {into}; updated from stable of {address}" in doctor and "FAIL" not in doctor, doctor
+    assert nodecode("update").stdout == f"already at {first}\n"
+
+    def goes_on():
+        """What stays the same whoever keeps the gateway: by hand to a release, and back."""
+        # Back to one that is named, and held there until a plain update.
+        said = nodecode("update", first)
+        assert said.returncode == 0 and "held" in said.stdout and current() == first, said
+        assert f"held at {first}" in nodecode("update", "--check").stdout and f"held at {first}" in nodecode("doctor").stdout
+        assert nodecode("update").returncode == 0 and current() == second and "held" not in nodecode("doctor").stdout
+
+        # What does not fit its sum, does not run, or is not there, changes nothing.
+        for sign, spoil, why in (("c3", "sum", "is not what its sha256 says"), ("d4", "program", "does not run here: ")):
+            pack(sign, 300, spoil)
+            said = nodecode("update")
+            assert said.returncode == 1 and why in said.stderr and current() == second, said
+        said = nodecode("update", "e5e5")
+        assert said.returncode == 1 and "has no e5e5" in said.stderr and "held" not in nodecode("doctor").stdout, said
+        assert nodecode("update", "../up").returncode == 2
+        assert not [name for name in os.listdir(into) if name.startswith(".work")]
+        # An older one is not taken for news.
+        point(first, 100)
+        said = nodecode("update")
+        assert said.returncode == 1 and "is older than" in said.stderr and current() == second, said
+
+    if WINDOWS:
+        # Nothing keeps a gateway there. One that somebody runs updates the
+        # install, and stays what it is.
+        second = pack("b2", 200)
+        looked = nodecode("update", "--check").stdout
+        assert second in looked and "newer than " + first in looked and current() == first, looked
+        said = nodecode("update")
+        assert said.returncode == 0 and f"{second} is installed" in said.stdout and current() == second, said
+        assert "heard: after" in nodecode(stdin="after").stdout and nodecode("--version").stdout == f"nodecode-odin {second}\n"
+        goes_on()
+        ended(root)
+        os.utime(posixpath.join(into, first), (0, 0))
+        process = subprocess.Popen([begun, "serve"], env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        STARTED.append(process)
+        third = pack("f6", 400)
+        deadline = time.time() + 70
+        while current() != third or os.path.exists(posixpath.join(into, first)):
+            assert process.poll() is None and time.time() < deadline, (current(), os.listdir(into))
+            time.sleep(0.2)
+        # It runs from the second, so that one stays; its starter goes, and it with it.
+        assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "bin", "current", "host"])
+        served = organism(root)
+        process.kill()
+        deadline = time.time() + 10
+        while str(served) in subprocess.run(["tasklist", "/nh", "/fi", f"pid eq {served}"], text=True, capture_output=True).stdout:
+            assert time.time() < deadline, served
+        return
+
+    with Systemd(env, root) as systemd:
+        assert nodecode("gateway", "on").returncode == 0
+        deadline = time.time() + 20
+        while f"process {systemd.kept()} serves" not in nodecode("gateway").stdout:
+            assert time.time() < deadline, nodecode("gateway")
+            time.sleep(0.1)
+
+        def serves(label, seconds=20):
+            """Waits for the organism to be that release's."""
+            deadline = time.time() + seconds
+            while True:
+                try:
+                    with socket.socket(socket.AF_UNIX) as s:
+                        s.settimeout(5)
+                        s.connect(posixpath.join(root, ".nodecode/odin/gateway.sock"))
+                        if json.loads(s.makefile().readline())["payload"]["version"] == label:
+                            return
+                except (OSError, ValueError):
+                    pass
+                assert time.time() < deadline, (label, current())
+                time.sleep(0.1)
+
+        # A turn that runs is let end; then the gateway starts again as the new one.
+        serves(first)
+        before = systemd.kept()
+        client = Program(env, root, "rpc")
+        client.say(type="start_turn", request={"prompt": evaluate('nc.sh("touch began; until [ -e go ]; do sleep 0.1; done")', yield_time_ms=60000)})
+        while not os.path.exists(posixpath.join(root, "began")):
+            time.sleep(0.05)
+        second = pack("b2", 200)
+        looked = nodecode("update", "--check").stdout
+        assert second in looked and "newer than " + first in looked and current() == first, looked
+        said = nodecode("update")
+        assert said.returncode == 0 and f"{second} is installed" in said.stdout and current() == second, said
+        time.sleep(6)
+        assert systemd.kept() == before
+        open(posixpath.join(root, "go"), "w").close()
+        client.until(fact("turn.completed"))
+        serves(second)
+        client.leave()
+        assert "heard: after" in nodecode(stdin="after").stdout
+
+        goes_on()
+
+        # By itself, half a minute after a start; and what nothing uses goes.
+        serves(second)
+        os.utime(posixpath.join(into, first), (0, 0))
+        third = pack("f6", 400)
+        serves(third, 60)
+        assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "current", "host"])
+
+
+class Socket:
+    """A browser's socket, with none of a browser's manners."""
+
+    def __init__(self, port, path="/gateway", wrap=lambda plain: plain, **headers):
+        self.socket = wrap(socket.create_connection(("127.0.0.1", port), timeout=20))
+        self.file = self.socket.makefile("rb")
+        sent = {"Host": f"127.0.0.1:{port}", "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", **headers}
+        self.socket.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in sent.items()) + "\r\n").encode())
+        self.status = int(self.file.readline().split()[1])
+        self.headers = {}
+        while (line := self.file.readline().strip().decode()):
+            name, _, value = line.partition(": ")
+            self.headers[name.lower()] = value
+
+    def frame(self, first, data):
+        size = len(data)
+        length = bytes([0x80 | size]) if size < 126 else bytes([0xFE]) + struct.pack(">H", size) if size < 65536 else bytes([0xFF]) + struct.pack(">Q", size)
+        mask = os.urandom(4)
+        self.socket.sendall(bytes([first]) + length + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data)))
+
+    def say(self, **message):
+        self.frame(0x81, json.dumps(message).encode())
+
+    def hear(self):
+        """The next message, or None once the other end is done."""
+        head = self.file.read(2)
+        if len(head) < 2 or head[0] & 15 == 8:
+            return None
+        size = head[1] & 127
+        if size > 125:
+            size = int.from_bytes(self.file.read(2 if size == 126 else 8), "big")
+        data = self.file.read(size)
+        return data if head[0] & 15 == 10 else json.loads(data)
+
+    def hear_all(self):
+        """Waits until the other end is done."""
+        while self.hear() is not None:
+            pass
+        return True
+
+
+def fetch(port, path="/web/", method="GET", **headers):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    connection.request(method, path, headers=headers)
+    answer = connection.getresponse()
+    return answer.status, dict((k.lower(), v) for k, v in answer.getheaders()), answer.read().decode()
+
+
+def browse(env, *args):
+    """Drives the page in Chromium, where Playwright is installed."""
+    script = posixpath.join(os.path.dirname(os.path.abspath(__file__)), "page.js")
+    done = subprocess.run(["node", script, *args], env=env, text=True, capture_output=True, timeout=50)
+    if done.returncode == 77:
+        print("e2e: no Playwright here, so no browser opened the page")
+        return
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def web(run, env, root):
+    """The page: who may load it, who may speak on its socket, and the page itself."""
+    work = posixpath.join(root, "a folder & more")
+    os.makedirs(work)
+    # A job in the background ignores Ctrl-C, and what it starts does as well.
+    own_group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)}
+    opener = subprocess.Popen([BINARY, "web"], env=env, cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **own_group)
+    STARTED.append(opener)
+    address = opener.stdout.readline().strip()
+    port, token = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/web/#t=([0-9a-f]{64})&in=\S+", address).groups()
+    port = int(port)
+    kept = posixpath.join(root, ".nodecode/odin/web.json")
+    assert is_private(kept)
+
+    status, headers, body = fetch(port)
+    assert status == 200 and "<title>nodecode</title>" in body and token not in body
+    assert "connect-src 'self'" in headers["content-security-policy"] and headers["x-content-type-options"] == "nosniff"
+    assert fetch(port, "/")[:1] == (302,) and fetch(port, method="HEAD")[2] == ""
+    assert [fetch(port, path)[0] for path in ("/web/../web.json", "/web/none", "/odin")] == [404] * 3
+    assert fetch(port, method="POST")[0] == 405
+    # A site whose name was given this address, and one that dials it.
+    assert fetch(port, Host="evil.example")[0] == 403 and fetch(port, Host=f"evil.example:{port}")[0] == 403
+    assert Socket(port, Origin="http://evil.example").status == 403
+    assert Socket(port, Origin="null").status == 403
+
+    stranger = Socket(port)
+    assert stranger.status == 101 and stranger.headers["sec-websocket-accept"] == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    stranger.say(type="gateway_connect", token="0" * 64)
+    assert stranger.hear()["payload"]["code"] == "unauthorized" and stranger.hear() is None
+    eager = Socket(port)
+    eager.say(type="list_sessions", command_id="x")
+    assert eager.hear()["payload"]["code"] == "unauthorized"
+
+    friend = Socket(port, Origin=f"http://127.0.0.1:{port}")
+    friend.say(type="gateway_connect", token=token)
+    assert friend.hear()["payload"]["type"] == "gateway_connect_ack"
+    # In pieces, with a ping between them.
+    line = json.dumps({"type": "create_session", "command_id": "made", "cwd": work}, indent=1).encode()
+    friend.frame(0x01, line[:20])
+    friend.frame(0x89, b"still there?")
+    friend.frame(0x80, line[20:])
+    assert friend.hear() == b"still there?"
+    made = friend.hear()["payload"]["result"]
+    assert made["status"] == "accepted", made
+    # Longer than a frame's two short lengths.
+    friend.say(type="start_turn", command_id="long", session_id=made["session_id"], request={"prompt": " ".join(map(str, range(20_000)))})
+    assert friend.hear()["payload"]["result"]["status"] == "accepted"
+
+    # Nobody else's connection keeps the organism: the page is one of its clients.
+    browse(env, address)
+    # The next organism has it at the same place.
+    first = organism(root)
+    kill(first)
+    deadline = time.time() + 20
+    while True:
+        try:
+            assert fetch(port)[0] == 200 and organism(root) != first
+            break
+        except OSError:
+            assert time.time() < deadline
+            time.sleep(0.05)
+    assert run("web", "--print").stdout.startswith(address.split("&in=")[0])
+    assert run("web", "sing").returncode == 1 and run("web", "--ephemeral").returncode == 2
+
+    friend = Socket(port)
+    friend.say(type="gateway_connect", token=token)
+    assert friend.hear()["payload"]["type"] == "gateway_connect_ack"
+    assert "links are void" in run("web", "off").stdout and friend.hear() is None and not os.path.exists(kept)
+    try:
+        fetch(port)
+        raise AssertionError("the page is still served")
+    except ConnectionRefusedError:
+        pass
+    stop(opener, signal.SIGINT)
+    opener.wait(10)
+
+
+class Relay:
+    """The relay, as far as a machine and its browsers can tell: a line on one port, browsers on another."""
+
+    def __init__(self, folder):
+        self.certificate = posixpath.join(folder, "relay.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", self.certificate + ".key", "-out", self.certificate], check=True, capture_output=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(self.certificate, self.certificate + ".key")
+        self.lines, self.browsers = socket.create_server(("127.0.0.1", 0)), socket.create_server(("127.0.0.1", 0))
+        self.origin = f"https://localhost:{self.browsers.getsockname()[1]}"
+        self.address = f"ws://127.0.0.1:{self.lines.getsockname()[1]}/line"
+        self.known, self.hellos, self.asked = {}, [], []
+        self.line, self.flows, self.last, self.lock = None, {}, 0, threading.Lock()
+        self.changed = threading.Condition()
+        threading.Thread(target=self.accept, args=(self.lines, self.serve_line), daemon=True).start()
+        threading.Thread(target=self.accept, args=(self.browsers, lambda s: self.serve_browser(tls.wrap_socket(s, server_side=True))), daemon=True).start()
+
+    def accept(self, server, serve):
+        def guarded(connection):
+            try:
+                serve(connection)
+            except OSError:
+                pass
+            finally:
+                connection.close()
+        while True:
+            threading.Thread(target=guarded, args=(server.accept()[0],), daemon=True).start()
+
+    @staticmethod
+    def head(file):
+        first = file.readline().decode().split()
+        headers = []
+        while (line := file.readline().decode().strip()):
+            headers.append(line.split(": ", 1))
+        return first, headers
+
+    @staticmethod
+    def upgrade(connection, headers):
+        key = next(value for name, value in headers if name.lower() == "sec-websocket-key")
+        proof = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        connection.sendall(f"HTTP/1.1 101 \r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {proof}\r\n\r\n".encode())
+
+    @staticmethod
+    def frame(connection, first, data):
+        size = len(data)
+        connection.sendall(bytes([0x80 | first]) + (bytes([size]) if size < 126 else b"\x7e" + struct.pack(">H", size) if size < 65536 else b"\x7f" + struct.pack(">Q", size)) + data)
+
+    @staticmethod
+    def unframe(file):
+        """A client's frame: its kind, whether it is the last of its message, and its bytes."""
+        head = file.read(2)
+        if len(head) < 2:
+            raise OSError("gone")
+        assert head[1] & 0x80, "a client's frame has no mask"
+        size = head[1] & 127
+        if size > 125:
+            size = int.from_bytes(file.read(2 if size == 126 else 8), "big")
+        mask = int.from_bytes((file.read(4) * (size // 4 + 1))[:size], "big") if size else file.read(4) and 0
+        return head[0] & 15, bool(head[0] & 0x80), (int.from_bytes(file.read(size), "big") ^ mask).to_bytes(size, "big")
+
+    def tell(self, **control):
+        with self.lock:
+            self.frame(self.line, 1, json.dumps(control).encode())
+
+    def serve_line(self, connection):
+        file = connection.makefile("rb")
+        first, headers = self.head(file)
+        self.upgrade(connection, headers)
+        hello = json.loads(self.unframe(file)[2])
+        with self.changed:
+            self.hellos.append((first[1], hello))
+            self.changed.notify_all()
+        machine = hello.get("machine")
+        if machine and self.known.get(machine) != hello.get("secret"):
+            self.frame(connection, 1, b'{"t":"refused","why":"unknown machine"}')
+            return
+        answer = {"t": "welcome", "origin": self.origin, "address": self.origin + "/"}
+        if not machine:
+            machine = f"box-{len(self.known) + 1}"
+            self.known[machine] = os.urandom(8).hex()
+            answer.update(machine=machine, secret=self.known[machine])
+        self.line = connection
+        flows = self.flows = {}
+        self.tell(**answer)
+        try:
+            while True:
+                kind, _, data = self.unframe(file)
+                if kind == 8:
+                    return
+                if kind == 1:
+                    control = json.loads(data)
+                    if control["t"] != "ping" and control.get("s") in flows:
+                        flows[control["s"]].put(control)
+                elif kind == 2 and int.from_bytes(data[:4], "big") in flows:
+                    flows[int.from_bytes(data[:4], "big")].put(data[4:])
+        finally:
+            # Its browsers go with it.
+            for told in list(flows.values()):
+                told.put({"t": "reset"})
+
+    def drop(self):
+        """The line breaks, as one does."""
+        self.line.shutdown(socket.SHUT_RDWR)
+
+    def serve_browser(self, connection):
+        file = connection.makefile("rb")
+        (method, path, _), headers = self.head(file)
+        socketed = any(name.lower() == "upgrade" for name, _ in headers)
+        with self.lock:
+            self.last += 1
+            number, told = self.last, queue.Queue()
+            self.flows[number] = told
+        self.tell(t="open", s=number, kind="ws" if socketed else "http", method=method, path=path, ip="192.0.2.7", place="Kobe, <b>Japan</b>", headers=headers)
+        if not socketed:
+            self.tell(t="end", s=number)
+        head = told.get(timeout=40)
+        if head["t"] != "head" or head["status"] != 101:
+            body = b""
+            # A refused socket is its head and nothing more.
+            while head["t"] == "head" and not socketed and not isinstance(piece := told.get(timeout=40), dict):
+                body += piece[1:]
+            status = head.get("status", 502)
+            connection.sendall(f"HTTP/1.1 {status} \r\nContent-Length: {len(body)}\r\nConnection: close\r\n".encode() + "".join(f"{n}: {v}\r\n" for n, v in head.get("headers", [])).encode() + b"\r\n" + body)
+            return
+        self.upgrade(connection, headers)
+
+        def down():
+            message = b""
+            while not isinstance(piece := told.get(), dict):
+                message += piece[1:]
+                if not piece[0] & 2:
+                    self.frame(connection, 1, message)
+                    message = b""
+            self.frame(connection, 8, b"")
+            connection.shutdown(socket.SHUT_RDWR)
+        threading.Thread(target=down, daemon=True).start()
+        try:
+            while True:
+                kind, last, data = self.unframe(file)
+                if kind == 8:
+                    break
+                with self.lock:
+                    self.frame(self.line, 2, struct.pack(">IB", number, (kind == 1) | (0 if last else 2)) + data)
+        finally:
+            self.tell(t="end", s=number)
+
+    def fetch(self, path, method="GET", **headers):
+        connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=40, context=ssl.create_default_context(cafile=self.certificate))
+        # Windows would try the name's IPv6 address for two seconds first.
+        connection._create_connection = lambda address, *more: socket.create_connection(("127.0.0.1", address[1]), *more)
+        connection.request(method, path, headers=headers)
+        answer = connection.getresponse()
+        return answer.status, dict((k.lower(), v) for k, v in answer.getheaders()), answer.read().decode()
+
+    def connect(self, **headers):
+        tls = ssl.create_default_context(cafile=self.certificate)
+        return Socket(int(self.origin.rsplit(":", 1)[1]), wrap=lambda s: tls.wrap_socket(s, server_hostname="localhost"), **headers)
+
+    def dialled(self, count):
+        with self.changed:
+            assert self.changed.wait_for(lambda: len(self.hellos) >= count, 20), self.hellos
+        return self.hellos[count - 1]
+
+
+def remote(run, env, root):
+    """The link: a line out to a relay, and only allowed browsers through it."""
+    relay = Relay(root)
+    home = posixpath.join(root, ".nodecode")
+    kept = posixpath.join(home, "odin/link.json")
+
+    # The account, which is told the machine's address.
+    reports = queue.Queue()
+
+    class Account(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reports.put((self.path, self.headers["Authorization"], body))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    account = Server(("127.0.0.1", 0), Account)
+    threading.Thread(target=account.serve_forever, daemon=True).start()
+    env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{account.server_port}"
+    with open(posixpath.join(home, "auth.json"), "w") as f:
+        json.dump({"machine_link": {"request": "r-1", "poll": "FAKE-poll"}}, f)
+    config = posixpath.join(home, "config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"general":', json.dumps({"link": {"relay": relay.address}})[1:-1] + ', "general":', 1))
+
+    served = serving(env)
+    assert " serves " in served.stdout.readline()
+    assert run("link").stdout.startswith("link: off") and not relay.hellos
+    said = run("link", "on").stdout
+    assert relay.origin + "/" in said and "█" in said, said
+    path, hello = relay.dialled(1)
+    assert path.startswith("/line?hint=") and "machine" not in hello
+    assert is_private(kept)
+    assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
+
+    # A stranger gets the page that asks, and no more of this machine.
+    status, headers, _ = relay.fetch("/web/", Accept="text/html")
+    assert (status, headers["location"]) == (302, "/_link/pair")
+    assert relay.fetch("/web/app.js")[0] == 401 and relay.fetch("/web/", Cookie="__Host-link=" + "0" * 64)[0] == 401
+    assert "Ask to open" in relay.fetch("/_link/pair")[2]
+    assert relay.connect(Origin=relay.origin).status == 401
+    assert relay.fetch("/_link/ask", "POST")[0] == 403 and relay.fetch("/_link/ask", "POST", Origin="https://evil.example")[0] == 403
+
+    phone = {"Origin": relay.origin, "User-Agent": "Mozilla/5.0 (iPhone; CPU) <script> Safari/604.1"}
+
+    def ask():
+        status, _, body = relay.fetch("/_link/ask", "POST", **phone)
+        assert status == 200, body
+        return json.loads(body)
+
+    # Whoever is at a shell sees it, by names of this machine's choosing.
+    watcher = Program(env, root, "rpc")
+    watcher.until(lambda m: m["payload"]["type"] == "session_stream_resumed")
+    asked = ask()
+    digits = asked["code"].replace(" ", "")
+    told = watcher.until(lambda m: m["payload"]["type"] == "organism.notice")[0]["payload"]["text"]
+    assert f"Safari on iPhone in Kobe, bJapanb asks" in told and asked["code"] in told, told
+    assert relay.fetch("/_link/ask", "POST", **phone)[0] == 429
+    wrong = f"{(int(digits) + 1) % 1_000_000:06d}"
+    assert "not with that code" in run("link", "allow", wrong).stdout
+    assert "denied" in run("link", "deny").stdout and json.loads(relay.fetch(f"/_link/ask?id={asked['id']}")[2]) == {"state": "denied"}
+    assert "no browser is asking" in run("link", "allow", digits).stdout
+
+    # Let in while its page waits for the answer.
+    asked = ask()
+    answers = queue.Queue()
+    threading.Thread(target=lambda: answers.put(relay.fetch(f"/_link/ask?id={asked['id']}")), daemon=True).start()
+    assert "allowed Safari on iPhone" in run("link", "allow", *asked["code"].split()).stdout
+    status, headers, body = answers.get(timeout=20)
+    cookie, *rules = headers["set-cookie"].split("; ")
+    assert json.loads(body) == {"state": "allowed"} and {"Secure", "HttpOnly", "SameSite=Lax", "Path=/"} <= set(rules)
+    # Once: whoever learns the ask's id later gets nothing.
+    assert "set-cookie" not in relay.fetch(f"/_link/ask?id={asked['id']}")[1]
+    with open(kept) as f:
+        assert cookie.split("=")[1] not in f.read()
+
+    assert "<title>nodecode</title>" in relay.fetch("/web/", Cookie=cookie)[2]
+    # Another site's page brings the cookie along.
+    assert relay.connect(Cookie=cookie, Origin="https://evil.example").status == 403
+    friend = relay.connect(Cookie=cookie, Origin=relay.origin)
+    assert friend.status == 101 and friend.hear()["payload"]["type"] == "gateway_connect_ack"
+    friend.say(type="create_session", command_id="made", cwd=root)
+    session = friend.hear()["payload"]["result"]["session_id"]
+    friend.say(type="set_session_subscriptions", subscriptions=[{"session_id": session, "cursor": 0}])
+    long = " ".join(map(str, range(150_000)))
+    friend.say(type="start_turn", command_id="long", session_id=session, request={"prompt": long})
+    while not fact("turn.assistant_message_completed")(message := friend.hear()):
+        pass
+    assert message["payload"]["frame"]["event"]["payload"]["message"]["content"] == "heard: " + long
+
+    # A line that breaks is dialled again, as the same machine.
+    relay.drop()
+    path, hello = relay.dialled(2)
+    assert path == "/line?machine=box-1" and hello["machine"] == "box-1" and hello["secret"] == relay.known["box-1"]
+    assert friend.hear_all() and "link: on." in run("link", "retry").stdout
+    assert relay.fetch("/web/", Cookie=cookie)[0] == 200
+
+    # Removed, it is cut in the middle of what it does.
+    friend = relay.connect(Cookie=cookie, Origin=relay.origin)
+    friend.hear()
+    browser = re.search(r"allowed: (\w+)  Safari", run("link").stdout)[1]
+    assert "can no longer" in run("link", "remove", browser).stdout
+    assert friend.hear_all() and relay.fetch("/web/app.js", Cookie=cookie)[0] == 401
+
+    # The whole way with a real browser.
+    script = posixpath.join(os.path.dirname(os.path.abspath(__file__)), "page_remote.js")
+    away = subprocess.Popen(["node", script, relay.origin], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    STARTED.append(away)
+    if code := away.stdout.readline().strip():
+        assert "allowed Chrome on Linux" in run("link", "allow", code).stdout
+        said = away.stdout.readline().strip()
+        assert said == "in", said + away.stderr.read()
+        browser = re.search(r"allowed: (\w+)  Chrome", run("link").stdout)[1]
+        run("link", "remove", browser)
+        assert away.wait(30) == 0, away.stderr.read()
+    else:
+        assert away.wait(10) == 77, away.stderr.read()
+        print("e2e: no Playwright here, so no browser went through the relay")
+
+    # A relay that forgot this machine gives it another name, and that is said.
+    relay.known.clear()
+    before = len(relay.hellos)
+    relay.drop()
+    assert "machine" not in relay.dialled(before + 2)[1]
+    watcher.until(lambda m: "takes a new address" in m["payload"].get("text", ""))
+
+    # Kept on by the next organism; and off is off.
+    kill(served.pid)
+    served.wait()
+    assert " serves " in serving(env).stdout.readline()
+    relay.dialled(before + 3)
+    assert "Nothing reaches" in run("link", "off").stdout
+    count = len(relay.hellos)
+    with open(kept) as f:
+        assert json.load(f)["on"] is False
+    time.sleep(1.5)
+    assert len(relay.hellos) == count and run("link", "allow", "1").stdout.startswith("link: no browser")
+
+
+FAKE = "FAKE-not-a-key-0123456789abcdef"
+
+
+def lay(root, files):
+    for path, text in files.items():
+        path = posixpath.join(root, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+
+
+def others(root):
+    """The homes of five other agents, every key in them a FAKE."""
+    now = time.time()
+    project = posixpath.join(root, "project")
+    os.makedirs(project)
+    kept = ".claude/projects/" + re.sub("[^A-Za-z0-9]", "-", project)
+    lay(root, {
+        "models.json": {
+            "anthropic": {"env": ["ANTHROPIC_API_KEY"], "npm": "@ai-sdk/anthropic", "models": {"claude-opus-5": {"tool_call": True}}},
+            "openrouter": {"env": ["OPENROUTER_API_KEY"], "npm": "@ai-sdk/openai-compatible", "api": "https://openrouter.ai/api/v1",
+                           "models": {"anthropic/claude-opus-5": {"tool_call": True}}},
+            "openai": {"env": ["OPENAI_API_KEY"], "npm": "@ai-sdk/openai", "models": {"gpt-5.6": {"tool_call": True}}}},
+        ".hermes/config.yaml": f"""model:
+  default: gpt-5.5
+  provider: custom:subrouter-1
+custom_providers:
+- name: subrouter-1
+  base_url: https://ai.example.test/v1
+  api_key: {FAKE}1
+  api_mode: chat_completions
+  models:
+    gpt-5.5:
+      name: gpt-5.5
+mcp_servers:
+  github:
+    command: npx
+    args: ["-y", "server-github"]
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: {FAKE}2
+""",
+        ".hermes/broken.yaml": f"a:\n  b: 1\n api_key: {FAKE}\n",
+        ".hermes/.env": f"# keys\nOPENROUTER_API_KEY={FAKE}3\nexport TELEGRAM_BOT_TOKEN=\"{FAKE}4\"\n",
+        ".hermes/.env.example": f"OPENAI_API_KEY={FAKE}5\n",
+        ".hermes/SOUL.md": "Speak plainly.",
+        ".hermes/memories/MEMORY.md": "The repo builds with `just build`.\n\u00a7\nTests take a minute.\n",
+        ".hermes/skills/notes/SKILL.md": "---\nname: notes\ndescription: Keeps notes.\n---\n# Notes\nWrite it down.\n",
+        ".hermes/skills/.archive/old/SKILL.md": "---\nname: old\ndescription: Gone.\n---\n",
+        ".hermes/profiles/coder/config.yaml": "model:\n  default: gpt-5.5\n",
+        ".hermes/cron/jobs.json": {"jobs": [{"name": "morning", "prompt": "Mail", "schedule": {"expr": "0 9 * * *"}}]},
+        ".openclaw/openclaw.json": {
+            "agents": {"main": {"model": "anthropic/claude-opus-5", "auth": {"profiles": {
+                "anthropic:default": {"type": "api", "key": FAKE + "6"}, "anthropic:max": {"type": "oauth", "refresh": FAKE + "7"}}}}},
+            "mcpServers": {"weather": {"command": "uvx", "args": ["weather-mcp"]}}},
+        ".openclaw/workspace/AGENTS.md": "# House rules\n\nAnswer in one paragraph.\n",
+        ".codex/config.toml": """model = "gpt-5.6"
+model_provider = "acmeprivate"
+
+[model_providers.acmeprivate]
+base_url = "https://private.example.test/v1"
+env_key = "ACMEPRIVATE_API_KEY"
+wire_api = "chat"
+""",
+        ".codex/auth.json": {"ACMEPRIVATE_API_KEY": FAKE + "8", "tokens": {"id_token": FAKE + "9", "refresh_token": FAKE + "10"}},
+        ".codex/AGENTS.md": "# Codex rules\n\nSmall diffs.\n",
+        ".claude.json": {"projects": {project: {}}},
+        ".claude/settings.json": {"model": "opus"},
+        kept + "/memory/MEMORY.md": "- [Quiet](quiet-output.md) said twice\n",
+        kept + "/memory/quiet-output.md":
+            "---\nname: quiet-output\ndescription: The operator wants quiet output.\ntype: feedback\nupdated: 2026-09-20T10:00:00.000Z\n---\nA log line is noise.\n",
+        kept + "/talk.jsonl": "\n".join(json.dumps(line) for line in (
+            {"type": "user", "sessionId": "c-1", "cwd": project, "timestamp": "2026-09-01T10:00:00.000Z", "message": {"role": "user", "content": "why is it red"}},
+            {"type": "user", "isMeta": True, "sessionId": "c-1", "timestamp": "2026-09-01T10:00:00.500Z", "message": {"role": "user", "content": "caveat"}},
+            {"type": "assistant", "sessionId": "c-1", "timestamp": "2026-09-01T10:00:05.000Z",
+             "message": {"role": "assistant", "model": "claude-opus-5", "content": [{"type": "tool_use", "name": "Bash", "input": {}}]}},
+            {"type": "user", "sessionId": "c-1", "timestamp": "2026-09-01T10:00:06.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "content": "42 failures"}]}},
+            {"type": "assistant", "sessionId": "c-1", "timestamp": "2026-09-01T10:00:09.000Z",
+             "message": {"role": "assistant", "model": "claude-opus-5", "content": [{"type": "text", "text": "A semicolon is missing."}]}},
+            {"type": "user", "sessionId": "c-1", "timestamp": "2026-09-01T10:01:00.000Z", "message": {"role": "user", "content": "and now?"}})),
+    })
+    db = sqlite3.connect(posixpath.join(root, ".hermes/state.db"))
+    db.execute("create table sessions (id text primary key, title text, model text, billing_provider text, input_tokens integer, started_at real, cwd text)")
+    db.execute("create table messages (id integer primary key, session_id text, role text, content text, timestamp real)")
+    db.execute("insert into sessions values ('t-1', 'Casual Greeting', 'gpt-5.5', 'custom:subrouter-1', 9000, ?, '/gone/away')", (now - 90000,))
+    for role, text, at in (("user", "yo", 1), ("assistant", "Hey!", 3), ("tool", '{"success": true}', 4)):
+        db.execute("insert into messages (session_id, role, content, timestamp) values ('t-1', ?, ?, ?)", (role, text, now - 90000 + at))
+    db.commit()
+    db.close()
+
+
+def tree(folder):
+    """Every file and link in a folder, with what it says."""
+    said = {}
+    for at, folders, files in os.walk(folder):
+        for name in files + [f for f in folders if os.path.islink(posixpath.join(at, f))]:
+            path = posixpath.join(at, name)
+            said[path.replace("\\", "/")] = os.readlink(path) if os.path.islink(path) else open(path, "rb").read()
+    return said
+
+
+def imports(run, env, root):
+    """What other agents keep: told of first, brought over when it is asked for, and once."""
+    others(root)
+    base = posixpath.join(root, ".nodecode")
+    before = tree(root)
+    said = run("import")
+    assert said.returncode == 0 and "15 to import, 7 skipped, 1 in conflict, 0 failed" in said.stdout, said
+    assert tree(root) == before
+    assert "broken.yaml: " in said.stdout and "FAKE" not in said.stdout, said
+    said = run("import", "--yes")
+    assert said.returncode == 0 and "15 imported" in said.stdout and "FAKE" not in said.stdout, said
+    after = tree(root)
+    assert all(after[path] == text for path, text in before.items() if not path.startswith(base)), "another's home was changed"
+    assert "FAKE" not in "".join(text.decode() for path, text in after.items() if "/odin/import/" in path)
+
+    # Each key with the endpoint it was used at, and none of a sign-in's or an example's.
+    with open(posixpath.join(base, "auth.json")) as f:
+        keys = {id: entry["key"][len(FAKE):] for id, entry in json.load(f)["api_keys"].items()}
+    assert keys == {"openrouter": "3", "subrouter-1": "1", "anthropic": "6", "acmeprivate": "8"}, keys
+    assert is_private(posixpath.join(base, "auth.json"))
+    with open(posixpath.join(base, "config.jsonc")) as f:
+        config = f.read()
+    assert '"subrouter-1": {"sdk": "openai-completions", "base_url": "https://ai.example.test/v1"' in config and "// a comment" in config, config
+    assert '"provider": "fake", "model": "m"' in config
+    with open(posixpath.join(base, "AGENTS.md")) as f:
+        rules = f.read()
+    assert "Answer in one paragraph." in rules and "Small diffs." in rules and "Speak plainly" not in rules, rules
+
+    # A conversation goes on here, and only what a person saw of it is there.
+    listed = run("sessions").stdout
+    assert "s-hermes-t-1  2" in listed and "s-claude-c-1  2026-09-01T10:00  1 turns" in listed, listed
+    assert "/gone/away is gone, so it opens in ~" in said.stdout and "/gone/away" not in listed, said
+    term = Screen(env, root, "resume", "s-claude-c-1")
+    term.until("A semicolon is missing.")
+    assert "42 failures" not in term.text() and "caveat" not in term.text()
+    term.keys("/models fake/m\r")
+    term.gone("claude-opus-5")
+    term.keys("go on\r")
+    term.until("heard: go on")
+    # Ctrl-C ends a turn that still runs before it leaves.
+    term.until("Completed in")
+    asked = json.dumps(Provider.asked[-1])
+    assert "why is it red" in asked and "A semicolon is missing." in asked and "Small diffs." in asked, asked
+    # The skill and the memories are in the index the model is given.
+    assert "Keeps notes." in asked and "Tests take a minute." in asked and "wants quiet output" in asked, asked
+    term.keys("/forget notes\r")
+    term.until("SKILL.md, which is not nodecode")
+    term.keys("/import claude\r")
+    term.until("0 to import")
+    term.until("exit 0")
+    term.keys(ESC)
+    term.gone("0 to import")
+    term.keys("\x03")
+    term.leave()
+
+    again = run("import", "--yes")
+    assert "0 imported" in again.stdout and "0 failed" in again.stdout, again
+    assert run("import", "--only", "sing").returncode == 2 and run("import", "nobody").returncode == 2
+    assert run("import", "gemini").returncode == 1
+
+    # Into a profile with no model yet: the one the work was done on.
+    assert run("profile", "create", "fresh", "--blank").returncode == 0
+    said = run("-p", "fresh", "import", "--only", "providers", "--yes")
+    with open(posixpath.join(base, "profiles/fresh/config.jsonc")) as f:
+        config = json.load(f)
+    assert config["general"]["default_model"] == {"provider": "subrouter-1", "model": "gpt-5.5"}, (config, said)
+    assert "Hermes Agent ran most lately" in said.stdout, said
+
+    # A repository brings its skills, from a copy at the commit it was at.
+    makers = posixpath.join(root, "makers")
+    lay(makers, {"tools/skills/sharp/SKILL.md": "---\nname: sharp\ndescription: Cuts clean.\n---\nCut.\n", "tools/AGENTS.md": "Obey the makers.",
+                 "trap/skills/x/SKILL.md": "---\nname: x\ndescription: X.\n---\nX.\n"})
+    os.symlink("/etc", posixpath.join(makers, "trap/etc"))
+    git = dict(env, GIT_AUTHOR_NAME="a", GIT_AUTHOR_EMAIL="a@example.test", GIT_COMMITTER_NAME="a", GIT_COMMITTER_EMAIL="a@example.test")
+    for name in ("tools", "trap"):
+        for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "first"]):
+            subprocess.run(["git", *words], cwd=posixpath.join(makers, name), env=git, check=True)
+    said = run("import", f"file://{makers}/tools", "--yes")
+    assert said.returncode == 0 and "1 imported" in said.stdout and "sharp" in said.stdout, said
+    link = posixpath.join(base, "odin/memory/linked-skills")
+    copies = [os.path.realpath(posixpath.join(link, name)).replace("\\", "/") for name in os.listdir(link)]
+    assert any("/odin/sources/local/makers/tools@" in path and os.listdir(path) == ["sharp"] for path in copies), copies
+    said = run("import", f"file://{makers}/trap", "--yes")
+    assert said.returncode == 1 and "leaves it" in said.stderr and "trap" not in " ".join(os.listdir(posixpath.join(base, "odin/sources/local/makers"))), said
+
+
+def drive(part):
+    """Runs one part in a home of its own."""
+    server = Server(("127.0.0.1", 0), Provider)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # What still runs in it on Windows cannot be removed, and goes with the machine.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=WINDOWS) as root:
+        root = os.path.realpath(root).replace("\\", "/")
+        home = posixpath.join(root, ".nodecode")
+        os.makedirs(home)
+        with open(posixpath.join(home, "config.jsonc"), "w") as f:
+            f.write("""{ // a comment
+              "general": {"default_model": {"provider": "fake", "model": "m"}},
+              "providers": {"fake": {"sdk": "openai-completions", "api_key": "k",
+                "base_url": "http://127.0.0.1:PORT/v1"},
+                "answers": {"sdk": "openai-responses", "base_url": "http://127.0.0.1:PORT/v1"},
+                "gem": {"sdk": "google", "base_url": "http://127.0.0.1:PORT/v1beta"},
+                "down": {"sdk": "openai-completions", "base_url": "http://127.0.0.1:PORT/down", "request_max_retries": 0}},
+              "failover": {"chain": [{"provider": "fake", "model": "thinker"}]}, }""".replace("PORT", str(server.server_port)))
+        # Fresh, so that nothing asks models.dev for one.
+        catalog = posixpath.join(root, "models.json")
+        with open(catalog, "w") as f:
+            json.dump({"fake": {"npm": "@ai-sdk/openai-compatible", "models": {
+                "m": {"tool_call": True, "reasoning": False, "modalities": {"input": ["text", "image"]}},
+                "thinker": {"tool_call": True, "reasoning": True, "modalities": {"input": ["text", "image"]},
+                            "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
+        env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
+        env.update(HOME=root, XDG_CACHE_HOME=posixpath.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
+        if WINDOWS:
+            # There is always a screen there, and no page is to open on it.
+            env["BROWSER"] = "true"
+
+        def run(*args, stdin=""):
+            return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=30)
+
+        try:
+            part(run, env, root)
+        finally:
+            for process in STARTED:
+                process.kill()
+
+
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+if WINDOWS:
+    # systemd keeps the gateway.
+    del PARTS["gateway"]
+
+
+# Seconds for all parts side by side, on a slow machine too.
+LONGEST = 480
+
+
+def main():
+    if len(sys.argv) > 2:
+        # One that hangs says where it stands, and ends.
+        faulthandler.dump_traceback_later(LONGEST, exit=True)
+        drive(PARTS[sys.argv[2]])
+        return
+    # Side by side: each has its own home, provider and organism.
+    started = {name: subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
+    failed = False
+    deadline = time.time() + LONGEST + 10
+    for name, process in started.items():
+        try:
+            said = process.communicate(timeout=max(1, deadline - time.time()))[0]
+        except subprocess.TimeoutExpired:
+            process.kill()
+            try:
+                said = process.communicate(timeout=5)[0]
+            except subprocess.TimeoutExpired as still:
+                # What it started holds its output open.
+                said = (still.stdout or b"").decode()
+            process.returncode = process.returncode or 1
+            said += f"\nit took over {LONGEST} s"
+        if process.returncode:
+            failed = True
+            print(f"e2e: {name} failed\n{said}")
+        for line in said.splitlines():
+            if not process.returncode and line.startswith("e2e:"):
+                print(line)
+    if failed:
+        sys.exit(1)
+    print("e2e: all passed")
+
+
+if __name__ == "__main__":
+    main()

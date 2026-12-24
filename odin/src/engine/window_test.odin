@@ -1,0 +1,150 @@
+package engine
+
+import "core:strings"
+import "core:testing"
+
+@(private = "file")
+long: string : "................................................................................"
+
+// Three turns of about 1000 tokens each, the last of three rounds and running.
+@(private = "file")
+history :: proc() -> (s: Session) {
+	call :: proc(run: string) -> (m: Message) {
+		m = {role = .Assistant, prefix = "p"}
+		append(&m.calls, Tool_Call{id = "c", name = "eval", arguments = strings.concatenate({`{"run":"`, run, `"}`})})
+		append(&m.thinking, Thinking{text = "t", signature = "s"})
+		return
+	}
+	result := strings.repeat(long, 48)
+	s.instructions = "RULES"
+	for prompt in ([]string{"one", "two", "three"}) {
+		add(&s, {role = .User, text = prompt, instructions = s.instructions if prompt == "one" else ""})
+		add(&s, call("// reads the log\\nx"))
+		add(&s, {role = .Tool, call_id = "c", text = result})
+		if prompt != "three" {
+			add(&s, {role = .Assistant, text = "answer"})
+		}
+	}
+	add(&s, call("y"))
+	add(&s, {role = .Tool, call_id = "c", text = result})
+	add(&s, call("z"))
+	add(&s, {role = .Tool, call_id = "c", text = result})
+	return
+}
+
+@(test)
+eviction_takes_whole_turns_then_rounds :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	s := history()
+	full := occupancy(&s, "")
+	base := standing(&s, "")
+
+	// Room for four of the five results: the first turn goes, whole.
+	moved, problem := evict_to(&s, "", full - 900, {})
+	testing.expect(t, moved && problem == "")
+	testing.expect_value(t, s.floor, 4)
+	sent := window(&s, {})
+	testing.expect_value(t, len(sent), len(s.messages) - 4)
+	testing.expect(t, strings.has_prefix(sent[0].text, "RULES\n[history evicted: seq 1–4 · 1 turns · recall: nc.recall(match = \"text\", before = 5)]\n"), sent[0].text)
+	testing.expect(t, strings.contains(sent[0].text, "seq 1 · asked: one\nseq 2 · // reads the log\n"), sent[0].text)
+	testing.expect(t, strings.has_suffix(sent[0].text, "\ntwo"))
+	testing.expect_value(t, len(sent[1].thinking), 0)
+	testing.expect(t, occupancy(&s, "") < full - 900)
+
+	// Room for less than one: the running turn keeps its prompt and its newest round.
+	moved, _ = evict_to(&s, "", base, {})
+	testing.expect(t, moved)
+	sent = window(&s, {})
+	testing.expect_value(t, len(sent), 3)
+	testing.expect(t, strings.contains(sent[0].text, "2 turns, and the first 2 rounds of this one"), sent[0].text)
+	testing.expect(t, strings.has_suffix(sent[0].text, "\nthree"))
+	testing.expect(t, strings.contains(sent[1].calls[0].arguments, "z"))
+	moved, _ = evict_to(&s, "", base, {})
+	testing.expect(t, !moved, "there was nothing left to take")
+
+	// By hand, only finished turns go.
+	s = history()
+	turns, _ := evict_share(&s, 100)
+	testing.expect_value(t, turns, 2)
+	testing.expect_value(t, s.floor, 8)
+}
+
+@(test)
+occupancy_trusts_the_providers_count :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	s := history()
+	s.messages[7].usage = {input = 50_000, cache_read = 100, output = 7}
+	after := 0
+	for m in s.messages[8:] {
+		after += weight(m)
+	}
+	testing.expect_value(t, occupancy(&s, ""), 50_107 + after)
+	// That count is of a window which is gone.
+	raise_floor(&s, 4)
+	testing.expect(t, occupancy(&s, "") < 10_000)
+}
+
+@(test)
+only_a_length_refusal_reads_as_one :: proc(t: ^testing.T) {
+	testing.expect(t, too_long(400, "anthropic answered HTTP 400: prompt is too long: 210000 tokens > 200000 maximum"))
+	testing.expect(t, too_long(400, "This model's maximum context length is 128000 tokens"))
+	testing.expect(t, too_long(413, ""))
+	testing.expect(t, !too_long(400, "max_tokens is too large"))
+	testing.expect(t, !too_long(500, "context length"))
+}
+
+@(test)
+what_the_model_takes_out_leaves_whole_rounds :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	s := history()
+	// 1 prompt, 2 call, 3 result, 4 answer; 5-8 the same; 9 prompt, 10-15 rounds.
+	_, problem := drop(&s, 9, 99, nil, "")
+	testing.expect_value(t, problem, "")
+	s.asked = nil
+	_, problem = drop(&s, 14, 99, nil, "")
+	testing.expect(t, strings.contains(problem, "stay"), problem)
+	_, problem = drop(&s, 90, 99, nil, "")
+	testing.expect(t, strings.contains(problem, "nothing"), problem)
+
+	// A result alone leaves a line; a call takes its result along, and what is kept stays.
+	drop(&s, 1, 8, {5, 6, 8}, "the log says 42")
+	drop(&s, 10, 10, nil, "")
+	testing.expect_value(t, len(window(&s, {})), 15)
+	testing.expect_value(t, take_edits(&s, "", {}), "")
+	sent := window(&s, {})
+	testing.expect_value(t, len(sent), 9)
+	testing.expect_value(t, sent[0].role, Role.User)
+	testing.expect(t, strings.has_prefix(sent[0].text, "RULES\n[you took 5 messages out"), sent[0].text)
+	testing.expect(t, strings.has_suffix(sent[0].text, "the log says 42\ntwo"), sent[0].text)
+	testing.expect(t, strings.contains(sent[2].text, "nc.recall_entry(7)"), sent[2].text)
+	testing.expect_value(t, sent[4].text, "three")
+	testing.expect(t, strings.contains(sent[6].text, "seq 10–11"), sent[6].text)
+	testing.expect_value(t, len(sent[5].thinking), 0)
+	testing.expect(t, strings.contains(listing(&s), "\n9 · prompt · ~9 · three · stays\n12 · call"), listing(&s))
+
+	// With the prompts gone too, a conversation still opens with the person.
+	drop(&s, 5, 5, nil, "")
+	testing.expect_value(t, take_edits(&s, "", {}), "")
+	testing.expect_value(t, window(&s, {})[0].role, Role.User)
+	testing.expect_value(t, window(&s, {})[1].role, Role.Assistant)
+}
+
+@(test)
+images_are_sent_while_their_turn_runs :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	s: Session
+	image := []Image{{"/nowhere/a.png", "image/png"}}
+	add(&s, {role = .User, text = "look", images = image})
+	testing.expect_value(t, len(window(&s, {})[0].images), 1)
+	testing.expect_value(t, len(window(&s, {images = .No})[0].images), 0)
+	testing.expect(t, strings.contains(window(&s, {id = "p", model = "m", images = .No})[0].text, "p/m takes none"))
+	m := Message{role = .Assistant, text = "seen", prefix = "p"}
+	append(&m.thinking, Thinking{text = "t", signature = "s"})
+	add(&s, m)
+	testing.expect_value(t, len(window(&s, {})[1].thinking), 1)
+	add(&s, {role = .User, text = "next"})
+	sent := window(&s, {})
+	testing.expect_value(t, len(sent[0].images), 0)
+	testing.expect(t, strings.contains(sent[0].text, "/nowhere/a.png"), sent[0].text)
+	testing.expect_value(t, len(sent[1].thinking), 0)
+}

@@ -1,0 +1,520 @@
+# Porting notes: Common Lisp to Odin
+
+The Lisp under `../src` (0.1.23) is the behavioral reference.
+
+## Status
+
+| Stage | What | State |
+| --- | --- | --- |
+| 1 | Config, JSON, HTTP and TLS, the `anthropic` and `openai-completions` dialects, retries, the turn loop, eval with a kept layer, the line shell | Done |
+| 2 | Sessions that outlive the process: the event log, resume, undo with files, the turn tree, forks; context eviction and recall | Done |
+| 3 | The gateway and its clients: serve, attach, RPC, MCP, ACP; background work and wakes | Done |
+| 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
+| 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
+| 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones, chat channels, Windows. There will be no macOS | Done |
+
+## Map
+
+| Lisp | Odin |
+| --- | --- |
+| `lib/json.lisp` | `src/wire` |
+| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home` |
+| `lib/dial.lisp`, `lib/openssl.lisp`, dexador | `src/http`, over `core:crypto/tls`: no OpenSSL |
+| the command half of `engine/shell.lisp` | `src/proc_run` |
+| `engine/provider.lisp`, `engine/providers/*.lisp`, `engine/loop-guard.lisp`, `engine/turn.lisp` | `src/engine` |
+| the models.dev catalog, effort ladders and failover settings of `engine/provider.lisp` | `src/home/catalog.odin`, `src/home/provider.odin` |
+| the model picker's half of the gateway | `src/gateway/models.odin` |
+| the sign-in half of `tui/account-login.lisp` | `src/app/login.odin`, `src/home/save.odin` |
+| `engine/exec.lisp`, `organism/scribe.lisp`, `organism/provisional.lisp` | `src/organism`, `sdk/nc` |
+| `store/store.lisp`, `store/events.lisp` | `src/store` |
+| `session/checkpoint.lisp`, `session/lifecycle.lisp`, `session/recall.lisp`, `store/state.lisp`, `store/sessions.lisp` | `src/history` |
+| `session/snapshot.lisp` | `src/snapshot` |
+| the eviction half of `engine/context.lisp` | `src/engine/window.odin` |
+| `gateway/gateway.lisp`, `gateway/protocol.lisp` and what admits turns | `src/gateway` |
+| `cli/rpc.lisp`, `cli/mcp.lisp`, `cli/acp.lisp` | `src/client` |
+| `cli/entry.lisp` | `src/app` |
+| the shell's half of `src/tui`, themes included | `src/tui` |
+| `organism/cells.lisp`, `organism/made-cells.lisp`, `organism/generation.lisp` | `src/organism/cells.odin`, `cell_files.odin`, `generations.odin` |
+| `lib/contract.lisp` and `define-section`, for cells | `src/organism/declared.odin`; read from Lisp in `src/port` |
+| the hub | `src/hub`, `src/organism/install.odin` |
+| `organism/knowledge.lisp` | `src/knowledge`, `src/organism/kept.odin` |
+| `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
+| `organism/fork.lisp` | `src/gateway/fork.odin` |
+| `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
+| `gateway/background.lisp` | `src/service`: systemd only |
+| `src/organism/update.lisp` | `src/release` |
+| `tools/install`, `tools/release` | `release/install.sh`, `release/pack.sh` |
+| `src/import` | `src/adopt`; `src/history/adopt.odin` stores a conversation |
+| the web page | `src/web`: a page of its own, not the Lisp build's |
+| `rooms/nodecode-link` of the cells' repository | `src/link` |
+| the Telegram, Discord and Slack cells of the cells' repository | `cells/`, over `src/channel` and `src/gateway/channels.odin` |
+| git, for the folders nodecode commits in | `src/vcs` |
+| `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
+
+## Eval
+
+SBCL evaluates forms in its own image. Odin has no eval, so one evaluation is:
+
+1. The call's `define` is split into declarations. They are laid over the kept
+   ones, and all of it is compiled with the call's `run` as one shared library.
+2. A child process loads the library first. A package variable's initializer runs
+   while loading, and a crash there would leave the dynamic loader locked.
+3. The library is loaded into this process and `run` is called on a thread of
+   its own.
+4. If it returns, the definitions are written to `~/.nodecode/odin/layer/`,
+   committed, and the library becomes the live layer.
+
+Compiling everything together is what makes a redefinition reach its callers. A
+small evaluation takes about 0.3 s, nearly all of it the compiler.
+
+**What a failure does.** A panic, a failed bounds check, a nil pointer, runaway
+recursion and a stopped evaluation all end that evaluation only. Its thread is
+parked, not unwound, and nothing is kept. On Linux each thread has a 64 MB guard
+region under its stack, because a frame larger than the usual one-page guard steps
+over it into the next thread's stack. Windows touches a large frame page by page.
+
+**What it cannot undo.** Evaluated code shares the process's memory. A write
+through a bad pointer that lands somewhere valid is not noticed. A crash is
+reported with advice to restart for that reason. SBCL had no such hazard in
+ordinary code.
+
+**The boundary.** `sdk/nc` is the only thing a module shares with the host. It
+is C ABI with a version number, so a module built by another compiler release
+still fits.
+
+## Sessions
+
+The store, `~/.nodecode/odin/history.db`, is one SQLite table of events that
+only grows. It is not the Lisp build's `history.db`, which is never opened.
+
+Each turn names the one before it, and a session has one head. Everything a
+session shows is read off the head's line of ancestors: its messages, what was
+evicted, what `nc.state_set` kept. So undo, redo and `/tree` only move the head,
+a fork is a session whose line starts in another one, and a crash needs no
+repair: a call without a result reads as interrupted.
+
+A message is written before anything acts on it, so nothing runs that the log
+does not have. When the log cannot be written, the turn stops.
+
+**Files.** The session's folder is copied into a git repository of nodecode's
+own before and after each turn. Undo reverses the difference between the two,
+file by file. A file that is not as the turn left it was changed by something
+else, and stays as it is. What `.gitignore` leaves out is not copied, and is
+never overwritten. A home folder, `/tmp` and the like are not copied at all.
+
+**The window.** Past 85% of the model's window the oldest finished turns leave
+the requests, down to 50%, then the oldest rounds of the running turn. The
+history itself is not edited: a floor moves, and a stub says how to read back
+what is below it. The window's size is `context_window` in the config,
+`NODECODE_CONTEXT_TOKENS`, or what a provider's refusal taught.
+
+## The gateway
+
+One process owns a home's log and runs its sessions. The shell, a piped prompt,
+`rpc`, `mcp` and `acp` are clients of it. They speak the Lisp gateway's sync
+protocol, a JSON object a line each way, over `~/.nodecode/odin/gateway.sock`.
+Only the owner of the socket can open it, so it needs no token. No port is open
+until somebody asks for the web page.
+
+A client that finds nobody serving starts `serve --while-used`, a process of its
+own that ends with its last client. The first client does not host it, since its
+leaving would cut the others' turns off.
+
+**A session** has a thread that runs its turns one after the other. Prompts that
+come meanwhile wait in the log, so a restart keeps them. A steering prompt goes
+ahead of them, and the turn that runs ends for it at its next round. When a
+background evaluation ends and nothing else runs, a turn starts to tell the
+model. A session nobody follows, with nothing to do, leaves memory after 30 s.
+
+**Stopping.** On SIGTERM the running turns are cut and marked as released, and
+the next organism takes them up. One that is killed leaves the same without the
+mark, and a turn cut off that way is taken up three times at most. `serve` takes
+up every unfinished session as it starts; one started by a client, only those
+its clients open.
+
+**The protocol's own additions** are `create_session`, `list_sessions`,
+`list_commands`, `list_models`, `select_model`, `select_effort`, `list_cells`,
+`add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
+`cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
+for that turn alone, and its `content` may hold images. A client that puts
+questions to a person says so with `"answers": true` in
+`set_session_subscriptions`. Only such a client is told of them, and while there
+is none `nc.ask` returns at once with no answer.
+
+## Cells
+
+A cell is a folder under `~/.nodecode/odin/cells/`: an Odin package and a
+`cell.json`. It is compiled to a library of its own, apart from the layer, and
+has a thread for its `run`. `src/organism/cells.md` is the manual, which the
+agent reads with `nc.help("cells")`.
+
+Turning a cell on again builds its files as they are now. While they do not
+build, the one that ran goes on. The cells and definitions built on it are built
+again after it, since a library holds what it imports.
+
+**What a cell declares** in `cell.json` is written out as an Odin package of its
+own, `declared:NAME`: a struct of its settings and one for the arguments of each
+tool. nodecode checks both against the declaration before the cell's code sees
+them. The declarations are a part of JSON Schema; the model is shown the rest of
+it too, but nodecode does not check it. A secret is named in
+the config by a file or a variable, and no other cell or definition can read it.
+
+**The start of a port.** `cells port FOLDER` reads a Lisp cell without running
+it. Sections, contracts, tools, commands, help and constants become `cell.json`,
+Odin and `SKILL.md`. Functions are not translated: `PORT.md` holds the source of
+each, callees first, with what stands here for the Lisp helpers it calls and what
+has no counterpart. The cell is off, and does not build until they are there. Of
+the 752 published cells, as of cf1308b of `nodecode-ai/cells`, 743 can be begun
+so. What is written holds 4172 settings, 2047 of the 2412 tools whole and 5405
+constants, and about 70% of the lines are left. For the other 365 tools the parameters are worked
+out as the Lisp runs, so `PORT.md` asks for them.
+
+**The hub.** `add` reads the two indexes the Lisp build reads, shows what is
+listed, and installs only the commit that was shown. An index with one entry out
+of form is refused whole. What `cell.json` says must match the index. A folder
+edited since it was installed is not replaced or removed.
+
+**Generations.** After each change to the layer or a cell, the commit of each is
+written to `generations/N.json`. `rollback N` puts those files back in new
+commits, so the way forward stays too. A cell made since is turned off, not
+deleted. Memories are left alone.
+
+**A start that dies** within five seconds is counted. After two in a row the
+next loads no definition and no cell, says so, and leaves the way to roll back.
+
+## What is kept as text
+
+A memory is a Markdown file under `~/.nodecode/odin/memory/`, a skill a folder
+with a `SKILL.md` there or in a cell that is on. The system prompt holds an index
+of both and of the definitions, the most used first, within
+`index.hot_budget` characters. A session's index is set when it begins, so that
+the provider's cache holds; what was forgotten since is taken out.
+
+## Forks
+
+`nc.fork` runs one to four copies of the session at once, a task each, and
+returns their answers. Each is a session in the log, with an id that begins with
+`s-fork-`, so it can be read and gone on with. A fork's definitions are its own
+and go when it ends. It cannot change what is kept, nor fork. Past its
+seconds its calls are refused so that it answers with what it has, and a minute
+later it is stopped. If the process dies meanwhile, the forks end with the call
+that waited for them.
+
+## Models
+
+**Settings.** What the config says of a provider comes first, then the
+models.dev catalog: the protocol, address, window, output limit, effort ladder
+and whether a model sees images. The catalog is one download that both builds
+share, in `~/.cache/nodecode/models.dev/`. It is fetched again behind the scenes
+when it is an hour old, and is waited for only when a provider cannot be used
+without it.
+
+**The choice.** A turn runs on what its prompt named, else on the session's
+model, else on the default the session started with. A session's model is an
+event that belongs to no turn, so undo leaves it alone and a fork inherits it.
+`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not.
+
+**Failover.** When a model fails for good in a way `failover.on` lists, the
+turn goes on with the next of `failover.chain`. The next turn starts from the
+session's model again.
+
+**Images** are kept once each under `~/.nodecode/odin/images/`, and the log
+names them. The model sees what a person attached, and what `nc.look` showed it
+until that turn ends.
+
+**The agent's edits of its window.** `nc.window` lists the messages with what
+each costs, and `nc.window_drop` takes some out, with a note in their place. A
+call and its result leave together. The edit is an event of its turn: a restart
+replays it, undo takes it back, and `nc.recall` still finds what left.
+
+## The full screen
+
+`src/tui` is a client like the others, and asks the gateway for all it shows. One
+thread owns the screen and the keyboard. The link's thread leaves what it hears
+in a queue and wakes it.
+
+Each frame is painted whole into cells, and only the cells that changed are
+written. What is slow is kept: a row of the transcript is laid out again when
+its text, the width, the theme or the viewport changes. Nothing is drawn while
+nothing happens.
+
+A prompt is not lost to a failure. One the gateway refused, one the organism
+died with, and one whose turn was stopped before it produced anything come back
+to the composer, unless something else was typed there meanwhile. One that was
+to steer a turn that has just ended begins a turn of its own.
+
+**Titles.** The first prompt names a session. When it has more than five words,
+`general.auxiliary_model` is asked for a title behind the turn, and without one
+the session's own model at its lowest effort. A name given with `/rename` stays.
+
+## Profiles
+
+A profile is a home, and which one a process runs is settled once, as it starts:
+`-p NAME`, else `NODECODE_HOME`, else `~/.nodecode/active-profile`, else
+`~/.nodecode`. Everything after that goes by the folder, so choosing another
+active profile moves nothing that runs.
+
+`src/profiles` has one table of what a home holds and what happens to each part
+when a profile is made or exported. A new one gets a copy of the settings and of
+the hub's cells, and links to the memories and keys of the one it is made from.
+`profile` runs in the launcher, with no organism. Both builds use the same homes,
+so `delete` looks for a process or a service of either.
+
+## The background service
+
+`gateway on` writes a systemd user unit that runs `serve`, and enables it. The
+units are named `nodecode-odin-gateway…`, so the two builds' services never meet.
+`off` and `restart` touch only a unit whose first line says nodecode wrote it.
+
+The service waits its turn: while another process is the organism it tells
+systemd that it is ready and waiting, and takes over when that one ends. Then it
+gives a sign of life every five seconds, which stops if the lock that all its
+clients need is never let go. systemd starts it again after 60 s without one.
+
+A shell that loses its organism waits up to 30 s for the service to bring it
+back, as long as the unit's file is there, and only then starts its own. `off`
+removes the file before it stops the service, so shells then start one at once.
+
+## Updates
+
+An update replaces the program: a compiled one cannot take in changed
+definitions as the Lisp image does. So one script does the whole of it.
+`release/install.sh` fetches a release, checks its sum, runs it, has its compiler
+build a small library, and only then moves the link `current`. `nodecode-odin
+update` and the organism's own look at the channel both run the one that lies
+beside the program. On Windows the shell of Git for Windows runs the same
+script. `current` is a file with the label there, and `bin/nodecode-odin.exe`, a
+copy of the program that no update touches, starts the release it names.
+
+No running process is changed. A background gateway compares `current` with its
+own release every five seconds, whoever moved it, and ends once no turn and no
+background command runs in it. Its unit names the program by way of `current`,
+so systemd starts the new one. An organism with open shells runs on until they
+are gone.
+
+A pointer and a release both carry one line, the label and the time of its
+commit. That is how the older of two is known, with no list of changes on the
+host. An install is one for all homes of an account, so the hold of `update LABEL`
+lies in the install, not in a home.
+
+A release has Odin's own download of the compiler in it, 56 of its 58 MB:
+few systems package Odin, and what was kept has to compile again with the
+version it was written for. `clang`, the C library's development files, git and
+SQLite come from the system. On Windows that is Git for Windows, and the C++ build
+tools of Visual Studio with a Windows SDK for their libraries; SQLite is the
+system's `winsqlite3.dll`.
+
+## Windows
+
+What each system does its own way is in `src/sys`, `src/proc_run`,
+`src/organism/guard_*.odin` and `src/service`, in files named for it. Paths have
+`/` everywhere inside, and `\` only where Windows is handed one.
+
+- **`sh` is Git for Windows'**, for the agent's commands too.
+- **A command and all it starts are one job**, which ends as a whole.
+- **A folder that profiles share is a junction.** The sign-in file is a symbolic
+  link where the account may make one, with developer mode on, and else a copy: a
+  key saved in one profile is then not in the other.
+- **Private files have the rights of the folder they are in**, which under a
+  person's own folder are theirs alone. Windows has no file modes.
+- **Nothing runs in the background by itself.** `gateway on` says so, and `serve`
+  in a terminal does the same. An update reaches it at its next start.
+
+## The web page
+
+`web` opens a port on `127.0.0.1` and answers a link to the page. The page is a
+few files inside the program, with no build step and nothing fetched from
+elsewhere. All it does goes over one websocket, `/gateway`, which carries the
+gateway's own protocol. There are no routes under `/api`.
+
+- **The port opens at the first `web`**, not with the organism. The port and the
+  token are kept in `odin/web.json`, so the next organism serves the same links.
+  `web off` closes the port and voids them.
+- **The token is behind the link's `#`**, so no request carries it. The page
+  takes it out of the address and keeps it in the browser. It is the socket's
+  first message, and nothing is answered before it.
+- **Another site's page gets nothing.** A request must name `127.0.0.1` or
+  `localhost` with the port as its host, and a socket must come from the page's
+  own origin.
+- **What a model writes is never read as HTML.** The page builds elements from
+  Markdown, and its policy lets it load and reach its own origin only.
+- `web` hands the link to `xdg-open`, so for a moment the machine's other users
+  can read it in the list of processes. `web --print` starts nothing.
+
+## Remote access
+
+`link on` keeps one connection out to a relay, which gives the machine an
+address. The relay's protocol, the rules and the page that asks are those of the
+Lisp build's `nodecode-link` cell. Here it is a part of the program.
+
+- **Requests are judged here, not at the relay.** One without the cookie of an
+  allowed browser gets the page that asks, and nothing else. One that is allowed
+  gets the same page as `web`, answered in the process: no port opens for it.
+- **A browser is let in by a person.** It shows a code, the shells and the page
+  here show the same one, and `link allow CODE` takes it. The model does not see
+  the code. A code lasts two minutes, and an address may ask three times in ten.
+- **Whoever is let in can do what you can**, letting others in included.
+  `link remove ID` cuts what that browser has open. `link off` ends it all.
+- **The relay sees what passes**, for the browser's encryption ends there. This
+  holds for the Lisp build too.
+- `odin/link.json` keeps the machine's name at the relay and its secret, and of
+  each browser's cookie only a digest. The two builds have an address each, as a
+  relay holds one line a machine. `link.relay` in the config names another relay.
+- `link on` turns the background service on, so that the address answers with no
+  shell open. After a `login` it also tells nodecode.ai the address, as Lisp does.
+
+## Channels
+
+`cells/telegram`, `cells/discord` and `cells/slack` are cells that come inside the
+program. `gateway setup NAME` writes one among the person's, where it is a cell
+like any other. A newer program brings a newer one, unless its files were edited.
+
+**The cell carries, nodecode decides.** A cell hands over each message with the
+ids the chat vouches for, and sends what it is given. Who may talk is `decide` in
+`src/channel/access.odin`, one procedure with every rule in it. A setting it cannot
+read as meant stops the channel rather than count as unset. A refused message goes
+no further: no session has it and no model reads it.
+
+**A code lets a stranger in.** It is said to them in the chat and never to the
+operator, who has to get it from them. That is what ties the account to a person.
+It holds an hour, there are at most 20, and a group gets none.
+
+**Nothing is said twice or lost, as far as the chat allows.** `NAME.json` in
+`odin/channels/` holds the ids already heard, the turns whose end somebody waits
+for, and the answers still to go. A message is confirmed to the chat once it is
+stored. An answer stays until the cell says it is delivered. What ended while the
+process was down is looked up in the log. Discord drops a second copy by its nonce.
+Telegram and Slack have no such thing, so a send whose reply was lost may show twice.
+
+**The model's text is made harmless to the chat.** Telegram's rich messages would
+fetch an image from any address in it, which could carry off what the model was
+told, so images, tags and formulas are escaped. On Discord an answer can call
+people but not everyone in the server.
+
+A room is a session. Its prompts begin with a line of nodecode's own that says who
+writes and where. All three were run against stand-ins only, never the services.
+
+## Import
+
+`src/adopt` reads by shape, as the Lisp does: a key beside an endpoint, a
+`SKILL.md`, a table of messages. An agent is a row of `WORLDS` and has no code of
+its own. A plan says what would become of each piece, `--yes` carries it out, and
+what is here already wins unless `--overwrite` is given. The report is kept in
+`odin/import/`. Neither it nor the screen shows a key.
+
+- A key stays with the endpoint it was used at. An endpoint filed under another
+  provider's name gets an id of its own.
+- A sign-in is named and left: only the agent that made it may use it. A model
+  that ran on one is not made the default either, since here a key would pay.
+- Skills are linked, in `odin/memory/linked-skills`, and never written to. To take
+  them back, delete the link.
+- A conversation keeps its times and has only its prompts and answers. The home's
+  rules go ahead of the first prompt that is given to it here.
+- Other agents' databases are opened to be read only.
+
+Its YAML and TOML readers know what settings files use, and refuse the rest with
+a note rather than guess. No home but the tests' own has been imported yet.
+
+## Differences
+
+- **A profile takes none of the Lisp build's own parts along**: its cells, its
+  layer and its sessions. They stay in the home they are in, and an archive says
+  nothing of them. A profile made here has the settings, memories, keys and cells
+  of this build.
+- **Import brings no servers, bots or schedules.** Nothing here runs the first and
+  the last, and a bot answers for one program at a time, so it is set up anew. The
+  report names them. It copies no Lisp memories from before knowledge cells
+  either, and takes over no other agent's gateway.
+- **Import runs once.** In Lisp a watch goes on taking in what is new.
+- **The first start does not turn the gateway on.** In Lisp it does. Here only
+  `gateway on` writes a unit, since the Lisp build's may be on already.
+- **The service needs systemd.** On Windows and other Linux systems
+  `gateway` says so, and `serve` in a terminal does the same.
+- **In a shell `/profile delete` needs `--yes`.** It does not ask.
+- **The language of self-edits is Odin.** Lisp cells and the Lisp layer do not
+  run here. `cells port` writes what a cell declares, and no more. The hub's indexes list Lisp cells today,
+  and one of those is refused before it is installed.
+- **What is shipped cannot be redefined.** In Lisp any function can be, live.
+  Here the agent adds definitions and cells. `command_NAME` becomes a slash
+  command, and in a cell `tool_NAME` a tool; `hook_prompt` rewrites the system
+  prompt and `hook_tool` may refuse a call. There are no hooks on the frame, on
+  credentials or on routes.
+- **A cell runs in the organism's process**, as in Lisp, and with the same reach.
+  A write through a bad pointer in one can harm the rest.
+- **A cell is not tried out first.** There is no trial with a held definition, no
+  search for the cell that broke a start, and no `"enabled"` in the config:
+  `cells NAME off` is kept in a file of its own.
+- **Forks do not race.** All their answers come back; none is picked for the
+  parent to go on as.
+- **Editors get no questions.** `acp` clients answer none, and neither does a pipe.
+- **Rows are text only.** Nothing on them can be clicked or offered to Tab.
+- **Values are not printed.** An evaluation shows what it passes to `nc.print`.
+- **Package variables start over at each evaluation**, since each is a new
+  library. `nc.state_set` keeps text with the session.
+- **The gateway is a private Unix socket**, not a websocket on a port. The web
+  page has a port of its own, once asked for. A home whose path is over about 80
+  bytes has no room for the socket's name, and is refused.
+- **No shell is the organism.** In Lisp the first shell of a launch is, and takes
+  it along when it leaves. Here each is a client of a process of its own.
+- **An organism keeps the environment it started with.** A client with other
+  `NODECODE_*` settings says so and goes on with the running one's.
+- **`navigate_checkpoint` always takes the files along**, and refuses
+  `restore_files: false` and the `user_message` boundary.
+- **Undo takes an eviction back** when it was made in the turn undone, and redo
+  brings back the state that turn set. In Lisp the floor and the state only go
+  one way.
+- **`/tree N` always takes the files with it.** Lisp asks.
+- **Files are copied at a turn's start and end**, not at each tool call. A turn
+  that a crash cut off has its second copy only once it is taken up and ends.
+- **`--ephemeral` keeps the session in memory**, not in a file in the temporary
+  folder.
+- **The agent drops messages and leaves a note.** It cannot rewrite one or bring
+  one back, as `(context)` does in Lisp.
+- **An image is 5 MB at most** and is sent as it is. Lisp shrinks larger ones.
+- **`/models` reads the catalog and the config only.** It does not ask providers
+  for their own lists, and finds no local server such as Ollama by itself.
+- **An address with a blank in it, `${NAME}`, is filled from the environment.**
+  Nothing asks for it, and no key can be typed in: only sign-in saves one.
+- **Channels are the Lisp ones' core.** They have text both ways, threads, pairing,
+  commands and restarts. They have no files or voice, no buttons, no answer that
+  grows as it is written, no reactions as input, no talk of others as context, and
+  no agent of its own per chat. A question of the agent's is asked in the shells,
+  not in the chat. Their settings are under `cells.NAME`; `channels` in the config is the Lisp
+  build's, and is not read.
+- **Discord sends nothing of what was written while the bot was away** for longer
+  than its session lasts, some minutes. Telegram keeps a day.
+- **`login` shows no account meter**, and there is no `machine link` or sign-out.
+- **Reasoning written into the answer as `<think>` tags is not taken apart.**
+- **The layer loads whole or not at all.** One file that does not compile, by
+  hand edit or a compiler upgrade, stops every evaluation until it is redefined
+  or taken out with `nodecode-odin forget NAME`. Lisp skips the one file.
+- **Loaded libraries stay mapped** until the process ends.
+- **On `anthropic`, effort without a known ladder is sent as adaptive thinking.**
+  A model in neither the catalog nor the config that takes only a thinking
+  budget needs its `reasoning_options` in the config, with no rung above `high`.
+  How a model wants thinking turned off is learned from its first refusal.
+- **Left opens the list of sessions** over the session. In Lisp a fresh session
+  stands behind it.
+- **The full screen shows no images, and its links cannot be clicked.** An
+  address stands beside its text. There is no `$` lane, no `sigils.json`, no
+  hover, no folding in the lists of sessions and turns, and Ctrl+V pastes images only.
+- **The header has no cost, and the footer no account, no count of running
+  sessions and no link to the web page.** `/web` gives the link.
+- **The web page is the conversation and what goes with it**: sessions, the
+  composer with pictures and commands, the model, questions, cells and remote
+  access. It has no pages for settings, channels, schedules, MCP servers or
+  backups, no themes, and cells cannot add to it.
+- **An update never goes live in a running organism**, and `ask` fetches nothing
+  until `update` is run. There is no release feed: the channel is read every 30
+  minutes, or as `update.check_minutes` says.
+- **No release host is built in**, since nobody publishes the port. The installer
+  has to be told one.
+- **The installer takes flags, not `NODECODE_*` variables**, and leaves your
+  shell's startup files alone. It says so when `~/.local/bin` is not on the PATH.
+- **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
+  tabs of `/usage`. What belongs to a later stage comes with it.
+- **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.
+- **Each request opens a connection of its own.**
+- **Stopping a loop that never leaves its own code** needs the thread's program
+  counter, which is read on Linux, and on Windows on x86_64.

@@ -1,0 +1,283 @@
+package gateway
+
+import "../history"
+import "../home"
+import "../wire"
+import "base:runtime"
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+import "core:sync"
+
+// Which model a session's turns run on: the prompt's own, else the session's,
+// else the default the session started with.
+
+// wanted is the model a turn is to run on, given what its prompt asked for.
+@(private)
+wanted :: proc(live: ^Live, asked: history.Target) -> (target: history.Target) {
+	target = history.picked(live.past)
+	if target.provider == "" {
+		effort := target.effort
+		{
+			sync.guard(&live.lock)
+			target = live.base
+		}
+		target.effort = effort
+	}
+	if asked.model != "" && (asked.model != target.model || (asked.provider != "" && asked.provider != target.provider)) {
+		// How hard one model was to think says nothing about another.
+		target.model, target.effort = asked.model, ""
+		if asked.provider != "" {
+			target.provider = asked.provider
+		}
+	}
+	if asked.effort != "" {
+		target.effort = asked.effort
+	}
+	return
+}
+
+// described is a target as the settings have it now, all but its key. problem
+// says why it cannot be chosen. Both are the temp allocator's.
+@(private)
+described :: proc(g: ^Gateway, target: history.Target) -> (p: home.Provider, problem: string) {
+	context.allocator = context.temp_allocator
+	h: home.Home
+	if h, problem = home.open(g.root); problem != "" {
+		return
+	}
+	if p, problem = home.described(h, target.provider, target.model); problem != "" {
+		return
+	}
+	problem = admit(&p, target.effort)
+	return
+}
+
+// admit sets the effort a person picked, unless the model has no such rung.
+@(private)
+admit :: proc(p: ^home.Provider, effort: string) -> (problem: string) {
+	switch effort {
+	case "":
+		return ""
+	case "auto":
+		p.effort = ""
+		return ""
+	}
+	rungs := home.ladder(p^)
+	if len(rungs) == 0 {
+		return fmt.aprintf("%s/%s does not reason: it has no effort to pick", p.id, p.model)
+	}
+	if !slice.contains(rungs, effort) {
+		return fmt.aprintf("%q is not a reasoning effort %s/%s offers; the ladder: %s", effort, p.id, p.model, strings.join(rungs, ", ", context.temp_allocator))
+	}
+	p.effort = effort
+	return ""
+}
+
+// resolve readies the conversation for a turn on a target. The settings are
+// read again when the model changes, after a failure, and when the catalog
+// came anew. The caller holds the session's work.
+@(private)
+resolve :: proc(live: ^Live, target: history.Target) -> (problem: string) {
+	home.keep_catalog()
+	news := home.catalog_count()
+	if !live.stale && live.now == target && live.catalog == news {
+		return ""
+	}
+	h: home.Home
+	if h, problem = home.open(live.g.root); problem != "" {
+		return
+	}
+	fresh: home.Provider
+	if fresh, problem = home.chosen(h, target.provider, target.model); problem != "" {
+		return
+	}
+	// What was picked for another state of the settings must not stop the turn.
+	if why := admit(&fresh, target.effort); why != "" {
+		on_notice(live, why)
+	}
+	if problem = history.learned_window(live.g.log, &fresh); problem != "" {
+		return
+	}
+	behind, warning := home.failover(h)
+	if warning != "" {
+		on_notice(live, warning)
+	}
+	for &p in behind.chain {
+		if problem = history.learned_window(live.g.log, &p); problem != "" {
+			return
+		}
+	}
+	c := &live.conversation
+	if len(c.messages) == 0 {
+		c.instructions = home.instructions(h, live.past.folder)
+	}
+	{
+		// An evaluation may be asking how large the window is.
+		sync.guard(&c.lock)
+		c.provider, c.failover = fresh, behind
+	}
+	{
+		sync.guard(&live.lock)
+		if live.base.provider == "" {
+			live.base = {provider = fresh.id, model = fresh.model}
+		}
+	}
+	live.stale, live.catalog = false, news
+	live.now = {strings.clone(target.provider), strings.clone(target.model), strings.clone(target.effort)}
+	if target.provider == "" {
+		// The default was asked for, and is now the session's by name.
+		live.now.provider, live.now.model = fresh.id, fresh.model
+	}
+	return ""
+}
+
+@(private)
+target_member :: proc(p: home.Provider) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"target":{`)
+	wire.str_member(&b, "provider", p.id)
+	wire.str_member(&b, "model", p.model)
+	wire.str_member(&b, "effort", p.effort)
+	wire.member(&b, "efforts")
+	strings.write_byte(&b, '[')
+	for rung in home.ladder(p) {
+		wire.comma(&b)
+		wire.quote(&b, rung)
+	}
+	strings.write_string(&b, "]}")
+	return strings.to_string(b)
+}
+
+// choose makes a target the session's from its next turn on.
+@(private)
+choose :: proc(live: ^Live, target: history.Target) -> (p: home.Provider, problem: string) {
+	if p, problem = described(live.g, target); problem != "" {
+		return
+	}
+	context.allocator = runtime.heap_allocator()
+	return p, history.select(live.past, target)
+}
+
+@(private)
+select_model :: proc(live: ^Live, provider, model, effort: string) -> Answer {
+	if provider == "" || model == "" {
+		return rejected("invalid_request", "session_id, provider and model are required")
+	}
+	p, problem := choose(live, wanted(live, {provider, model, effort}))
+	if problem != "" {
+		return rejected("invalid_request", problem)
+	}
+	return accepted("model selected", target_member(p))
+}
+
+@(private)
+select_effort :: proc(live: ^Live, effort: string) -> Answer {
+	target := wanted(live, {})
+	target.effort = effort
+	p, problem := choose(live, target)
+	if problem != "" {
+		return rejected("invalid_request", problem)
+	}
+	return accepted("effort selected", target_member(p))
+}
+
+@(private)
+offers :: proc(g: ^Gateway) -> (found: []home.Offer, problem: string) {
+	context.allocator = context.temp_allocator
+	h: home.Home
+	if h, problem = home.open(g.root); problem == "" {
+		found = home.offers(h)
+	}
+	return
+}
+
+@(private)
+list_models :: proc(g: ^Gateway) -> Answer {
+	found, problem := offers(g)
+	if problem != "" {
+		return rejected("invalid_request", problem)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"models":[`)
+	for offer in found {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "provider", offer.provider)
+		wire.str_member(&b, "model", offer.model)
+		wire.str_member(&b, "name", offer.name)
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("models", strings.to_string(b))
+}
+
+// models_text is /models: a model by its name chooses it, here and for new
+// sessions; anything else is looked for among those there is a key for.
+@(private)
+models_text :: proc(live: ^Live, args: string) -> string {
+	LIMIT :: 60
+	found, problem := offers(live.g)
+	if problem != "" {
+		return problem
+	}
+	b := strings.builder_make(context.temp_allocator)
+	look := strings.to_lower(args, context.temp_allocator)
+	matches := 0
+	named := false
+	for offer in found {
+		name := fmt.tprintf("%s/%s", offer.provider, offer.model)
+		named |= name == args
+		if !strings.contains(strings.to_lower(name, context.temp_allocator), look) {
+			continue
+		}
+		if matches += 1; matches <= LIMIT {
+			fmt.sbprintf(&b, "\n  %s", name)
+		}
+	}
+	provider, slash, model := strings.partition(args, "/")
+	if named || (matches == 0 && slash != "" && model != "") {
+		p, why := choose(live, wanted(live, {provider = provider, model = model}))
+		if why != "" {
+			return why
+		}
+		h: home.Home
+		if h, why = home.open(live.g.root); why == "" {
+			why = home.choose_default(h, p.id, p.model)
+		}
+		if why != "" {
+			return fmt.tprintf("this session goes on with %s/%s. New ones do not: %s", p.id, p.model, why)
+		}
+		return fmt.tprintf("%s/%s from the next turn on, and in new sessions", p.id, p.model)
+	}
+	if matches > LIMIT {
+		fmt.sbprintf(&b, "\n  and %d more: /models TEXT looks for one", matches - LIMIT)
+	}
+	now := wanted(live, {})
+	if matches == 0 {
+		return fmt.tprintf("on %s/%s. No model there is a key for has %q in its name", now.provider, now.model, args) if args != "" else fmt.tprintf("on %s/%s. No provider has a key and a list of models", now.provider, now.model)
+	}
+	return fmt.tprintf("on %s/%s. /models PROVIDER/MODEL chooses:%s", now.provider, now.model, strings.to_string(b))
+}
+
+@(private)
+effort_text :: proc(live: ^Live, args: string) -> string {
+	if args != "" {
+		target := wanted(live, {})
+		target.effort = "" if args == "default" else args
+		p, problem := choose(live, target)
+		if problem != "" {
+			return problem
+		}
+		return fmt.tprintf("effort %s from the next turn on", p.effort if p.effort != "" else "as the model has it")
+	}
+	p, problem := described(live.g, wanted(live, {}))
+	if problem != "" {
+		return problem
+	}
+	rungs := home.ladder(p)
+	if len(rungs) == 0 {
+		return fmt.tprintf("%s/%s does not reason: it has no effort to pick", p.id, p.model)
+	}
+	return fmt.tprintf("effort %s. %s/%s takes: %s, or default", p.effort if p.effort != "" else "as the model has it", p.id, p.model, strings.join(rungs, ", ", context.temp_allocator))
+}

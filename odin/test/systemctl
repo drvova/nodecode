@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Stands in for systemctl, loginctl and journalctl: it runs the one unit of the
+test for real, and keeps what systemd would in the folder $FAKE_SYSTEMD."""
+import os
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+STATE = os.environ["FAKE_SYSTEMD"]
+UNITS = os.path.join(os.environ["HOME"], ".config/systemd/user")
+KEPT = os.path.join(STATE, "loaded")
+STOPPED = os.path.join(STATE, "stopped")
+# There for as long as the unit is supervised.
+PID = os.path.join(STATE, "pid")
+
+
+def pid():
+    try:
+        with open(PID) as f:
+            number = int(f.read())
+        with open(f"/proc/{number}/stat") as f:
+            return 0 if f.read().rsplit(")", 1)[1].split()[0] == "Z" else number
+    except OSError:
+        return 0
+
+
+def start():
+    if os.path.exists(PID):
+        return
+    with open(KEPT) as f:
+        lines = [line.partition("=") for line in f.read().replace("%%", "%").splitlines()]
+    env = {"HOME": os.environ["HOME"], "XDG_CACHE_HOME": os.environ["XDG_CACHE_HOME"]}
+    for key, _, value in lines:
+        if key == "Environment":
+            name, _, text = shlex.split(value)[0].partition("=")
+            env[name] = text
+    command = shlex.split(next(value for key, _, value in lines if key == "ExecStart"))
+    folder = next(value for key, _, value in lines if key == "WorkingDirectory")
+    ready = os.path.join(STATE, "notify")
+    if os.path.exists(ready):
+        os.unlink(ready)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.bind(ready)
+        s.settimeout(20)
+        if os.fork() == 0:
+            # One that nobody reads would fill up, and stop who writes to it.
+            s.close()
+            supervise(command, folder, dict(env, NOTIFY_SOCKET=ready))
+        while b"READY=1" not in s.recv(4096):
+            pass
+
+
+def supervise(command, folder, env):
+    """Restart=always: it starts again unless it was stopped."""
+    os.setsid()
+    log = os.open(os.path.join(STATE, "log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    for fd in (1, 2):
+        os.dup2(log, fd)
+    while not os.path.exists(STOPPED):
+        process = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL)
+        with open(PID + ".new", "w") as f:
+            f.write(str(process.pid))
+        os.replace(f.name, PID)
+        process.wait()
+        time.sleep(0.1)
+    os.unlink(STOPPED)
+    os.unlink(PID)
+    os._exit(0)
+
+
+def stop():
+    if not os.path.exists(PID):
+        return
+    open(STOPPED, "w").close()
+    if number := pid():
+        os.kill(number, signal.SIGTERM)
+    while os.path.exists(PID):
+        time.sleep(0.02)
+
+
+name, args = os.path.basename(sys.argv[0]), [a for a in sys.argv[1:] if a != "--user"]
+with open(os.path.join(STATE, "calls"), "a") as calls:
+    calls.write(" ".join([name, *args]) + "\n")
+linger = os.path.join(STATE, "linger")
+if name == "loginctl":
+    if args[0] == "enable-linger":
+        open(linger, "w").close()
+    else:
+        print("Linger=" + ("yes" if os.path.exists(linger) else "no"))
+elif name == "journalctl":
+    with open(os.path.join(STATE, "log")) as f:
+        print(f.read())
+elif args[0] == "daemon-reload":
+    units = [u for u in os.listdir(UNITS) if u.endswith(".service")]
+    if units:
+        with open(os.path.join(UNITS, units[0])) as f, open(KEPT, "w") as kept:
+            kept.write(f.read())
+elif args[0] == "show":
+    number = pid()
+    print(f"ActiveState={'active' if number else 'inactive'}\nSubState={'running' if number else 'dead'}\nUnitFileState={'enabled' if os.path.exists(KEPT) else ''}\nResult=success\nMainPID={number}\nControlGroup={os.environ.get('FAKE_GROUP', '')}")
+elif args[0] == "enable":
+    start()
+elif args[0] == "restart":
+    stop()
+    start()
+elif args[0] == "stop":
+    stop()

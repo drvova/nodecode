@@ -1,0 +1,1147 @@
+// tui is the full-screen shell: a client of the gateway, as the line shell is.
+// One thread, the caller's, owns all of it. The link's thread only leaves what
+// it hears in a queue, and wakes the loop.
+package tui
+
+import "../client"
+import "../home"
+import "../profiles"
+import "../sys"
+import "../wire"
+import "base:runtime"
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+import "core:sync"
+import "core:terminal"
+import "core:time"
+
+Options :: struct {
+	link:                     ^client.Link,
+	home:                     home.Home,
+	version, folder: string,
+	// The one to begin in; none is a new one, in folder.
+	session:                  string,
+	ephemeral:                bool,
+}
+
+// Asked is a command the gateway has not answered yet.
+@(private)
+Asked :: enum {
+	Prompt,
+	Withdraw,
+	State,
+	Line,
+	Rename,
+	Commands,
+	Prompts,
+	Sessions,
+	Turns,
+	Models,
+	Cells,
+	Cell,
+	Answer,
+}
+
+@(private)
+Question :: struct {
+	id, session, title, detail: string,
+	choices:                    []string,
+	expires:                    time.Tick,
+}
+
+@(private)
+Waiting :: struct {
+	kind:    Asked,
+	// Prompt: the draft, should it be refused. Line: the line.
+	text:    string,
+	// Prompt: what asks for it as a turn of its own.
+	request: string,
+}
+
+@(private)
+Queued :: struct {
+	id, text: string,
+	steer:    bool,
+}
+
+@(private)
+Outcome :: enum {
+	None,
+	Completed,
+	Interrupted,
+	Failed,
+}
+
+App :: struct {
+	using options:   Options,
+	screen:          Screen,
+	keys:            Keys,
+	// The terminal's background, where it said it.
+	ground:          Color,
+	theme:           string,
+	using transcript: Transcript,
+
+	// The session.
+	title:           string,
+	where_:          string,
+	provider, model, effort: string,
+	efforts:         []string,
+	tokens, window:  int,
+	usage:           struct {
+		input, output, cache_read, cache_write: int,
+	},
+	stored:          bool,
+	// Its rows came; before that nothing is said of it.
+	entered:         bool,
+	lost:            bool,
+
+	// The turn.
+	running:         string,
+	busy:            bool,
+	// Ours: the last turn a prompt of this shell began.
+	own:             string,
+	began, heard:    time.Tick,
+	activity:        string,
+	outcome:         Outcome,
+	lasted:          time.Duration,
+	stopping:        bool,
+	// The turn this shell stopped last, and its prompt, for when it is taken back.
+	stopped, stopped_prompt: string,
+	queue:           [dynamic]Queued,
+	// What the organism's code keeps on the screen, and asks.
+	status:          string,
+	questions:       [dynamic]Question,
+
+	waiting:         map[string]Waiting,
+	commands:        [dynamic]Suggestion,
+	models:          [dynamic]Item,
+	// Newest first; at is which one is in the composer, 0 being the draft itself.
+	prompts:         [dynamic]string,
+	at_prompt:       int,
+	draft:           string,
+
+	editor:          Editor,
+	files:           Files,
+	chosen:          int,
+	// The suggestions were closed for the draft as it is.
+	quiet:           bool,
+	dialog:          Dialog,
+
+	// The transcript's view.
+	follow:          bool,
+	top:             int,
+	view:            View,
+
+	toast:           string,
+	toast_bad:       bool,
+	toast_until:     time.Tick,
+	escaped:         time.Tick,
+	quit:            bool,
+	next:            string,
+	fatal:           string,
+
+	// What the link's thread heard.
+	lock:            sync.Mutex,
+	news:            [dynamic]client.Event,
+}
+
+@(private)
+FRAME :: 33 * time.Millisecond
+@(private)
+SPIN :: 150 * time.Millisecond
+// A lone escape is the key when nothing follows it for this long.
+@(private)
+ESCAPE_WAIT :: 30 * time.Millisecond
+
+// run shows the shell until the person leaves. problem says why it could not go
+// on. stood is the session it was in, when there is something to go back to, and
+// next the profile to go on in.
+run :: proc(options: Options) -> (stood, next, problem: string) {
+	app := new(App)
+	app.options = options
+	app.link.answering = true
+	client.listen(app.link, app, on_event)
+	state: wire.Value
+	if state, problem = client.choose(app.link, options.session, app.folder); problem != "" {
+		return
+	}
+	app.session = ""
+	app.follow = true
+	app.screen.profile = detect_profile()
+	app.keys = read_keys(app.home)
+	app.theme = strings.clone(chosen_theme(app.home))
+	repaint(app)
+	if problem = take_terminal(); problem != "" {
+		return
+	}
+	defer sys.give_terminal_back()
+	enter(app, state)
+	send(app, .Commands, "list_commands")
+	send(app, .Prompts, "list_prompts")
+	loop(app)
+	return app.session if app.stored && !app.ephemeral else "", app.next, app.fatal
+}
+
+@(private)
+repaint :: proc(app: ^App) {
+	palette, known := palette_named(app.home, app.theme, app.ground)
+	if !known {
+		palette, _ = palette_named(app.home, DEFAULT_THEME, app.ground)
+	}
+	app.palette = palette
+	app.look += 1
+}
+
+@(private)
+loop :: proc(app: ^App) {
+	typed := make([dynamic]u8)
+	drawn, typed_at: time.Tick
+	dirty := true
+	columns, rows: int
+	for !app.quit {
+		free_all(context.temp_allocator)
+		if width, height, ok := terminal.get_terminal_size(); ok && (width != columns || height != rows) {
+			columns, rows = width, height
+			resize(&app.screen, columns, rows)
+			dirty = true
+		}
+		now := time.tick_now()
+		if app.toast != "" && time.tick_diff(now, app.toast_until) <= 0 {
+			app.toast = ""
+			dirty = true
+		}
+		since := time.tick_diff(drawn, now)
+		if (dirty && since >= FRAME) || (app.busy && since >= SPIN) {
+			draw(app)
+			write(flush(&app.screen))
+			strings.builder_reset(&app.screen.out)
+			drawn, dirty = now, false
+			since = 0
+		}
+		wait := time.Duration(-1)
+		sooner :: proc(wait: ^time.Duration, d: time.Duration) {
+			wait^ = max(d, time.Millisecond) if wait^ < 0 || d < wait^ else wait^
+		}
+		if dirty {
+			sooner(&wait, FRAME - since)
+		}
+		if app.busy {
+			sooner(&wait, SPIN - since)
+		}
+		if app.dialog.kind == .Question {
+			// It counts down.
+			dirty |= since >= time.Second
+			sooner(&wait, time.Second - since)
+		}
+		if app.toast != "" {
+			sooner(&wait, time.tick_diff(now, app.toast_until))
+		}
+		if len(typed) > 0 {
+			sooner(&wait, ESCAPE_WAIT - time.tick_diff(typed_at, now))
+		}
+		ready := sys.wait({sys.STDIN, wake.from}, wait)
+		if 1 in ready {
+			sys.hush(wake)
+			hear(app)
+			dirty = true
+		}
+		if 0 in ready {
+			chunk: [4096]u8
+			n, ok := sys.read_keys(chunk[:])
+			if !ok {
+				// The terminal went.
+				return
+			}
+			if n > 0 {
+				append(&typed, ..chunk[:n])
+				typed_at = time.tick_now()
+			}
+		}
+		for len(typed) > 0 && !app.quit {
+			input, used := read_input(string(typed[:]), time.tick_since(typed_at) >= ESCAPE_WAIT)
+			if used == 0 {
+				break
+			}
+			dirty |= input != nil
+			switch said in input {
+			case Key:
+				on_key(app, normal(said))
+			case Paste:
+				on_paste(app, string(said))
+			case Mouse:
+				on_mouse(app, said)
+			case Ground:
+				app.ground = Color(said)
+				repaint(app)
+			}
+			remove_range(&typed, 0, used)
+		}
+	}
+}
+
+// The link's thread.
+@(private)
+on_event :: proc(data: rawptr, event: client.Event) {
+	app := (^App)(data)
+	context.allocator = runtime.heap_allocator()
+	kept := event
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at}) {
+		text^ = strings.clone(text^)
+	}
+	{
+		sync.guard(&app.lock)
+		append(&app.news, kept)
+	}
+	nudge()
+}
+
+@(private)
+hear :: proc(app: ^App) {
+	news: [dynamic]client.Event
+	{
+		sync.guard(&app.lock)
+		news, app.news = app.news, nil
+	}
+	for event in news {
+		// One of the session before a switch comes late.
+		if event.session == "" || event.session == app.session {
+			on_news(app, event)
+		}
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at}) {
+			delete(text)
+		}
+	}
+	delete(news)
+}
+
+@(private)
+on_news :: proc(app: ^App, event: client.Event) {
+	app.heard = time.tick_now()
+	switch event.kind {
+	case .Reply:
+		on_reply(app, event.command, event.text)
+		return
+	case .Replay:
+		if event.past {
+			kept := begin_replay(&app.transcript)
+			append(&app.rows, ..kept)
+			app.stored = false
+			app.view.selected = false
+		}
+		if event.text != "" {
+			keep(&app.title, event.text)
+		}
+		return
+	case .Title:
+		keep(&app.title, event.text)
+		return
+	case .Ready, .Busy:
+		app.entered = true
+		if event.past {
+			// What stood under the rows that were there stands under these.
+			slice.stable_sort_by(app.rows[:], proc(a, b: ^Row) -> bool {return a.kind != .Said && b.kind == .Said})
+			return_prompt(app)
+		}
+		app.busy = event.kind == .Busy
+		if !app.busy {
+			keep(&app.running, "")
+			if event.again {
+				give_drafts_back(app, event)
+			}
+		} else if app.began == {} {
+			app.began = app.heard
+		}
+		send(app, .State, "get_state")
+		return
+	case .Lost:
+		app.lost = true
+		clear_board(app)
+		notice(app, "the organism went; looking for it", bad = true)
+		return
+	case .Back:
+		app.lost = false
+		notice(app, "the organism is back")
+		return
+	case .Gone:
+		app.fatal, app.quit = strings.clone(event.text), true
+		return
+	case .Started:
+		app.stored = true
+		keep(&app.running, event.turn)
+		app.busy, app.stopping = true, false
+		app.began, app.outcome = app.heard, .None
+		keep(&app.activity, "")
+		if waited, ours := app.waiting[event.command]; ours && event.command != "" {
+			keep(&app.own, event.turn)
+			id, _ := delete_key(&app.waiting, event.command)
+			delete(waited.text)
+			delete(waited.request)
+			delete(id)
+		}
+		for queued, i in app.queue {
+			if queued.id == event.turn {
+				keep(&app.own, event.turn)
+				unqueue(app, i)
+				break
+			}
+		}
+	case .Completed, .Failed, .Cancelled:
+		if event.turn == app.running {
+			app.lasted = time.tick_since(app.began)
+			app.outcome = .Completed if event.kind == .Completed else .Failed if event.kind == .Failed else .Interrupted
+			if event.past {
+				app.outcome = .None
+			}
+			if event.kind == .Cancelled && app.stopping && app.own == event.turn {
+				keep(&app.stopped, event.turn)
+				for row in app.rows {
+					if row.kind == .User && row.turn == event.turn {
+						keep(&app.stopped_prompt, strings.to_string(row.text))
+					}
+				}
+			}
+			keep(&app.running, "")
+		}
+		app.busy, app.stopping = false, false
+	case .Asked:
+		if app.title == "" && !event.wake {
+			line, _, _ := strings.partition(strings.trim_space(event.text), "\n")
+			keep(&app.title, line)
+		}
+	case .Thinking:
+		keep(&app.activity, "thinking")
+	case .Text:
+		keep(&app.activity, "writing")
+	case .Answer, .Result, .Voided:
+		keep(&app.activity, "")
+	case .Rows:
+		keep(&app.status, event.text)
+		return
+	case .Questions:
+		on_questions(app, event.text)
+		return
+	case .Commands:
+		send(app, .Commands, "list_commands")
+		if app.dialog.kind == .Cells {
+			send(app, .Cells, "list_cells")
+		}
+		return
+	case .Note:
+		keep(&app.activity, event.text)
+		if !app.busy {
+			// Nothing runs whose line would show it.
+			notice(app, event.text)
+		}
+	case .Call:
+	}
+	take(&app.transcript, event)
+	if event.kind == .Call {
+		keep(&app.activity, app.rows[len(app.rows) - 1].title)
+	}
+	if !event.past && (event.kind == .Answer || event.kind == .Completed || event.kind == .Failed || event.kind == .Cancelled) {
+		send(app, .State, "get_state")
+	}
+}
+
+@(private)
+keep :: proc(at: ^string, text: string) {
+	if at^ != text {
+		delete(at^)
+		at^ = strings.clone(text)
+	}
+}
+
+// return_prompt puts the prompt of a stopped turn back in the composer when the
+// gateway took the turn out of the session, as it does when it came to nothing.
+@(private)
+return_prompt :: proc(app: ^App) {
+	if app.stopped == "" {
+		return
+	}
+	gone := true
+	for row in app.rows {
+		gone &= row.turn != app.stopped
+	}
+	if gone && len(app.editor.text) == 0 {
+		set_text(&app.editor, draft_of(app.stopped_prompt))
+	}
+	keep(&app.stopped, "")
+}
+
+@(private)
+unqueue :: proc(app: ^App, i: int) {
+	delete(app.queue[i].id)
+	delete(app.queue[i].text)
+	ordered_remove(&app.queue, i)
+}
+
+// give_drafts_back is for when the organism came anew: a prompt whose answer
+// never came, and that began no turn, was not taken.
+@(private)
+give_drafts_back :: proc(app: ^App, event: client.Event) {
+	gone := make([dynamic]string, context.temp_allocator)
+	for id, waited in app.waiting {
+		if !client.untaken(app.link, event, id) {
+			continue
+		}
+		if waited.kind == .Prompt && len(app.editor.text) == 0 {
+			set_text(&app.editor, waited.text)
+			notice(app, "the organism stopped before it took this prompt", bad = true)
+		}
+		delete(waited.text)
+		delete(waited.request)
+		append(&gone, id)
+	}
+	for id in gone {
+		delete_key(&app.waiting, id)
+		delete(id)
+	}
+}
+
+// enter puts the shell in the session the link was moved to.
+@(private)
+enter :: proc(app: ^App, state: wire.Value) {
+	keep(&app.session, app.link.session)
+	keep(&app.title, "")
+	keep(&app.running, "")
+	keep(&app.own, "")
+	keep(&app.stopped, "")
+	for row in app.rows {
+		discard(row)
+	}
+	clear(&app.rows)
+	app.busy, app.stopping, app.entered, app.stored = false, false, false, false
+	app.outcome, app.follow, app.began = .None, true, {}
+	app.view.selected = false
+	forget_files(&app.files)
+	clear_board(app)
+	on_state(app, state)
+	client.follow(app.link, 0)
+}
+
+@(private)
+switch_to :: proc(app: ^App, id: string) {
+	if id == app.session {
+		return
+	}
+	state, problem := client.choose(app.link, id, "")
+	if problem != "" {
+		notice(app, problem, bad = true)
+		return
+	}
+	enter(app, state)
+}
+
+// send asks the gateway for something, whose answer is news like any other.
+@(private)
+send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", request := "", session := "") {
+	id := client.new_command()
+	if !client.send(app.link, client.command(command, session if session != "" else app.session, ..members, id = id, raw = raw), id) {
+		delete(id)
+		if kind == .Prompt {
+			set_text(&app.editor, text)
+		}
+		if kind != .State {
+			notice(app, "the organism is not there; try again in a moment", bad = true)
+		}
+		return
+	}
+	app.waiting[id] = {kind, strings.clone(text), strings.clone(request)}
+}
+
+@(private)
+on_reply :: proc(app: ^App, id, text: string) {
+	key, waited := delete_key(&app.waiting, id)
+	if key == "" {
+		return
+	}
+	defer {
+		delete(key)
+		delete(waited.text)
+		delete(waited.request)
+	}
+	result, _ := wire.parse(text, false, context.temp_allocator)
+	response := wire.at(result, "response")
+	if wire.str(result, "status") == "rejected" {
+		if waited.kind == .State {
+			return
+		}
+		if waited.kind == .Prompt && wire.str(result, "code") == "turn_mismatch" {
+			// The turn it was to steer ended first.
+			send(app, .Prompt, "start_turn", raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
+			return
+		}
+		notice(app, wire.str(result, "message"), bad = true)
+		if waited.kind == .Prompt && len(app.editor.text) == 0 {
+			set_text(&app.editor, waited.text)
+		}
+		return
+	}
+	switch waited.kind {
+	case .Prompt:
+		turn := wire.str(response, "turn_id")
+		if turn == app.running {
+			keep(&app.own, turn)
+		} else {
+			add_queued(app, turn, waited.text, wire.str(result, "command") == "steer_turn")
+		}
+	case .Withdraw:
+		for queued, i in app.queue {
+			if queued.id == wire.str(response, "prompt_id") {
+				unqueue(app, i)
+				break
+			}
+		}
+		if len(app.editor.text) == 0 {
+			set_text(&app.editor, draft_of(wire.str(response, "content")))
+		}
+	case .State:
+		if wire.str(result, "session_id") == app.session {
+			on_state(app, response)
+		}
+	case .Line:
+		on_line(app, waited.text, response)
+	case .Rename:
+		notice(app, wire.str(response, "text"))
+		send(app, .Sessions, "list_sessions")
+	case .Commands:
+		clear(&app.commands)
+		for command in LOCAL_COMMANDS {
+			append(&app.commands, command)
+		}
+		for entry in wire.array(response, "commands") {
+			append(&app.commands, Suggestion{text = fmt.aprintf("/%s", wire.str(entry, "name")), about = strings.clone(wire.str(entry, "description"))})
+		}
+		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {return a.text < b.text})
+	case .Prompts:
+		for prompt in wire.array(response, "prompts") {
+			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
+		}
+	case .Sessions, .Turns, .Models, .Cells:
+		fill_dialog(app, waited.kind, response)
+	case .Cell:
+		notice(app, wire.str(response, "text"))
+		if app.dialog.kind == .Cells {
+			send(app, .Cells, "list_cells")
+		}
+	case .Answer:
+	}
+}
+
+// clear_board forgets what the organism put up. A subscription is told anew
+// what there is.
+@(private)
+clear_board :: proc(app: ^App) {
+	keep(&app.status, "")
+	on_questions(app, "{}")
+}
+
+// on_questions takes the questions as they are now. The first comes up by
+// itself, unless a dialog is open: then the line above the composer says so.
+@(private)
+on_questions :: proc(app: ^App, text: string) {
+	had := make([dynamic]string, context.temp_allocator)
+	for q in app.questions {
+		append(&had, strings.clone(q.id, context.temp_allocator))
+		delete(q.id)
+		delete(q.session)
+		delete(q.title)
+		delete(q.detail)
+		for choice in q.choices {
+			delete(choice)
+		}
+		delete(q.choices)
+	}
+	clear(&app.questions)
+	open, new := false, false
+	for q in client.questions_of(text) {
+		choices := make([]string, len(q.choices))
+		for choice, i in q.choices {
+			choices[i] = strings.clone(choice)
+		}
+		append(&app.questions, Question{strings.clone(q.id), strings.clone(q.session), strings.clone(q.title), strings.clone(q.detail), choices, time.tick_add(time.tick_now(), q.left)})
+		open |= app.dialog.kind == .Question && app.dialog.id == q.id
+		new |= !slice.contains(had[:], q.id)
+	}
+	if app.dialog.kind == .Question && !open {
+		close_dialog(app)
+		new = len(app.questions) > 0
+	}
+	if new && app.dialog.kind == .None {
+		open_dialog(app, .Question)
+	}
+}
+
+@(private)
+add_queued :: proc(app: ^App, id, text: string, steer: bool) {
+	for queued in app.queue {
+		if queued.id == id {
+			return
+		}
+	}
+	for row in app.rows {
+		// It began before this was heard.
+		if row.turn == id {
+			return
+		}
+	}
+	append(&app.queue, Queued{strings.clone(id), strings.clone(text), steer})
+}
+
+@(private)
+on_state :: proc(app: ^App, state: wire.Value) {
+	keep(&app.where_, wire.str(state, "session", "cwd"))
+	keep(&app.provider, wire.str(state, "target", "provider"))
+	keep(&app.model, wire.str(state, "target", "model"))
+	keep(&app.effort, wire.str(state, "target", "effort"))
+	for rung in app.efforts {
+		delete(rung)
+	}
+	delete(app.efforts)
+	rungs := wire.array(state, "target", "efforts")
+	app.efforts = make([]string, len(rungs))
+	for rung, i in rungs {
+		app.efforts[i] = strings.clone(rung.(string) or_else "")
+	}
+	if title := wire.str(state, "title"); title != "" {
+		keep(&app.title, title)
+	}
+	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
+	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write")}
+	for len(app.queue) > 0 {
+		unqueue(app, len(app.queue) - 1)
+	}
+	for prompt in wire.array(state, "pending_prompts") {
+		add_queued(app, wire.str(prompt, "prompt_id"), wire.str(prompt, "content"), wire.str(prompt, "disposition") == "steer")
+	}
+}
+
+// notice shows a line for a few seconds.
+@(private)
+notice :: proc(app: ^App, text: string, bad := false) {
+	line, _, _ := strings.partition(strings.trim_space(text), "\n")
+	keep(&app.toast, line)
+	app.toast_bad = bad
+	app.toast_until = time.tick_add(time.tick_now(), 4 * time.Second)
+}
+
+// Commands this shell answers itself.
+@(private)
+LOCAL_COMMANDS := []Suggestion{
+	{text = "/help", about = "the keys and the commands"},
+	{text = "/history", about = "pick a past prompt"},
+	{text = "/themes", about = "pick a theme"},
+	{text = "/profile", about = "list the profiles; switch NAME goes on in one, help tells more"},
+	{text = "/gateway", about = "whether the organism runs in the background; on, off, restart, logs"},
+	{text = "/import", about = "bring over what other agents keep here; it asks for --yes first"},
+	{text = "/update", about = "move to the newest release; --check only says what there is"},
+	{text = "/questions", about = "answer what the organism asks"},
+	{text = "/details", about = "the viewport: standard or developer"},
+	{text = "/export", about = "write the session to a Markdown file: /export [PATH]"},
+	{text = "/resume", about = "switch to a session by its ID"},
+	{text = "/quit", about = "leave; what runs goes on"},
+}
+
+// line runs a slash line.
+@(private)
+line :: proc(app: ^App, text: string) {
+	name, _, args := strings.partition(text[1:], " ")
+	args = strings.trim_space(args)
+	switch name {
+	case "quit", "exit":
+		app.quit = true
+		return
+	case "help":
+		open_dialog(app, .Help)
+		return
+	case "history":
+		open_dialog(app, .History)
+		return
+	case "profile", "profiles", "gateway", "import", "update":
+		words := strings.fields(args, context.temp_allocator)
+		if strings.has_prefix(name, "profile") && len(words) == 2 && words[0] == "switch" {
+			next, why := profiles.switched(app.home.root, words[1])
+			if why != "" {
+				notice(app, why, bad = true)
+				return
+			}
+			app.next, app.quit = next, true
+			return
+		}
+		// The launcher does it, beside the session as any command would run.
+		self, _ := sys.own_program()
+		argv := make([dynamic]string, context.temp_allocator)
+		append(&argv, self)
+		if own := home.name_of(app.home.root); own != "" {
+			append(&argv, "-p", own)
+		}
+		append(&argv, name)
+		append(&argv, ..words)
+		close_dialog(app)
+		app.dialog.kind = .Local
+		app.dialog.local = run_local(argv[:], app.folder, text[1:])
+		return
+	case "questions":
+		open_dialog(app, .Question)
+		return
+	case "details":
+		switch args {
+		case "":
+			toggle_viewport(app)
+		case "standard", "developer":
+			app.developer = args == "standard"
+			toggle_viewport(app)
+		case:
+			notice(app, "/details takes standard or developer", bad = true)
+		}
+		return
+	case "export":
+		said, ok := client.export(app.link, args, app.folder)
+		notice(app, said, bad = !ok)
+		return
+	case "resume":
+		if args != "" {
+			switch_to(app, args)
+			return
+		}
+		open_dialog(app, .Sessions)
+		return
+	case "themes":
+		if args == "" {
+			open_dialog(app, .Themes)
+		} else if slice.contains(theme_names(app.home), args) {
+			choose_theme(app, args)
+		} else {
+			notice(app, fmt.tprintf("there is no theme %s", args), bad = true)
+		}
+		return
+	}
+	if args == "" {
+		switch name {
+		case "sessions":
+			open_dialog(app, .Sessions)
+			return
+		case "tree":
+			open_dialog(app, .Tree)
+			return
+		case "models":
+			open_dialog(app, .Models)
+			return
+		case "cells":
+			open_dialog(app, .Cells)
+			return
+		case "effort", "think":
+			open_dialog(app, .Effort)
+			return
+		}
+	}
+	send(app, .Line, "slash", {"line", text[1:]}, text = text)
+}
+
+@(private)
+on_line :: proc(app: ^App, asked: string, response: wire.Value) {
+	text := strings.trim_space(wire.str(response, "text"))
+	if next := wire.str(response, "session_id"); next != "" {
+		switch_to(app, next)
+		notice(app, text)
+		return
+	}
+	if prompt := wire.str(response, "prompt"); prompt != "" && len(app.editor.text) == 0 {
+		set_text(&app.editor, prompt)
+	}
+	if text != "" && !strings.contains(text, "\n") && width_of(text) < app.screen.width / 2 {
+		notice(app, text)
+	} else if text != "" {
+		row := add(&app.transcript, .Said, "", text)
+		row.title = strings.clone(asked)
+		app.follow = true
+	}
+	send(app, .State, "get_state")
+	// A command may have been kept, or forgotten.
+	send(app, .Commands, "list_commands")
+}
+
+@(private)
+toggle_viewport :: proc(app: ^App) {
+	app.developer = !app.developer
+	notice(app, fmt.tprintf("%s viewport", "Developer" if app.developer else "Standard"))
+}
+
+@(private)
+choose_theme :: proc(app: ^App, name: string) {
+	keep(&app.theme, name)
+	repaint(app)
+	if problem := save_theme(app.home, name); problem != "" {
+		notice(app, problem, bad = true)
+	}
+}
+
+// submit sends the draft, or runs it when it is a command.
+@(private)
+submit :: proc(app: ^App, queue := false) {
+	text, pictures := whole(&app.editor)
+	if text == "" && len(pictures) == 0 {
+		return
+	}
+	text = strings.clone(text, context.temp_allocator)
+	request := client.prompt_member(text, pictures)
+	// A blank ahead of the mark makes it a prompt.
+	here := said(&app.editor)[0] == '!' && len(text) > 1
+	empty(&app.editor)
+	app.quiet, app.chosen = false, 0
+	forget_files(&app.files)
+	is_line := is_slash_line(text)
+	draft := text if here else draft_of(text)
+	if !is_line && (len(app.prompts) == 0 || app.prompts[0] != draft) {
+		inject_at(&app.prompts, 0, strings.clone(draft))
+	}
+	app.at_prompt = 0
+	switch {
+	case is_line:
+		line(app, text)
+		return
+	case here:
+		close_dialog(app)
+		app.dialog.kind = .Local
+		app.dialog.local = run_local({"sh", "-c", strings.trim_space(text[1:])}, app.folder, strings.trim_space(text[1:]))
+		return
+	}
+	app.follow = true
+	if app.running != "" && !queue && text != "" {
+		b := strings.builder_make(context.temp_allocator)
+		OPEN :: `"request":{`
+		strings.write_string(&b, OPEN)
+		wire.str_member(&b, "expected_turn_id", app.running)
+		strings.write_byte(&b, ',')
+		strings.write_string(&b, request[len(OPEN):])
+		send(app, .Prompt, "steer_turn", raw = strings.to_string(b), text = draft, request = request)
+		return
+	}
+	send(app, .Prompt, "start_turn", raw = request, text = draft)
+}
+
+// draft_of is a prompt as it is typed: with the mark of a command here at its
+// front, a blank goes ahead.
+@(private)
+draft_of :: proc(prompt: string) -> string {
+	return fmt.tprintf(" %s", prompt) if strings.has_prefix(prompt, "!") else prompt
+}
+
+// is_slash_line: a path that begins a prompt is no command.
+@(private)
+is_slash_line :: proc(text: string) -> bool {
+	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") {
+		return false
+	}
+	name, _, _ := strings.partition(text[1:], " ")
+	return !strings.contains(name, "/")
+}
+
+@(private)
+interrupt :: proc(app: ^App) {
+	if app.running == "" {
+		return
+	}
+	app.stopping = true
+	raw := `"retract":true` if app.own == app.running else ""
+	client.send(app.link, client.command("cancel_turn", app.session, {"turn_id", app.running}, raw = raw))
+}
+
+@(private)
+on_paste :: proc(app: ^App, text: string) {
+	if app.dialog.kind != .None {
+		line, _, _ := strings.partition(text, "\n")
+		dialog_type(app, line)
+		return
+	}
+	paste(&app.editor, text)
+	changed(app)
+}
+
+// changed is told that the draft is another.
+@(private)
+changed :: proc(app: ^App) {
+	app.quiet, app.chosen, app.at_prompt = false, 0, 0
+}
+
+@(private)
+on_key :: proc(app: ^App, key: Key) {
+	k := &app.keys
+	e := &app.editor
+	if key == (Key{.Rune, 'c', {.Ctrl}}) {
+		switch {
+		case app.dialog.kind != .None:
+			close_dialog(app)
+		case len(e.text) > 0:
+			empty(e)
+			changed(app)
+		case app.running != "" && !app.stopping:
+			interrupt(app)
+		case:
+			app.quit = true
+		}
+		return
+	}
+	if is(k, key, .Copy_Selection) {
+		copy_selection(app)
+		return
+	}
+	app.view.selected = false
+	if app.dialog.kind != .None {
+		dialog_key(app, key)
+		return
+	}
+	for bound in k.lines {
+		if bound.key == key {
+			line(app, bound.line)
+			return
+		}
+	}
+
+	bare := len(e.text) == 0
+	suggested := suggestions(app)
+	if len(suggested.list) > 0 {
+		app.chosen = clamp(app.chosen, 0, len(suggested.list) - 1)
+		switch {
+		case key.code == .Escape:
+			app.quiet = true
+			return
+		case key.code == .Up || key == {.Rune, 'p', {.Ctrl}}:
+			app.chosen = (app.chosen + len(suggested.list) - 1) % len(suggested.list)
+			return
+		case key.code == .Down || key == {.Rune, 'n', {.Ctrl}}:
+			app.chosen = (app.chosen + 1) % len(suggested.list)
+			return
+		case is(k, key, .Accept_Suggestion):
+			accept(app, suggested, false)
+			return
+		case is(k, key, .Submit):
+			accept(app, suggested, suggested.command)
+			return
+		}
+	}
+
+	switch {
+	case key.code == .Escape:
+		on_escape(app)
+	case is(k, key, .Submit):
+		submit(app)
+	case is(k, key, .Insert_Newline):
+		insert(e, "\n")
+		changed(app)
+	case is(k, key, .Submit_Turn_Queue) && app.busy:
+		submit(app, queue = true)
+	case is(k, key, .Toggle_Viewport):
+		toggle_viewport(app)
+	case is(k, key, .Sessions_Dialog), bare && key == {code = .Left}:
+		open_dialog(app, .Sessions)
+	case is(k, key, .History_Dialog):
+		open_dialog(app, .History)
+	case is(k, key, .Paste_Image):
+		if picture, problem := clipboard_picture(); problem != "" {
+			notice(app, problem, bad = true)
+		} else {
+			paste_picture(e, picture)
+			changed(app)
+		}
+	case is(k, key, .Page_Up):
+		scroll(app, -max(app.view.height - 2, 1))
+	case is(k, key, .Page_Down):
+		scroll(app, max(app.view.height - 2, 1))
+	case bare && is(k, key, .Scroll_Home):
+		app.follow, app.top = false, 0
+	case bare && is(k, key, .Scroll_End):
+		app.follow = true
+	case bare && is(k, key, .Help):
+		open_dialog(app, .Help)
+	case bare && is(k, key, .Open_Command_Palette):
+		insert(e, "/")
+		changed(app)
+	case is(k, key, .Quit) && (bare || key != {.Rune, 'd', {.Ctrl}}):
+		app.quit = true
+	case is(k, key, .History_Previous):
+		if bare && len(app.queue) > 0 {
+			send(app, .Withdraw, "withdraw_prompt", {"prompt_id", app.queue[len(app.queue) - 1].id})
+		} else if !up_or_down(e, app.view.draft_width, -1) {
+			recall(app, 1)
+		}
+	case is(k, key, .History_Next):
+		if !up_or_down(e, app.view.draft_width, 1) {
+			recall(app, -1)
+		}
+	case:
+		length, at := len(e.text), e.at
+		if edit(e, key) && (len(e.text) != length || e.at != at) {
+			if len(e.text) != length {
+				changed(app)
+			}
+		}
+	}
+}
+
+@(private)
+on_escape :: proc(app: ^App) {
+	now := time.tick_now()
+	twice := app.escaped != {} && time.tick_diff(app.escaped, now) < 500 * time.Millisecond
+	app.escaped = now
+	switch {
+	case app.running != "":
+		interrupt(app)
+		app.escaped = {}
+	case twice:
+		app.escaped = {}
+		open_dialog(app, .Tree)
+	case app.toast != "":
+		keep(&app.toast, "")
+	}
+}
+
+// recall puts another past prompt in the composer: 1 is one older.
+@(private)
+recall :: proc(app: ^App, by: int) {
+	to := app.at_prompt + by
+	if to < 0 || to > len(app.prompts) {
+		return
+	}
+	if app.at_prompt == 0 {
+		keep(&app.draft, said(&app.editor))
+	}
+	set_text(&app.editor, app.draft if to == 0 else app.prompts[to - 1])
+	app.at_prompt = to
+	// Up is to go on to the one before, not into the suggestions.
+	app.quiet = true
+}
+
+@(private)
+suggestions :: proc(app: ^App) -> Suggestions {
+	if app.quiet || app.dialog.kind != .None {
+		return {}
+	}
+	return suggest(&app.editor, app.commands[:], &app.files, app.where_)
+}
+
+@(private)
+accept :: proc(app: ^App, s: Suggestions, run: bool) {
+	taken := s.list[app.chosen]
+	e := &app.editor
+	remove_range(&e.text, s.from, e.at)
+	e.at = s.from
+	insert(e, taken.text)
+	if run {
+		submit(app)
+		return
+	}
+	if !taken.opens {
+		insert(e, " ")
+	}
+	changed(app)
+}
+
+@(private)
+scroll :: proc(app: ^App, by: int) {
+	last := max(app.view.total - app.view.height, 0)
+	from := last if app.follow else min(app.top, last)
+	app.top = clamp(from + by, 0, last)
+	app.follow = app.top == last
+}

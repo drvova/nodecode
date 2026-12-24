@@ -1,0 +1,135 @@
+package gateway
+
+import "../history"
+import "../store"
+import "../wire"
+import "core:fmt"
+import "core:strings"
+
+// facts adds what an event of the log tells a client, as the Lisp gateway's
+// AccumulatedFrame objects. A turn's start is two of them: the turn, then what
+// it was asked.
+@(private)
+facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
+	about, _ := wire.parse(event.payload, false, context.temp_allocator)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	switch event.kind {
+	case history.STARTED:
+		if parent := wire.str(about, "parent-turn-id"); parent != "" {
+			wire.str_member(&b, "parent-turn-id", parent)
+		}
+		wake := wire.str(about, "wake") != ""
+		if wake {
+			wire.raw_member(&b, "wake", "true")
+		}
+		strings.write_byte(&b, '}')
+		append(out, fact(session, event, history.STARTED, strings.to_string(b), wire.str(about, "command-id")))
+		b = strings.builder_make(context.temp_allocator)
+		strings.write_string(&b, `{"message":{"role":"user"`)
+		images := len(wire.array(about, "images"))
+		wire.str_member(&b, "content", event.text if event.text != "" || images == 0 else fmt.tprintf("[%d images]", images))
+		strings.write_byte(&b, '}')
+		if wake {
+			wire.raw_member(&b, "wake", "true")
+		}
+		strings.write_byte(&b, '}')
+		append(out, fact(session, event, "turn.input_committed", strings.to_string(b), wire.str(about, "command-id")))
+		return
+	case history.ANSWER:
+		strings.write_string(&b, `"message":{"role":"assistant"`)
+		wire.str_member(&b, "content", event.text)
+		thought := strings.builder_make(context.temp_allocator)
+		for t in wire.array(about, "thinking") {
+			strings.write_string(&thought, wire.str(t, "text"))
+		}
+		if strings.builder_len(thought) > 0 {
+			wire.str_member(&b, "reasoning_content", strings.to_string(thought))
+		}
+		strings.write_byte(&b, '}')
+	case history.CALL:
+		wire.str_member(&b, "call-id", wire.str(about, "id"))
+		wire.str_member(&b, "tool-name", wire.str(about, "name"))
+		wire.str_member(&b, "arguments", event.text)
+	case history.RESULT:
+		wire.str_member(&b, "call-id", wire.str(about, "id"))
+		wire.str_member(&b, "result", event.text)
+		wire.raw_member(&b, "failed", "true" if strings.has_prefix(event.text, "ERROR") else "false")
+	case history.FAILED:
+		wire.str_member(&b, "detail", event.text)
+	case history.COMPLETED, history.CANCELLED:
+	case:
+		return
+	}
+	strings.write_byte(&b, '}')
+	append(out, fact(session, event, event.kind, strings.to_string(b), ""))
+}
+
+@(private)
+fact :: proc(session: string, event: store.Event, kind, payload, command: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, `{{"seq":%d`, event.seq)
+	wire.str_member(&b, "session_id", session)
+	wire.str_member(&b, "turn_id", event.turn)
+	strings.write_string(&b, `,"event":{`)
+	wire.str_member(&b, "type", kind)
+	wire.raw_member(&b, "payload", payload)
+	fmt.sbprintf(&b, `,"metadata":{{"log_position":%d`, event.seq)
+	wire.str_member(&b, "turn_id", event.turn)
+	if command != "" {
+		wire.str_member(&b, "command_id", command)
+	}
+	wire.str_member(&b, "occurred_at", event.at)
+	strings.write_string(&b, "}}}")
+	return strings.to_string(b)
+}
+
+// frame is one line to a client. session is empty, and sequence 0, for what is
+// outside a session's stream; cursor is 0 for what is not in the log.
+@(private)
+frame :: proc(session, payload: string, sequence := 0, cursor := 0, durable := false) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, `{{"sequence":%d`, sequence)
+	if session != "" {
+		wire.str_member(&b, "session_id", session)
+	}
+	if cursor > 0 {
+		wire.member(&b, "cursor")
+		fmt.sbprint(&b, cursor)
+	}
+	if durable {
+		wire.raw_member(&b, "durable", "true")
+	}
+	wire.raw_member(&b, "payload", payload)
+	strings.write_string(&b, "}\n")
+	return strings.to_string(b)
+}
+
+@(private)
+delta :: proc(turn, kind, text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `{"type":"item_delta"`)
+	wire.str_member(&b, "turn_id", turn)
+	strings.write_string(&b, `,"delta":{`)
+	wire.str_member(&b, "type", kind)
+	if kind != "stream_reset" {
+		wire.str_member(&b, "text", text)
+	}
+	strings.write_string(&b, "}}")
+	return strings.to_string(b)
+}
+
+@(private)
+typed :: proc(kind, session: string, members: ..[2]string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "type", kind)
+	if session != "" {
+		wire.str_member(&b, "session_id", session)
+	}
+	for member in members {
+		wire.str_member(&b, member[0], member[1])
+	}
+	strings.write_byte(&b, '}')
+	return strings.to_string(b)
+}
