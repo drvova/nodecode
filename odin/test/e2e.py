@@ -30,9 +30,6 @@ import time
 
 BINARY = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAC = sys.platform == "darwin"
-# As in the names of a release's files.
-PLATFORM = "arm64-macos" if MAC else "x86_64-linux"
 # What must not outlive a part that fails.
 STARTED = []
 # One dot.
@@ -1636,7 +1633,7 @@ def telegram(run, env, root):
         f.write("// mine\n")
 
     # With nothing running, a setup leaves the system's service behind it.
-    with Manager(env, root):
+    with Systemd(env, root):
         settings(root, telegram={"owner": 5})
         done = run("gateway", "setup", "telegram", stdin="77:good\n")
         assert done.returncode == 0 and "only while" not in done.stdout, done
@@ -1978,36 +1975,13 @@ class Systemd:
             return int(f.read())
 
 
-class Launchd:
-    """A Mac's own, whose agents a home under another HOME has names of its own for."""
-
-    def __init__(self, env, root):
-        self.folder = os.path.join(root, "Library/LaunchAgents")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        for file in os.listdir(self.folder) if os.path.isdir(self.folder) else []:
-            subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{file.removesuffix('.plist')}"], capture_output=True)
-
-    def kept(self):
-        file, = os.listdir(self.folder)
-        said = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{file.removesuffix('.plist')}"], text=True, capture_output=True).stdout
-        found = re.search(r"^\tpid = (\d+)", said, re.M)
-        return int(found[1]) if found else 0
-
-
-Manager = Launchd if MAC else Systemd
-
-
 def gateway(run, env, root):
     """The system's own service: on, the clients that outlive a restart, and off."""
-    systemd = Manager(env, root)
-    kept = systemd.kept
+    systemd = Systemd(env, root)
+    state, kept = systemd.state, systemd.kept
 
     def calls():
-        with open(os.path.join(systemd.state, "calls")) as f:
+        with open(os.path.join(state, "calls")) as f:
             return f.read()
 
     with systemd:
@@ -2020,19 +1994,17 @@ def gateway(run, env, root):
         first = organism(root)
         said = run("gateway", "on")
         assert said.returncode == 0 and f"waiting: process {first} is the organism" in said.stdout, said
-        assert ("stops when you log out" if MAC else "goes on after you log out") in said.stdout
+        assert "goes on after you log out" in said.stdout
         assert program.leave() == 0
         deadline = time.time() + 20
         while f"process {kept()} serves" not in run("gateway").stdout:
             assert time.time() < deadline, run("gateway")
             time.sleep(0.1)
         assert run(stdin="hello").returncode == 0 and organism(root) == kept()
-        units = os.path.join(root, "Library/LaunchAgents" if MAC else ".config/systemd/user")
+        units = os.path.join(root, ".config/systemd/user")
         unit, = os.listdir(units)
-        checker = ["plutil", "-lint"] if MAC else ["systemd-analyze", "verify", "--user"]
-        checked = subprocess.run([*checker, os.path.join(units, unit)], env=env if MAC else dict(env, XDG_RUNTIME_DIR=systemd.state), text=True, capture_output=True) if shutil.which(checker[0]) else None
+        checked = subprocess.run(["systemd-analyze", "verify", "--user", os.path.join(units, unit)], env=dict(env, XDG_RUNTIME_DIR=state), text=True, capture_output=True) if shutil.which("systemd-analyze") else None
         assert checked is None or checked.returncode == 0 and unit not in checked.stderr, checked
-        assert f"serves {root}" in run("gateway", "logs").stdout or not MAC
 
         # A shell goes on with the one that comes back, and starts none of its own.
         term = Screen(env, root)
@@ -2046,19 +2018,8 @@ def gateway(run, env, root):
         assert organism(root) == kept()
 
         # From inside it, a stop would end what asked for it.
-        group = None
-        if MAC:
-            asked = run(stdin=evaluate(f'nc.print(nc.sh("{BINARY} gateway off 2>&1"))'))
-            assert "runs inside that gateway" in asked.stdout, asked
-            before = kept()
-            run(stdin=evaluate(f'nc.print(nc.sh("{BINARY} gateway restart --force 2>&1"))'))
-            deadline = time.time() + 20
-            while kept() in (0, before):
-                assert time.time() < deadline, run("gateway")
-                time.sleep(0.1)
-        else:
-            with open("/proc/self/cgroup") as f:
-                group = next((line.strip().split("::")[1] for line in f if "::" in line), None)
+        with open("/proc/self/cgroup") as f:
+            group = next((line.strip().split("::")[1] for line in f if "::" in line), None)
         if group:
             env["FAKE_GROUP"] = group
             assert "runs inside that gateway" in run("gateway", "off").stderr
@@ -2072,7 +2033,7 @@ def gateway(run, env, root):
         term.keys("without it\r")
         term.until("heard: without it")
         assert time.time() - started < 10 and os.listdir(units) == []
-        assert MAC or "loginctl enable-linger" in calls()
+        assert "loginctl enable-linger" in calls()
 
         # Somebody else's unit of that name is left alone.
         with open(os.path.join(units, unit), "w") as f:
@@ -2107,7 +2068,7 @@ def updates(run, env, root):
     def pack(sign, made, spoil=None):
         """A release that is this program under another label of the same length."""
         label = (sign * len(stamped))[:len(stamped)]
-        name = f"nodecode-odin-{label}-{PLATFORM}"
+        name = f"nodecode-odin-{label}-x86_64-linux"
         with tempfile.TemporaryDirectory() as work:
             tree = os.path.join(work, name)
             os.makedirs(os.path.join(tree, "odin"))
@@ -2118,9 +2079,6 @@ def updates(run, env, root):
                 with open(os.path.join(tree, file), "wb") as f:
                     f.write(text)
                 os.chmod(f.name, 0o755)
-                if MAC and text[:2] != b"#!":
-                    # Changed, it is no more what was signed, and would not be run.
-                    subprocess.run(["codesign", "-f", "-s", "-", f.name], check=True, capture_output=True)
             with open(os.path.join(tree, "release"), "w") as f:
                 f.write(f"{label} {made}\n")
             shutil.copy(os.path.join(HERE, "../release/install.sh"), tree)
@@ -2134,7 +2092,7 @@ def updates(run, env, root):
         return label
 
     def point(label, made):
-        with open(os.path.join(host, f"nodecode-odin-stable-{PLATFORM}"), "w") as f:
+        with open(os.path.join(host, "nodecode-odin-stable-x86_64-linux"), "w") as f:
             f.write(f"{label} {made}\n")
 
     def current():
@@ -2156,7 +2114,7 @@ def updates(run, env, root):
     assert f"{first} at {into}; updated from stable of file://{host}" in doctor and "FAIL" not in doctor, doctor
     assert nodecode("update").stdout == f"already at {first}\n"
 
-    with Manager(env, root) as systemd:
+    with Systemd(env, root) as systemd:
         assert nodecode("gateway", "on").returncode == 0
         deadline = time.time() + 20
         while f"process {systemd.kept()} serves" not in nodecode("gateway").stdout:
@@ -2854,8 +2812,7 @@ def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    # A Mac's own folder for these has a path too long for a profile's socket, and leads through a link.
-    with tempfile.TemporaryDirectory(dir="/private/tmp" if MAC else None) as root:
+    with tempfile.TemporaryDirectory() as root:
         home = os.path.join(root, ".nodecode")
         os.makedirs(home)
         with open(os.path.join(home, "config.jsonc"), "w") as f:
@@ -2876,9 +2833,6 @@ def drive(part):
                             "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
         env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
         env.update(HOME=root, XDG_CACHE_HOME=os.path.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
-        if MAC:
-            # As from afar, so that no browser opens.
-            env["SSH_CONNECTION"] = "test"
 
         def run(*args, stdin=""):
             return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=30)

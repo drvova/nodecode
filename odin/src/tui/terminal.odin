@@ -62,7 +62,7 @@ take_terminal :: proc() -> (problem: string) {
 	return ""
 }
 
-// The same number on Linux, macOS and the BSDs.
+// The same number on Linux and the BSDs.
 @(private)
 SIGWINCH :: 28
 

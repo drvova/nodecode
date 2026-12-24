@@ -288,8 +288,8 @@ detect_profile :: proc(env := proc(name: string) -> string {return os.get_env(na
 	switch {
 	case env("NO_COLOR") != "":
 		return .None
-	case env("WT_SESSION") != "" || env("TERM_PROGRAM") != "" && env("TERM_PROGRAM") != "Apple_Terminal" || has(env("COLORTERM"), "truecolor", "24bit", "direct"),
-	     has(term, "truecolor", "24bit", "direct", "kitty", "ghostty", "wezterm", "alacritty", "foot", "konsole", "iterm"):
+	case env("WT_SESSION") != "" || env("TERM_PROGRAM") != "" || has(env("COLORTERM"), "truecolor", "24bit", "direct"),
+	     has(term, "truecolor", "24bit", "direct", "kitty", "ghostty", "wezterm", "alacritty", "foot", "konsole"):
 		return .Truecolor
 	case has(term, "256color"):
 		return .Ansi256

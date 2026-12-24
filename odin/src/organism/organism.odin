@@ -354,7 +354,7 @@ load :: proc(path: string) -> (module: Module, problem: string) {
 	if !has_entry || !has_call {
 		return {}, "the module has no entry point"
 	}
-	note_range(path, entry)
+	note_range(path)
 	return {entry = auto_cast entry, call = auto_cast call}, ""
 }
 

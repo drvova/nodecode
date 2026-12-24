@@ -310,7 +310,7 @@ deletable :: proc(own, name: string) -> (root, problem: string) {
 		return "", fmt.aprintf("process %d serves %s; stop it first", pid, name)
 	}
 	for program in ([]string{"nodecode-odin", "nodecode"}) {
-		if os.exists(service.file_named(fmt.tprintf("%s-gateway-%s", program, name))) {
+		if unit := fmt.tprintf("%s/%s-gateway-%s.service", service.folder(), program, name); os.exists(unit) {
 			return "", fmt.aprintf("its gateway is on, and would start it again: `%s -p %s gateway off` first", program, name)
 		}
 	}

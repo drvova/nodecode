@@ -118,7 +118,7 @@ listed :: proc(text, name: string) -> (entry: Entry, found: bool, problem: strin
 }
 
 @(private)
-PLATFORM :: "macos" when ODIN_OS == .Darwin else "windows" when ODIN_OS == .Windows else "linux"
+PLATFORM :: "windows" when ODIN_OS == .Windows else "linux"
 
 is_commit :: proc(text: string) -> bool {
 	for c in text {

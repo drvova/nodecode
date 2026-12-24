@@ -320,16 +320,9 @@ web_page :: proc(link: ^client.Link, folder, verb: string, print: bool) -> ! {
 		leave(link, problem == "")
 	}
 	fmt.println(address if print else plain(wire.str(said, "text")))
-	opener := "open"
-	// Over ssh, a Mac would open it on the screen it is far from.
-	has_screen := os.get_env("SSH_CONNECTION", context.temp_allocator) == ""
-	when ODIN_OS != .Darwin {
-		opener = "xdg-open"
-		has_screen = os.get_env("DISPLAY", context.temp_allocator) != "" || os.get_env("WAYLAND_DISPLAY", context.temp_allocator) != ""
-	}
-	if !print && has_screen {
+	if !print && (os.get_env("DISPLAY", context.temp_allocator) != "" || os.get_env("WAYLAND_DISPLAY", context.temp_allocator) != "") {
 		nowhere := posix.open("/dev/null", {.RDWR, .CLOEXEC})
-		proc_run.detach({opener, address}, folder, nowhere, nowhere, nowhere)
+		proc_run.detach({"xdg-open", address}, folder, nowhere, nowhere, nowhere)
 		posix.close(nowhere)
 	}
 	if print || !(wire.at(said, "while_used").(bool) or_else false) {

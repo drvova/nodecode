@@ -1,8 +1,6 @@
 // service keeps a home's organism running through the operating system: a
-// unit of the account's own, one per home, that runs `serve`. On Linux it is
-// systemd's, on macOS an agent of launchd's; what differs is in the file of
-// each. The verbs are the Lisp build's; its units have other names, and are left
-// alone.
+// systemd user unit, one per home, that runs `serve`. The verbs are the
+// Lisp build's; its units have other names, and are left alone.
 package service
 
 import "../home"
@@ -14,14 +12,14 @@ import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
 
-// A comment ahead of all else in a unit nodecode wrote. One without it is
-// somebody else's.
+// The first line of a unit nodecode wrote. One without it is somebody else's.
 @(private)
-MARK :: "nodecode-odin gateway: "
+MARK :: "# nodecode-odin gateway: "
 
 // How long the organism may go without a sign of life before systemd ends it.
 WATCHDOG :: 60
@@ -77,68 +75,89 @@ borrowed :: proc() -> bool {
 	return home.resolved(string(account.pw_dir)) != home.resolved(os.get_env("HOME", context.temp_allocator))
 }
 
-@(private)
-file_for :: proc(root: string) -> string {
-	return file_named(name_for(root))
+// folder is where a person's own units are.
+folder :: proc() -> string {
+	config := os.get_env("XDG_CONFIG_HOME", context.temp_allocator)
+	if config == "" {
+		config = fmt.tprintf("%s/.config", os.get_env("HOME", context.temp_allocator))
+	}
+	return fmt.tprintf("%s/systemd/user", config)
 }
 
-// file_named is where a unit's file is. The Lisp build's are there too.
-file_named :: proc(name: string) -> string {
-	return fmt.tprintf("%s/%s%s", folder(), name, SUFFIX)
+@(private)
+file_for :: proc(root: string) -> string {
+	return fmt.tprintf("%s/%s.service", folder(), name_for(root))
 }
 
 // installed says whether the system is to keep this home's organism running.
 installed :: proc(root: string) -> bool {
 	data, err := os.read_entire_file(file_for(root), context.temp_allocator)
-	if err != nil {
-		return false
-	}
-	// A plist has to begin with what it is.
-	head := string(data)
-	for _ in 0 ..< 2 {
-		line := strings.split_lines_iterator(&head) or_break
-		if strings.contains(line, MARK) {
-			return true
-		}
-	}
-	return false
+	return err == nil && strings.has_prefix(string(data), MARK)
 }
 
 @(private)
 State :: struct {
-	unit, file:    string,
+	unit, file:                 string,
 	// others: a unit of that name is there, and nodecode did not write it.
-	ours, others:  bool,
-	phase:         Phase,
-	// How it ended, for one that did.
-	ended:         string,
-	// Whether it comes back at the next login.
-	enabled:       bool,
-	// What the manager holds its processes together by, where it does.
-	group:         string,
+	ours, others, enabled:      bool,
+	active, sub, result, group: string,
 	// The unit's process, and the one that owns the log.
-	main, owner:   int,
+	main, owner:                int,
 	// Why no gateway can be here.
-	reason:        string,
-}
-
-@(private)
-Phase :: enum {
-	Stopped,
-	Running,
-	Failed,
-	// It ended, and is about to start again.
-	Again,
+	reason:                     string,
 }
 
 @(private)
 state_of :: proc(root: string) -> (s: State) {
-	s.unit, s.file = unit_of(name_for(root)), file_for(root)
+	s.unit, s.file = fmt.tprintf("%s.service", name_for(root)), file_for(root)
 	s.ours = installed(root)
 	s.others = !s.ours && os.exists(s.file)
 	s.owner = store.holder(fmt.tprintf("%s/odin/history.db", root))
-	look(&s)
+	when ODIN_OS != .Linux {
+		s.reason = "there is no background gateway on this system yet; `nodecode-odin serve` in a terminal you keep open does the same"
+		return
+	}
+	said, status := manager("show", s.unit, "--property=ActiveState,SubState,UnitFileState,Result,MainPID,ControlGroup")
+	if status == -1 {
+		s.reason = "systemctl is not installed, and the gateway runs under systemd; `nodecode-odin serve` in a terminal you keep open does the same"
+		return
+	}
+	if status != 0 {
+		s.reason = fmt.tprintf("systemd runs nothing for this account here (%s); `sudo loginctl enable-linger %s` has it do so", first_line(said), account())
+		return
+	}
+	for line in strings.split_lines_iterator(&said) {
+		key, _, value := strings.partition(line, "=")
+		switch key {
+		case "ActiveState":
+			s.active = value
+		case "SubState":
+			s.sub = value
+		case "UnitFileState":
+			s.enabled = value == "enabled"
+		case "Result":
+			s.result = value if value != "success" else ""
+		case "MainPID":
+			s.main, _ = strconv.parse_int(value, 10)
+		case "ControlGroup":
+			s.group = value
+		}
+	}
 	return
+}
+
+@(private)
+manager :: proc(args: ..string) -> (said: string, status: int) {
+	argv := make([dynamic]string, context.temp_allocator)
+	if os.get_env("XDG_RUNTIME_DIR", context.temp_allocator) == "" {
+		// As after su, or from cron.
+		if own := fmt.tprintf("/run/user/%d", posix.getuid()); os.is_directory(own) {
+			append(&argv, "env", fmt.tprintf("XDG_RUNTIME_DIR=%s", own))
+		}
+	}
+	append(&argv, "systemctl", "--user")
+	append(&argv, ..args)
+	return ran(argv[:])
 }
 
 @(private)
@@ -148,6 +167,15 @@ ran :: proc(argv: []string) -> (said: string, status: int) {
 		return "", -1
 	}
 	return strings.trim_space(r.output), r.exit_code
+}
+
+@(private)
+must :: proc(args: ..string) -> (problem: string) {
+	said, status := manager(..args)
+	if status == 0 {
+		return ""
+	}
+	return fmt.aprintf("systemctl --user %s failed: %s", strings.join(args, " ", context.temp_allocator), first_line(said))
 }
 
 @(private)
@@ -162,11 +190,91 @@ account :: proc() -> string {
 	return strings.clone(string(entry.pw_name), context.temp_allocator) if entry != nil else os.get_env("USER", context.temp_allocator)
 }
 
-// CARRIED is what a shell has set that the unit needs too: the manager gives it
+@(private)
+lingers :: proc() -> bool {
+	said, status := ran({"loginctl", "show-user", account(), "--property=Linger"})
+	return status == 0 && strings.contains(said, "Linger=yes")
+}
+
+// inside says whether stopping the unit would end this process.
+@(private)
+inside :: proc(s: State) -> bool {
+	data, _ := os.read_entire_file("/proc/self/cgroup", context.temp_allocator)
+	text := string(data)
+	for line in strings.split_lines_iterator(&text) {
+		at := strings.index(line, "::")
+		if at < 0 || s.group == "" {
+			continue
+		}
+		group := line[at + 2:]
+		return group == s.group || strings.has_prefix(group, fmt.tprintf("%s/", s.group))
+	}
+	return false
+}
+
+// CARRIED is what a shell has set that the unit needs too: systemd gives it
 // none of the shell's own environment. Keys are not among it, since a unit is a
 // file others may read.
 @(private)
 CARRIED := []string{"PATH", "NODECODE_ODIN", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+
+@(private)
+unit_text :: proc(root, program: string) -> string {
+	name := home.name_of(root)
+	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, "%s%s\n", MARK, root)
+	fmt.sbprintf(&b, "[Unit]\nDescription=nodecode-odin gateway (%s)\nStartLimitIntervalSec=0\n\n", name if name != "" else quoted_percent(root))
+	fmt.sbprintf(&b, "[Service]\nType=notify\nNotifyAccess=main\nWatchdogSec=%d\nTimeoutStartSec=%d\n", WATCHDOG, STARTING)
+	fmt.sbprintf(&b, "ExecStart=%s", quoted(program, true))
+	if name != "" {
+		fmt.sbprintf(&b, " -p %s", name)
+	}
+	strings.write_string(&b, " serve\n")
+	fmt.sbprintf(&b, "WorkingDirectory=%s\n", quoted_percent(root))
+	if name == "" {
+		fmt.sbprintf(&b, "Environment=%s\n", quoted(fmt.tprintf("NODECODE_HOME=%s", root)))
+	}
+	if borrowed() {
+		fmt.sbprintf(&b, "Environment=%s\n", quoted(fmt.tprintf("HOME=%s", os.get_env("HOME", context.temp_allocator))))
+	}
+	for variable in CARRIED {
+		if value := os.get_env(variable, context.temp_allocator); value != "" {
+			fmt.sbprintf(&b, "Environment=%s\n", quoted(fmt.tprintf("%s=%s", variable, value)))
+		}
+	}
+	strings.write_string(&b, "Restart=always\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n")
+	return strings.to_string(b)
+}
+
+// quoted is a word as systemd reads one. In a command a dollar stands for a variable.
+@(private)
+quoted :: proc(text: string, command := false) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '"')
+	for i in 0 ..< len(text) {
+		switch c := text[i]; c {
+		case '"', '\\':
+			strings.write_byte(&b, '\\')
+			strings.write_byte(&b, c)
+		case '%':
+			strings.write_string(&b, "%%")
+		case '$':
+			strings.write_string(&b, "$$" if command else "$")
+		case '\n':
+			strings.write_string(&b, `\n`)
+		case:
+			strings.write_byte(&b, c)
+		}
+	}
+	strings.write_byte(&b, '"')
+	return strings.to_string(b)
+}
+
+@(private)
+quoted_percent :: proc(text: string) -> string {
+	doubled, _ := strings.replace_all(text, "%", "%%", context.temp_allocator)
+	return doubled
+}
 
 // write_unit answers whether the unit is another than before.
 @(private)
@@ -189,7 +297,7 @@ write_unit :: proc(s: State, root: string) -> (changed: bool, problem: string) {
 		os.remove(beside)
 		return false, fmt.aprintf("%s cannot be written: %v", s.file, err)
 	}
-	return true, ""
+	return true, must("daemon-reload")
 }
 
 // command carries out the words after "gateway". code is the exit status: 2 for
@@ -225,9 +333,12 @@ command :: proc(h: home.Home, words: []string) -> (said: string, code: int) {
 			problem = fmt.aprintf("%s is a unit nodecode did not write, and stays as it is; move it away first", s.file)
 			break
 		}
-		changed: bool
-		if changed, problem = write_unit(s, h.root); problem == "" {
-			problem = start(s, changed)
+		if _, problem = write_unit(s, h.root); problem == "" {
+			problem = must("enable", "--now", s.unit)
+		}
+		if problem == "" && !lingers() {
+			// Most systems let an account ask this for itself. status tells when not.
+			ran({"loginctl", "enable-linger", account()})
 		}
 	case "off", "restart":
 		if !s.ours {
@@ -241,23 +352,25 @@ command :: proc(h: home.Home, words: []string) -> (said: string, code: int) {
 		if verb == "restart" {
 			done = "the gateway restarted\n"
 			if _, problem = write_unit(s, h.root); problem == "" {
-				problem = restart(s)
+				problem = must("restart", s.unit)
 			}
 			break
 		}
 		done = "the gateway is off\n"
 		// The file goes first: a client that loses the organism takes it for a
-		// restart while the file is there. The stop goes by what the manager has read.
-		forget(s)
+		// restart while the file is there. The stop goes by what systemd has read.
+		manager("disable", s.unit)
 		if err := os.remove(s.file); err != nil && os.exists(s.file) {
 			problem = fmt.aprintf("%s cannot be removed: %v", s.file, err)
 			break
 		}
-		problem = stop(s)
+		problem = must("stop", s.unit)
+		manager("daemon-reload")
+		manager("reset-failed", s.unit)
 	case "logs":
-		text, status := ran(log_argv(s.unit, false))
+		text, status := ran({"journalctl", "--user", "--unit", s.unit, "--lines", "60", "--output", "short-iso", "--no-pager"})
 		if status != 0 {
-			return fmt.aprintf("the log could not be read: %s", first_line(text)), 1
+			return fmt.aprintf("journalctl could not read the log: %s", first_line(text)), 1
 		}
 		return strings.clone(text), 0
 	}
@@ -269,7 +382,7 @@ command :: proc(h: home.Home, words: []string) -> (said: string, code: int) {
 
 // follow_argv is the command that prints the log as it grows.
 follow_argv :: proc(root: string) -> []string {
-	return log_argv(unit_of(name_for(root)), true)
+	return slice.clone([]string{"journalctl", "--user", "--unit", fmt.tprintf("%s.service", name_for(root)), "--lines", "60", "--output", "short-iso", "--follow"})
 }
 
 @(private)
@@ -284,11 +397,11 @@ report :: proc(s: State, h: home.Home) -> string {
 		return strings.to_string(b)
 	case !s.ours:
 		return "off: the organism ends with its last shell. gateway on keeps it running"
-	case s.phase == .Failed:
-		fmt.sbprintf(&b, "on, but it failed (%s): gateway logs may say why, gateway restart tries again", s.ended)
-	case s.phase == .Again:
-		fmt.sbprintf(&b, "on, and about to start again after it ended (%s): gateway logs may say why", s.ended if s.ended != "" else "by itself")
-	case s.phase == .Stopped:
+	case s.active == "failed":
+		fmt.sbprintf(&b, "on, but it failed (%s): gateway logs may say why, gateway restart tries again", s.result)
+	case s.sub == "auto-restart":
+		fmt.sbprintf(&b, "on, and about to start again after it ended (%s): gateway logs may say why", s.result if s.result != "" else "by itself")
+	case s.active != "active" && s.active != "activating":
 		strings.write_string(&b, "on, but stopped: gateway restart starts it")
 	case s.owner != 0 && s.owner != s.main:
 		fmt.sbprintf(&b, "on, and waiting: process %d is the organism now, and the gateway takes over when it ends", s.owner)
@@ -298,7 +411,11 @@ report :: proc(s: State, h: home.Home) -> string {
 		fmt.sbprintf(&b, "on: process %d serves %s", s.main, h.root)
 	}
 	if s.enabled {
-		fmt.sbprintf(&b, "\n%s", lasts())
+		if lingers() {
+			strings.write_string(&b, "\nit starts with the system, and goes on after you log out")
+		} else {
+			fmt.sbprintf(&b, "\nit starts when you log in and stops when you log out; `sudo loginctl enable-linger %s` has it go on", account())
+		}
 	}
 	fmt.sbprintf(&b, "\nunit %s", s.unit)
 	if named := home.key_from_environment(h); named != "" {

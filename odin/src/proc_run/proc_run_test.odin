@@ -33,7 +33,7 @@ a_background_grandchild_does_not_hold_the_call :: proc(t: ^testing.T) {
 a_timeout_kills_the_whole_group :: proc(t: ^testing.T) {
 	r := sh("sleep 31.4159 & sleep 31.4159", 200 * time.Millisecond)
 	testing.expect_value(t, r.ending, Ending.Timed_Out)
-	left := sh("sleep 0.1; ps -axo pid,ppid,pgid,stat,command | grep 'sleep 31[.]4159' || true")
+	left := sh("sleep 0.1; pgrep -f 'sleep 31[.]4159' || true")
 	testing.expect_value(t, left.output, "")
 }
 

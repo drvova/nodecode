@@ -27,15 +27,10 @@ while [ $# -gt 0 ]; do
         *) commit=$1; shift ;;
     esac
 done
-case "$(uname -sm)" in
-    "Linux x86_64") platform=x86_64-linux ;;
-    "Darwin arm64") platform=arm64-macos ;;
-    *) die "a release is packed on Linux on x86_64 or on a Mac with Apple Silicon, for the same" ;;
-esac
-# The oldest system a release is to run on: Debian 12 and Ubuntu 22.04 have this
-# C library.
+[ "$(uname -sm)" = "Linux x86_64" ] || die "only Linux on x86_64 can be packed for now"
+platform=x86_64-linux
+# The oldest C library a release is to run on: Debian 12, Ubuntu 22.04.
 glibc=2.34
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 commit=$(git -C "$here" rev-parse --verify "$commit^{commit}")
 label=$(git -C "$here" rev-parse --short=9 "$commit")
@@ -50,15 +45,7 @@ tree="$work/$name"
 compiler=$("${NODECODE_ODIN:-odin}" root)
 mkdir -p "$tree/odin"
 cp -r "$compiler"/{odin,base,core,LICENSE} "$tree/odin/"
-own=1
-if [ "$platform" = arm64-macos ]; then
-    # Its libraries lie beside it. The system's own are the only others it may need.
-    [ ! -d "$compiler/libs" ] || cp -r "$compiler/libs" "$tree/odin/"
-    if otool -L "$tree/odin/odin" "$tree/odin/libs/"*.dylib | grep '^[[:space:]]' | grep -qvE '^[[:space:]]+(/usr/lib/|/System/|@)'; then own=''; fi
-elif readelf -l "$tree/odin/odin" | grep -q INTERP; then
-    own=''
-fi
-if [ -z "$own" ]; then
+if readelf -l "$tree/odin/odin" | grep -q INTERP; then
     die "$compiler/odin needs libraries of this system. Pack with one of Odin's own downloads (https://odin-lang.org/docs/install/)"
 fi
 
@@ -67,25 +54,15 @@ NODECODE_ODIN="$tree/odin/odin" VERSION=$label "$work/odin/build.sh"
 cp "$work/odin/build/nodecode-odin" "$work/odin/release/install.sh" "$work/LICENSE" "$tree/"
 printf '%s %s\n' "$label" "$made" > "$tree/release"
 
-if [ "$platform" = x86_64-linux ]; then
-    newest=$(objdump -T "$tree/nodecode-odin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)
-    [ "$(printf '%s\n' "GLIBC_$glibc" "$newest" | sort -V | tail -n 1)" = "GLIBC_$glibc" ] || die "the program needs $newest, and a release may need GLIBC_$glibc at most"
-elif otool -L "$tree/nodecode-odin" | grep '^[[:space:]]' | grep -qvE '^[[:space:]]+(/usr/lib/|/System/)'; then
-    die "the program needs a library that a Mac does not come with"
-fi
+newest=$(objdump -T "$tree/nodecode-odin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)
+[ "$(printf '%s\n' "GLIBC_$glibc" "$newest" | sort -V | tail -n 1)" = "GLIBC_$glibc" ] || die "the program needs $newest, and a release may need GLIBC_$glibc at most"
 if grep -rqF "$HOME/" "$tree"; then
     die "the release has a path under $HOME in it"
 fi
 
 mkdir -p "$into"
-if [ "$platform" = x86_64-linux ]; then
-    tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$made" -C "$work" -c "$name"
-else
-    # A Mac's tar sorts nothing and dates nothing, so both are done before it.
-    find "$work/$name" -exec touch -h -t "$(date -r "$made" +%Y%m%d%H%M.%S)" {} +
-    (cd "$work" && find "$name" ! -type d | LC_ALL=C sort | COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --numeric-owner --no-xattrs -c -T -)
-fi | gzip -9n > "$work/$name.tar.gz"
-(cd "$work" && sha256 "$name.tar.gz" > "$name.tar.gz.sha256")
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$made" -C "$work" -c "$name" | gzip -9n > "$work/$name.tar.gz"
+(cd "$work" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 mv "$work/$name.tar.gz" "$work/$name.tar.gz.sha256" "$into/"
 cp "$tree/release" "$into/.pointer"
 mv "$into/.pointer" "$into/nodecode-odin-$channel-$platform"

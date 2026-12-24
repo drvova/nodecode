@@ -19,10 +19,9 @@ import "core:time"
 
 @(private)
 PROGRAM :: "nodecode-odin"
-// As in the names of a release's files. install.sh and pack.sh make the same of
-// the system, and know which there are releases for.
+// As in the names of a release's files. There are none for other systems yet.
 @(private)
-PLATFORM :: ("arm64" when ODIN_ARCH == .arm64 else "x86_64") + ("-macos" when ODIN_OS == .Darwin else "-linux")
+PLATFORM :: "x86_64-linux"
 
 // How long the fetch of a release may take over a slow line.
 @(private)

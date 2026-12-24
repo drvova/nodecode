@@ -1,7 +1,6 @@
 package profiles
 
 import "../home"
-import "../service"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -105,10 +104,9 @@ test_profiles :: proc(t: ^testing.T) {
 	says(t, own, {"delete", "default", "--yes"}, 1, "not deleted")
 	says(t, work, {"delete", "work", "--yes"}, 1, "this runs in")
 	says(t, own, {"delete", "work"}, 1, "--yes says")
-	unit := service.file_named("nodecode-gateway-work")
-	put(t, user, unit[len(user) + 1:], "")
+	put(t, user, ".config/systemd/user/nodecode-gateway-work.service", "")
 	says(t, own, {"delete", "work", "--yes"}, 1, "gateway off")
-	os.remove(unit)
+	os.remove(fmt.tprintf("%s/.config/systemd/user/nodecode-gateway-work.service", user))
 	put(t, own, "secrets/profiles.work.web", "x")
 	says(t, own, {"delete", "work", "--yes"}, 0, "deleted work")
 	testing.expect(t, !os.exists(work) && !os.exists(command_file("work")) && home.active() == "default")
