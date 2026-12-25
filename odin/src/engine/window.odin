@@ -62,7 +62,7 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 		}
 		if m.kept == .Blank {
 			m.images = nil
-			m.text = fmt.tprintf("[you took this result out of your context; nc.recall_entry(%d) reads it back]", m.seq)
+			m.text = dropped_text(m)
 		}
 		note := ""
 		if len(m.images) > 0 {
@@ -88,6 +88,12 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 		append(&kept, m)
 	}
 	return kept[:]
+}
+
+// dropped_text stands for a result that the model took out.
+@(private)
+dropped_text :: proc(m: Message) -> string {
+	return fmt.tprintf("[you took this result out of your context; nc.recall_entry(%d) reads it back]", m.seq)
 }
 
 // hidden says whether a message's images stay out of the request, and what

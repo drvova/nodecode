@@ -40,7 +40,7 @@ SLASHES := []Slash{
 	{"context", "Show what fills the model's window", false},
 	{"evict", "Drop the oldest turns from what the model is sent", false},
 	{"status", "Overview what needs attention and what runs now", false},
-	{"usage", "Show what every session spent: today, 7d, 30d, all", false},
+	{"usage", "Show the tokens and the cost of every session: today, 7d, 30d, all", false},
 	{"layer", "list the definitions this home keeps", false},
 	{"index", "list what is kept, or what of it mentions a text", false},
 	{"forget", "take out a definition, a memory or a skill", false},
@@ -206,7 +206,7 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		if problem := resolve(live, wanted(live, live.past.asked)); problem != "" {
 			return answered(problem)
 		}
-		occupied := engine.occupancy(c, "")
+		occupied := engine.occupancy(c, c.system)
 		if window := c.provider.window; window > 0 {
 			return answered(fmt.tprintf("~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100)))
 		}

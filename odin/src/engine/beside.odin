@@ -32,6 +32,12 @@ ready :: proc(s: ^Session) {
 	s.system = system
 }
 
+// is_ready says whether it knows that.
+is_ready :: proc(s: ^Session) -> bool {
+	sync.guard(&s.lock)
+	return s.system != ""
+}
+
 // beside makes the request for a question, in the temp allocator. false while
 // the session has not readied one of its own.
 beside :: proc(s: ^Session, question: string) -> (b: Beside, ok: bool) {

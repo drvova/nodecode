@@ -524,6 +524,18 @@ def screen(run, env, root):
     term.until("/ for commands")
 
     # A command that picks something says what is picked.
+    # Before anything is typed there are only the everyday ones; a word of what
+    # one does finds the others, and Enter does not run what was only guessed.
+    term.keys("/")
+    shown = term.until("more: keep typing, or /help for all")
+    assert "/models" in shown and "/rollback" not in shown and "/usage" not in shown, shown
+    term.keys("cost")
+    term.until("tokens and the cost")
+    term.keys("\r")
+    term.until("▌ /usage")
+    term.gone("tokens and the cost")
+    term.keys("\x03")
+    term.gone("/usage")
     term.keys("/mod")
     term.until(re.compile(r"/models +\S+/m · ").search)
     term.keys("\x03")
@@ -4714,10 +4726,11 @@ def goal(run, env, root):
 
     def until(words, holds):
         deadline = time.time() + 40
-        while not holds(about(words)):
-            assert time.time() < deadline, (run("cells").stdout, about(words), [str(body["messages"][-1])[-1200:] for body in Provider.asked[-8:]])
+        # What held is given back: read again, it might be away for a moment.
+        while not holds(kept := about(words)):
+            assert time.time() < deadline, (run("cells").stdout, kept, [str(body["messages"][-1])[-1200:] for body in Provider.asked[-8:]])
             time.sleep(0.02)
-        return about(words)
+        return kept
 
     def ended(words, how):
         kept = until(words, lambda kept: kept.get("end", "None") != "None")
@@ -4834,7 +4847,7 @@ def goal(run, env, root):
     turn('call goal: {"action": "start", "condition": "a key is there", "check": "false"}')
     kept = ended("a key is there", "Stopped")
     assert kept["detail"] == "I have no key" and len(kept["checks"]) == 1 and "turn 2 of 10" in prompts("a key is there")[0], kept
-    completed(until("a key is there", lambda kept: kept["turn"] != kept["checks"][0]["turn"])["turn"])
+    completed(until("a key is there", lambda kept: kept and kept["turn"] != kept["checks"][0]["turn"])["turn"])
 
     # The operator stops one while its judge is at work, whose answer then counts for nothing.
     Worker.works["it is quiet"] = lambda prompt: ""
@@ -4917,7 +4930,7 @@ def goal(run, env, root):
     done = [body["messages"][-1]["content"] for body in Provider.asked if body["messages"][-1]["role"] == "tool" and "staged" in body["messages"][-1]["content"]]
     # Each had what was not committed, and nothing that git ignores.
     assert len(done) == 2 and all("n" in text.split() and "two" in text and "secret" not in text for text in done), done
-    until("it is answered", lambda kept: kept["swept"])
+    until("it is answered", lambda kept: kept.get("swept"))
     with open(repository + "/part/answer") as answer, open(repository + "/part/code") as code:
         assert (answer.read(), code.read()) == ("better\n", "three\n")
     after = stands()
@@ -4934,7 +4947,7 @@ def goal(run, env, root):
     write("part/code", "four\n")
     Worker.go.set()
     told("do not apply to the folder as it now stands")
-    kept = until("it is answered again", lambda kept: kept["swept"])
+    kept = until("it is answered again", lambda kept: kept.get("swept"))
     with open(repository + "/part/answer") as answer, open(posixpath.join(data, kept["id"], "b/part/answer")) as copy:
         assert (answer.read(), copy.read()) == ("the person's\n", "better\n")
     assert kept["end"] == "Failed" and os.path.exists(posixpath.join(data, kept["id"], "b.patch")), kept
@@ -5424,6 +5437,62 @@ def cell_asked_for(run, env, root):
     term.gone("esc stops")
     term.keys(evaluate('nc.print(nc.cell_on("till"))') + "\r")
     term.until("till.odin now has till_add, command_till")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
+
+
+def context_looked_into(run, env, root):
+    """The line that says how full the context is opens what fills it, down to one entry."""
+    term = Screen(dict(env, NODECODE_CONTEXT_TOKENS="20000"), root)
+    term.until("▌ ")
+    term.keys("the first prompt\r")
+    term.until("heard: the first prompt")
+    term.gone("esc stops")
+    term.keys(evaluate('nc.print("a result to find")') + "\r")
+    term.until("heard: a result to find")
+    term.gone("esc stops")
+
+    def click(text, last=False):
+        rows = term.text().split("\n")
+        row = [i for i, line in enumerate(rows) if text in line][-1 if last else 0]
+        column = rows[row].index(text) + 2
+        term.keys(f"\x1b[<0;{column};{row + 1}M", f"\x1b[<0;{column};{row + 1}m")
+
+    click("% of ", last=True)
+    shown = term.until("standing prompt")
+    assert "never filled" in shown and not re.search(r"standing prompt +0 ", shown) and "▌ ■ standing prompt" in shown, shown
+    term.keys("\x1b[A")
+    term.until("▌ ▤ history")
+    click("▤ history")
+    shown = term.until("a result to find")
+    assert "Context · history · 6" in shown and "the first prompt" in shown, shown
+    term.keys("call eval")
+    term.until("1 found")
+    term.keys("\r")
+    shown = term.until(re.compile(r"Context · history · call eval").search)
+    assert "a result to find" in shown, shown
+    # Escape goes up a step at a time.
+    term.keys(ESC)
+    term.until("Context · history · 6")
+    term.keys(ESC)
+    term.until("▌ ▤ history")
+    term.keys("\x1b[A", "\r")
+    term.until("Context · tools · 1")
+    term.keys("\r")
+    # The list has the first line of it too.
+    term.until("Context · tools · eval")
+    assert "Evaluate Odin in the running process." in term.text(), term.text()
+    term.keys(ESC)
+    term.until("Context · tools · 1")
+    term.keys(ESC)
+    term.until("▌ ▣ tools")
+    term.keys("\x1b[A", "\r")
+    term.until("Context · prompt · ")
+    term.until("instructions")
+    term.keys(ESC)
+    term.until("standing prompt")
+    term.keys(ESC)
+    term.gone("standing prompt")
     os.kill(term.tty.pid, signal.SIGTERM)
     term.tty.wait()
 
@@ -6571,7 +6640,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

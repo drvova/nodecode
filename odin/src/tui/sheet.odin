@@ -25,7 +25,7 @@ is_page :: proc(kind: Dialog_Kind) -> bool {
 @(private)
 is_sheet :: proc(kind: Dialog_Kind) -> bool {
 	#partial switch kind {
-	case .Sessions, .Models, .Help, .Context, .Usage:
+	case .Sessions, .Models, .Help, .Context, .Held, .Usage:
 		return true
 	}
 	return is_page(kind)

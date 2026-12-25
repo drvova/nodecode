@@ -19,7 +19,7 @@ import "core:time"
 // The commands, with the Lisp gateway's answers and codes. create_session,
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
 // select_model, select_effort, organism, usage, overview, list_generations,
-// way_back, go_back, list_settings, change_setting, reset_settings, list_cells,
+// way_back, go_back, list_settings, change_setting, reset_settings, list_cells, list_context,
 // add_cell, web, link, channels, channel_form, channel_setup, slash and
 // stop_beside are this port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
 
@@ -164,7 +164,7 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
 	case "answer_question":
 		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "stop_beside", "select_model", "select_effort", "list_turns", "export":
+	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "stop_beside", "select_model", "select_effort", "list_turns", "list_context", "export":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
 			break
@@ -250,6 +250,8 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 		return select_effort(live, wire.str(command, "effort"))
 	case "list_turns":
 		return list_turns(live)
+	case "list_context":
+		return list_context(live, wire.str(command, "of"), wire.str(command, "entry"))
 	case "export":
 		return export_session(live)
 	case "stop_beside":
@@ -284,6 +286,53 @@ list_execs :: proc(live: ^Live, id: int) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("execs", strings.to_string(b))
+}
+
+// list_context tells what a part of the window holds, prompt, tools or history,
+// or gives one entry of it whole.
+@(private)
+list_context :: proc(live: ^Live, of, entry: string) -> Answer {
+	c := &live.conversation
+	if !engine.is_ready(c) && at_rest(live) {
+		// Nothing was asked yet since the session was opened.
+		engine.ready(c)
+		sync.unlock(&live.work)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "of", of)
+	if entry != "" {
+		text, found := engine.held_text(c, entry)
+		if !found {
+			return rejected("unknown_entry", "that has left the context since")
+		}
+		wire.str_member(&b, "entry", entry)
+		wire.str_member(&b, "text", text)
+		return accepted("context", strings.to_string(b))
+	}
+	holding: engine.Holding
+	switch of {
+	case "prompt":
+		holding = .Prompt
+	case "tools":
+		holding = .Tools
+	case "history":
+		holding = .History
+	case:
+		return rejected("invalid_request", "of is prompt, tools or history")
+	}
+	wire.member(&b, "entries")
+	strings.write_byte(&b, '[')
+	for h in engine.held(c, holding) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "id", h.id)
+		wire.str_member(&b, "label", h.label)
+		wire.str_member(&b, "about", h.about)
+		wire.raw_member(&b, "tokens", fmt.tprint(h.tokens))
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("context", strings.to_string(b))
 }
 
 @(private)
@@ -515,7 +564,7 @@ state :: proc(live: ^Live) -> Answer {
 	{
 		c := &live.conversation
 		sync.guard(&c.lock)
-		occupied = engine.occupancy(c, "")
+		occupied = engine.occupancy(c, c.system)
 		tools, past = engine.weights(c)
 		// The one that evaluates is always there.
 		tool_count = len(c.tools) + 1

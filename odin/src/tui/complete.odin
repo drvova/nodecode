@@ -23,7 +23,17 @@ Suggestions :: struct {
 	from:    int,
 	list:    []Suggestion,
 	command: bool,
+	// How many commands a bare slash leaves out.
+	others:  int,
+	// Found by what they say they do, not by a name. Taken, such a command goes
+	// into the composer and does not run.
+	guessed: bool,
 }
+
+// EVERYDAY are the commands shown before anything is typed. The others are
+// found by typing, or in /help.
+@(private)
+EVERYDAY := []string{"/help", "/clear", "/sessions", "/review", "/undo", "/models", "/context", "/settings"}
 
 @(private)
 MAX_FILES :: 512
@@ -39,6 +49,14 @@ suggest :: proc(e: ^Editor, commands: []Suggestion, files: ^Files, folder: strin
 		}
 		look := text[1:e.at]
 		found := make([dynamic]Suggestion, context.temp_allocator)
+		if look == "" {
+			for command in commands {
+				if slice.contains(EVERYDAY, command.text) {
+					append(&found, command)
+				}
+			}
+			return {list = found[:], command = true, others = len(commands) - len(found)}
+		}
 		for within in ([]bool{false, true}) {
 			for command in commands {
 				begins := strings.has_prefix(command.text[1:], look) || command.alias != "" && strings.has_prefix(command.alias[1:], look)
@@ -47,7 +65,16 @@ suggest :: proc(e: ^Editor, commands: []Suggestion, files: ^Files, folder: strin
 				}
 			}
 		}
-		return {list = found[:], command = true}
+		if len(found) > 0 {
+			return {list = found[:], command = true}
+		}
+		lower := strings.to_lower(look, context.temp_allocator)
+		for command in commands {
+			if strings.contains(strings.to_lower(command.about, context.temp_allocator), lower) {
+				append(&found, command)
+			}
+		}
+		return {list = found[:], command = true, guessed = true}
 	}
 	from := strings.last_index_byte(text[:e.at], '@')
 	if from < 0 || strings.contains_any(text[from:e.at], " \n") {

@@ -405,6 +405,29 @@ fill_menu :: proc(app: ^App, response: wire.Value, what: string) {
 	}
 }
 
+// first_of_menu is what it shows before anything is typed: the everyday commands
+// and the sessions last at work. Models and themes come with the words.
+@(private)
+first_of_menu :: proc(d: ^Dialog) -> []int {
+	FEW :: 5
+	found := make([dynamic]int, context.temp_allocator)
+	sessions := 0
+	for item, i in d.items {
+		switch strings.trim_space(item.lead) {
+		case "command":
+			if slice.contains(EVERYDAY, item.value) {
+				append(&found, i)
+			}
+		case "session":
+			if sessions < FEW {
+				append(&found, i)
+			}
+			sessions += 1
+		}
+	}
+	return found[:]
+}
+
 // rank_menu puts those first whose name begins with what is looked for, then
 // those that have it in the name.
 @(private)

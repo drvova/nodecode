@@ -45,6 +45,10 @@ draw_shell :: proc(app: ^App, width: int) {
 	draw_prompt(app, bottom, width, rows, typed, pad)
 	found := suggestions(app)
 	listed := clamp(len(found.list), 0, clamp(bottom - KEPT, 0, SUGGESTED))
+	if found.others > 0 && listed == len(found.list) && bottom - listed > KEPT {
+		bottom -= 1
+		put(s, 2, bottom, fitted(fmt.tprintf("%d more: keep typing, or /help for all", found.others), width - 4), {fg = app.palette[.Muted].fg})
+	}
 	bottom -= listed
 	draw_suggestions(app, bottom, width, listed, found)
 	dock := dock_of(app, width)
@@ -249,7 +253,7 @@ draw_standing :: proc(app: ^App, y, width: int) {
 	}
 	if app.window > 0 && app.tokens * 100 >= app.window * NEAR {
 		past := app.tokens * 100 >= app.window * EVICTS
-		append(&right, Segment{one("evicts next request" if past else fmt.tprintf("evicts at %s", short_count(app.window * EVICTS / 100)), {fg = p[.Danger if past else .Warn].fg}), .None, 1})
+		append(&right, Segment{one("evicts next request" if past else fmt.tprintf("evicts at %s", short_count(app.window * EVICTS / 100)), {fg = p[.Danger if past else .Warn].fg}), .Context, 1})
 	}
 	if u := app.usage; app.developer && u.input + u.cache_read + u.cache_write > 0 {
 		append(&right, Segment{one(fmt.tprintf("↑ %s (cache %s) ↓ %s", short_count(u.input + u.cache_write), hit_rate(u), short_count(u.output)), muted), .None, 7})
@@ -263,7 +267,7 @@ draw_standing :: proc(app: ^App, y, width: int) {
 		return
 	}
 	if app.window > 0 || app.tokens > 0 {
-		append(&right, Segment{context_cells(app, 20), .None, 1})
+		append(&right, Segment{context_cells(app, 20), .Context, 1})
 		if taken(left[:]) + taken(right[:]) + 6 > width {
 			right[len(right) - 1].spans = context_cells(app, 10 if width >= 60 else 0)
 		}
@@ -508,17 +512,17 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 	s, p := &app.screen, &app.palette
 	app.chosen = clamp(app.chosen, 0, len(found.list) - 1)
 	first := clamp(app.chosen - shown / 2, 0, len(found.list) - shown)
-	alias :: proc(item: Suggestion) -> string {
-		return fmt.tprintf(" (%s)", item.alias) if item.alias != "" else ""
+	typed := said(&app.editor)
+	// Its other name is told where that is what was typed.
+	alias :: proc(item: Suggestion, typed: string) -> string {
+		return fmt.tprintf(" (%s)", item.alias) if len(typed) > 1 && item.alias != "" && strings.has_prefix(item.alias, typed) else ""
 	}
-	names, keys := 0, 0
+	names := 0
 	for item in found.list {
-		names = max(names, width_of(item.text) + width_of(alias(item)))
-		keys = max(keys, width_of(key_of(app, item.text)))
+		names = max(names, width_of(item.text) + width_of(alias(item, typed)))
 	}
 	names = min(names, width - 8)
-	right := width - 1
-	about_end := right - keys - 2
+	about_end := width - 3
 	for item, i in found.list[first:][:shown] {
 		chosen := first + i == app.chosen
 		name, muted := Style{fg = p[.Foreground].fg}, Style{fg = p[.Muted].fg}
@@ -527,14 +531,13 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 			put(s, 0, y + i, CHOSEN, name)
 		}
 		at := put(s, 2, y + i, fitted(item.text, names), name)
-		put(s, at, y + i, alias(item), muted, 2 + names)
+		put(s, at, y + i, alias(item, typed), muted, 2 + names)
 		about := 4 + names
 		if now := now_of(app, item.text); now != "" && found.command {
 			about = put(s, about, y + i, fitted(now, max(about_end - about, 0)), {fg = p[.Foreground].fg})
 			about = put(s, about, y + i, " · ", muted, about_end)
 		}
 		put(s, about, y + i, fitted(item.about, max(about_end - about, 0)), muted)
-		put(s, right - keys, y + i, key_of(app, item.text), muted)
 		append(&app.view.regions, Region{0, y + i, width, 1, .Suggestion, first + i, {}})
 	}
 	draw_scroll(app, width - 1, y, shown, first, len(found.list))
@@ -690,7 +693,7 @@ welcome :: proc(app: ^App, width: int) -> (w: Welcome) {
 		append(&w.lines, Line{})
 		for told in ([?][2]string {
 			{"Ask", "in your own words; @ names a file"},
-			{"/", fmt.tprintf("lists the commands; %s has them with the rest", menu)},
+			{"/", fmt.tprintf("for commands; %s finds sessions, models and themes too", menu)},
 			{"/undo", "rewinds a turn, files too; Nodecode acts without asking"},
 		}) {
 			put_row(&w, wide, .None, 0, Span{fmt.tprintf("%-7s", told[0]), accent}, Span{fitted(told[1], wide - 7), muted})

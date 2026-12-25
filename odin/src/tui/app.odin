@@ -48,6 +48,7 @@ Asked :: enum {
 	Cells,
 	Cell,
 	Facts,
+	Held,
 	Answer,
 	Generations,
 	Way_Back,
@@ -803,6 +804,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
+	case .Held:
+		fill_dialog(app, .Held, response, waited.text)
 	case .Preview:
 		take_preview(app, response)
 	case .Mentions:
@@ -982,7 +985,9 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.branch, branch_of(app.where_))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))
-	keep(&app.effort, wire.str(state, "target", "effort"))
+	if !effort_asked(app) {
+		keep(&app.effort, wire.str(state, "target", "effort"))
+	}
 	for rung in app.efforts {
 		delete(rung)
 	}
@@ -1024,7 +1029,7 @@ notice :: proc(app: ^App, text: string, bad := false) {
 LOCAL_COMMANDS := []Suggestion{
 	{text = "/help", about = "Show commands and key bindings"},
 	{text = "/history", about = "Pick a past prompt into the composer"},
-	{text = "/settings", about = "Every setting, a page for each part; /settings NAME opens at one"},
+	{text = "/settings", about = "Every setting, a page for each part"},
 	{text = "/themes", about = "List themes or switch the active theme"},
 	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
@@ -1461,6 +1466,21 @@ remember :: proc(app: ^App, draft: string) {
 	}
 }
 
+// effort_asked says whether a change of it is still to be answered: a state that
+// comes before then may be from before it. The one asked for after it settles it.
+@(private)
+effort_asked :: proc(app: ^App) -> bool {
+	for _, waited in app.waiting {
+		if waited.kind == .Line && waited.session == app.session && strings.has_prefix(waited.text, EFFORT) {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+EFFORT :: "/effort "
+
 // next_effort goes a level up, and from the last one to the default.
 @(private)
 next_effort :: proc(app: ^App) {
@@ -1475,7 +1495,7 @@ next_effort :: proc(app: ^App) {
 		}
 	}
 	next := app.efforts[at] if at < len(app.efforts) else ""
-	line(app, fmt.tprintf("/effort %s", next if next != "" else "default"))
+	line(app, fmt.tprintf("%s%s", EFFORT, next if next != "" else "default"))
 	// The next press may come before the host has said so.
 	keep(&app.effort, next)
 }
@@ -1602,7 +1622,7 @@ on_key :: proc(app: ^App, key: Key) {
 			accept(app, suggested, false)
 			return
 		case is(k, key, .Submit):
-			accept(app, suggested, suggested.command)
+			accept(app, suggested, suggested.command && !suggested.guessed)
 			return
 		}
 	}
