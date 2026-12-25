@@ -39,6 +39,7 @@ Action :: enum {
 	Next_Effort,
 	Retry,
 	Pin,
+	Tags,
 }
 
 @(private)
@@ -78,6 +79,7 @@ ACTIONS := [Action]Action_About{
 	.Next_Effort              = {"next_effort", "shift+tab", "Have the model think one level harder, and after the hardest by default"},
 	.Retry                    = {"retry", "f5", "Ask again what the last turn failed at"},
 	.Pin                      = {"pin", "alt+k", "Pin the highlighted session in the sessions picker, or take the pin off"},
+	.Tags                     = {"tags", "alt+o", "Name what is on the screen, to open or copy it by its letter"},
 }
 
 // Keys is what each chord does.

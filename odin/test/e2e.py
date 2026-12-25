@@ -412,6 +412,23 @@ def screen(run, env, root):
     term.keys("\x0f")
     term.until("Standard viewport")
 
+    # The same by its name, and any other key does nothing but end the names.
+    term.keys("\x1bo")
+    row = next(line for line in term.until("Type a letter").split("\n") if "▾ 1 step" in line)
+    name = row.split("▾")[0].strip()
+    assert len(name) == 1 and name.isalpha(), row
+    term.keys(name)
+    term.until("▸ 1 step")
+    term.gone("✓ Say one")
+    term.keys("\x1bo")
+    term.until("Type a letter")
+    term.keys("\r")
+    term.gone("Type a letter")
+    term.keys("\x1bo")
+    row = next(line for line in term.until("Type a letter").split("\n") if "▸ 1 step" in line)
+    term.keys(row.split("▸")[0].strip())
+    term.until("✓ Say one")
+
     # A drag copies, without what moves the text in.
     before = len(term.raw)
     shown = term.until("heard: 1")

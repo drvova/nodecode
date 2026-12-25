@@ -292,6 +292,12 @@ too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
 Control characters are left out of what is copied. The terminal does the copying
 (OSC 52), so one that refuses it copies nothing, and does not tell.
 
+**Tags.** Alt+O puts a letter, or two, at each thing in view that a click acts on:
+rows that open, the `copy` of code, changed files, the plan, links. Typing it does
+what the click would, any other key takes the letters away. An `http` link opens in
+the browser. From afar (SSH), without a screen, or of a file, its address is copied
+instead: a model wrote it, and a desktop may run the file it is given.
+
 **Colours.** `/themes` paints the screen in the theme stood on, and from 100 columns
 on a sample of a conversation stands beside the list. `general.diff_colors` in the
 config, on the General page of `/settings`, is `standard` or `blue_orange`: the latter
