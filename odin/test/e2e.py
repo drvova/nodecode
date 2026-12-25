@@ -4444,8 +4444,8 @@ def mcp(run, env, root):
         with open(starts) as f:
             return [int(pid) for pid in f.read().split()]
 
-    def ask(terminal=term, **call):
-        terminal.say("call mcp: " + json.dumps(call))
+    def ask(terminal=term, action="call", **fields):
+        terminal.say("call mcp: " + json.dumps({"action": action, **fields}))
 
     def heard(text, terminal=term):
         said = terminal.until(text)

@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:net"
 import "core:slice"
 import "core:strings"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -133,21 +134,21 @@ ask :: proc(s: own.Settings, provider, query: string, n: int) -> (answer: string
 		object = as_json(said) or_return
 		return "", hits_of(wire.array(object, "web", "results"), "description", "page_age", n), nil
 	case "tavily":
-		object = api(address(s.tavily_api, "/search"), key, fmt.tprintf(`{{"query":%s,"max_results":%d,"include_answer":"basic"}}`, quoted(query), n), 30) or_return
+		object = api(address(s.tavily_api, "/search"), key, fmt.tprintf(`{{"query":%s,"max_results":%d,"include_answer":"basic"}}`, cell.quoted(query), n), 30) or_return
 		return wire.str(object, "answer"), hits_of(wire.array(object, "results"), "content", "published_date", n), nil
 	case "firecrawl":
-		object = api(address(s.firecrawl_api, "/v2/search"), key, fmt.tprintf(`{{"query":%s,"limit":%d,"sources":[{{"type":"web"}}]}}`, quoted(query), n), 30) or_return
+		object = api(address(s.firecrawl_api, "/v2/search"), key, fmt.tprintf(`{{"query":%s,"limit":%d,"sources":[{{"type":"web"}}]}}`, cell.quoted(query), n), 30) or_return
 		if why := wire.str(object, "error"); why != "" && !(wire.at(object, "success").(bool) or_else false) {
 			return "", nil, why
 		}
 		return "", hits_of(wire.array(object, "data", "web"), "description", "date", n), nil
 	case "exa":
 		if key == "" {
-			arguments := fmt.tprintf(`{{"query":%s,"objective":%s,"numResults":%d}}`, quoted(query), quoted(query), n)
+			arguments := fmt.tprintf(`{{"query":%s,"objective":%s,"numResults":%d}}`, cell.quoted(query), cell.quoted(query), n)
 			said := exa_tool(s, "web_search_exa", arguments, 30) or_return
 			return "", exa_hits(said, n), nil
 		}
-		object = api(address(s.exa_api, "/answer"), "", fmt.tprintf(`{{"query":%s}}`, quoted(query)), 30, nc.Header{"x-api-key", key}) or_return
+		object = api(address(s.exa_api, "/answer"), "", fmt.tprintf(`{{"query":%s}}`, cell.quoted(query)), 30, nc.Header{"x-api-key", key}) or_return
 		return wire.str(object, "answer"), hits_of(wire.array(object, "citations"), "text", "publishedDate", n), nil
 	}
 	return "", nil, "there is no such provider"
@@ -203,7 +204,7 @@ then one line per result that bears on the search, most relevant first, each lin
 deepseek :: proc(s: own.Settings, query: string, n: int) -> (answer: string, hits: []Hit, problem: Problem) {
 	body := fmt.tprintf(
 		`{{"model":"%s","max_tokens":2048,"thinking":{{"type":"disabled"}},"tools":[{{"type":"web_search_20250305","name":"web_search","max_uses":2}}],"messages":[{{"role":"user","content":%s}}]}}`,
-		DEEPSEEK_MODEL, quoted(fmt.tprintf(DEEPSEEK_PROMPT, query)))
+		DEEPSEEK_MODEL, cell.quoted(fmt.tprintf(DEEPSEEK_PROMPT, query)))
 	object := api(address(s.deepseek_api, "/anthropic/v1/messages"), "", body, 90, nc.Header{"x-api-key", s.deepseek_key.? or_else ""}, nc.Header{"anthropic-version", "2023-06-01"}) or_return
 
 	rows := make([dynamic]wire.Value)

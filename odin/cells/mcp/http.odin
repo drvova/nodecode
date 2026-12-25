@@ -6,6 +6,7 @@ import "core:mem/virtual"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -68,7 +69,7 @@ fetch :: proc(url: string, method := "GET", headers: []nc.Header = nil, body := 
 	})
 	{
 		sync.guard(&lock)
-		for !f.done && !ending && left_until(until) > 0 {
+		for !f.done && !cell.ending() && left_until(until) > 0 {
 			pause(left_until(until))
 		}
 		if !f.done {

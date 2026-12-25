@@ -42,5 +42,6 @@
         "reader": {"type": "string", "enum": ["http", "firecrawl", "exa", "jina"], "description": "leave it out, but to have one of the services read the page alone"}
       }, "required": ["url"], "additionalProperties": false}
     }
-  }
+  },
+  "on": ["start"]
 }

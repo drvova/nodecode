@@ -8,6 +8,7 @@ import "core:net"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 
 // Sign_In is one that waits for a person: for their browser to come to a
@@ -303,7 +304,7 @@ finish :: proc(data: rawptr) {
 // caller holds the lock.
 @(private = "file")
 is_given_up :: proc(f: ^Sign_In) -> bool {
-	return f.server.sign_in != f || f.server.state == .Off || ending
+	return f.server.sign_in != f || f.server.state == .Off || cell.ending()
 }
 
 @(private = "file")

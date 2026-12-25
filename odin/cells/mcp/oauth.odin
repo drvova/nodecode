@@ -11,6 +11,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -566,6 +567,5 @@ revoke :: proc(s: Spec, kept: Kept) {
 }
 
 one_line :: proc(text: string) -> string {
-	flat := strings.join(strings.fields(text, context.temp_allocator), " ", context.temp_allocator)
-	return flat if len(flat) <= 200 else strings.to_valid_utf8(flat[:200], "", context.temp_allocator)
+	return cell.clip(cell.one_line(text), 200, "")
 }

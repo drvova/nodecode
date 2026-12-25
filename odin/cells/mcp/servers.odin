@@ -8,6 +8,7 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:files"
 import "nodecode:wire"
 
@@ -214,7 +215,7 @@ connect :: proc(data: rawptr) {
 	}
 	{
 		sync.guard(&lock)
-		if s.attempt != attempt || ending {
+		if s.attempt != attempt || cell.ending() {
 			put_away(c)
 			return
 		}
@@ -360,7 +361,7 @@ reached :: proc(name: string, until: time.Tick) -> (s: ^Server, c: ^Connection, 
 	s = find_server(name) or_return
 	tried := false
 	patience := time.tick_add(time.tick_now(), SETTLED)
-	for !ending {
+	for !cell.ending() {
 		switch s.state {
 		case .Off:
 			return nil, nil, fmt.tprintf("%s is turned off; the operator turns it on with /mcp on %s", name, name)
@@ -433,7 +434,7 @@ call :: proc(name, tool: string, arguments: wire.Value, seconds: int) -> (result
 		}
 		{
 			sync.guard(&lock)
-			if (trouble.kind == .Gone || trouble.kind == .Expired) && s.connection == c && !ending {
+			if (trouble.kind == .Gone || trouble.kind == .Expired) && s.connection == c && !cell.ending() {
 				fail(s, trouble.text)
 			}
 			let_go(c)

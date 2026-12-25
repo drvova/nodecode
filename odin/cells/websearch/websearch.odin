@@ -4,36 +4,36 @@
 package websearch
 
 import own "declared:websearch"
-import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
 import "core:unicode/utf8"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
 // A bare library's name is refused by enough sites to matter.
 USER_AGENT :: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 nodecode-websearch"
 
-run :: proc() {
+on_start :: proc() {
 	// What a conversion that was stopped left behind.
 	os.remove_all(pdf_folder())
 }
 
-tool_web_search :: proc(call: own.Web_Search_Call) -> string {
+tool_web_search :: proc(call: own.Web_Search_Call) -> cell.Answer {
 	return answered(proc(call: own.Web_Search_Call, s: own.Settings) -> (string, Problem) {
 		return search(s, call.query, call.count.? or_else s.max_results, call.provider.? or_else "")
 	}, call)
 }
 
-tool_web_fetch :: proc(call: own.Web_Fetch_Call) -> string {
+tool_web_fetch :: proc(call: own.Web_Fetch_Call) -> cell.Answer {
 	return answered(proc(call: own.Web_Fetch_Call, s: own.Settings) -> (string, Problem) {
 		return fetch(s, call.url, call.offset, call.limit.? or_else s.limit, call.reader.? or_else "")
 	}, call)
 }
 
-command_websearch :: proc(args: string) -> string {
+command_websearch :: proc(args: string) -> cell.Answer {
 	return answered(proc(args: string, s: own.Settings) -> (string, Problem) {
 		return state(s), nil
 	}, args)
@@ -45,7 +45,8 @@ Problem :: Maybe(string)
 // answered does a call's work in memory of its own, for a page and what is made
 // of it take many times its size. No key leaves here, whosever message has it.
 @(private)
-answered :: proc(work: proc(call: $T, s: own.Settings) -> (text: string, problem: Problem), call: T) -> string {
+answered :: proc(work: proc(call: $T, s: own.Settings) -> (text: string, problem: Problem), call: T) -> cell.Answer {
+	callers := context.temp_allocator
 	arena: virtual.Arena
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
@@ -53,9 +54,9 @@ answered :: proc(work: proc(call: $T, s: own.Settings) -> (text: string, problem
 	s := own.settings()
 	text, problem := work(call, s)
 	if why, failed := problem.?; failed {
-		text = fmt.tprintf("ERROR: %s", why)
+		return cell.Problem{strings.clone(without_keys(s, why), callers)}
 	}
-	return strings.clone(without_keys(s, text), runtime.heap_allocator())
+	return strings.clone(without_keys(s, text), callers)
 }
 
 @(private)
@@ -166,13 +167,6 @@ as_json :: proc(text: string) -> (value: wire.Value, problem: Problem) {
 		return nil, "it answered with something that is not JSON"
 	}
 	return
-}
-
-@(private)
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make()
-	wire.quote(&b, text)
-	return strings.to_string(b)
 }
 
 @(private)

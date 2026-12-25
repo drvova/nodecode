@@ -10,24 +10,22 @@ import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
-run :: proc() {
-	settings := own.settings()
+on_start :: proc() {
 	folder = strings.clone(nc.data(), runtime.heap_allocator())
-	sync.atomic_store(&begun, true)
-	_ = aside(Job{verb = "start", settings = settings})
+	read_config(own.settings())
 }
 
-// stop ends every server, all at the same time, and waits for the threads that
-// see to that. What is asked of an address then may never come back, so it does
-// not wait for all of them.
-stop :: proc() {
+// on_stop ends every server, all at the same time, and waits for the threads
+// that see to that. What is asked of an address then may never come back, so it
+// does not wait for all of them.
+on_stop :: proc() {
 	deadline := time.tick_add(time.tick_now(), 3500 * time.Millisecond)
 	{
 		sync.guard(&lock)
-		ending = true
 		for s in servers {
 			put_away(end(s))
 			s.state = .Off
@@ -39,76 +37,76 @@ stop :: proc() {
 	}
 }
 
-@(private = "file")
-begun: bool
-
 // Job is a call from the host, worked off on a thread of the cell's own. The
 // host may park the calling thread at any moment for good, when a person
 // interrupts, and it must not have the lock then. What is parked keeps its
-// memory, so a job may point into it.
-Job :: struct {
-	verb:      string,
-	settings:  own.Settings,
-	call:      own.Mcp_Call,
-	name, rest: string,
-	// On the heap.
-	result:    string,
-	over:      sync.Sema,
+// memory, the temporary too, so a job may point into it.
+Job :: struct($T: typeid) {
+	settings: own.Settings,
+	given:    T,
+	work:     proc(given: T) -> cell.Answer,
+	// Its text is on the heap.
+	answer:   cell.Answer,
+	over:     sync.Sema,
 }
 
+// aside has the servers be those of the config, and does a job.
 @(private = "file")
-aside :: proc(job: Job) -> string {
-	if !sync.atomic_load(&begun) {
-		return "ERROR: the cell is only starting; try again in a moment"
-	}
-	job := job
+aside :: proc(given: $T, work: proc(given: T) -> cell.Answer) -> cell.Answer {
+	job := Job(T){settings = own.settings(), given = given, work = work}
 	spawn(&job, proc(data: rawptr) {
-		job := (^Job)(data)
+		job := (^Job(T))(data)
 		context.allocator = context.temp_allocator
 		read_config(job.settings)
-		result: string
-		switch job.verb {
-		case "call":
-			result = answer_call(job.call)
-		case "list":
-			result = clipped(listing(job.call.server.? or_else "", job.call.tool.? or_else ""), job.call.limit)
-		case "restart":
-			result = restart(job.name)
-		case "on", "off":
-			result = turn(job.name, job.verb == "on")
-		case "tools":
-			result = listing(job.name, "", schemas = false)
-		case "login":
-			result = login(job.name, job.rest)
-		case "logout":
-			result = logout(job.name)
-		case "status":
-			result = status()
-		}
-		job.result = strings.clone(result, runtime.heap_allocator())
+		job.answer = moved(job.work(job.given), runtime.heap_allocator())
 		sync.sema_post(&job.over)
 	})
 	sync.sema_wait(&job.over)
-	defer delete(job.result, runtime.heap_allocator())
-	return strings.clone(job.result, context.temp_allocator)
-}
-
-tool_mcp :: proc(call: own.Mcp_Call) -> string {
-	server := call.server.? or_else ""
-	switch {
-	case server == "" && call.action != "list":
-		return fmt.tprintf("ERROR: %s needs a server; list shows them", call.action)
-	case call.action == "call" && call.tool == nil:
-		return "ERROR: call needs a tool; list shows those of a server"
+	defer switch said in job.answer {
+	case string:
+		delete(said, runtime.heap_allocator())
+	case cell.Problem:
+		delete(said.text, runtime.heap_allocator())
 	}
-	return aside(Job{verb = call.action, settings = own.settings(), call = call, name = server})
+	return moved(job.answer, context.temp_allocator)
 }
 
-command_mcp :: proc(args: string) -> string {
+@(private = "file")
+moved :: proc(answer: cell.Answer, to: runtime.Allocator) -> cell.Answer {
+	switch said in answer {
+	case string:
+		return strings.clone(said, to)
+	case cell.Problem:
+		return cell.Problem{strings.clone(said.text, to)}
+	}
+	return nil
+}
+
+mcp_call :: proc(call: own.Mcp_Call) -> cell.Answer {
+	return aside(call, answer_call)
+}
+
+mcp_list :: proc(call: own.Mcp_List) -> cell.Answer {
+	return aside(call, proc(given: own.Mcp_List) -> cell.Answer {
+		switch said in listing(given.server.? or_else "", given.tool.? or_else "") {
+		case string:
+			return clipped(said, given.limit)
+		case cell.Problem:
+			return cell.Problem{clipped(said.text, given.limit)}
+		}
+		return nil
+	})
+}
+
+mcp_restart :: proc(call: own.Mcp_Restart) -> cell.Answer {
+	return aside(call.server, restart)
+}
+
+command_mcp :: proc(args: string) -> cell.Answer {
 	USAGE :: "/mcp tells how the servers stand; /mcp on, off, restart, tools, login or logout NAME"
 	words := strings.fields(args, context.temp_allocator)
 	if len(words) == 0 {
-		return aside(Job{verb = "status", settings = own.settings()})
+		return aside(words, proc(words: []string) -> cell.Answer {return status()})
 	}
 	switch words[0] {
 	case "on", "off", "restart", "tools", "login", "logout":
@@ -118,15 +116,28 @@ command_mcp :: proc(args: string) -> string {
 	if len(words) != 2 && !(words[0] == "login" && len(words) == 3) {
 		return USAGE
 	}
-	return aside(Job{verb = words[0], settings = own.settings(), name = words[1], rest = words[2] if len(words) == 3 else ""})
+	return aside(words, proc(words: []string) -> cell.Answer {
+		name := words[1]
+		switch words[0] {
+		case "restart":
+			return restart(name)
+		case "tools":
+			return listing(name, "", schemas = false)
+		case "login":
+			return login(name, words[2] if len(words) == 3 else "")
+		case "logout":
+			return logout(name)
+		}
+		return turn(name, words[0] == "on")
+	})
 }
 
-// What hook_prompt adds has the names only, and at most so much of them: it is
+// What on_prompt adds has the names only, and at most so much of them: it is
 // in every prompt. It says nothing of how a server stands, so that it stays the
 // same from turn to turn and what a provider has cached goes on being of use.
 MOST_NAMES :: 2400
 
-hook_prompt :: proc(prompt: string) -> string {
+on_prompt :: proc(prompt: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, prompt)
 	list := roll()
@@ -163,12 +174,12 @@ roll :: proc() -> string {
 	return strings.to_string(b)
 }
 
-answer_call :: proc(call_: own.Mcp_Call) -> string {
-	result, problem := call(call_.server.? or_else "", call_.tool.? or_else "", call_.arguments, call_.timeout.? or_else 0)
+answer_call :: proc(given: own.Mcp_Call) -> cell.Answer {
+	result, problem := call(given.server, given.tool, given.arguments, given.timeout.? or_else 0)
 	if problem != nil {
-		return fmt.tprintf("ERROR: %s", problem)
+		return cell.Problem{problem.?}
 	}
-	text := clipped(rendered(result), call_.limit)
+	text := clipped(rendered(result), given.limit)
 	if wire.at(result, "isError").(bool) or_else false {
 		return fmt.tprintf("ERROR from the tool: %s", text)
 	}
@@ -215,39 +226,42 @@ clipped :: proc(text: string, limit: int) -> string {
 	if len(text) <= limit {
 		return text
 	}
-	end := limit
-	for end > 0 && text[end] & 0xC0 == 0x80 {
-		end -= 1
-	}
-	return fmt.tprintf("%s\n[%d of %d bytes; a higher limit shows more]", text[:end], end, len(text))
+	part := cell.clip(text, limit, "")
+	return fmt.tprintf("%s\n[%d of %d bytes; a higher limit shows more]", part, len(part), len(text))
 }
 
-restart :: proc(name: string) -> string {
+restart :: proc(name: string) -> cell.Answer {
 	{
 		sync.guard(&lock)
 		s, problem := find_server(name)
 		if problem != nil {
-			return fmt.tprintf("ERROR: %s", problem)
+			return cell.Problem{problem.?}
 		}
 		if s.state == .Off || s.state == .Refused {
-			return fmt.tprintf("ERROR: %s", line_of(s))
+			return cell.Problem{line_of(s)}
 		}
 		begin(s)
 	}
-	return settled(name)
+	text, found := settled(name)
+	if !found {
+		return cell.Problem{text}
+	}
+	return text
 }
 
-// settled waits, not longer than a command may take, for a server that connects.
-settled :: proc(name: string) -> string {
+// settled waits, not longer than a command may take, for a server that connects,
+// and tells how it stands. found is false when it was taken out meanwhile, as
+// text says then.
+settled :: proc(name: string) -> (text: string, found: bool) #optional_ok {
 	until := time.tick_add(time.tick_now(), 20 * time.Second)
 	sync.guard(&lock)
 	for {
 		s, problem := find_server(name)
 		if problem != nil {
-			return fmt.tprintf("ERROR: %s", problem)
+			return problem.?, false
 		}
-		if s.state != .Connecting || left_until(until) <= 0 || ending {
-			return line_of(s)
+		if s.state != .Connecting || left_until(until) <= 0 || cell.ending() {
+			return line_of(s), true
 		}
 		pause(left_until(until))
 	}
@@ -290,7 +304,7 @@ status :: proc() -> string {
 }
 
 // listing tells of all servers, of one with what its tools take, or of one tool.
-listing :: proc(name, tool: string, schemas := true) -> string {
+listing :: proc(name, tool: string, schemas := true) -> cell.Answer {
 	if name == "" {
 		return status()
 	}
@@ -304,19 +318,19 @@ listing :: proc(name, tool: string, schemas := true) -> string {
 		}
 		sync.unlock(&lock)
 		if problem != nil {
-			return fmt.tprintf("ERROR: %s", problem)
+			return cell.Problem{problem.?}
 		}
 		settled(name)
 	}
 	sync.guard(&lock)
 	s, problem := find_server(name)
 	if problem != nil {
-		return fmt.tprintf("ERROR: %s", problem)
+		return cell.Problem{problem.?}
 	}
 	known: string
 	if tool != "" {
 		if known, problem = find_tool(s, tool); problem != nil {
-			return fmt.tprintf("ERROR: %s", problem)
+			return cell.Problem{problem.?}
 		}
 	}
 	b := strings.builder_make(context.temp_allocator)
@@ -332,15 +346,10 @@ listing :: proc(name, tool: string, schemas := true) -> string {
 			fmt.sbprintf(&b, "\n## %s\n%s\n%s\n", each.name, each.about, each.schema)
 		} else {
 			first, _, _ := strings.partition(strings.trim_space(each.about), "\n")
-			fmt.sbprintf(&b, "%s(%s) %s\n", each.name, takes(each.schema), clipped_line(first))
+			fmt.sbprintf(&b, "%s(%s) %s\n", each.name, takes(each.schema), first if len(first) <= 120 else cell.clip(first, 117))
 		}
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
-}
-
-@(private = "file")
-clipped_line :: proc(text: string) -> string {
-	return text if len(text) <= 120 else strings.to_valid_utf8(fmt.tprintf("%s...", text[:117]), "", context.temp_allocator)
 }
 
 // takes names what a schema has a tool take, with a star where it must be given.
