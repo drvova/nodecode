@@ -147,7 +147,7 @@ blocks :: proc(lines: ^[dynamic]Line, source, written: []string, left: []Span, w
 				if more {
 					item.number = before.number + 1
 				}
-				mark := "- "
+				mark := "• " if len(items) == 0 else "◦ "
 				if item.sign == '.' || item.sign == ')' {
 					mark = fmt.aprintf("%d. ", item.number)
 				}
@@ -272,11 +272,14 @@ item_of :: proc(bare: string) -> (item: Bullet, skip: int) {
 	return
 }
 
-// code_block is code between its fences, as it was written.
+// code_block is code as it was written, along a rail that names its language.
+// The rail is not copied with it.
 @(private)
 code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, language: string, width: int, p: ^Palette) {
-	opened := fitted(fmt.tprintf("```%s", language), max(width - len(COPY) - 2, 3))
-	append(lines, Line{spans = one(strings.clone(opened), p[.Rule])})
+	RAIL :: 2
+	head := make([]Span, 2)
+	head[0], head[1] = {"┌ ", p[.Rule]}, {strings.clone(fitted(language, max(width - RAIL - len(COPY) - 2, 1))), p[.Muted]}
+	append(lines, Line{spans = head, gutter = RAIL})
 	comment := false
 	known := strings.to_lower(language, context.temp_allocator)
 	for text in source {
@@ -285,9 +288,17 @@ code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, languag
 		for skip < indent && skip < len(text) && text[skip] == ' ' {
 			skip += 1
 		}
-		append(lines, ..wrap(colored(text[skip:], known, p, &comment), width))
+		for line in wrap(colored(text[skip:], known, p, &comment), max(width - RAIL, 1)) {
+			line := line
+			spans := make([]Span, len(line.spans) + 1)
+			spans[0] = {"│ ", p[.Rule]}
+			copy(spans[1:], line.spans)
+			line.spans = spans
+			line.gutter = RAIL
+			append(lines, line)
+		}
 	}
-	append(lines, Line{spans = one("```", p[.Rule])})
+	append(lines, Line{spans = one("└", p[.Rule]), gutter = RAIL})
 }
 
 @(private)
@@ -590,7 +601,7 @@ table :: proc(lines: ^[dynamic]Line, source: []string, head: []Span, width: int,
 		}
 	}
 
-	grid := Style{fg = p[.Foreground].fg}
+	grid := Style{fg = p[.Rule].fg}
 	edge :: proc(lines: ^[dynamic]Line, head: []Span, widths: []int, signs: [3]string, grid: Style) {
 		b := strings.builder_make()
 		for w, i in widths {

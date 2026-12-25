@@ -398,7 +398,7 @@ def screen(run, env, root):
         return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
 
     term = Screen(env, work)
-    term.until("╰─")
+    term.until("▌ ")
     # A file by a part of its name; a folder of others' code is not looked in.
     term.keys("look at @pars")
     assert "parser.js" not in term.until("@src/parser.odin")
@@ -503,12 +503,12 @@ def screen(run, env, root):
     term.keys("a slow one\r")
     term.until("thinking it over")
     term.keys("behind it\t")
-    term.until("1. behind it")
+    term.until("1  behind it")
     term.keys(UP)
-    term.gone("1. behind it")
-    term.until("╰─ behind it")
+    term.gone("1  behind it")
+    term.until("▌ behind it")
     term.keys("\x03")
-    term.gone("╰─ behind it")
+    term.gone("▌ behind it")
     term.keys(ESC)
     term.gone("thinking it over")
     term.until(lambda text: text.count("a slow one") == 1)
@@ -552,13 +552,13 @@ def screen(run, env, root):
     term.until("Search models")
     term.until("thinker")
     term.keys("thinker\r")
-    term.until("> thinker >")
+    term.until("thinker · ~")
     # A level harder with each press, then the default again.
-    for shown in ("○ off > thinker", "◑ low > thinker", "◉ high > thinker"):
+    for shown in ("thinker · ○ off", "thinker · ◑ low", "thinker · ◉ high"):
         term.keys("\x1b[Z")
         term.until(shown)
     term.keys("\x1b[Z")
-    term.gone("high > thinker")
+    term.gone("thinker · ◉ high")
     # A draft that was cleared comes back.
     term.keys("half a thought")
     term.until("half a thought")
@@ -587,7 +587,7 @@ def screen(run, env, root):
     term.resize(40, 10)
     term.until("heard: !important")
     term.resize(100, 30)
-    term.until("> thinker >")
+    term.until("thinker · ~")
 
     # The organism killed, the turn goes on in the next one.
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
@@ -615,7 +615,7 @@ def plan(run, env, root):
     work = posixpath.join(root, "work")
     os.makedirs(work)
     term = Screen(env, work)
-    term.until("╰─")
+    term.until("▌ ")
     term.keys("/plan\r")
     term.until("there is no plan")
     term.keys("/annotate\r")
@@ -720,7 +720,7 @@ def pages(run, env, root):
 
     Provider.title = "Lighting it"
     term = Screen(env, root, width=110, height=34)
-    term.until("╰─")
+    term.until("▌ ")
     term.keys("please light the lamp in the hall for us\r")
     term.until("heard: please light")
     term.until("Lighting it")
@@ -865,7 +865,7 @@ def aside(run, env, root):
         term.until(lambda _: os.path.exists(notices) and wanted in open(notices, encoding="utf-8").read())
 
     term = Screen(dict(env, VISUAL=f"sh '{script}' ok"), work)
-    term.until("╰─")
+    term.until("▌ ")
     term.keys("/execs\r")
     term.until("no exec has run here yet")
 
@@ -961,10 +961,10 @@ def aside(run, env, root):
         f.write(text)
     before = os.path.getsize(notices)
     term = Screen(dict(env, VISUAL="", EDITOR=f"sh '{script}' fail"), work)
-    term.until("╰─")
+    term.until("▌ ")
     term.keys("a draft", "\x07")
     term.until("ended with 3; the draft is as it was")
-    term.until("╰─ a draft")
+    term.until("▌ a draft")
     term.keys("\r")
     term.until("heard: a draft")
     term.gone("⎋")
@@ -1661,7 +1661,7 @@ def login(run, env, root):
     Account.grant["base_url"] = allowed
     term.keys("1")
     # Nothing was asked in this home yet; what is worth knowing goes with the first prompt.
-    shown = term.until("> free-model")
+    shown = term.until("free-model · ")
     assert "No model yet" not in shown and "/undo  rewinds" in shown, shown
     term.keys("\x04")
     term.leave()
@@ -5150,7 +5150,7 @@ def questions(run, env, root):
 
     # The full screen puts it up by itself; the row stands over the band.
     term = Screen(env, root)
-    term.until("╰─")
+    term.until("▌ ")
     term.keys(evaluate('nc.row("tide", "high at nine"); nc.print(nc.ask("Send it?", "yes", "not now", detail = "to everyone"))') + "\r")
     term.until("1  yes")
     term.until("to everyone")
@@ -5319,7 +5319,7 @@ def gateway(run, env, root):
 
         # A shell goes on with the one that comes back, and starts none of its own.
         term = Screen(env, root)
-        term.until("╰─")
+        term.until("▌ ")
         before = kept()
         assert run("gateway", "restart").returncode == 0
         assert kept() != before
@@ -6159,7 +6159,7 @@ def imports(run, env, root):
     term.until("A semicolon is missing.")
     assert "42 failures" not in term.text() and "caveat" not in term.text()
     term.keys("/models fake/m\r")
-    term.until("> m >")
+    term.until("m · ~")
     term.keys("go on\r")
     term.until("heard: go on")
     # Ctrl-C ends a turn that still runs before it leaves.

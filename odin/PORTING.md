@@ -247,26 +247,27 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 thread owns the screen and the keyboard. The link's thread leaves what it hears
 in a queue and wakes it.
 
-It looks and behaves like oh-my-pi's terminal (MIT, see `NOTICE`), with this
-program's own name and mark:
+It has a look of its own, drawn from what the program is: an organism of cells, in
+generations. Other terminals were studied for ideas, none for its looks.
 
-- All flows from the top (`shell.odin`): the welcome, the conversation, the dock,
-  the band, the prompt, and under it what completes it. Only a full window scrolls,
-  and then the conversation does.
-- The dock has the plan, the prompts that wait, what was told, and at last what
-  goes on now, beside the session's title.
-- The band says who answers, where, and how full the context is: its rule is as
-  long as the context's window, lit as far as that is full, and marked at 75% (`╎`)
-  and at 85% (`┃`), where the oldest part is put away. What has no room there goes,
-  the least needed first. Each part does on a click what it is about.
-- Most stands on the terminal's own ground. A thin frame holds what belongs together,
-  and its colour says how that stands.
-- A session's colour, on the band and the prompt, comes from its title.
+- The conversation flows from the top, under the masthead with the mark, the cells
+  and the lineage (`shell.odin`). The prompt keeps its place at the bottom, so that
+  nothing that comes and goes moves it.
+- Over the prompt are what completes it, and the dock: the plan, the prompts that
+  wait, what was told, and at last what goes on now, beside the session's title.
+  While there is work a cell divides there.
+- Under the prompt one line says who answers, where, and how full the context is, as
+  a row of cells: full (`■`), with room (`□`), and dots for those that never fill,
+  as from 85% on the oldest part is put away. What has no room there goes, the least
+  needed first. Each part does on a click what it is about.
+- `▌` stands before what the person says, typed or sent. Code stands along a rail
+  that names its language.
+- One accent, for what is alive or can be acted on; the rest is shades of one ink.
 - No meaning is in a colour alone: a sign or a word goes with it.
 
-The themes are oh-my-pi's titanium and light (`themes.json`), of which the terminal's
-own ground chooses until `/themes` or the config does, and the Lisp shell's. The tones
-that a theme does not name are solved from those it does.
+The themes are the Lisp shell's, Tungstene first, and Limestone for a light terminal
+(`themes.json`): the terminal's own ground chooses until `/themes` or the config does.
+The tones that a theme does not name are solved from those it does.
 
 What a call did is told by the host, not guessed from its code: each file read,
 written or edited, with its diff, and each command, with its exit and time. The
@@ -298,20 +299,18 @@ line's number and text. `/annotate` opens the last answer in the same sheet, a l
 for each that was written but for fences and blank ones; a comment there quotes the
 beginning of its line.
 
-**How an answer looks.** As in oh-my-pi: one row between two blocks, lists close
-together with their numbers counted on, ranks of headings told by colour and by
-bold, italics and an underline, tables as a grid whose cells wrap, the address
-behind a link after its words, and code between its fences at the edge of the
-screen, so that the terminal's own selection takes it as it is. A table with no
-room for its words is told as records. A theme may name the colours
-(`answer-strong`, `-heading`, `-subheading`, `-code`, `-mark`, `-address`, `-rule`);
-those it does not are solved from its accent to stand as far off its background as
-in any other.
+**How an answer looks.** One row stands between two blocks, lists close together with
+their numbers counted on, ranks of headings are told by colour and by bold, italics
+and an underline, tables are a faint grid whose cells wrap, and the address follows a
+link's words. Code stands along a rail with its language at the top; the rail is not
+copied with it, but the terminal's own selection takes it. A table with no room for
+its words is told as records. The colours are solved from the theme's accent, to
+stand as far off its background as in any other.
 
 **Reading an answer.** While one is scrolled its prompt stays at the top, and on the
 row under it the headings of what is read; a click on them goes to their beginning.
-A code block has the word `copy` at the end of its first fence, which copies all of it as it was written, tabs
-too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
+A code block has the word `copy` at the end of its first row, which copies all of it as it was
+written, tabs too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
 Control characters are left out of what is copied. The terminal does the copying
 (OSC 52), so one that refuses it copies nothing, and does not tell.
 

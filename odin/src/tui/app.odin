@@ -194,7 +194,7 @@ App :: struct {
 @(private)
 FRAME :: 33 * time.Millisecond
 @(private)
-SPIN :: 80 * time.Millisecond
+SPIN :: 160 * time.Millisecond
 // A lone escape is the key when nothing follows it for this long.
 @(private)
 ESCAPE_WAIT :: 30 * time.Millisecond
@@ -896,7 +896,11 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	}
 	// Not its title: a new one may be told between the making of this and its
 	// sending, and the replay and session_titled tell them all in order.
-	app.elsewhere, app.cells, app.generations = wire.integer(state, "elsewhere"), wire.integer(state, "cells"), wire.integer(state, "generations")
+	app.elsewhere = wire.integer(state, "elsewhere")
+	// Told only before a session has begun; the masthead goes on saying it.
+	if wire.at(state, "cells") != nil {
+		app.cells, app.generations = wire.integer(state, "cells"), wire.integer(state, "generations")
+	}
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
 	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
 	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write")}

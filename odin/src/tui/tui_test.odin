@@ -127,12 +127,12 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	}
 	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", " Top\n\n words bold and co*de*\n on\n")
 	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) [b_c](b_c) ~~x~~", " snake_case_name * 2 * 3 a (b_c) b_c x\n", 60)
-	is(t, &p, "- one\n    - two\n\n      its own\n\n- [x] done\nstill\n\n3. three\n3. four\n\nend", " - one\n   - two\n     its own\n - [x] done\n       still\n\n 3. three\n 4. four\n\n end\n")
-	is(t, &p, "- one two three four", " - one two\n   three four\n", 14)
-	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", " a\n\n```c\nif (x) {\n\n    y\n}\n```\n\n b\n")
+	is(t, &p, "- one\n    - two\n\n      its own\n\n- [x] done\nstill\n\n3. three\n3. four\n\nend", " • one\n   ◦ two\n     its own\n • [x] done\n       still\n\n 3. three\n 4. four\n\n end\n")
+	is(t, &p, "- one two three four", " • one two\n   three four\n", 14)
+	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", " a\n\n┌ c\n│ if (x) {\n│\n│     y\n│ }\n└\n\n b\n")
 	// It is still being written.
-	is(t, &p, "```\nopen", "```\nopen\n```\n")
-	is(t, &p, "> quoted\n>\n> - on\n> > in", " ▏ quoted\n ▏\n ▏ - on\n ▏\n ▏ ▏ in\n")
+	is(t, &p, "```\nopen", "┌\n│ open\n└\n")
+	is(t, &p, "> quoted\n>\n> - on\n> > in", " ▏ quoted\n ▏\n ▏ • on\n ▏\n ▏ ▏ in\n")
 	is(t, &p, "| a | b |\n|---|--:|\n| long | `x|y` |", " ┌──────┬─────┐\n │ a    │   b │\n ├──────┼─────┤\n │ long │ x|y │\n └──────┴─────┘\n")
 	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |", " ┌─────┬───────┐\n │ a   │ bee   │\n ├─────┼───────┤\n │ one │ two   │\n │     │ three │\n └─────┴───────┘\n", 17)
 	// Too narrow for the words, a row is a record.
