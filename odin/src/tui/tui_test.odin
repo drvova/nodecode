@@ -1029,6 +1029,24 @@ a_draft_stays_with_its_session :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_was_meant_for_a_session_that_did_not_begin_is_not_sent :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.session, app.begins = strings.clone("a"), strings.clone("command")
+	for text in ([]string{"first", "second"}) {
+		insert(&app.editor, text)
+		submit(app)
+		testing.expect_value(t, said(&app.editor), "")
+	}
+	testing.expect_value(t, len(app.held), 2)
+	release(app, begun = false)
+	// One is the draft again, and Up has the other.
+	testing.expect_value(t, said(&app.editor), "first")
+	testing.expect(t, len(app.prompts) == 1 && app.prompts[0] == "second")
+	testing.expect(t, len(app.held) == 0 && app.begins == "" && len(app.waiting) == 0)
+}
+
+@(test)
 a_move_in_the_tree_says_what_it_leaves :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	app := new(App)

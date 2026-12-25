@@ -682,14 +682,19 @@ def screen(run, env, root):
     term.gone("Last reply")
     term.until("heard: !important")
 
-    # What is written while a session is made goes along; else a draft stays with its own.
-    term.keys("/new\r", "moved thought")
-    term.gone("heard:")
-    term.until("▌ moved thought")
-    term.keys("\r")
-    term.until("heard: moved thought")
+    # What is submitted while a session is made is that one's, and what is written
+    # goes along; else a draft stays with its own.
+    if not WINDOWS:
+        slow = organism(root)
+        os.kill(slow, signal.SIGSTOP)
+    term.keys("/new\r", "moved thought\r", "for later")
+    if not WINDOWS:
+        term.until("goes to the new session")
+        term.until("▌ for later")
+        os.kill(slow, signal.SIGCONT)
+    shown = term.until("heard: moved thought")
+    assert "!important" not in shown, shown
     term.gone("esc stops")
-    term.keys("for later")
     term.until("▌ for later")
     term.keys("\x13")
     term.until(re.compile(r"moved thought .*draft · just now").search)
