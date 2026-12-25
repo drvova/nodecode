@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import "nodecode:wire"
+import "nodecode:cell"
 
 NOW :: i64(1_800_000_000)
 
@@ -44,10 +44,10 @@ test_a_team :: proc(t: ^testing.T) {
 	testing.expect_value(t, one.turns, 1)
 	why, _ = charge(one.session, "t-2", {400, 50}, NOW + 1)
 	testing.expect_value(t, why, "")
-	testing.expect(t, strings.contains(budget_line(one.session, "round", NOW + 1), "Your budget: 50 of 1000 tokens and 599 of 600 s left. It is nearly spent."))
-	testing.expect_value(t, budget_line(two.session, "round", NOW + 1), "")
-	testing.expect(t, budget_line(two.session, "start", NOW + 1) != "")
-	testing.expect_value(t, budget_line("s-other", "start", NOW), "")
+	testing.expect(t, strings.contains(budget_line(one.session, .Round, NOW + 1), "Your budget: 50 of 1000 tokens and 599 of 600 s left. It is nearly spent."))
+	testing.expect_value(t, budget_line(two.session, .Round, NOW + 1), "")
+	testing.expect(t, budget_line(two.session, .Start, NOW + 1) != "")
+	testing.expect_value(t, budget_line("s-other", .Start, NOW), "")
 	for i in 1 ..= REFUSALS {
 		why, end = charge(one.session, "t-2", {450, 50}, NOW + 1)
 		testing.expect(t, strings.contains(why, "token budget"), why)
@@ -68,7 +68,7 @@ test_a_team :: proc(t: ^testing.T) {
 	given(team, two, "t-4")
 
 	// The folder has all of it for the next start.
-	opened, teams = false, nil
+	teams = nil
 	load(data)
 	testing.expect_value(t, len(teams), 2)
 	team = team_at(team.dir)
@@ -165,7 +165,7 @@ when ODIN_OS != .Windows {
 			assert(err == nil)
 			return string(out), state.exit_code
 		}
-		output, code := sh(dir, fmt.tprintf("printf 4 > %s; ./verify 0 %s", quoted("it's"), quoted("it's")))
+		output, code := sh(dir, fmt.tprintf("printf 4 > %s; ./verify 0 %s", cell.shell_word("it's"), cell.shell_word("it's")))
 		testing.expect(t, output == "score=4 met=0\n" && code == 1, output)
 		output, code = sh(dir, "printf 10 > b; ./verify 1 b")
 		testing.expect(t, output == "score=10 met=1\n" && code == 0, output)
@@ -192,7 +192,6 @@ when ODIN_OS != .Windows {
 
 @(test)
 test_a_turns_spend_leaves_out_what_a_cache_held :: proc(t: ^testing.T) {
-	context.allocator = context.temp_allocator
-	turn, _ := wire.parse(`{"rounds":[{"input":10,"output":5,"cache_read":900,"cache_write":3},{"input":1,"output":1}]}`)
+	turn := cell.Turn{rounds = {{input = 10, output = 5, cache_read = 900, cache_write = 3}, {input = 1, output = 1}}}
 	testing.expect_value(t, spend_of(turn), Spend{14, 6})
 }

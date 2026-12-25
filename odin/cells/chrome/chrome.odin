@@ -9,9 +9,11 @@ import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:reflect"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:files"
 import "nodecode:nc"
 import "nodecode:wire"
@@ -31,26 +33,39 @@ PRIVATE_FOLDER :: os.Permissions{.Read_User, .Write_User, .Execute_User}
 
 BACKGROUND :: "chrome:background"
 
+// Nil when it could not be made, which no_bridge then explains.
 bridge: ^Bridge
+no_bridge: string
 
-run :: proc() {
-	context.allocator = context.temp_allocator
+on_start :: proc() {
 	folder := extension_folder()
-	if problem := install(folder); problem != "" {
-		fmt.panicf("%s", problem)
+	problem := install(folder)
+	secret: string
+	if problem == "" {
+		secret, problem = secret_of(folder)
 	}
-	secret, problem := secret_of(folder)
 	if problem != "" {
-		fmt.panicf("%s", problem)
+		no_bridge = strings.clone(problem)
+		return
 	}
-	manifest, _ := wire.parse(MANIFEST)
+	manifest, _ := wire.parse(MANIFEST, allocator = context.temp_allocator)
 	b := make_bridge(own.settings().port, wire.str(manifest, "version"), wire.str(manifest, "name"), secret, extension_origin(folder))
 	sync.atomic_store(&bridge, b)
-	free_all(context.temp_allocator)
-	work(b)
 }
 
-stop :: proc() {
+// on_run serves the bridge. Without one it ends the cell's own work, and only
+// that: /chrome install is there to put right what was wrong.
+on_run :: proc() {
+	if bridge == nil {
+		fmt.panicf("%s", no_bridge)
+	}
+	// on_stop may have come before there was a bridge to close.
+	if !cell.ending() {
+		work(bridge)
+	}
+}
+
+on_stop :: proc() {
 	if b := sync.atomic_load(&bridge); b != nil {
 		close(b)
 	}
@@ -122,163 +137,272 @@ write_private :: proc(folder, name: string, data: []byte) -> (problem: string) {
 	return ""
 }
 
-tool_chrome :: proc(arguments: string) -> string {
-	context.allocator = context.temp_allocator
-	said, _ := wire.parse(arguments)
-	// Wherever an argument stands, it is one. Null is none.
-	params := make(json.Object)
-	for part in ([]wire.Value{wire.at(said, "args"), said}) {
-		for key, value in wire.object(part) {
-			if _, is_null := value.(json.Null); !is_null && value != nil && key != "args" {
-				params[key] = value
-			}
+// Asked is one call of the tool, on its way to the extension.
+Asked :: struct {
+	// As the model names it.
+	action: string,
+	// What the extension is given.
+	params: json.Object,
+	// How many bytes the answer may have.
+	limit:  int,
+	// The uid or the selector, or empty.
+	target: string,
+}
+
+// asked reads a call, an own.Chrome_ACTION. An argument is one wherever it
+// stands; beside args it goes before the same in args. Null is none.
+asked :: proc(action: string, call: any) -> (a: Asked) {
+	a.action, a.params = action, make(json.Object, context.temp_allocator)
+	args, _ := reflect.struct_field_value_by_name(call, "args").(wire.Value)
+	for key, value in wire.object(args) {
+		if _, is_null := value.(json.Null); !is_null && value != nil && key != "args" {
+			a.params[key] = value
 		}
 	}
-	action, _ := taken(&params, "action").(string)
-	text, failure := act(action, &params)
-	if trouble, is := failure.?; is {
-		return fmt.tprintf("ERROR: %s: %s", action, here(trouble.text))
+	// The fields that cell.json lists are texts and booleans, but for args.
+	for field in reflect.struct_fields_zipped(call.id) {
+		switch v in reflect.get_union_variant(reflect.struct_field_value(call, field)) {
+		case string:
+			a.params[field.name] = v
+		case bool:
+			a.params[field.name] = v
+		}
 	}
-	return text
+	a.limit = clamp(wire.integer(taken(&a, "limit")) or_else USUAL_LIMIT, 200, 30_000)
+	a.target = first(a.params, "uid", "selector")
+	return
 }
 
 @(private)
-taken :: proc(params: ^json.Object, key: string) -> wire.Value {
-	value := params[key] or_else nil
-	delete_key(params, key)
+taken :: proc(a: ^Asked, key: string) -> wire.Value {
+	value := a.params[key] or_else nil
+	delete_key(&a.params, key)
 	return value
 }
 
 @(private)
-act :: proc(action: string, params: ^json.Object) -> (text: string, failure: Failure) {
-	missing :: proc(what: string) -> (string, Failure) {
-		return "", Trouble{.Failed, fmt.tprintf("it needs %s", what)}
+usual :: proc(a: ^Asked, key: string, value: wire.Value) {
+	if key not_in a.params {
+		a.params[key] = value
 	}
-	limit := clamp(wire.integer(taken(params, "limit")) or_else USUAL_LIMIT, 200, 30_000)
-	target := first(params^, "uid", "selector")
-	switch action {
-	case "status":
-		return status_text(), nil
-	case "tabs":
-		return format_tabs(ask("tab.list", params) or_return, limit), nil
-	case "snapshot":
-		if "maxElements" not_in params {
-			params["maxElements"] = json.Integer(40)
-		}
-		return format_snapshot(ask("page.snapshot", params) or_return, limit), nil
-	case "inspect":
-		if target == "" {
-			return missing("a uid or a selector")
-		}
-		return format_inspect(ask("page.inspect", params) or_return, limit), nil
-	case "click":
-		if target == "" {
-			if "x" not_in params || "y" not_in params {
-				return missing("a uid, a selector, or x and y")
-			}
-			target = fmt.tprintf("%s,%s", number(params["x"]), number(params["y"]))
-		}
-		with_snapshot(params)
-		return format_action(fmt.tprintf("Clicked %s", target), ask("page.click", params) or_return, limit), nil
-	case "type":
-		typed := wire.str(params^, "text")
-		if typed == "" {
-			return missing("text")
-		}
-		if submit := taken(params, "submit"); submit != nil {
-			params["pressEnter"] = submit
-		}
-		with_snapshot(params)
-		return format_action(fmt.tprintf("Typed %d characters into %s", strings.rune_count(typed), target if target != "" else "what has the focus"), ask("page.type", params) or_return, limit), nil
-	case "fill":
-		if target == "" || "text" not_in params {
-			return missing("a uid or a selector, and text")
-		}
-		with_snapshot(params)
-		return format_action(fmt.tprintf("Filled %s", target), ask("page.fill", params) or_return, limit), nil
-	case "key":
-		key := wire.str(params^, "key")
-		if key == "" {
-			return missing("a key")
-		}
-		modifiers := make(json.Object)
-		for name in ([]string{"shift", "ctrl", "alt", "meta"}) {
-			modifiers[fmt.tprintf("%sKey", name)] = taken(params, name).(bool) or_else false
-		}
-		params["modifiers"] = modifiers
-		with_snapshot(params)
-		return format_action(fmt.tprintf("Pressed %s", key), ask("page.key", params) or_return, limit), nil
-	case "navigate":
-		url := wire.str(params^, "url")
-		if url == "" {
-			return missing("a url")
-		}
-		if "timeoutMs" not_in params {
-			params["timeoutMs"] = json.Integer(15_000)
-		}
-		tab := ask("page.navigate", params) or_return
-		title := wire.str(tab, "title")
-		return fmt.tprintf("Navigated to %s (tab %s: %s)", url, json_text(wire.at(tab, "id")), one_line(title if title != "" else "(untitled)", 80)), nil
-	case "wait_for":
-		selector, expression := wire.str(params^, "selector"), wire.str(params^, "expression")
-		if selector == "" && expression == "" {
-			return missing("a selector or an expression")
-		}
-		delete_key(params, "selector")
-		delete_key(params, "expression")
-		params["kind"] = "selector" if selector != "" else "expression"
-		params["value"] = selector if selector != "" else expression
-		if "timeoutMs" not_in params {
-			params["timeoutMs"] = json.Integer(10_000)
-		}
-		return fmt.tprintf("Ready after %s ms", number(ask("page.waitFor", params) or_return, "elapsedMs")), nil
-	case "evaluate":
-		if wire.str(params^, "expression") == "" {
-			return missing("an expression")
-		}
-		if "awaitPromise" not_in params {
-			params["awaitPromise"] = true
-		}
-		return clip(json_text(ask("page.evaluate", params) or_return), limit), nil
-	case "screenshot":
-		return screenshot(params)
-	}
-	return clip(json_text(ask(action, params) or_return), limit), nil
 }
 
 @(private)
-with_snapshot :: proc(params: ^json.Object) {
-	if wanted, _ := taken(params, "snapshot").(bool); wanted {
-		params["includeSnapshot"] = true
-	}
+failed :: proc(a: Asked, text: string) -> cell.Answer {
+	return cell.wrong("%s: %s", a.action, text)
+}
+
+@(private)
+missing :: proc(a: Asked, what: string) -> cell.Answer {
+	return failed(a, fmt.tprintf("it needs %s", what))
 }
 
 // ask sends an action for the session that calls: its tab, its group of tabs, and
-// whether it leaves Chrome's focus alone.
+// whether it leaves Chrome's focus alone. wrong is nil when all went well.
 @(private)
-ask :: proc(action: string, params: ^json.Object) -> (result: wire.Value, failure: Failure) {
+ask :: proc(a: ^Asked, action: string) -> (result: wire.Value, wrong: cell.Answer) {
+	context.allocator = context.temp_allocator
 	background := in_background()
-	if said, is := taken(params, "background").(bool); is {
+	if said, is := taken(a, "background").(bool); is {
 		background = said
 	}
-	params["foreground"] = !background
+	a.params["foreground"] = !background
 	if session := nc.session(); session != "" {
 		title := fmt.tprintf("Nodecode: %s", session)
-		params["sessionKey"] = fmt.tprintf("session:%s", session)
+		a.params["sessionKey"] = fmt.tprintf("session:%s", session)
 		if strings.has_prefix(action, "page.") {
-			params["sessionGroupTitle"], params["joinSessionGroup"] = title, true
+			a.params["sessionGroupTitle"], a.params["joinSessionGroup"] = title, true
 		} else if action == "tab.new" || action == "tab.group" {
-			params["groupTitle"] = title
+			a.params["groupTitle"] = title
 		}
 	}
 	seconds := DEFAULT_SECONDS
-	if action == "page.screenshot" && yes(params^, "fullPage") {
+	if action == "page.screenshot" && yes(a.params, "fullPage") {
 		seconds = 120
 	}
-	if wanted := wire.number(params^, "timeoutMs") / 1000; wanted > 0 {
+	if wanted := wire.number(a.params, "timeoutMs") / 1000; wanted > 0 {
 		seconds = clamp(wanted + 5, seconds, 300)
 	}
-	return perform(sync.atomic_load(&bridge), action, json_text(params^), seconds)
+	failure: Failure
+	result, failure = perform(bridge, action, json_text(a.params), seconds)
+	if trouble, is := failure.?; is {
+		return nil, failed(a^, here(trouble.text))
+	}
+	return
+}
+
+// act does what may be answered with a snapshot, and tells it as done.
+@(private)
+act :: proc(a: ^Asked, action, done: string) -> cell.Answer {
+	if wanted, _ := taken(a, "snapshot").(bool); wanted {
+		a.params["includeSnapshot"] = true
+	}
+	return format_action(done, ask(a, action) or_return, a.limit)
+}
+
+// raw is an action whose result the model reads as it is.
+@(private)
+raw :: proc(action: string, call: any) -> cell.Answer {
+	a := asked(action, call)
+	return clip(json_text(ask(&a, action) or_return), a.limit)
+}
+
+chrome_status :: proc() -> cell.Answer {
+	return status_text()
+}
+
+chrome_tabs :: proc(call: own.Chrome_Tabs) -> cell.Answer {
+	a := asked("tabs", call)
+	return format_tabs(ask(&a, "tab.list") or_return, a.limit)
+}
+
+chrome_snapshot :: proc(call: own.Chrome_Snapshot) -> cell.Answer {
+	a := asked("snapshot", call)
+	usual(&a, "maxElements", json.Integer(40))
+	return format_snapshot(ask(&a, "page.snapshot") or_return, a.limit)
+}
+
+chrome_inspect :: proc(call: own.Chrome_Inspect) -> cell.Answer {
+	a := asked("inspect", call)
+	if a.target == "" {
+		return missing(a, "a uid or a selector")
+	}
+	return format_inspect(ask(&a, "page.inspect") or_return, a.limit)
+}
+
+chrome_click :: proc(call: own.Chrome_Click) -> cell.Answer {
+	a := asked("click", call)
+	if a.target == "" {
+		if "x" not_in a.params || "y" not_in a.params {
+			return missing(a, "a uid, a selector, or x and y")
+		}
+		a.target = fmt.tprintf("%s,%s", number(a.params["x"]), number(a.params["y"]))
+	}
+	return act(&a, "page.click", fmt.tprintf("Clicked %s", a.target))
+}
+
+chrome_type :: proc(call: own.Chrome_Type) -> cell.Answer {
+	a := asked("type", call)
+	typed := wire.str(a.params, "text")
+	if typed == "" {
+		return missing(a, "text")
+	}
+	if submit := taken(&a, "submit"); submit != nil {
+		a.params["pressEnter"] = submit
+	}
+	return act(&a, "page.type", fmt.tprintf("Typed %d characters into %s", strings.rune_count(typed), a.target if a.target != "" else "what has the focus"))
+}
+
+chrome_fill :: proc(call: own.Chrome_Fill) -> cell.Answer {
+	a := asked("fill", call)
+	if a.target == "" || "text" not_in a.params {
+		return missing(a, "a uid or a selector, and text")
+	}
+	return act(&a, "page.fill", fmt.tprintf("Filled %s", a.target))
+}
+
+chrome_key :: proc(call: own.Chrome_Key) -> cell.Answer {
+	a := asked("key", call)
+	key := wire.str(a.params, "key")
+	if key == "" {
+		return missing(a, "a key")
+	}
+	modifiers := make(json.Object, context.temp_allocator)
+	for name in ([]string{"shift", "ctrl", "alt", "meta"}) {
+		modifiers[fmt.tprintf("%sKey", name)] = taken(&a, name).(bool) or_else false
+	}
+	a.params["modifiers"] = modifiers
+	return act(&a, "page.key", fmt.tprintf("Pressed %s", key))
+}
+
+chrome_navigate :: proc(call: own.Chrome_Navigate) -> cell.Answer {
+	a := asked("navigate", call)
+	url := wire.str(a.params, "url")
+	if url == "" {
+		return missing(a, "a url")
+	}
+	usual(&a, "timeoutMs", json.Integer(15_000))
+	tab := ask(&a, "page.navigate") or_return
+	title := wire.str(tab, "title")
+	return fmt.tprintf("Navigated to %s (tab %s: %s)", url, json_text(wire.at(tab, "id")), one_line(title if title != "" else "(untitled)", 80))
+}
+
+chrome_wait_for :: proc(call: own.Chrome_Wait_For) -> cell.Answer {
+	a := asked("wait_for", call)
+	selector, _ := taken(&a, "selector").(string)
+	expression, _ := taken(&a, "expression").(string)
+	if selector == "" && expression == "" {
+		return missing(a, "a selector or an expression")
+	}
+	a.params["kind"] = "selector" if selector != "" else "expression"
+	a.params["value"] = selector if selector != "" else expression
+	usual(&a, "timeoutMs", json.Integer(10_000))
+	return fmt.tprintf("Ready after %s ms", number(ask(&a, "page.waitFor") or_return, "elapsedMs"))
+}
+
+chrome_evaluate :: proc(call: own.Chrome_Evaluate) -> cell.Answer {
+	a := asked("evaluate", call)
+	if wire.str(a.params, "expression") == "" {
+		return missing(a, "an expression")
+	}
+	usual(&a, "awaitPromise", true)
+	return clip(json_text(ask(&a, "page.evaluate") or_return), a.limit)
+}
+
+chrome_page_scroll :: proc(call: own.Chrome_Page_Scroll) -> cell.Answer {
+	return raw("page.scroll", call)
+}
+
+chrome_page_hover :: proc(call: own.Chrome_Page_Hover) -> cell.Answer {
+	return raw("page.hover", call)
+}
+
+chrome_page_drag :: proc(call: own.Chrome_Page_Drag) -> cell.Answer {
+	return raw("page.drag", call)
+}
+
+chrome_page_tap :: proc(call: own.Chrome_Page_Tap) -> cell.Answer {
+	return raw("page.tap", call)
+}
+
+chrome_page_upload :: proc(call: own.Chrome_Page_Upload) -> cell.Answer {
+	return raw("page.upload", call)
+}
+
+chrome_page_console_list :: proc(call: own.Chrome_Page_Console_List) -> cell.Answer {
+	return raw("page.console.list", call)
+}
+
+chrome_page_network_list :: proc(call: own.Chrome_Page_Network_List) -> cell.Answer {
+	return raw("page.network.list", call)
+}
+
+chrome_page_network_get :: proc(call: own.Chrome_Page_Network_Get) -> cell.Answer {
+	return raw("page.network.get", call)
+}
+
+chrome_page_probe :: proc(call: own.Chrome_Page_Probe) -> cell.Answer {
+	return raw("page.probe", call)
+}
+
+chrome_tab_new :: proc(call: own.Chrome_Tab_New) -> cell.Answer {
+	return raw("tab.new", call)
+}
+
+chrome_tab_activate :: proc(call: own.Chrome_Tab_Activate) -> cell.Answer {
+	return raw("tab.activate", call)
+}
+
+chrome_tab_close :: proc(call: own.Chrome_Tab_Close) -> cell.Answer {
+	return raw("tab.close", call)
+}
+
+chrome_tab_group :: proc(call: own.Chrome_Tab_Group) -> cell.Answer {
+	return raw("tab.group", call)
+}
+
+chrome_tab_ungroup :: proc(call: own.Chrome_Tab_Ungroup) -> cell.Answer {
+	return raw("tab.ungroup", call)
 }
 
 @(private)
@@ -303,53 +427,54 @@ here :: proc(text: string) -> string {
 	return said
 }
 
-@(private)
-screenshot :: proc(params: ^json.Object) -> (text: string, failure: Failure) {
+chrome_screenshot :: proc(call: own.Chrome_Screenshot) -> cell.Answer {
 	@(static)
 	count: int
-	format := wire.str(params^, "format")
+	a := asked("screenshot", call)
+	format := wire.str(a.params, "format")
 	switch format {
 	case "":
 		format = "png"
 	case "png", "jpeg":
 	case:
-		return "", Trouble{.Failed, "format is png or jpeg"}
+		return failed(a, "format is png or jpeg")
 	}
-	result := ask("page.screenshot", params) or_return
+	result := ask(&a, "page.screenshot") or_return
 	folder := screenshot_folder()
 	now := time.now()
 	year, month, day := time.date(now)
 	hour, minute, second := time.clock(now)
 	name := fmt.tprintf("%04d%02d%02d-%02d%02d%02d-%d-%d", year, int(month), day, hour, minute, second, os.get_pid(), sync.atomic_add(&count, 1) + 1)
-	save :: proc(folder, name: string, picture: wire.Value) -> Failure {
+	save :: proc(a: Asked, folder, name: string, picture: wire.Value) -> cell.Answer {
 		_, _, data := strings.partition(wire.str(picture, "dataUrl"), ",")
 		bytes, err := base64.decode(data, allocator = context.temp_allocator)
 		if err != nil || len(bytes) == 0 {
-			return Trouble{.Failed, "Chrome sent no picture"}
+			return failed(a, "Chrome sent no picture")
 		}
 		if problem := write_private(folder, name, bytes); problem != "" {
-			return Trouble{.Failed, problem}
+			return failed(a, problem)
 		}
 		return nil
 	}
 	tiles := wire.array(result, "tiles")
 	if len(tiles) == 0 {
 		file := fmt.tprintf("%s.%s", name, format)
-		save(folder, file, result) or_return
-		return fmt.tprintf("Saved Chrome screenshot to %s/%s", folder, file), nil
+		save(a, folder, file, result) or_return
+		return fmt.tprintf("Saved Chrome screenshot to %s/%s", folder, file)
 	}
-	b := strings.builder_make()
+	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "Saved %d full-page tiles from top to bottom, not stitched:", len(tiles))
 	for tile, i in tiles {
 		file := fmt.tprintf("%s-tile%d.%s", name, i, format)
-		save(folder, file, tile) or_return
+		save(a, folder, file, tile) or_return
 		fmt.sbprintf(&b, "\n%s/%s from y=%s", folder, file, number(tile, "y"))
 	}
-	return strings.to_string(b), nil
+	return strings.to_string(b)
 }
 
 @(private)
 screenshot_folder :: proc() -> string {
+	context.allocator = context.temp_allocator
 	folder, _ := strings.replace_all(own.settings().screenshot_dir.? or_else fmt.tprintf("%s/chrome-screenshots", home()), "\\", "/")
 	if strings.has_prefix(folder, "~/") {
 		account, _ := strings.replace_all(os.get_env("HOME", context.temp_allocator), "\\", "/")
@@ -360,10 +485,11 @@ screenshot_folder :: proc() -> string {
 
 @(private)
 status_text :: proc() -> string {
-	return fmt.tprintf("%s\nthis session: background %s", state_of(sync.atomic_load(&bridge)), "on" if in_background() else "off")
+	context.allocator = context.temp_allocator
+	return fmt.tprintf("%s\nthis session: background %s", state_of(bridge), "on" if in_background() else "off")
 }
 
-command_chrome :: proc(args: string) -> string {
+command_chrome :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	USAGE :: "/chrome doctor probes the extension, /chrome install says how to load it, /chrome background on|off decides whether this session leaves Chrome's focus alone"
 	words := strings.fields(strings.to_lower(args))
@@ -375,11 +501,11 @@ command_chrome :: proc(args: string) -> string {
 	case "status":
 		return status_text()
 	case "doctor":
-		return doctor(sync.atomic_load(&bridge))
+		return doctor(bridge)
 	case "install":
 		folder := extension_folder()
 		if problem := install(folder); problem != "" {
-			return problem
+			return cell.Problem{problem}
 		}
 		show_extensions_page()
 		return fmt.tprintf("At chrome://extensions turn Developer mode on and leave it on, pick Load unpacked, and choose %s\nDo so in one Chrome profile only, and remove any 'Pi Chrome Connector' first. Then /chrome doctor.", folder)
@@ -389,11 +515,11 @@ command_chrome :: proc(args: string) -> string {
 			nc.state_set(BACKGROUND, "true" if choice == "on" else "false")
 		case "":
 		case:
-			return "/chrome background on, or off"
+			return cell.wrong("/chrome background on, or off")
 		}
 		return "background is on for this session: its actions leave Chrome's focus alone" if in_background() else "background is off for this session: its actions bring Chrome forward"
 	}
-	return fmt.tprintf("/chrome has no %s. %s", verb, USAGE)
+	return cell.wrong("/chrome has no %s. %s", verb, USAGE)
 }
 
 // doctor has the extension say its version, run a script and look at a page. That
@@ -420,7 +546,7 @@ doctor :: proc(b: ^Bridge) -> string {
 	if trouble, is := d.failure.?; is {
 		return fmt.tprintf("Chrome doctor: %s", here(trouble.text))
 	}
-	probe(&d, "page.navigate", fmt.tprintf(`,"url":%s`, quoted(address(b, "/status"))))
+	probe(&d, "page.navigate", fmt.tprintf(`,"url":%s`, cell.quoted(address(b, "/status"))))
 	two := wire.number(probe(&d, "page.evaluate", `,"expression":"1+1","awaitPromise":true`))
 	page := probe(&d, "page.probe")
 	perform(b, "automation.cleanup", `{"sessionKey":"doctor","foreground":false}`, 3)

@@ -7,6 +7,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -14,21 +15,13 @@ import "nodecode:wire"
 // rest, so that what nobody thought of is refused too. It holds a wake that drifts, not one
 // that sets out to get around it: it runs in the same process.
 
-hook_tool :: proc(call: string) -> string {
+on_call :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
-	{
-		sync.guard(&lock)
-		// A wake that was cut off may be at work again before run is.
-		open_book()
-		if job := job_of(WAKE); job == nil || !is_wake(job) || job.fire.began == 0 {
-			return ""
-		}
-	}
 	session := nc.session()
 	{
 		sync.guard(&lock)
 		job := job_of(WAKE)
-		if job == nil || job.session != session || job.fire.began == 0 {
+		if job == nil || !is_wake(job) || job.session != session || job.fire.began == 0 {
 			return ""
 		}
 		job.wake.made += 1
@@ -36,9 +29,8 @@ hook_tool :: proc(call: string) -> string {
 			return fmt.tprintf("this wake has made the %d calls it may; answer now, with what you have", job.wake.calls)
 		}
 	}
-	whole, _ := wire.parse(call)
-	arguments, _ := wire.parse(wire.str(whole, "arguments"))
-	if why := call_refusal(wire.str(whole, "tool"), arguments, own.settings().wake_tools); why != "" {
+	arguments, _ := wire.parse(call.arguments)
+	if why := call_refusal(call.tool, arguments, own.settings().wake_tools); why != "" {
 		return fmt.tprintf("a wake may only look: %s. Say in your answer what should be changed", why)
 	}
 	return ""

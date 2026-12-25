@@ -2,6 +2,7 @@ package chrome
 
 import "core:fmt"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -19,7 +20,7 @@ perform :: proc(b: ^Bridge, action, params: string, seconds: f64 = DEFAULT_SECON
 	if claim(b) {
 		return send(b, action, params, seconds)
 	}
-	body := fmt.tprintf(`{{"action":%s,"params":%s,"timeoutMs":%d}}`, quoted(action), params, int(seconds * 1000))
+	body := fmt.tprintf(`{{"action":%s,"params":%s,"timeoutMs":%d}}`, cell.quoted(action), params, int(seconds * 1000))
 	r := nc.http(address(b, "/command"), "POST", bearer(b), body, int(seconds) + 10)
 	answer, _ := wire.parse(r.body, allocator = context.temp_allocator)
 	switch {

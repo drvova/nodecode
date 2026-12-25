@@ -12,16 +12,21 @@
   "tools": {
     "team": {
       "description": "A team is several identical sessions that work on one task at the same time from one folder, each under a budget. The files there are all they share. open starts one on TASK and answers its folder; when it is done you are told its best in a turn of your own, so end yours and never poll. With SCORE, a program that prints a number for a candidate, they compete for the highest. best says how a team stands now, watch has you told when it is done, stop ends it. Use one when the operator asks for it, or for a hard task that is worth several times the tokens. Read the skill team-work before you open one with a scorer.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "action": {"type": "string", "enum": ["open", "best", "watch", "stop"]},
-          "task": {"type": "string", "description": "for open: all of it, since they know nothing of this conversation"},
-          "score": {"type": "string", "description": "for open: the path of the scorer. `./score CANDIDATE` prints a number on its last line, higher is better, and exits with 0 only when the task is met"},
-          "dir": {"type": "string", "description": "the team's folder; for open, a new one is made unless you name it"}
+      "fields": {
+        "dir": {"type": "string", "required": true, "description": "the team's folder"}
+      },
+      "actions": {
+        "open": {
+          "task": {"type": "string", "minLength": 1, "required": true, "description": "all of it, since they know nothing of this conversation"},
+          "score": {"type": "string", "description": "the path of the scorer. `./score CANDIDATE` prints a number on its last line, higher is better, and exits with 0 only when the task is met"},
+          "dir": {"required": false, "description": "the team's folder; a new one is made unless you name it"}
         },
-        "required": ["action"]
+        "best": {"dir": {}},
+        "watch": {"dir": {}},
+        "stop": {"dir": {}}
       }
     }
-  }
+  },
+  "on": ["start", "stop", "call", "news", "turn"],
+  "every": {"mind": "2s"}
 }

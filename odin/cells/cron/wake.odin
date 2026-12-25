@@ -8,6 +8,7 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "core:time/datetime"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -147,7 +148,7 @@ wake_context :: proc(w: ^Wake, news: []string, used: int, now: i64, zone: ^datet
 
 // wake_settled sets a wake's next moment as it ends: what it picked, else twice the gap
 // after one that had nothing to say, or the shortest after one that did.
-wake_settled :: proc(job: ^Job, turn: wire.Value, said: string, now: i64) {
+wake_settled :: proc(job: ^Job, turn: cell.Turn, said: string, now: i64) {
 	w := &job.wake
 	w.count += 1
 	w.gap = w.shortest if said != "" else min(w.longest, 2 * w.gap)
@@ -158,8 +159,8 @@ wake_settled :: proc(job: ^Job, turn: wire.Value, said: string, now: i64) {
 		ordered_remove(&w.spent, 0)
 	}
 	tokens := 0
-	for round in wire.array(turn, "rounds") {
-		tokens += wire.integer(round, "input") + wire.integer(round, "output") + wire.integer(round, "cache_read") + wire.integer(round, "cache_write")
+	for round in turn.rounds {
+		tokens += round.input + round.output + round.cache_read + round.cache_write
 	}
 	if tokens > 0 {
 		append(&w.spent, Spent{now, tokens})
@@ -221,11 +222,9 @@ turn_news :: proc(news: ^[dynamic]string, own_sessions: map[string]bool, since, 
 		if time.to_unix_seconds(at) < since || own_sessions[id] || wire.str(each, "cell") != "" || (wire.at(each, "open").(bool) or_else false) {
 			continue
 		}
-		about, _ := wire.parse(nc.session_about(id))
-		turn, _ := wire.parse(nc.turn_about(wire.str(about, "turn")))
-		stamp := wire.str(turn, "ended")
-		over, _ := time.iso8601_to_time_utc(stamp)
-		if stamp == "" || time.to_unix_seconds(over) <= since || wire.str(turn, "cell") == "cron" {
+		turn := cell.turn(cell.session(id).turn)
+		over, _ := time.iso8601_to_time_utc(turn.ended)
+		if turn.ended == "" || time.to_unix_seconds(over) <= since || turn.cell == "cron" {
 			continue
 		}
 		if found == MOST_NEWS {
@@ -233,9 +232,10 @@ turn_news :: proc(news: ^[dynamic]string, own_sessions: map[string]bool, since, 
 			return
 		}
 		found += 1
-		stage, reason := wire.str(turn, "stage"), first_line(wire.str(turn, "reason"))
-		append(news, fmt.tprintf("a turn %s%s%s %s in %q (%s)", stage if stage != "completed" else "ended", ": " if reason != "" else "", reason, left_text(time.to_unix_seconds(over), now), wire.str(each, "title"), id))
-		if promise := promise_in(wire.str(turn, "answer")); promise != "" {
+		stage := "ended" if turn.stage == .Completed else strings.to_lower(fmt.tprint(turn.stage))
+		reason := first_line(turn.reason)
+		append(news, fmt.tprintf("a turn %s%s%s %s in %q (%s)", stage, ": " if reason != "" else "", reason, left_text(time.to_unix_seconds(over), now), wire.str(each, "title"), id))
+		if promise := promise_in(turn.answer); promise != "" {
 			append(news, fmt.tprintf("promised there: %s", promise))
 		}
 	}
@@ -311,11 +311,11 @@ pick_next :: proc(session, delay, why: string, now: i64) -> string {
 	if problem := store(); problem != "" {
 		return problem
 	}
-	sync.sema_post(&news)
+	own.again(.tick)
 	return fmt.tprintf("the next wake is in %s%s", duration_text(held), fmt.tprintf(", held to the bounds from %s", duration_text(asked)) if held != asked else "")
 }
 
-command_wake :: proc(args: string) -> string {
+command_wake :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	verb, _, rest := strings.partition(strings.trim_space(args), " ")
 	now, zone := now_of(), zone_now()
@@ -340,7 +340,7 @@ command_wake :: proc(args: string) -> string {
 @(private)
 wake_on :: proc(args: string, now: i64, zone: ^datetime.TZ_Region) -> string {
 	origin := root_session(nc.session())
-	about, _ := wire.parse(nc.session_about(origin))
+	about := cell.session(origin)
 	sync.guard(&lock)
 	if problem := open_book(); problem != "" {
 		return problem
@@ -353,7 +353,7 @@ wake_on :: proc(args: string, now: i64, zone: ^datetime.TZ_Region) -> string {
 		id       = WAKE,
 		name     = WAKE,
 		prompt   = WAKE_PROMPT,
-		folder   = wire.str(about, "folder"),
+		folder   = about.folder,
 		made     = now,
 		origin   = origin,
 		schedule = {kind = .Every},
@@ -417,7 +417,7 @@ wake_on :: proc(args: string, now: i64, zone: ^datetime.TZ_Region) -> string {
 	if problem := store(); problem != "" {
 		return problem
 	}
-	sync.sema_post(&news)
+	own.again(.tick)
 	return wake_text(now, zone)
 }
 

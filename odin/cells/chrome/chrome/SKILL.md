@@ -4,7 +4,7 @@ description: "every action and argument of the chrome tool, which drives the ope
 ---
 
 Call the tool `chrome` with `action` and its arguments. Those the tool does not
-list itself go into `args`, under the names here.
+list itself go into `args`, under the names here, and are refused beside it.
 
 | action | arguments |
 |---|---|

@@ -2979,6 +2979,9 @@ def chrome(run, env, root):
     assert is_private(shot) and shot.startswith(root + "/.nodecode/chrome-screenshots/"), shot
     said, _ = call(action="screenshot", args={"fullPage": True})
     assert "Saved 2 full-page tiles" in said and len(os.listdir(os.path.dirname(shot))) == 3, said
+    # An argument that the tool lists itself is as good among the others.
+    said, (_, params) = call(action="navigate", args={"url": "https://example.com/a", "timeoutMs": 9000})
+    assert "Navigated to https://example.com/a (tab 7: Example)" in said and params["timeoutMs"] == 9000, (said, params)
     term.say('call chrome: {"action":"navigate"}')
     term.until("heard: ERROR: navigate: it needs a url")
     term.until("› ")
@@ -3325,7 +3328,7 @@ def prs(run, env, root):
     # A read that failed is tried once more.
     assert "last rank: p1 at " + sha[1][:7] in shown and "could not be read" not in shown and not GitHub.fails, shown
     written = [each for each in GitHub.came if each[0] != "GET"]
-    assert "there is no" not in ask(action="show", number=4) and "review is what the author reads" in ask(action="rank", number=4, rank="p2")
+    assert "there is no" not in ask(action="show", number=4) and "review is missing" in ask(action="rank", number=4, rank="p2")
     assert "a/b#5 is closed, not open" in ask(action="rank", number=5, rank="p2", review="x")
     assert "a/b#4 moved" in ask(action="rank", number=4, rank="p2", review="x", sha="abcdef0")
     assert "GitHub answered 404" in ask(action="rank", number=44, rank="p2", review="x")
@@ -3455,7 +3458,7 @@ def cron(run, env, root):
     for arguments, why in (
         ({"action": "add", "schedule": "30s", "prompt": "x"}, "an interval under a minute is refused"),
         ({"action": "add", "schedule": "whenever", "prompt": "x"}, "a schedule is one of"),
-        ({"action": "add", "schedule": "every day at 9am"}, "a job needs a prompt"),
+        ({"action": "add", "schedule": "every day at 9am"}, "action add: prompt is missing"),
         ({"action": "add", "schedule": "every day at 9am", "prompt": "x", "folder": "/not/there"}, "there is no folder /not/there"),
         ({"action": "pause", "id": "nope"}, "there is no job \"nope\"; there are tea-time, idle"),
         ({"action": "resume", "id": "tea-time"}, "has no fire left"),
