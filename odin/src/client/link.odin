@@ -43,6 +43,9 @@ Kind :: enum {
 	Cancelled,
 	// Files the turn before it changed by no step that says so.
 	Changed,
+	// An errand is over: name says it in a line, text is its last answer, steps the
+	// files it changed, a JSON list of their paths.
+	Errand,
 	// The replay is over, and nothing runs or something does.
 	Ready,
 	Busy,
@@ -83,7 +86,8 @@ Event :: struct {
 	call, name:    string,
 	failed:        bool,
 	// Result, Changed: what was done, a JSON list or empty. Plan: that as it is made.
-	// See organism.stepped.
+	// See organism.stepped. Rows: those that lead to a session, as they came; text
+	// has the others.
 	steps:         string,
 	// Answer: how many tokens it took, in and out, but for those a cache had;
 	// 0 where that was not told.
@@ -481,12 +485,21 @@ hear :: proc(link: ^Link, line: string) {
 		tell(link, {kind = .Plan, steps = strings.to_string(b)})
 	case "organism.rows":
 		texts := make([dynamic]string, context.temp_allocator)
+		leads := strings.builder_make(context.temp_allocator)
+		strings.write_byte(&leads, '[')
 		for row in wire.array(payload, "rows") {
-			if of := wire.str(row, "session_id"); of == "" || of == link.session {
+			if of := wire.str(row, "session_id"); of != "" && of != link.session {
+				continue
+			}
+			if wire.str(row, "opens") == "" {
 				append(&texts, wire.str(row, "text"))
+			} else {
+				wire.comma(&leads)
+				wire.encode(&leads, row)
 			}
 		}
-		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator)})
+		strings.write_byte(&leads, ']')
+		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator), steps = strings.to_string(leads)})
 	case "organism.questions":
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, payload)
@@ -544,6 +557,20 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind, event.text = .Failed, wire.str(payload, "detail")
 	case "turn.cancelled":
 		event.kind = .Cancelled
+	case "session.errand_ended":
+		event.kind, event.text = .Errand, wire.str(payload, "answer")
+		files := wire.at(payload, "files")
+		b := strings.builder_make(context.temp_allocator)
+		wire.encode(&b, files)
+		event.steps = strings.to_string(b)
+		event.failed = wire.str(payload, "outcome") == "failed"
+		event.name = fmt.tprintf("Errand %s · %s", wire.str(payload, "outcome"), wire.str(payload, "task"))
+		if reason := wire.str(payload, "reason"); reason != "" {
+			event.name = fmt.tprintf("%s · %s", event.name, reason)
+		}
+		if count := len(wire.array(files)); count > 0 {
+			event.name = fmt.tprintf("%s · %d file%s", event.name, count, "" if count == 1 else "s")
+		}
 	case:
 		return
 	}

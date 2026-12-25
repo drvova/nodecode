@@ -120,6 +120,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         if body["model"] in Provider.limited:
             self.refuse(429, '{"error":{"message":"slow down"}}', Retry_After="7200")
             return
+        if body["messages"][-1]["role"] == "tool" and "broken for good" in str(body["messages"][-1]["content"]):
+            self.refuse(400, "no more of this")
+            return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
             self.send_response(400)
@@ -2323,6 +2326,538 @@ def forks(run, env, root):
     program = Program(env, root, "rpc", fork)
     assert "the call that waited for this fork" in json.dumps(program.until(lambda m: True)[0])
     assert program.leave() == 0
+
+
+def fork_kinds(run, env, root):
+    """Forks that begin blank, and forks that go by a skill."""
+    def asked(task):
+        return [body for body in Provider.asked if task in str(body["messages"][-1]["content"]) and "Your one task:" in str(body["messages"][-1]["content"])]
+
+    with open(posixpath.join(root, "AGENTS.md"), "w") as f:
+        f.write("Rule: count in twelves.")
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("a secret word")
+    term.until("heard: a secret word")
+    term.until("› ")
+    term.say(evaluate('nc.print(nc.fork("se" + "ek alone", fresh = true))'))
+    term.until("heard: [fork 1 of 1, session s-fork-")
+    assert "heard: seek alone" in term.until("› ")
+    body, = asked("seek alone")
+    assert "secret word" not in json.dumps(body["messages"]) and "count in twelves" in json.dumps(body["messages"]), body["messages"]
+    # A role's text stands ahead of the task. This one names no model, and sees the conversation.
+    term.say(evaluate('nc.print(nc.fork("se" + "ek along", role = "scout"))'))
+    term.until("heard: seek along")
+    term.until("› ")
+    body, = asked("seek along")
+    told = str(body["messages"][-1]["content"])
+    assert told.index("Find out, change nothing.") < told.index("seek along") and body["model"] == "m" and "secret word" in json.dumps(body["messages"]), body
+    # The person's own of that name wins, on the model it asks for, which begins blank.
+    memory = posixpath.join(root, ".nodecode/odin/memory/memory")
+    os.makedirs(memory, exist_ok=True)
+
+    def write(name, about):
+        with open(posixpath.join(memory, name + ".md"), "w") as f:
+            f.write(f"---\nname: {name}\n{about}\n---\nMy way of {name}.\n")
+
+    write("scout", "model: fake/thinker\neffort: low")
+    term.say(evaluate('nc.print(nc.fork("se" + "ek afar", role = "scout"))'))
+    term.until("heard: seek afar")
+    term.until("› ")
+    body, = asked("seek afar")
+    assert (body["model"], body["reasoning_effort"]) == ("thinker", "low"), body
+    assert "My way of scout." in json.dumps(body["messages"]) and "secret word" not in json.dumps(body["messages"]), body
+    # Refused before anything begins.
+    write("lost", "model: nosuch/x")
+    write("odd", "model: thinker")
+    before = run("sessions").stdout.count("s-fork-")
+    for role, why in (("lost", "the skill lost asks for nosuch/x, which cannot be used"), ("odd", "which has to be PROVIDER/MODEL"), ("none", "there are: lost, odd, scout")):
+        term.say(evaluate(f'nc.fork("se" + "ek never", role = "{role}")'))
+        assert why in term.until("› "), role
+    assert not asked("seek never") and run("sessions").stdout.count("s-fork-") == before == 3
+    # A task may look like the options, and without any the call is as a cell of before makes it.
+    term.say(evaluate('nc.print(nc.fork(`{"fresh":true,"role":"none"}`)); nc.print(nc.fork("se" + "ek as before"))'))
+    said = term.until("heard: seek as before")
+    assert 'heard: {"fresh":true,"role":"none"}' in said, said
+    term.until("› ")
+    assert "secret word" in json.dumps(asked("seek as before")[0]["messages"])
+    term.say("/quit")
+    term.tty.wait()
+
+
+def git_in(folder, *args):
+    said = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", folder, *args], text=True, capture_output=True)
+    assert said.returncode == 0, said
+    return said.stdout
+
+
+def repository(root, **files):
+    """A repository at root/app with a commit of some files."""
+    app = posixpath.join(root, "app")
+    os.makedirs(posixpath.join(app, "sub"))
+    git_in(app, "init", "-q", "-b", "main")
+    git_in(app, "config", "core.autocrlf", "false")
+    for name, text in {"a.go": "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", "b.go": "b\n", "sub/c.go": "c\n", ".gitignore": ".env\n", **files}.items():
+        with open(posixpath.join(app, name), "w", newline="") as f:
+            f.write(text)
+    git_in(app, "add", "-A")
+    git_in(app, "commit", "-q", "-m", "first")
+    return app
+
+
+def fork_rows(run, env, root):
+    """What each fork does, seen from the session that waits, and where the forks are in the lists."""
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+    program.say(type="start_turn", command_id="begin", request={"prompt": "the first one"})
+    program.until(fact("turn.completed"))
+
+    def rows_until(wanted):
+        """What the rows said until one time, each time once."""
+        def rows(message):
+            return message["payload"]["rows"] if message["payload"]["type"] == "organism.rows" else None
+        last, before = program.until(lambda m: rows(m) is not None and wanted([row["text"] for row in rows(m)]))
+        return [rows(m) for m in [*before, last] if rows(m) is not None]
+
+    hold = posixpath.join(root, "hold")
+    open(hold, "w").close()
+    waits = "// Wait for the file\nfor os.exists(nc.text(\"hold\")) {nc.sh(\"sleep 0.05\")}"
+    works = evaluate(waits, strings={"hold": hold})
+    fails = evaluate("// Fail\nnc.print(nc.text(\"said\"))", strings={"said": "broken for good"})
+
+    def forks(*tasks):
+        code = "nc.print(nc.fork(" + ", ".join(f'nc.text("t{i}")' for i in range(len(tasks))) + "))"
+        program.say(type="start_turn", command_id="fork", request={"prompt": evaluate(code, strings={f"t{i}": task for i, task in enumerate(tasks)})})
+
+    forks("look around", works, fails)
+    end = lambda texts: len(texts) == 3 and texts[0].endswith("· done") and texts[1].endswith("· Wait for the file") and texts[2].endswith("· failed")
+    seen = rows_until(end)
+    assert seen[-1][0]["text"] == "1 · look around · done" and "seconds" not in seen[-1][0] and seen[-1][1]["seconds"] >= 0, seen
+    assert all(row["opens"].startswith("s-fork-") for row in seen[-1]), seen
+    # Only another step is told of.
+    told = [[(row["text"], "seconds" in row) for row in rows] for rows in seen]
+    assert all(a != b for a, b in zip(told, told[1:])) and len(told) <= 10, told
+    os.remove(hold)
+    seen += rows_until(lambda texts: not texts)
+    program.until(fact("turn.completed"))
+    # They go with a call that is stopped too.
+    open(hold, "w").close()
+    forks(works, works)
+    rows_until(lambda texts: len(texts) == 2 and all(text.endswith("· Wait for the file") for text in texts))
+    program.say(type="get_state", command_id="state")
+    turn = program.until(result("state"))[0]["payload"]["result"]["response"]["turn_id"]
+    program.say(type="cancel_turn", command_id="stop", turn_id=turn)
+    rows_until(lambda texts: not texts)
+    program.until(fact("turn.cancelled"))
+
+    program.say(type="list_sessions", command_id="list")
+    listed = program.until(result("list"))[0]["payload"]["result"]["response"]["sessions"]
+    parent, = [entry for entry in listed if "parent" not in entry]
+    apart = [entry for entry in listed if entry.get("apart")]
+    assert len(listed) == 6 and len(apart) == 5 and {entry["parent"] for entry in apart} == {parent["id"]} and "cell" not in parent, listed
+
+    # On the screen a click on a row opens the fork, and its first line leads back.
+    term = Screen(env, root, "-c")
+    term.until("interrupted")
+    term.keys(evaluate("nc.print(nc.fork(nc.text(\"t\")))", strings={"t": works}) + "\r")
+    row = lambda text: next((i for i, line in enumerate(text.split("\n")) if "· Wait for the file ·" in line), -1)
+    y = row(term.until(lambda text: row(text) >= 0))
+    term.click(6, y)
+    term.until("a fork of the first one")
+    os.remove(hold)
+    term.click(6, 0)
+    term.gone("a fork of")
+    term.gone("esc stops")
+    assert "· Wait for the file ·" not in term.text(), term.text()
+    term.keys("/sessions\r")
+    assert "s-fork" not in term.until("+6 forks") and "fork 1" not in term.text(), term.text()
+    term.keys("\x1b[C")
+    term.until("fork 1: look around")
+    term.keys("\x1b[D")
+    term.gone("fork 1: look around")
+    term.keys("look around")
+    term.until("fork 1: look around")
+    term.keys("\x1b")
+    term.until("+6 forks")
+    term.keys("\x1b")
+    term.gone("+6 forks")
+    term.keys("\x04")
+    term.leave()
+
+
+def errand(run, env, root):
+    """A task that is done in a session of its own while the one it was sent from goes on."""
+    with open(env["NODECODE_MODELS_CATALOG"]) as f:
+        catalog = json.load(f)
+    catalog["fake"]["models"]["m"]["cost"] = {"input": 1000, "output": 10000}
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        json.dump(catalog, f)
+    program = Program(env, root, "rpc")
+    parent = program.until(lambda m: True)[0]["session_id"]
+    hold, stay = posixpath.join(root, "hold"), posixpath.join(root, "stay")
+
+    def waits(file, more=""):
+        open(file, "w").close()
+        return evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\n" + more, strings={"file": file})
+
+    def say(line, session=parent):
+        command = f"c{len(asked)}"
+        asked.append(line)
+        program.say(type="slash", command_id=command, line=line, session_id=session)
+        answer = until(result(command))["payload"]["result"]
+        return answer["response"]["text"] if answer["status"] == "accepted" else answer
+
+    asked = []
+    # What came while something else was waited for.
+    log = []
+
+    def until(wanted):
+        message, before = program.until(wanted)
+        log.extend([*before, message])
+        return message
+
+    def rows_until(wanted):
+        """The rows, once they are so."""
+        rows = [m["payload"]["rows"] for m in log if m["payload"]["type"] == "organism.rows"]
+        if rows and wanted(rows[-1]):
+            return rows[-1]
+        return until(lambda m: m["payload"]["type"] == "organism.rows" and wanted(m["payload"]["rows"]))["payload"]["rows"]
+
+    def over_with(task):
+        """What the parent is told of an errand's end."""
+        def told(m):
+            return fact("session.errand_ended")(m) and m["payload"]["frame"]["event"]["payload"]["task"] == task
+        return (next(filter(told, log), None) or until(told))["payload"]["frame"]["event"]["payload"]
+
+    assert "no errand was sent" in say("/errand")
+    program.say(type="start_turn", command_id="first", request={"prompt": "the first one"})
+    until(fact("turn.completed"))
+    # In the middle of a turn, from the last that is finished.
+    program.say(type="start_turn", command_id="second", request={"prompt": waits(hold)})
+    until(fact("turn.tool_call_started"))
+    said = say("/errand fix the typo\n" + waits(stay, 'nc.write_file("README.md", "right"); nc.write_file("more.md", "x")'))
+    assert said.startswith("errand 1 begun: fix the typo\nIt works in the same folder: /undo"), said
+    row, = rows_until(lambda rows: rows)
+    child = row["opens"]
+    assert row["text"] == "errand · fix the typo" and row["session_id"] == parent and "seconds" in row and not child.startswith("s-fork-"), row
+    assert re.fullmatch(r"1 · fix the typo · working · \d+s", say("/errand")), asked
+    assert say("/errand no", child) == "an errand cannot start another"
+    os.remove(stay)
+    over = over_with("fix the typo")
+    assert over["outcome"] == "done" and over["files"] == ["README.md", "more.md"] and "nothing printed" in over["answer"], over
+    rows_until(lambda rows: not rows)
+    program.say(type="get_state", command_id="state")
+    state = until(result("state"))["payload"]["result"]["response"]
+    assert state["admission_state"] == "active", state
+    os.remove(hold)
+    until(fact("turn.completed"))
+    mine = [body for body in Provider.asked if "This session is an errand" not in json.dumps(body)]
+    theirs = [body for body in Provider.asked if "This session is an errand" in json.dumps(body)]
+    # What the parent sends has nothing of it; the errand has the turn that was finished.
+    assert len(mine) == 3 and mine[2]["messages"][:len(mine[1]["messages"])] == mine[1]["messages"] and mine[2]["tools"] == mine[1]["tools"], mine
+    assert "errand" not in json.dumps([body["messages"] for body in mine]), mine
+    assert len(theirs) == 2 and theirs[0]["model"] == "m" and "heard: the first one" in json.dumps(theirs[0]) and hold not in json.dumps(theirs[0]), theirs
+    # Its next prompt tells it, once.
+    word = 'The errand \\"fix the typo\\" is done; it changed README.md, more.md.'
+    for prompt in ("and now", "and then"):
+        program.say(type="start_turn", command_id=prompt, request={"prompt": prompt})
+        until(fact("turn.completed"))
+        assert json.dumps(Provider.asked[-1]["messages"]).count(word) == 1 and "heard: the first one" in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    assert word not in json.dumps(Provider.asked[-1]["messages"][-1])
+
+    # Three at once. One is stopped, and the others and the parent go on.
+    for name in ("one", "two", "three"):
+        assert "begun: " + name in say(f"/errand {name}\n{waits(stay)}") and "same folder" not in asked[-1]
+    rows_until(lambda rows: len(rows) == 3)
+    assert say("/errand four") == "3 errands run already; /errand stop N ends one"
+    assert say("/errand stop 3") == "stopped: two" and over_with("two")["outcome"] == "stopped"
+    assert "3 · two · stopped" in say("/errand") and say("/errand stop 3") == "two: it is over already" and "no errand 9" in say("/errand stop 9")
+    os.remove(stay)
+    assert over_with("one")["outcome"] == over_with("three")["outcome"] == "done"
+    rows_until(lambda rows: not rows)
+    said = say("/errand say\n" + evaluate('nc.print(nc.text("said"))', strings={"said": "broken for good"}))
+    over = over_with("say")
+    assert over["outcome"] == "failed" and "HTTP 400" in over["reason"], over
+    # A picture goes along.
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    program.say(type="slash", command_id="look", line="/errand look at it", request={"content": [{"type": "text", "text": ""}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": pixel}}]})
+    assert over_with("look at it")["answer"] == "heard: look at it" and pixel[:20] in json.dumps(Provider.asked[-1]["messages"][-1]), Provider.asked[-1]
+
+    # A question of its says whose it is.
+    program.say(type="set_session_subscriptions", subscriptions=[parent], answers=True)
+    say("/errand ask me\n" + evaluate('nc.print(nc.ask("Send it?", "yes"))'))
+    question = until(lambda m: m["payload"]["type"] == "organism.questions" and m["payload"]["questions"])["payload"]["questions"][0]
+    assert question["title"] == "Errand: ask me · Send it?" and "ask me · needs you" in say("/errand"), question
+    program.say(type="answer_question", command_id="yes", question_id=question["question_id"], session_id=question["session_id"], answer="yes")
+    assert over_with("ask me")["answer"].startswith("heard: yes")
+
+    # Killed in the middle, it is gone on with, and its sender hears of the end.
+    say("/errand slow and long\n" + waits(stay))
+    started = time.time()
+    while "slow and long" not in json.dumps(Provider.asked[-1]):
+        assert time.time() - started < 15
+        time.sleep(0.02)
+    kill(organism(root))
+    program.process.kill()
+    os.remove(stay)
+    listed = run("sessions").stdout
+    assert "Errand: fix the typo" in listed and "Errand: slow and long" in listed, listed
+    term = Terminal(env, root, "resume", parent)
+    term.until("› ")
+    seen = ""
+    while " · done" not in seen:
+        assert time.time() - started < 30, seen
+        term.say("/errand")
+        term.until("slow and long")
+        seen = term.until("› ")
+    term.say("still there")
+    term.until("heard: still there")
+    assert 'The errand "slow and long" is done.' in Provider.asked[-1]["messages"][-1]["content"], Provider.asked[-1]["messages"][-1]
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    assert "heard: more" in run("resume", child, stdin="more").stdout and "heard: fix" not in json.dumps(Provider.asked[-1]["messages"][-1])
+
+    # What one spends is its sender's, whose limit ends both.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"general": {', '"limits": {"session_dollars": 0.5}, "general": {', 1))
+    ended(root)
+    term = Terminal(env, root, "resume", child)
+    term.until("› ")
+    term.say("/btw what is it")
+    term.until("heard: what is it")
+    term.until("› ")
+    term.say("go on")
+    term.until("this session has spent $0.77 of the $0.50 allowed")
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    refused = run("resume", parent, stdin="and here")
+    assert "this session has spent $0.77" in refused.stdout + refused.stderr, refused
+
+
+def errand_seen(run, env, root):
+    """An errand on the screen: its row, which opens it, and the line it leaves."""
+    stay = posixpath.join(root, "stay")
+    open(stay, "w").close()
+    works = evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\nnc.write_file(\"README.md\", \"right\")", strings={"file": stay})
+    term = Screen(env, root)
+    term.until("▌ ")
+    # Of a session with nothing in it yet, it is blank.
+    term.keys("/errand ahead of all\r")
+    term.until("▸ Errand done · ahead of all")
+    assert "ahead of all" in json.dumps(Provider.asked[-1]["messages"]) and len(Provider.asked) == 1, Provider.asked
+    term.keys("the first one\r")
+    term.until("heard: the first one")
+    assert 'The errand "ahead of all" is done.' in Provider.asked[-1]["messages"][-1]["content"], Provider.asked[-1]
+    term.gone("esc stops")
+    term.keys("\x1b[200~/errand fix the typo\n" + works + "\x1b[201~", "\r")
+    x, y = term.find("errand · fix the typo · ")
+    term.click(x, y)
+    term.until(lambda text: "errand · fix the typo" not in text and "esc stops" in text)
+    os.remove(stay)
+    term.until("heard: [done, nothing printed]")
+    term.gone("esc stops")
+    # Back where it came from.
+    term.keys("/sessions\r")
+    term.until("Errand: fix the typo")
+    term.keys("the first one")
+    term.gone("Errand: fix the typo")
+    term.keys("\r")
+    x, y = term.find("▸ Errand done · fix the typo · 1 file")
+    term.click(x, y)
+    term.until("◇ README.md")
+    term.keys("\x04")
+    term.leave()
+
+
+def forks_apart(run, env, root):
+    """Forks that each work in a worktree, whose changes come back in order, whole or not."""
+    app = repository(root)
+    trees = posixpath.join(root, ".nodecode/odin/worktrees/forks")
+
+    def text(name):
+        try:
+            with open(posixpath.join(app, name), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def writes(code):
+        return "eval: " + json.dumps({"run": code})
+
+    def told(line, end="› "):
+        term.say(line)
+        said = term.until("heard: ") if end == "› " else ""
+        return said + term.until(end)
+
+    def forked(*tasks, more=""):
+        return told("eval: " + json.dumps({"run": "nc.print(nc.fork(" + ", ".join(f'nc.text("t{i}")' for i in range(len(tasks))) + ", apart = true" + more + "))", "strings": {f"t{i}": task for i, task in enumerate(tasks)}}))
+
+    term = Terminal(env, root)
+    term.until("› ")
+    before = len(Provider.asked)
+    said = forked("look")
+    assert "is in no git repository. Leave out apart" in said and len(Provider.asked) == before + 2, said
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    term = Terminal(env, app)
+    term.until("› ")
+    with open(posixpath.join(app, "mine.txt"), "w") as f:
+        f.write("not committed")
+    with open(posixpath.join(app, ".env"), "w") as f:
+        f.write("SECRET=1")
+    told("hello")
+    index = text(".git/index")
+    # A new file, a deleted one and a binary one; the person's own is seen and stays,
+    # though a fork has it ignored.
+    said = forked(
+        writes('nc.write_file("one.txt", nc.read_file("mine.txt")); nc.edit("a.go", "one", "1"); nc.edit(".gitignore", ".env", ".env\\nmine.txt"); nc.print(os.exists(".env"), nc.sh("pwd"))'),
+        writes('os.remove(nc.sh("printf %s $PWD/b.go")); nc.sh("printf \'\\\\000\\\\377\' > bin"); nc.edit("a.go", "nine", "9")'))
+    assert re.findall(r"its changes are in: (\d+)", said[said.index("heard: [fork 1 of 2"):]) == ["3", "3"] and "false " + trees in said, said
+    assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (b"not committed", b"1\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n9\n", None, b"\0\xff", b"not committed"), said
+    assert text(".git/index") == index and os.listdir(trees) == [] and git_in(app, "worktree", "list").count("\n") == 1
+    told_of = [str(body["messages"][-1]["content"]) for body in Provider.asked if "Your one task:" in str(body["messages"][-1]["content"])]
+    assert all("Ignored files are missing there. Do not commit." in each for each in told_of) and len(told_of) == 2, told_of
+    # One that is over is gone on with in the session's own folder.
+    fork = re.search(r"s-fork-\w+", said)[0]
+    assert "heard: " + app in run("resume", fork, stdin=evaluate('nc.print(nc.sh("pwd"))')).stdout
+    term.say("/undo")
+    said = term.until("› ")
+    assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (None, b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", b"b\n", None, b"not committed"), said
+    # The same line twice: the second stays out whole, and so does what failed.
+    said = forked(
+        writes('nc.edit("a.go", "two", "2")'),
+        writes('nc.edit("a.go", "two", "zwei"); nc.write_file("whole.txt", "x")'),
+        writes('nc.write_file("half.txt", "x"); nc.print("broken", "for good")'))
+    assert "it did not finish, so its changes were not applied: 1 file. They are in " in said and text("half.txt") is None, said
+    assert "its changes are in: 1 file]" in said and "its changes did not apply: a.go was changed by fork 1 too. They are in " in said, said
+    patch = re.search(r"They are in (\S+\.patch)", said)[1]
+    assert text("a.go").startswith(b"one\n2\nthree\n") and text("whole.txt") is None and "zwei" in open(patch).read()
+    # A cancelled call leaves none.
+    term.say("eval: " + json.dumps({"run": 'nc.fork("sl" + "ow", apart = true)'}))
+    deadline = time.time() + 20
+    while git_in(app, "worktree", "list").count("\n") < 2 or "slow" not in json.dumps(Provider.asked[-1]["messages"][-1]):
+        assert time.time() < deadline
+        time.sleep(0.02)
+    term.interrupt()
+    term.until("stopped")
+    term.until("› ")
+    assert git_in(app, "worktree", "list").count("\n") == 1, os.listdir(trees)
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    # What a crash left goes at a start, once it is a week old.
+    left = posixpath.join(trees, "s-fork-LEFT")
+    git_in(app, "worktree", "add", "-q", "--detach", left)
+    for path in (left, patch):
+        os.utime(path, (time.time() - 8 * 86400,) * 2)
+    term = Terminal(env, app)
+    term.until("› ")
+    deadline = time.time() + 10
+    while os.path.exists(left) or os.path.exists(patch) or git_in(app, "worktree", "list").count("\n") > 1:
+        assert time.time() < deadline, os.listdir(trees)
+        time.sleep(0.02)
+    term.say("/quit")
+    term.tty.wait()
+
+
+def worktrees(run, env, root):
+    """/worktree goes on in a folder of its own, and leaves the one before as it is."""
+    def text(*path):
+        with open(posixpath.join(*path), newline="") as f:
+            return f.read()
+
+    def told(line):
+        term.say(line)
+        return term.until("› ")
+
+    term = Terminal(env, root)
+    term.until("› ")
+    assert "is in no git repository" in told("/worktree x")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    app = repository(root)
+    sub = posixpath.join(app, "sub")
+    term = Terminal(env, sub)
+    term.until("› ")
+    term.say(evaluate('nc.write_file("c.go", "changed")'))
+    term.until("heard: ")
+    term.until("› ")
+    with open(posixpath.join(app, ".env"), "w") as f:
+        f.write("SECRET=1")
+    with open(posixpath.join(app, "new.go"), "w") as f:
+        f.write("new")
+    told("/rename Fix a/b: the *parser*")
+    before = git_in(app, "status", "--porcelain")
+    with open(posixpath.join(app, ".git/index"), "rb") as f:
+        index = f.read()
+    assert "main exists; name another" in told("/worktree main")
+    said = told("/worktree")
+    trees = posixpath.join(root, ".nodecode/odin/worktrees")
+    assert "in ~/.nodecode/odin/worktrees/app-fix-a-b-the-parser on nodecode/fix-a-b-the-parser, with 2 uncommitted files. Ignored files such as .env stayed behind" in said, said
+    made = posixpath.join(trees, "app-fix-a-b-the-parser")
+    assert (text(made, "sub/c.go"), text(made, "new.go"), os.path.exists(posixpath.join(made, ".env"))) == ("changed", "new", False)
+    # The shell went there, and the model is told once.
+    term.say(evaluate('nc.write_file("c.go", "changed there"); nc.print(nc.sh("pwd"))'))
+    assert made + "/sub" in term.until("› ")
+    asked = Provider.asked[-2]["messages"]
+    assert "this session works in " + made + "/sub" in json.dumps(asked[-1]) and "Fix a/b" not in json.dumps(asked[0]) and "changed" in json.dumps(asked[1:-1]), asked
+    told("more")
+    assert json.dumps(Provider.asked[-1]["messages"]).count("this session works in") == 1
+    assert (text(app, "sub/c.go"), git_in(app, "status", "--porcelain")) == ("changed", before)
+    with open(posixpath.join(app, ".git/index"), "rb") as f:
+        assert f.read() == index
+    # Its own turns are taken back with their files, and those before with none.
+    told("/undo")
+    assert "files put back: c.go" in told("/undo") and text(made, "sub/c.go") == "changed"
+    assert "files were not touched: that turn worked in " + sub in told("/undo")
+    assert text(made, "sub/c.go") == text(app, "sub/c.go") == "changed"
+    listed = told("/worktree list")
+    assert "app-fix-a-b-the-parser  nodecode/fix-a-b-the-parser  2 not committed" in listed and "ahead" not in listed, listed
+    assert "a session is open in app-fix" in told("/worktree remove app-fix-a-b-the-parser")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+
+    term = Terminal(env, app)
+    term.until("› ")
+    assert "2 files that are not committed" in told("/worktree remove app-fix-a-b-the-parser")
+    git_in(made, "add", "-A")
+    git_in(made, "commit", "-q", "-m", "there")
+    assert "all committed, 1 commit ahead" in told("/worktree list")
+    assert "is gone. Its branch nodecode/fix-a-b-the-parser stays, with 1 commit" in told("/worktree remove app-fix-a-b-the-parser")
+    assert not os.path.exists(made) and "fix-a-b" in git_in(app, "branch")
+    # A session with nothing in it goes along too. One that works stays.
+    git_in(app, "checkout", "-q", "-f")
+    os.remove(posixpath.join(app, "new.go"))
+    assert "in ~/.nodecode/odin/worktrees/app-spike on spike. Ignored" in told("/worktree spike")
+    term.say("a slow one")
+    term.until("thinking it over")
+    there, = [line for line in run("sessions").stdout.splitlines() if "app-spike" in line]
+    program = Program(env, app, "rpc", there.split()[0])
+    program.until(lambda m: True)
+    program.say(type="slash", command_id="w", line="/worktree other")
+    said = program.until(result("w"))[0]
+    assert "a turn is running" in json.dumps(said), said
+    program.leave()
+    term.interrupt()
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    term = Terminal(env, app)
+    term.until("› ")
+    assert "app-spike and its branch spike are gone" in told("/worktree remove spike")
+    assert git_in(app, "worktree", "list").count("\n") == 1
+    term.say("/quit")
+    term.tty.wait()
 
 
 class Hub(http.server.BaseHTTPRequestHandler):
@@ -8944,7 +9479,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, errand, errand_seen, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

@@ -288,6 +288,70 @@ seconds its calls are refused so that it answers with what it has, and a minute
 later it is stopped. If the process dies meanwhile, the forks end with the call
 that waited for them.
 
+While they work, each has a quiet row over the prompt with what its last step does and
+for how long; a click opens it. The gateway sends a row again only when the step is
+another one (`organism.rows`, where such a row has the session it `opens` and the
+`seconds` it goes on for); the screen counts on by its own clock. The rows go with the
+call. A fork that is open has its session's title in the first line, which leads back.
+
+`fresh = true` begins them without the conversation, for a search that has no need
+of it. `role = "NAME"` puts the text of that skill ahead of the task. The skill's
+frontmatter may say `model: PROVIDER/MODEL` and `effort: LEVEL`; on another model than
+the session's a fork begins fresh, since nothing of the conversation is in that one's
+cache. A role that is not there, or a model that cannot be used, fails the call before
+any fork begins. `scout` comes with nodecode, and a skill of your own by that name
+stands in its place. The choices go behind the tasks as one JSON object with a mark no
+task begins with, so a cell built before there were any forks as it did.
+
+`apart = true` gives each a git worktree of its own, on no branch, with the files as they
+are at the call, uncommitted ones too. Once all have ended, what each changed is applied
+to the folder in the order of the tasks, whole or not at all (`git apply --check` first),
+and the answer says under each text which it was. A patch that did not fit, and what a
+fork that failed or ran out of time had changed, stays as a file under
+`odin/worktrees/forks/` for a week. The index is not touched, and the changes are the
+turn's, so `/undo` takes them back. The worktrees go when the call ends, a crash's at a
+start when they are a week old. Such a fork is recorded with the session's own folder,
+which it works in when a person goes on with it.
+
+## Errands
+
+`/errand TASK` has a task done in a session of its own while the one it was sent from
+goes on, also in the middle of a turn: it is branched off at the last finished turn, on
+the same model and in the same folder. It is a session like any other, called
+`Errand: TASK`. It outlives a stop, and a person may open it, answer it and go on with
+it. A row over the prompt leads to it. `/errand` lists those of the session,
+`/errand stop N` ends one, three run at once, and one cannot send another.
+
+What the sender knows of its errands is two events of its own, `session.errand_begun`
+and `session.errand_ended`. The second has the outcome, the first 20 lines of the last
+answer and the files whose changes the host saw; a client shows it as one line. The
+model is told in one line of its next prompt, and nothing else of it is ever sent; no
+turn begins for it. What an errand spends counts to the sender and its limit, by a
+`payer` in the event that created it, and so does what its forks spend. An end that a stop
+swallowed is told when the sender is opened again, and what was cut off goes on then.
+
+Both work on the same files. `/undo` puts back what a turn's files were at its
+beginning, so what an errand changed while a turn of the sender ran goes with that
+turn, and the other way round. The first answer to `/errand` says so.
+
+## Worktrees
+
+`/worktree [BRANCH]` forks the session into a git worktree and goes on there, at rest
+only. The folder is `~/.nodecode/odin/worktrees/REPO-BRANCH`; without a name the branch is
+`nodecode/` and the session's title. It branches off HEAD. What is not committed comes
+along by way of a tree, written through a copy of the index: the index, the stash and
+the files that are left are only read, and staged or not is all one afterwards. Ignored
+files stay behind and are named. What fails half way takes the folder and the branch away
+again. The session stands in the same subfolder as before, and the model is told of the
+move with the next prompt. The turns from before the fork worked in the other folder, so
+undoing them moves no file in either.
+
+`/worktree list` shows those made here for the repository, with what is not committed
+and how many commits are on no other branch. `/worktree remove NAME` refuses one with
+something uncommitted, commits on no branch or an open session, and deletes the branch only when no commit
+goes with it. There is no force, and nothing goes by itself. Git runs in a person's
+repository with no hooks and otherwise with that person's settings (`src/vcs`).
+
 ## Models
 
 **Settings.** What the config says of a provider comes first, then the
@@ -474,6 +538,11 @@ two seconds while something in it is at work. What is typed there finds a sessio
 its name, its folder or what was said in it: once the typing rests, `search_sessions`
 answers in which sessions a prompt or an answer has all the words, how many do, and the
 newest of them around the first word. What code printed is not searched.
+A session that was branched off has a `parent` in the list, one that a cell began a
+`cell`, and forks and what a cell began for one task are `apart`. Those are folded
+behind their session as `+3 forks`: Right shows them, up to 50, and Left folds them
+again. A search finds them all the same. One whose session is not in the list, or is in
+another folder, stands on its own.
 
 **Pins and second tries.** `/pin`, or Alt+K in the list, has a session stand first
 there; the log keeps it (`session.pinned`) and it does not count as use of the
@@ -940,7 +1009,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **Forks do not race.** All their answers come back; none is picked for the
   parent to go on as.
 - **Editors get no questions.** `acp` clients answer none, and neither does a pipe.
-- **Rows are text only.** Nothing on them can be clicked or offered to Tab.
+- **A cell's rows are text only.** Nothing on them can be clicked or offered to Tab.
 - **Values are not printed.** An evaluation shows what it passes to `nc.print`.
 - **Package variables start over at each evaluation**, since each is a new
   library. `nc.state_set` keeps text with the session.
@@ -991,7 +1060,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   stands behind it.
 - **The full screen has a look of its own**: see [there](#the-full-screen).
 - **The full screen shows no images.** There is no `$` lane, no `sigils.json`, no
-  hover, no folding in the lists of sessions and turns, nothing fades in, and
+  hover, no folding in the list of turns, nothing fades in, and
   Ctrl+V pastes images only.
 - **The header has no cost, and the footer no account and no link to the web
   page.** The model and its effort stand in the composer. `/web` gives the link.
@@ -1019,7 +1088,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
 - **What a session costs is in sight.** Under the prompt stands about how much it came
-  to (`~$0.42`), with the forks that worked for it; a click opens `/usage` on *This
+  to (`~$0.42`), with the forks and errands that worked for it; a click opens `/usage` on *This
   session*, where that begins. A `+` says that some calls have no price, and where none
   has one the tokens stand there instead. The row that ends a turn has that
   turn's own, where every answer of it has a price. It is what the API would ask: a

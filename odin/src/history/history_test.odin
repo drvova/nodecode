@@ -728,3 +728,77 @@ a_day_ends_where_the_next_begins :: proc(t: ^testing.T) {
 		testing.expect_value(t, models[1], Used{"p", "m", "2026-03-29T22:00:00.001Z"})
 	}
 }
+
+@(test)
+a_blank_branch_has_none_of_the_conversation :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	child, problem := branch(s, blank = true)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "k=")
+	child.conversation = new(engine.Session)
+	say(t, child, "alone")
+	child, _ = open(log, child.id)
+	testing.expect(t, child.parent == s.id && is_fork(child.id))
+	testing.expect_value(t, line(t, child), "alone k=")
+}
+
+@(test)
+a_word_left_is_told_once_and_again_after_an_undo :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	testing.expect_value(t, leave_word(s, `it "moved"`), "")
+	words, problem := unheard(s)
+	testing.expect(t, problem == "" && len(words) == 1 && words[0] == `it "moved"`, problem)
+	record_all(t, s, {role = .User, text = "two", aside = "<harness>\nit \"moved\"\n</harness>"})
+	finish(s, .Completed, "")
+	words, _ = unheard(s)
+	testing.expect_value(t, len(words), 0)
+	_, _, problem = undo(s)
+	testing.expect_value(t, problem, "")
+	words, _ = unheard(s)
+	testing.expect_value(t, len(words), 1)
+	// Nor does a fork hear what was left to its parent.
+	child, _ := fork(s)
+	words, _ = unheard(child)
+	testing.expect_value(t, len(words), 0)
+}
+
+@(test)
+an_errand_goes_on_from_the_last_finished_turn :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	// Of a session that nothing was said in, it is blank.
+	child, problem := send_off(s)
+	testing.expect_value(t, problem, "")
+	testing.expect(t, child.parent == "" && child.errand == s.id && !is_fork(child.id))
+	child.conversation = new(engine.Session)
+	say(t, child, "alone")
+	say(t, s, "one")
+	record_all(t, s, {role = .User, text = "still at it"})
+	child, problem = send_off(s)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "one k=")
+	child.conversation = new(engine.Session)
+	say(t, child, "fix it")
+	child, _ = open(log, child.id)
+	testing.expect(t, child.errand == s.id && child.parent == s.id && payer(child) == s.id && payer(s) == s.id)
+	// What works for it spends for its sender too.
+	helper: ^Session
+	helper, problem = branch(child)
+	testing.expect_value(t, payer(helper), s.id)
+
+	testing.expect_value(t, errand_begun(s, child.id, "fix it"), "")
+	testing.expect_value(t, errand_over(s, child.id, {task = "fix it", outcome = .Failed, reason = "no key"}, "", {{path = "a"}, {path = "b"}}), "")
+	listed, _ := errands(s)
+	testing.expect(t, len(listed) == 1 && listed[0].outcome == .Failed && listed[0].id == child.id && listed[0].ended != {})
+	words, _ := unheard(s)
+	testing.expect(t, len(words) == 1 && words[0] == `The errand "fix it" failed (no key); it changed a, b.`, fmt.tprint(words))
+	e, known := errand_of(child)
+	testing.expect(t, known && e.task == "fix it")
+}

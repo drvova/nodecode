@@ -29,7 +29,7 @@ Chats :: struct {
 // neither what leads into this machine from elsewhere, nor what could turn off
 // the cell that waits for the answer.
 @(private)
-OWNER_COMMANDS := []string{"models", "effort", "think", "context", "evict", "usage", "undo", "redo", "tree", "fork"}
+OWNER_COMMANDS := []string{"models", "effort", "think", "context", "evict", "usage", "undo", "redo", "tree", "fork", "errand"}
 
 // How long a setup waits for its channel to say how it stands.
 @(private)

@@ -233,6 +233,20 @@ nc.print(nc.index("PUSH"))`})
 	log, _ := vcs.git(o.memory, "log", "--format=%s")
 	testing.expect_value(t, log, "forget tabs\nkeep deploy\nkeep tabs")
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.print(nc.help("cells"))`}), "cell_make"))
+
+	// What a fork may go by. The skill that comes along is no text of the prompt.
+	skill, missing := role(seat, "tabs")
+	testing.expect_value(t, missing, `no skill is named "tabs"; there are: deploy, scout`)
+	skill, missing = role(seat, "scout")
+	testing.expect(t, missing == "" && strings.has_prefix(skill.body, "Find out, change nothing.") && !strings.contains(index(seat), "scout"), missing)
+	own := fmt.tprintf("%s/work/scout.md", o.memory)
+	testing.expect(t, os.write_entire_file(own, "---\nname: scout\nmodel: fake/small\neffort: low\n---\nLook my way.") == nil)
+	skill, missing = role(seat, "scout")
+	testing.expect(t, missing == "" && skill.body == "Look my way." && skill.model == "fake/small" && skill.effort == "low", missing)
+	// Kept anew by the agent, it stays on the model its person gave it.
+	eval(seat, {run = `nc.skill("scout", "Looks.", "Look about.", topic = "work")`})
+	skill, _ = role(seat, "scout")
+	testing.expect(t, skill.body == "Look about." && skill.model == "fake/small", fmt.tprint(skill))
 }
 
 @(test)

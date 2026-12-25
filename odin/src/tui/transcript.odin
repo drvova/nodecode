@@ -17,6 +17,8 @@ Row_Kind :: enum {
 	Call,
 	Note,
 	Problem,
+	// What came of an errand: one line, or its answer and files too.
+	Errand,
 	// How a turn ended that did not get to its end.
 	Ended,
 	// What a turn that got there took.
@@ -267,14 +269,28 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			return
 		}
 		add(t, .Note, event.turn, event.text)
+	case .Errand:
+		row := add(t, .Errand, event.turn, event.text)
+		row.title, row.failed = strings.clone(event.name), event.failed
+		files, _ := wire.parse(event.steps, false, context.temp_allocator)
+		paths := make([dynamic]string, context.temp_allocator)
+		for path in wire.array(files) {
+			append(&paths, path.(string) or_else "")
+		}
+		row.result = strings.join(paths[:], "\n")
+		// Ahead of what is being written, which has to stay the last.
+		for at := len(t.rows) - 1; at > 0 && t.rows[at - 1].live; at -= 1 {
+			slice.swap(t.rows[:], at, at - 1)
+		}
 	}
 }
 
-// ended_early is whether the last turn did not get to its end, and nothing came since.
+// ended_early is whether the last turn did not get to its end, and nothing was
+// asked since.
 @(private)
 ended_early :: proc(t: ^Transcript) -> bool {
 	last := len(t.rows) - 1
-	if last >= 0 && t.rows[last].kind == .Beside {
+	for last >= 0 && (t.rows[last].kind == .Beside || t.rows[last].kind == .Errand) {
 		last -= 1
 	}
 	return last >= 0 && t.rows[last].kind == .Ended
@@ -548,6 +564,20 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, one(" ■ ", p[.Muted]), one("   ", {})))
 	case .Problem:
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Danger]), width - 1, one(" ✕ ", p[.Danger]), one("   ", {})))
+	case .Errand:
+		style := p[.Danger if row.failed else .Muted]
+		title := tabs(row.title)
+		if !row.turned {
+			append(&lines, Line{spans = one(fmt.aprintf(" ▸ %s", fitted(title, width - 4)), style)})
+			break
+		}
+		append(&lines, ..wrap(one(title, style), width - 1, one(" ▾ ", style), one("   ", {})))
+		append(&lines, ..markdown(text, width, p, 0))
+		for path in strings.split_lines(row.result) {
+			if path != "" {
+				append(&lines, ..wrap(one(tabs(path), p[.Muted]), width - 1, one(" ◇ ", p[.Muted]), one("   ", {})))
+			}
+		}
 	case .Ended:
 		b := strings.builder_make()
 		if row.took > 0 {

@@ -251,7 +251,7 @@ put_changes :: proc(v: ^Review, files: []string, lines: []Review_Line) {
 		if at := find(v, all, made, line); at >= 0 && made[at].note == "" {
 			made[at].note = line.note
 			if made[at].folded {
-				unfold(made, made[at].file)
+				unfold_file(made, made[at].file)
 			}
 		} else {
 			append(&v.orphans, strings.clone(noted_line(v, line)))
@@ -265,9 +265,9 @@ put_changes :: proc(v: ^Review, files: []string, lines: []Review_Line) {
 	}
 }
 
-// unfold shows a file whose lines were left out as nobody reads them.
+// unfold_file shows a file whose lines were left out as nobody reads them.
 @(private)
-unfold :: proc(lines: []Review_Line, file: int) {
+unfold_file :: proc(lines: []Review_Line, file: int) {
 	for &line in lines {
 		if line.git && line.file == file {
 			line.folded = false

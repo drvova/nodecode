@@ -119,7 +119,9 @@ What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
 Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
-off. `/review` shows what the session changed, `/review .` what is not committed yet,
+off. `/worktree BRANCH` goes on in a folder and a branch of its own, and leaves what you
+have here alone; the work comes back as any branch does, with `git merge BRANCH`.
+`/review` shows what the session changed, `/review .` what is not committed yet,
 and `/review BRANCH` or `/review COMMIT` what git has of those; a comment on a line goes
 into your next message. `/annotate` does the same for the answers, and `/annotate PATH`
 for a text file. `/commit` has what the session changed committed, and says to
@@ -202,7 +204,15 @@ definitions and cells were before, and `/rollback N` goes back. All of these but
 
 Code that needs a yes asks you: the question comes up over the composer, with a
 number for each choice. For a job in parts the agent works as up to four copies
-of the session, which `/sessions` lists.
+of the session. Each has a row that says what it does and opens it, and `/sessions` keeps
+them folded behind the session: Right shows them. A copy can go by a skill, and the skill can name
+a cheaper model for it: `model: PROVIDER/MODEL` and `effort: LEVEL` in the head of its
+file. One that finds things out, `scout`, is there already. Copies that would get in each
+other's way can work apart, each in a git worktree, and their changes are brought back.
+
+`/errand fix the typo in the README` has something done beside your work: a session of its
+own that knows this conversation does it while this one goes on. Its row opens it, and at
+the end one line says what came of it.
 
 A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by

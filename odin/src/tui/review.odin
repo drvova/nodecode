@@ -675,7 +675,7 @@ write_note :: proc(app: ^App) {
 		return
 	}
 	if closed_file(v) {
-		unfold(v.lines, line.file)
+		unfold_file(v.lines, line.file)
 		return
 	}
 	v.writing = true

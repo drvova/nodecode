@@ -34,6 +34,9 @@ Repository :: struct {
 	cancel:      ^bool,
 	// Read in place of its own, for git writes that one.
 	index:       string,
+	// Every worktree there is, the first the one all began with. Only `repository`
+	// looks for them.
+	worktrees:   []Worktree,
 }
 
 // find_repository is the one that a folder is in.

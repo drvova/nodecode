@@ -112,7 +112,7 @@ resolve :: proc(live: ^Live, target: history.Target) -> (problem: string) {
 	}
 	c := &live.conversation
 	if len(c.messages) == 0 {
-		c.instructions = home.instructions(h, live.past.folder)
+		c.instructions = home.instructions(h, c.folder)
 	}
 	{
 		// An evaluation may be asking how large the window is.

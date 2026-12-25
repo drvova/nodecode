@@ -28,6 +28,8 @@ CAPTURED :: "session.workspace_captured"
 EVICTED :: "session.context.evicted"
 EDITED :: "session.context.edited"
 STATE :: "session.state_set"
+// Something the model is to be told with the next prompt.
+WORD :: "session.word_left"
 // A request beside the conversation, and what it spent.
 SIDE_CALL :: "side_call.usage"
 // The model a person chose. It belongs to no turn, so no undo takes it back.
@@ -66,6 +68,9 @@ Session :: struct {
 	// The cell that began it, and whether for a task alone, like a fork.
 	cell:           string,
 	apart:          bool,
+	// The session it is an errand of, and the one that its spending counts to,
+	// where that is another and its id does not say so.
+	errand, payer:  string,
 	// Whose events it sees, and up to where: itself, then its ancestors.
 	lineage:        []Segment,
 
@@ -168,15 +173,20 @@ is_fork :: proc(id: string) -> bool {
 	return strings.has_prefix(id, FORK_PREFIX)
 }
 
-// payer is the session whose spending this one's is: a fork works for its parent.
+// payer is the session whose spending this one's is: a fork works for its parent,
+// and an errand for its sender.
 payer :: proc(s: ^Session) -> string {
+	if s.payer != "" {
+		return s.payer
+	}
 	return s.parent if is_fork(s.id) else s.id
 }
 
 // branch makes such a session from where `from` stands, or `back` turns
 // earlier, or at one it shows. Its turn may be open: a call in it that has no
-// result yet reads as interrupted there. An empty id is one made for the task.
-branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session, problem: string) {
+// result yet reads as interrupted there. A blank one begins ahead of the first
+// turn. An empty id is one made for the task. With finished an open turn is left out.
+branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false, finished := false) -> (s: ^Session, problem: string) {
 	back := back
 	sync.guard(&from.lock)
 	line: []string
@@ -189,6 +199,11 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session,
 			return nil, fmt.aprintf("%s is no turn that %s shows", turn, from.id)
 		}
 	}
+	if blank {
+		back = len(line)
+	} else if finished && from.turn != "" {
+		back += 1
+	}
 	if back < 0 || back > len(line) {
 		return nil, fmt.aprintf("the session shows %d turns, so it cannot go back %d", len(line), back)
 	}
@@ -200,6 +215,7 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session,
 	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
 	s.head, s.files = s.anchor, strings.clone(from.files)
 	s.pick = from.pick
+	s.payer = from.payer if is_fork(s.id) else ""
 	s.lineage = inherited(s.id, from.lineage, last + 1)
 	return s, ""
 }
@@ -261,6 +277,7 @@ open :: proc(log: ^store.Store, id: string) -> (s: ^Session, problem: string) {
 	s.parent, s.anchor = wire.str(about, "parent"), wire.str(about, "anchor-turn-id")
 	s.head, s.files = s.anchor, files_in(about, FILES, s.anchor)
 	s.cell, s.apart = wire.str(about, "cell"), wire.str(about, "apart") != ""
+	s.errand, s.payer = wire.str(about, "errand"), wire.str(about, "payer")
 	last: []store.Event
 	if last, problem = store.events(log, "select " + store.EVENT_COLUMNS + " from events e where e.session = ? and e.kind in ('" + STARTED + "', '" + HEAD_MOVED + "') order by e.seq desc limit 1", id); problem != "" {
 		return nil, problem
@@ -443,6 +460,12 @@ outcome :: proc(log: ^store.Store, turn: string) -> (o: Outcome, problem: string
 	return
 }
 
+// last_end is how the last turn of the session's own that ended did, and why.
+last_end :: proc(s: ^Session) -> (kind, detail: string) {
+	found, _ := store.rows(s.log, "select kind, text from events where session = ? and kind in " + ENDS + " order by seq desc limit 1", s.id)
+	return (found[0][0] if len(found) > 0 else ""), (found[0][1] if len(found) > 0 else "")
+}
+
 // record appends events to the session, creating it first if need be, and
 // answers the seq of the first. The caller holds the lock.
 @(private)
@@ -469,6 +492,12 @@ record :: proc(s: ^Session, events: ..store.Event) -> (first: int, problem: stri
 		}
 		if s.apart {
 			wire.str_member(&b, "apart", "yes")
+		}
+		if s.errand != "" {
+			wire.str_member(&b, "errand", s.errand)
+		}
+		if s.payer != "" {
+			wire.str_member(&b, "payer", s.payer)
 		}
 		strings.write_byte(&b, '}')
 		append(&all, store.Event{kind = CREATED, payload = strings.to_string(b)})
@@ -577,6 +606,24 @@ set_state :: proc(s: ^Session, key, value: string) -> (problem: string) {
 	return
 }
 
+// leave_word has the model told something with the session's next prompt.
+leave_word :: proc(s: ^Session, text: string) -> (problem: string) {
+	_, problem = note(s, WORD, text)
+	return
+}
+
+// unheard is the words left that no turn the session shows was told.
+unheard :: proc(s: ^Session) -> (texts: []string, problem: string) {
+	found: [][]string
+	found, problem = store.rows(s.log, CHAIN + "select e.text from events e where e.session = ? and e.kind = '" + WORD + `' and not exists (select 1 from chain join events x on x.turn = chain.turn and x.kind = '` + STARTED + `'
+    where x.seq > e.seq and instr(coalesce(json_extract(x.payload, '$.aside'), ''), e.text) > 0) order by e.seq`, s.head, s.head, s.id)
+	texts = make([]string, len(found))
+	for row, i in found {
+		texts[i] = row[0]
+	}
+	return
+}
+
 rename :: proc(s: ^Session, title: string) -> (problem: string) {
 	if s.created == 0 {
 		return "a session has no name before its first prompt"
@@ -622,7 +669,11 @@ prompted :: proc(s: ^Session) -> int {
 
 // title is the session's name: the last one given, else its first prompt's line.
 title :: proc(s: ^Session) -> string {
-	found, _ := store.rows(s.log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", s.id, s.id)
+	return title_of(s.log, s.id)
+}
+
+title_of :: proc(log: ^store.Store, id: string) -> string {
+	found, _ := store.rows(log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", id, id)
 	return line_of(found[0][0], TITLE_LENGTH) if len(found) > 0 else ""
 }
 
@@ -640,8 +691,10 @@ known :: proc(log: ^store.Store, id: string) -> (bool, string) {
 Entry :: struct {
 	id, folder, title, at: string,
 	turns:                 string,
-	// The cell that began it.
-	cell:                  string,
+	// The cell that began it, and the session it was forked from.
+	cell, parent:          string,
+	// It is a fork, or a cell began it for a task alone.
+	apart:                 bool,
 	// Its last turn never ended: it is running somewhere, or a crash cut it off.
 	open:                  bool,
 	// How the last turn that ended did: the kind of its end, or nothing.
@@ -655,6 +708,7 @@ list :: proc(log: ^store.Store, folder: string, limit: int, own := false) -> (en
 	found: [][]string
 	found, problem = store.rows(log, `
 with s as (select session, json_extract(payload, '$.cwd') as cwd, coalesce(json_extract(payload, '$.cell'), '') as cell,
+    coalesce(json_extract(payload, '$.parent'), '') as parent, json_extract(payload, '$.apart') is not null as apart,
     (select max(seq) from events where session = c.session and kind <> '` + PINNED + `') as last
   from events c where kind = '` + CREATED + `')
 select session, cwd, coalesce(
@@ -665,11 +719,14 @@ select session, cwd, coalesce(
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
     and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `)), cell,
   coalesce((select kind from events where session = s.session and kind in ` + ENDS + ` order by seq desc limit 1), ''),
-  coalesce((select text from events where session = s.session and kind = '` + PINNED + `' order by seq desc limit 1), '')
+  coalesce((select text from events where session = s.session and kind = '` + PINNED + `' order by seq desc limit 1), ''), parent, apart
 from s where (? = '' or cwd = ?) and (? = 0 or (cell = '' and session not like '` + FORK_PREFIX + `%')) order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
-		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0", row[7], row[8] != ""}
+		entries[i] = {
+			id = row[0], folder = row[1], title = line_of(row[2], TITLE_LENGTH), at = row[3], turns = row[4], open = row[5] != "0", cell = row[6],
+			ended = row[7], pinned = row[8] != "", parent = row[9], apart = row[10] == "1" || is_fork(row[0]),
+		}
 	}
 	return
 }

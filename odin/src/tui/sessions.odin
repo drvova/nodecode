@@ -96,8 +96,12 @@ fill_sessions :: proc(app: ^App, response: wire.Value) {
 		item.aside = strings.clone(age_of(wire.str(entry, "updated_at")))
 		pinned := wire.at(entry, "pinned").(bool) or_else false
 		item.group = strings.clone(PINS if pinned else day_of(wire.str(entry, "updated_at")))
+		if wire.at(entry, "apart").(bool) or_else false && !pinned {
+			item.behind = strings.clone(wire.str(entry, "parent"))
+		}
 	}
 	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {return a.group == PINS && b.group != PINS})
+	fold_behind(d)
 	d.loading = false
 	if first {
 		d.tab = 0
@@ -105,6 +109,122 @@ fill_sessions :: proc(app: ^App, response: wire.Value) {
 	d.preview.stale = !first
 	for n, i in fitting(d) {
 		if first && d.items[n].here || !first && d.items[n].value == stood {
+			d.at = i
+		}
+	}
+}
+
+// How many forks are shown under one session.
+@(private)
+FORKS_SHOWN :: 50
+
+// fold_behind puts each fork after the session it is of. One whose session is
+// not in the list, or is another folder's, stands on its own.
+@(private)
+fold_behind :: proc(d: ^Dialog) {
+	places := make(map[string]int, context.temp_allocator)
+	for item, i in d.items {
+		places[item.value] = i
+	}
+	roots := make([]int, len(d.items), context.temp_allocator)
+	for &item, i in d.items {
+		roots[i] = i
+		// A fork that was gone on with may have some of its own.
+		for _ in 0 ..< len(d.items) {
+			at := places[d.items[roots[i]].behind] or_break
+			roots[i] = at
+		}
+		if roots[i] != i && d.items[roots[i]].elsewhere != item.elsewhere {
+			roots[i] = i
+		}
+	}
+	ordered := make([dynamic]Item)
+	behind := make([][dynamic]int, len(d.items), context.temp_allocator)
+	for root, i in roots {
+		if root != i {
+			if behind[root] == nil {
+				behind[root] = make([dynamic]int, context.temp_allocator)
+			}
+			append(&behind[root], i)
+		}
+	}
+	for root, i in roots {
+		if root != i {
+			continue
+		}
+		first := d.items[i]
+		delete(first.behind)
+		first.behind, first.forks = "", len(behind[i])
+		append(&ordered, first)
+		for n, count in behind[i] {
+			fork := d.items[n]
+			delete(fork.behind)
+			delete(fork.group)
+			fork.behind, fork.group, fork.beyond = strings.clone(first.value), strings.clone(first.group), count >= FORKS_SHOWN
+			append(&ordered, fork)
+			if fork.here {
+				unfold(d, first.value)
+			}
+		}
+		if more := len(behind[i]) - FORKS_SHOWN; more > 0 {
+			append(&ordered, Item{label = fmt.aprintf("and %d more", more), behind = strings.clone(first.value), group = strings.clone(first.group), still = true, elsewhere = first.elsewhere})
+		}
+	}
+	delete(d.items)
+	d.items = ordered
+}
+
+@(private)
+is_unfolded :: proc(d: ^Dialog, id: string) -> bool {
+	return id != "" && slice.contains(d.unfolded[:], id)
+}
+
+@(private)
+unfold :: proc(d: ^Dialog, id: string) {
+	if id != "" && !is_unfolded(d, id) {
+		append(&d.unfolded, strings.clone(id))
+	}
+}
+
+// fork_shown says whether what is folded behind a session is in the list now. A
+// search finds them all.
+@(private)
+fork_shown :: proc(d: ^Dialog, item: Item) -> bool {
+	if len(sought_words(d)) > 0 {
+		return !item.still
+	}
+	return is_unfolded(d, item.behind) && !item.beyond
+}
+
+@(private)
+root_of :: proc(d: ^Dialog, item: Item) -> string {
+	return item.behind if item.behind != "" else item.value
+}
+
+// fold_forks folds what is behind the session stood on, or shows it. From one
+// of them it goes back to the session.
+@(private)
+fold_forks :: proc(d: ^Dialog, folds: bool) {
+	shown := fitting(d)
+	if d.at >= len(shown) {
+		return
+	}
+	item := d.items[shown[d.at]]
+	if !folds {
+		if item.forks > 0 {
+			unfold(d, item.value)
+		}
+		return
+	}
+	root := root_of(d, item)
+	at, found := slice.linear_search(d.unfolded[:], root)
+	if !found {
+		return
+	}
+	delete(d.unfolded[at])
+	ordered_remove(&d.unfolded, at)
+	for n, i in fitting(d) {
+		if d.items[n].value == root {
 			d.at = i
 		}
 	}

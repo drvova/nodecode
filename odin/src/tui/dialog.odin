@@ -80,6 +80,11 @@ Item :: struct {
 	heading:             bool,
 	// Sessions: how it stands.
 	state:               State,
+	// Sessions: the one it is folded behind, and whether only a search shows it;
+	// how many are behind it.
+	behind:              string,
+	beyond:              bool,
+	forks:               int,
 	// Models: when it answered last, of the few that did so last.
 	used:                string,
 	// Something is being written in it.
@@ -110,6 +115,8 @@ Dialog :: struct {
 	asked:   time.Tick,
 	preview: Preview,
 	mentions: Mentions,
+	// Sessions: those whose forks are shown.
+	unfolded: [dynamic]string,
 	selves:  ^Selves,
 	settings: ^Settings,
 	review:  ^Review,
@@ -423,6 +430,7 @@ clear_items :: proc(d: ^Dialog) {
 		delete(item.aside)
 		delete(item.group)
 		delete(item.used)
+		delete(item.behind)
 	}
 	clear(&d.items)
 }
@@ -472,6 +480,10 @@ close_dialog :: proc(app: ^App) {
 	close_key_form(&d.form)
 	forget_preview(&d.preview)
 	forget_mentions(&d.mentions)
+	for id in d.unfolded {
+		delete(id)
+	}
+	delete(d.unfolded)
 	d^ = {items = d.items, look = d.look, full = d.full}
 }
 
@@ -640,6 +652,9 @@ fitting :: proc(d: ^Dialog) -> []int {
 		if d.kind == .Sessions && d.tab == 0 && item.elsewhere {
 			continue
 		}
+		if item.behind != "" && !fork_shown(d, item) {
+			continue
+		}
 		// A part of the help named as a command is, Sessions, is not to bring all it has.
 		// A model is looked for as it is shown, by its provider and its name.
 		group := "" if d.kind == .Help else item.value if d.kind == .Models || d.kind == .Login else item.group
@@ -781,6 +796,10 @@ dialog_move :: proc(app: ^App, by: int) {
 			d.at = (d.at + step + count) % count
 		}
 	}
+	if shown := fitting(d); d.kind == .Sessions && d.at < len(shown) && d.items[shown[d.at]].still {
+		// How many more there are is no session.
+		d.at = clamp(d.at + (1 if by > 0 else -1), 0, count - 1)
+	}
 	preview_theme(app)
 }
 
@@ -877,14 +896,22 @@ dialog_key :: proc(app: ^App, key: Key) {
 	case is(k, key, .Rename) && d.kind == .Sessions && d.naming == "":
 		if shown := fitting(d); d.at < len(shown) {
 			item := d.items[shown[d.at]]
-			d.at = shown[d.at]
+			// Without the search a fork would be folded again.
+			unfold(d, item.behind)
 			keep(&d.naming, item.value)
 			set_text(&d.look, item.label)
+			for n, i in fitting(d) {
+				if d.items[n].value == item.value {
+					d.at = i
+				}
+			}
 		}
 	case is(k, key, .Pin) && d.kind == .Sessions && d.naming == "":
 		if shown := fitting(d); d.at < len(shown) {
 			send(app, .Rename, "slash", {"line", "pin"}, session = d.items[shown[d.at]].value)
 		}
+	case d.kind == .Sessions && d.naming == "" && len(d.look.text) == 0 && (key.code == .Left || key.code == .Right):
+		fold_forks(d, key.code == .Left)
 	case DIALOGS[d.kind].look != "" || d.naming != "":
 		length := len(d.look.text)
 		if key.code == .Rune || key.code == .Backspace || key.code == .Delete || key.code == .Left || key.code == .Right {
@@ -922,6 +949,9 @@ dialog_choose :: proc(app: ^App) {
 			close_dialog(app)
 			notice(app, "copied")
 		}
+		return
+	}
+	if shown := fitting(d); d.kind == .Sessions && d.naming == "" && d.at < len(shown) && d.items[shown[d.at]].still {
 		return
 	}
 	#partial switch d.kind {
@@ -1230,7 +1260,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 
 	if rail {
 		draw_providers(app, b.x, b.y, b.height)
-	} else if aside && d.at < len(shown) {
+	} else if aside && d.at < len(shown) && !d.items[shown[d.at]].still {
 		if d.kind == .Themes {
 			draw_sample(app, split + 1, b.y, s.width - 1 - split - 1, b.height)
 		} else {
@@ -1244,11 +1274,13 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 				append(&names, range.name)
 			}
 		} else {
-			here := 0
+			here, all := 0, 0
 			for item in d.items {
-				here += int(!item.elsewhere)
+				counts := !item.still && (item.behind == "" || is_unfolded(d, item.behind) && !item.beyond)
+				all += int(counts)
+				here += int(counts && !item.elsewhere)
 			}
-			append(&names, fmt.tprintf("This folder %d", here), fmt.tprintf("All %d", len(d.items)))
+			append(&names, fmt.tprintf("This folder %d", here), fmt.tprintf("All %d", all))
 		}
 		draw_tabs(app, x, row, right, names[:], d.tab)
 		row += 1 + gap
@@ -1671,7 +1703,10 @@ draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y
 	state := STATES[item.state]
 	#partial switch d.kind {
 	case .Sessions:
-		at = put(s, at, y, state.mark, {fg = p[state.tone].fg}) + 1
+		if item.behind != "" && len(sought_words(d)) == 0 {
+			at += 2
+		}
+		at = put(s, at, y, " " if item.still else state.mark, {fg = p[state.tone].fg}) + 1
 	case .Question:
 		at = put(s, at, y, fmt.tprint(n + 1), muted) + 2
 	case .Tree:
@@ -1686,6 +1721,12 @@ draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y
 	if aside, tone := aside_of(d, item, end - x); aside != "" {
 		tail = end - width_of(aside)
 		put(s, tail, y, aside, {fg = p[tone].fg})
+		tail -= 2
+	}
+	if item.forks > 0 && len(sought_words(d)) == 0 {
+		text := fmt.tprintf("%s%d fork%s", "" if is_unfolded(d, item.value) else "+", item.forks, "" if item.forks == 1 else "s")
+		tail -= width_of(text)
+		put(s, tail, y, text, muted)
 		tail -= 2
 	}
 	stop := min(at + names, tail) if item.about != "" else tail
@@ -1815,6 +1856,13 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 		append(&hints, hint({code = .Tab}, "all" if d.tab == 0 else "this folder"))
 		of(&hints, k.actions[.Rename], "rename")
 		of(&hints, k.actions[.Pin], "pin")
+		if shown := fitting(d); d.at < len(shown) && len(d.look.text) == 0 {
+			if root := root_of(d, d.items[shown[d.at]]); is_unfolded(d, root) {
+				append(&hints, Hint{sign = "←", does = "fold"})
+			} else if d.items[shown[d.at]].forks > 0 {
+				append(&hints, Hint{sign = "→", does = "forks"})
+			}
+		}
 	case .Models:
 		if len(providers_of(d)) > 1 {
 			append(&hints, hint({code = .Tab}, "provider"))

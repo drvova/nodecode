@@ -84,6 +84,10 @@ is_project :: proc(whole: string) -> bool {
 	// records, nor any folder that holds it.
 	home := real(sys.own_home())
 	own := fmt.tprintf("%s/.nodecode", home)
+	if _, trees, inside := strings.partition(whole, "/odin/worktrees/"); trees != "" && inside != "" && within(whole, own) {
+		// A person's repository, which stands there at their word.
+		return true
+	}
 	return !within(own, whole) && !within(whole, own)
 }
 

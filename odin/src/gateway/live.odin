@@ -69,6 +69,8 @@ Live :: struct {
 	// Ends the request beside the conversation, and whether there is one.
 	beside:       http.Cancel,
 	asked_beside: bool,
+	// What a fork's last call does, in a line.
+	step:         string,
 	// How the last turn ended. Guarded by work.
 	ending:       engine.Ending,
 	problem:      string,
@@ -116,15 +118,16 @@ find :: proc(g: ^Gateway, id: string) -> (live: ^Live, problem: string) {
 	return
 }
 
-// hold puts a session that history just made among the others. The caller lets it go.
+// hold puts a session that history just made among the others. With `at` it
+// works in that folder while it is held, and not in its own. The caller lets it go.
 @(private)
-hold :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
+hold :: proc(g: ^Gateway, past: ^history.Session, at := "") -> (live: ^Live, problem: string) {
 	context.allocator = runtime.heap_allocator()
 	sync.guard(&g.lock)
 	if sync.atomic_load(&g.stopping) {
 		return nil, "nodecode is stopping"
 	}
-	if live, problem = enliven(g, past); problem == "" {
+	if live, problem = enliven(g, past, at); problem == "" {
 		live.users += 1
 	}
 	return
@@ -143,12 +146,12 @@ let_go :: proc(live: ^Live) {
 
 // enliven loads a session and starts its thread. The caller holds the gateway's lock.
 @(private)
-enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
+enliven :: proc(g: ^Gateway, past: ^history.Session, at := "") -> (live: ^Live, problem: string) {
 	live = new(Live)
 	live.g, live.past = g, past
 	live.used_at = time.tick_now()
 	s := &live.conversation
-	s.folder = past.folder
+	s.folder = at if at != "" else past.folder
 	s.evaluate = organism.eval
 	s.cancel, s.steered = &live.cancel, &live.steered
 	// A gateway outlives many edits of the config, so each session reads its own.
@@ -158,15 +161,17 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 		p: home.Provider
 		p, home_problem = home.described(h)
 		live.base = {provider = p.id, model = p.model}
-		s.instructions = home.instructions(h, past.folder)
+		s.instructions = home.instructions(h, s.folder)
 	}
 	live.stale = true
-	if !home.captures(h) {
+	if at != "" {
+		past.why_not = "it worked in a copy that is gone"
+	} else if !home.captures(h) {
 		past.why_not = "workspace.captures is off in config.jsonc"
 	} else {
 		history.use_copies(past, g.root, &live.cancel.stopped)
 	}
-	live.seat = organism.sit(g.body, past.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped, past.id)
+	live.seat = organism.sit(g.body, s.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped, past.id)
 	s.seat = live.seat
 	if past.apart {
 		organism.fork(live.seat)
@@ -241,6 +246,7 @@ quiet :: proc(live: ^Live) -> bool {
 @(private)
 run_session :: proc(live: ^Live) {
 	g := live.g
+	resume_errands(live)
 	switch {
 	case live.past.turn == "":
 	case history.is_fork(live.past.id) && history.prompted(live.past) == 1:
@@ -253,6 +259,7 @@ run_session :: proc(live: ^Live) {
 		turn := live.past.turn
 		run(live, {}, false)
 		tell_cells(live, turn)
+		end_errand(live)
 	}
 	news: time.Tick
 	for {
@@ -302,6 +309,7 @@ run_session :: proc(live: ^Live) {
 		}
 		run(live, prompt, wake)
 		tell_cells(live, prompt.origin.turn)
+		end_errand(live)
 	}
 }
 
@@ -336,6 +344,9 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		}
 		if standing := standing_text(live.g); standing != "" {
 			fmt.sbprintf(&b, "%s<harness kind=\"notices\">\n%s</harness>", "\n" if strings.builder_len(b) > 0 else "", standing)
+		}
+		if words, _ := history.unheard(live.past); len(words) > 0 {
+			fmt.sbprintf(&b, "%s<harness kind=\"session\">\n%s\n</harness>", "\n" if strings.builder_len(b) > 0 else "", strings.join(words, "\n", context.temp_allocator))
 		}
 		if news := engine.news(&live.conversation, "start", observer); news != "" {
 			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", news)
@@ -418,6 +429,7 @@ unload :: proc(live: ^Live) -> bool {
 	strings.builder_destroy(&live.thought)
 	delete(live.followers)
 	delete(live.queue)
+	delete(live.step)
 	free(live)
 	return true
 }
@@ -440,8 +452,15 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 	for event in events {
 		switch event.kind {
 		case history.STARTED:
-			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" {
+			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" && live.past.errand == "" {
 				name_later(live.g, live.past.id, words_of(live.g, live.past.id, event.text))
+			}
+		case history.CALL:
+			if history.is_fork(live.past.id) {
+				about, _ := wire.parse(event.payload, false, context.temp_allocator)
+				title, _ := call_title(wire.str(about, "name"), event.text)
+				delete(live.step)
+				live.step = strings.clone(history.line_of(title, 60))
 			}
 		case history.ANSWER:
 			strings.builder_reset(&live.said)

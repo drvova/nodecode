@@ -36,6 +36,9 @@ Target :: enum {
 	Fact,
 	// A way to a model.
 	Way,
+	// Work beside this session's, and the session that a fork is of.
+	Lead,
+	Parent,
 	Plan,
 	Tab,
 	// One of a setting's.
@@ -135,9 +138,9 @@ draw :: proc(app: ^App) {
 		draw_sheet(app)
 	case app.dialog.kind == .Find:
 		seek(app, width)
-		draw_transcript(app, 0, 0, width, draw_find(app, s.height, roomy))
+		draw_conversation(app, width, draw_find(app, s.height, roomy))
 	case app.dialog.kind != .None:
-		draw_transcript(app, 0, 0, width, draw_dialog(app, 0, s.height, roomy))
+		draw_conversation(app, width, draw_dialog(app, 0, s.height, roomy))
 	case:
 		draw_shell(app, width)
 	}
@@ -602,6 +605,12 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		if r.n < len(app.recent) {
 			switch_to(app, app.recent[r.n].id)
 		}
+	case .Lead:
+		if r.n < len(app.leads) {
+			switch_to(app, app.leads[r.n].session)
+		}
+	case .Parent:
+		switch_to(app, app.parent)
 	case .Glint:
 		app.home_since = time.tick_now()
 	case .Way:
@@ -623,7 +632,7 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 @(private)
 opens :: proc(part: Placed) -> bool {
 	row := part.row
-	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought || row.kind == .Beside || row.kind == .User && row.result != "")
+	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought || row.kind == .Beside || row.kind == .Errand || row.kind == .User && row.result != "")
 }
 
 // open_row shows more of what was clicked, or less.

@@ -129,6 +129,10 @@ App :: struct {
 	usage:           Usage,
 	// How many other sessions run, and what this home has.
 	elsewhere, cells, generations: int,
+	// What a fork is one of: the title, empty for any other, and the session.
+	fork_of, parent: string,
+	// The work beside this session's that a row of the dock leads to.
+	leads:           [dynamic]Lead,
 	stored:          bool,
 	// Its rows came; before that nothing is said of it.
 	entered:         bool,
@@ -319,6 +323,10 @@ loop :: proc(app: ^App) {
 		}
 		if app.dialog.kind == .Question {
 			// It counts down.
+			dirty |= since >= time.Second
+			sooner(&wait, time.Second - since)
+		}
+		if !works && timed(app) {
 			dirty |= since >= time.Second
 			sooner(&wait, time.Second - since)
 		}
@@ -517,9 +525,10 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.activity, "answering")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
-	case .Plan, .Changed:
+	case .Plan, .Changed, .Errand:
 	case .Rows:
 		keep(&app.status, event.text)
+		take_leads(app, event.steps)
 		return
 	case .Questions:
 		on_questions(app, event.text)
@@ -712,7 +721,7 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 	app.waiting[id] = {kind, strings.clone(session), strings.clone(text), strings.clone(request)}
 	if kind == .Line {
 		name, _, _ := strings.partition(strings.trim_prefix(text, "/"), " ")
-		if name == "new" || name == "clear" || name == "fork" {
+		if name == "new" || name == "clear" || name == "fork" || name == "worktree" {
 			keep(&app.begins, id)
 		}
 	}
@@ -886,6 +895,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 @(private)
 clear_board :: proc(app: ^App) {
 	keep(&app.status, "")
+	take_leads(app, "")
 	on_questions(app, "{}")
 }
 
@@ -961,7 +971,7 @@ take_recent :: proc(app: ^App, response: wire.Value) {
 	clear(&app.recent)
 	for entry in wire.array(response, "sessions") {
 		id, title := wire.str(entry, "id"), wire.str(entry, "title")
-		if len(app.recent) == MOST_RECENT || id == app.session || title == "" {
+		if len(app.recent) == MOST_RECENT || id == app.session || title == "" || wire.at(entry, "apart") != nil {
 			continue
 		}
 		append(&app.recent, Recent{strings.clone(id), strings.clone(title), strings.clone(wire.str(entry, "updated_at")), state_of(wire.str(entry, "state"))})
@@ -1014,6 +1024,8 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.where_, wire.str(state, "session", "cwd"))
 	app.resting = client.moment_of(state, "resting_until_ms")
 	keep(&app.branch, branch_of(app.where_))
+	keep(&app.fork_of, wire.str(state, "session", "fork_of"))
+	keep(&app.parent, wire.str(state, "session", "parent"))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))
 	if !effort_asked(app) {
@@ -1121,6 +1133,7 @@ GUIDE := []Guide_Part{
 		{command = "/pin"},
 		{action = .Pin},
 		{command = "/fork"},
+		{command = "/worktree"},
 		{command = "/tree"},
 		{command = "/export"},
 		{command = "/exit", action = .Quit},
@@ -1141,6 +1154,7 @@ GUIDE := []Guide_Part{
 		{command = "/editor", action = .Open_Editor},
 		{command = "/questions"},
 		{command = "/btw"},
+		{command = "/errand"},
 		{command = "/retry", action = .Retry},
 	}},
 	{"Changes and plan", {
@@ -1446,6 +1460,9 @@ submit :: proc(app: ^App, queue := false) {
 	}
 	app.at_prompt = 0
 	switch {
+	case is_line && len(pictures) > 0 && strings.has_prefix(text, ERRAND):
+		send(app, .Line, "slash", {"line", text[1:]}, raw = request, text = text)
+		return
 	case is_line:
 		line(app, text)
 		return
@@ -1545,10 +1562,10 @@ draft_of :: proc(prompt: string) -> string {
 }
 
 // is_slash_line: a path that begins a prompt is no command, nor is more than a
-// line, but for a question.
+// line, but for a question and an errand.
 @(private)
 is_slash_line :: proc(text: string) -> bool {
-	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") && !strings.has_prefix(text, BTW) {
+	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") && !strings.has_prefix(text, BTW) && !strings.has_prefix(text, ERRAND) {
 		return false
 	}
 	name, _, _ := strings.partition(text[1:], " ")
@@ -1574,8 +1591,8 @@ on_paste :: proc(app: ^App, text: string) {
 		return
 	}
 	draft := said(&app.editor)
-	// A command wants the path itself.
-	if !strings.has_prefix(draft, "!") && !is_slash_line(draft) {
+	// A command wants the path itself, but for one that takes a prompt.
+	if !strings.has_prefix(draft, "!") && (!is_slash_line(draft) || strings.has_prefix(draft, ERRAND)) {
 		picture, name, problem := pasted_picture(text)
 		if picture.media != "" {
 			paste_picture(&app.editor, picture)

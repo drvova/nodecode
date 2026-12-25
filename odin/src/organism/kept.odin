@@ -187,7 +187,14 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 project_of :: proc(folder: string) -> string {
 	at := folder
 	for len(at) > 1 {
-		if os.exists(fmt.tprintf("%s/.git", at)) {
+		if git := fmt.tprintf("%s/.git", at); os.exists(git) {
+			// A worktree that nodecode made is of the project it was made for.
+			if strings.contains(at, "/odin/worktrees/") {
+				text, _ := os.read_entire_file(git, context.temp_allocator)
+				if whole, inside, _ := strings.partition(strings.trim_prefix(string(text), "gitdir: "), "/.git/worktrees/"); inside != "" {
+					return whole
+				}
+			}
 			return at
 		}
 		at = at[:max(strings.last_index_byte(at, '/'), 0)]
@@ -266,7 +273,35 @@ help :: proc(seat: ^Seat, name: string) -> (text, problem: string) {
 		}
 		return knowledge.whole(entry), ""
 	}
+	if name == knowledge.SCOUT {
+		return knowledge.whole(knowledge.scout()), ""
+	}
 	return "", fmt.aprintf("nothing kept is named %q; nc.index(text) looks for it, and the manual has: cells", name)
+}
+
+// role is the skill of that name that a fork goes by. It is the caller's.
+role :: proc(seat: ^Seat, name: string) -> (skill: knowledge.Entry, problem: string) {
+	o := seat.organism
+	sync.guard(&o.lock)
+	names := make([dynamic]string, context.temp_allocator)
+	for entry in entries(o, seat.folder) {
+		if entry.kind != .Skill {
+			continue
+		}
+		if entry.name == name {
+			knowledge.note_use(o.ledger, "view", "", name)
+			return entry, ""
+		}
+		append(&names, entry.name)
+	}
+	if name == knowledge.SCOUT {
+		context.allocator = context.temp_allocator
+		return knowledge.scout(), ""
+	}
+	if !slice.contains(names[:], knowledge.SCOUT) {
+		append(&names, knowledge.SCOUT)
+	}
+	return {}, fmt.aprintf("no skill is named %q; there are: %s", name, strings.join(names[:], ", ", context.temp_allocator))
 }
 
 @(private)
@@ -289,6 +324,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 			return "", fmt.aprintf("%s is a topic of the manual; choose another name", entry.name)
 		}
 	}
+	entry := entry
 	sync.guard(&o.lock)
 	folder := fmt.tprintf("%s/%s", o.memory, entry.label)
 	path := fmt.tprintf("%s/%s.md", folder, entry.name)
@@ -300,6 +336,10 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 		}
 		if !ours(o, other.path) {
 			return "", fmt.aprintf("%s is kept in %s, which is not nodecode's to write", entry.name, other.path)
+		}
+		if entry.kind == .Skill {
+			// A person writes these into the file; nothing here says them anew.
+			entry.model, entry.effort = other.model, other.effort
 		}
 		if other.label == entry.label {
 			path = other.path
