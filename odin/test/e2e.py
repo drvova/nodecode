@@ -813,19 +813,9 @@ def plan(run, env, root):
     term.resize(100, 14)
     term.gone("▸ Fill")
 
-    # The scroll bar has nothing on it. Beside it is a tick for the prompt, which
-    # says how its turn went when pointed at, and a click goes there.
-    term.resize(100, 14)
-    term.until(lambda _: "▐" in term.bar() and "±" in term.bar(-2))
-    assert not term.bar().strip(" ▐") and len(term.bar(-2).strip()) == 1, (term.bar(), term.bar(-2))
-    tick = term.bar(-2).index("±")
-    term.mouse(("point", 98, tick))
-    term.until(" · changed 1 file · ")
-    term.click(98, tick)
-    term.until("↓ below")
-    term.until(lambda text: text.startswith("▌\n▌ eval: "))
-    term.mouse(("point", 0, 13))
-    term.gone(" · changed 1 file · ")
+    # The scroll bar has nothing on it, nor beside it: one prompt is no place to jump to.
+    term.until(lambda _: "▐" in term.bar())
+    assert not term.bar().strip(" ▐") and not term.bar(-2).strip(), (term.bar(), term.bar(-2))
     term.resize(100, 30)
 
     # A step is commented on, and the plan is still there for the prompt that is of it.
@@ -863,6 +853,19 @@ def plan(run, env, root):
     term.keys("something else\r")
     term.until("heard: something else")
     term.until(lambda text: not docked(text))
+
+    # Beside the scroll bar each prompt has a tick now, which says how its turn went
+    # when pointed at, and a click goes there.
+    term.resize(100, 14)
+    term.until(lambda _: "━" in term.bar(-2) and "─" in term.bar(-2))
+    tick = term.bar(-2).index("━")
+    term.mouse(("point", 98, tick))
+    term.until(" · changed 1 file · ")
+    term.click(98, tick)
+    term.until("↓ below")
+    term.mouse(("point", 0, 13))
+    term.gone(" · changed 1 file · ")
+    term.until(lambda text: text.startswith("▌\n▌ eval: "))
 
     # A change is told in one column, or with two sides that are lines of their own.
     term.resize(120, 30)
@@ -1004,9 +1007,9 @@ def pages(run, env, root):
         term.until(f"lamp is {turned}")
 
     # What the session cost stands under the prompt. A click there tells more of it.
-    shown = term.until(re.compile(r"~\$0\.99 · .*tokens *$", re.M).search)
+    shown = term.until(re.compile(r"~\$0\.99 · .*in context *$", re.M).search)
     lines = shown.split("\n")
-    row = next(i for i, line in enumerate(lines) if re.search(r"~\$0\.99 · .*tokens *$", line))
+    row = next(i for i, line in enumerate(lines) if re.search(r"~\$0\.99 · .*in context *$", line))
     term.click(lines[row].index("~$0.99"), row)
     shown = term.until("This session, $0.99 in 1 turn.")
     assert re.search(r"Tokens +[\d,]+ in · [\d,]+ out", shown) and "Folders" not in shown, shown

@@ -234,7 +234,7 @@ spend_told :: proc(u: Usage) -> string {
 		return fmt.tprintf("~%s%s", gateway.dollars(u.dollars), "+" if u.unpriced > 0 else "") if u.dollars >= LEAST_TOLD else ""
 	}
 	all := u.input + u.output + u.cache_read + u.cache_write
-	return fmt.tprintf("%s used", short_count(all)) if all > 0 else ""
+	return fmt.tprintf("%s tokens used", short_count(all)) if all > 0 else ""
 }
 
 // draw_standing says who answers and where, and at the right end what is not
@@ -357,7 +357,7 @@ context_cells :: proc(app: ^App, cells: int) -> []Span {
 	p := &app.palette
 	muted, rest := Style{fg = p[.Muted].fg}, p[.Border]
 	if app.window <= 0 {
-		return one(fmt.tprintf("%s tokens", short_count(app.tokens)), muted)
+		return one(fmt.tprintf("%s in context", short_count(app.tokens)), muted)
 	}
 	share := app.tokens * 100 / app.window
 	lit := Style{fg = p[.Danger if share >= EVICTS else .Warn if share >= NEAR else .Accent].fg}

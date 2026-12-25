@@ -904,7 +904,7 @@ what_a_turn_and_a_session_cost_is_told_where_it_is_known :: proc(t: ^testing.T) 
 
 	testing.expect_value(t, spend_told({dollars = 1.234, calls = 3}), "~$1.23")
 	testing.expect_value(t, spend_told({dollars = 1.234, calls = 3, unpriced = 1}), "~$1.23+")
-	testing.expect_value(t, spend_told({input = 1000, output = 500, calls = 3, unpriced = 3}), "1.5k used")
+	testing.expect_value(t, spend_told({input = 1000, output = 500, calls = 3, unpriced = 3}), "1.5k tokens used")
 	testing.expect_value(t, spend_told({}), "")
 }
 
