@@ -46,6 +46,8 @@ Event :: struct {
 }
 
 Store :: struct {
+	// SQLite's extended code for the last trouble.
+	code:  c.int,
 	db:    Db,
 	// One statement sequence at a time: evaluated code reads from its own threads.
 	lock:  sync.Mutex,
@@ -76,15 +78,40 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 			return nil, fmt.aprintf("%s.locks cannot be opened: %s", path, sys.failure())
 		}
 	}
+	began := time.tick_now()
+	for {
+		if problem = ready(s, name); problem == "" {
+			return s, ""
+		}
+		if s.code & 0xff != IO_ERROR || time.tick_since(began) > LETTING_GO {
+			break
+		}
+		fmt.eprintfln("RETRY %s", problem)
+		close_v2(s.db)
+		s.db = nil
+		time.sleep(20 * time.Millisecond)
+	}
+	problem = fmt.aprintf("%s cannot be used: %s", path, problem)
+	close(s)
+	return nil, problem
+}
+
+// LETTING_GO is how long a log that cannot be read is tried again. Windows has
+// what a process shared of it mapped for a moment after the process ended, and
+// SQLite cannot begin that file anew until then.
+@(private)
+LETTING_GO :: 2 * time.Second
+
+@(private)
+ready :: proc(s: ^Store, name: cstring) -> (problem: string) {
+	s.code = OK
 	if open_v2(name, &s.db, OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX, nil) != OK {
-		problem = fmt.aprintf("%s cannot be opened: %s", path, trouble(s))
-		close(s)
-		return nil, problem
+		return trouble(s)
 	}
 	busy_timeout(s.db, 5000)
 	version := 0
 	if version, problem = number(s, "pragma user_version"); problem == "" && version > SCHEMA_VERSION {
-		problem = fmt.aprintf("%s was written by a newer nodecode-odin", path)
+		return "it was written by a newer nodecode-odin"
 	}
 	if problem == "" {
 		problem = script(s, "pragma journal_mode = wal; pragma synchronous = normal")
@@ -92,12 +119,7 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 	if problem == "" && version < SCHEMA_VERSION {
 		problem = script(s, fmt.ctprintf("begin immediate; %s pragma user_version = %d; commit", SCHEMA, SCHEMA_VERSION))
 	}
-	if problem != "" {
-		problem = fmt.aprintf("%s cannot be used: %s", path, problem)
-		close(s)
-		return nil, problem
-	}
-	return s, ""
+	return
 }
 
 // look opens a database that is another program's, to read and nothing else.
@@ -142,8 +164,8 @@ close :: proc(s: ^Store) {
 // than the words: a disk I/O error is one of some thirty.
 @(private)
 trouble :: proc(s: ^Store) -> string {
-	code := extended_errcode(s.db)
-	return fmt.tprintf("%s (%d)", errmsg(s.db), code) if code > 0xff else string(errmsg(s.db))
+	s.code = extended_errcode(s.db)
+	return fmt.tprintf("%s (%d)", errmsg(s.db), s.code) if s.code > 0xff else string(errmsg(s.db))
 }
 
 @(private)

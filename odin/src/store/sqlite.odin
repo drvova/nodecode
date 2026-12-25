@@ -19,6 +19,8 @@ Stmt :: distinct rawptr
 @(private)
 OK :: 0
 @(private)
+IO_ERROR :: 10
+@(private)
 ROW :: 100
 @(private)
 DONE :: 101

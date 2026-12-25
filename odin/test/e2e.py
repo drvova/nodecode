@@ -5296,17 +5296,20 @@ def profiles(run, env, root):
     program.say(type="start_turn", request={"prompt": "still for work"})
     program.until(fact("turn.completed"))
     assert program.leave() == 0
-    amiss = []
-    for n in range(40):
-        for args in (("-p", "work", "sessions"), ("sessions",)):
-            heard = run(*args)
-            if (session in heard.stdout) != (len(args) == 3) or heard.returncode:
-                amiss.append((n, args, heard.returncode, heard.stdout[-300:], heard.stderr[-600:]))
-        program = Program(env, root, "-p", "work", "rpc")
-        session = program.until(lambda m: True)[0]["session_id"]
-        program.say(type="start_turn", request={"prompt": "again for work"})
-        program.until(fact("turn.completed"))
-        program.leave()
+    amiss, retries = [], []
+    def hammer(which):
+        for n in range(150):
+            heard = run("-p", "work", "sessions")
+            if heard.returncode or session not in heard.stdout:
+                amiss.append((which, n, heard.returncode, heard.stdout[-300:], heard.stderr[-600:]))
+            elif "RETRY" in heard.stderr:
+                retries.append(heard.stderr)
+    crowd = [threading.Thread(target=hammer, args=(which,)) for which in range(4)]
+    for one in crowd:
+        one.start()
+    for one in crowd:
+        one.join()
+    print("e2e: RETRIES", len(retries), "PROCESSES", sorted(set("".join(retries).splitlines())), "MOST", max([0] + [r.count("RETRY") for r in retries]), "AMISS", len(amiss), amiss[:3])
     assert not amiss, amiss
 
     # A home of the person's own, that no profile has the name of.
