@@ -239,6 +239,9 @@ leaving: bool
 lock: sync.Mutex
 @(private)
 begun, over: bool
+// Until when calls wait for on_start.
+@(private)
+patience: Maybe(time.Tick)
 @(private)
 moved: sync.Cond
 @(private)
@@ -323,9 +326,8 @@ reached :: proc(point: ^bool) {
 }
 
 @(private)
-await :: proc(point: ^bool, limit: time.Duration) -> bool {
+await :: proc(point: ^bool, until: time.Tick) -> bool {
 	sync.guard(&lock)
-	until := time.tick_add(time.tick_now(), limit)
 	for !point^ {
 		left := time.tick_diff(time.tick_now(), until)
 		if left <= 0 {
@@ -379,8 +381,16 @@ START_LIMIT :: 30 * time.Second
 END_LIMIT :: 4 * time.Second
 
 // started waits for on_start, which makes what the other parts use.
+// The limit counts from the first call that waits: while on_start
+// hangs, only the first ones are held up.
 started :: proc() {
-	if !await(&begun, START_LIMIT) {
+	{
+		sync.guard(&lock)
+		if patience == nil {
+			patience = time.tick_add(time.tick_now(), START_LIMIT)
+		}
+	}
+	if !await(&begun, patience.?) {
 		fmt.panicf("the cell's on_start has not returned")
 	}
 }
@@ -396,7 +406,7 @@ halt :: proc(stop: proc(), served: bool) {
 		stop()
 	}
 	if served {
-		await(&over, END_LIMIT)
+		await(&over, time.tick_add(time.tick_now(), END_LIMIT))
 	}
 }
 
