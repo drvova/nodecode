@@ -41,6 +41,10 @@ Server :: struct {
 	instructions, software: string,
 	// It said that its tools changed, and somebody lists them again.
 	stale, renewing:        bool,
+	// What it asked for when it last refused a request.
+	challenge:              Challenge,
+	// The sign-in that waits for a person.
+	sign_in:                ^Sign_In,
 }
 
 Tool :: struct {

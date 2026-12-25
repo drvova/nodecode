@@ -186,3 +186,68 @@ test_an_address_is_taken_apart :: proc(t: ^testing.T) {
 	testing.expect_value(t, shown("https://user:pw@a.example/p?key=1"), "https://a.example/p")
 	testing.expect(t, is_safe("http://127.0.0.1:1/x") && is_safe("https://a") && !is_safe("http://a") && !is_safe("http://127.0.0.1.evil.example/"))
 }
+
+@(test)
+test_a_challenge_is_read :: proc(t: ^testing.T) {
+	c, ok := read_challenge(`Bearer realm="a, b", error=insufficient_scope, scope="x y", resource_metadata="https://a.example/m"`)
+	testing.expect(t, ok && c.more)
+	testing.expect_value(t, c.scope, "x y")
+	testing.expect_value(t, c.metadata, "https://a.example/m")
+	_, ok = read_challenge("Basic realm=x")
+	testing.expect(t, !ok)
+	c, _ = read_challenge(`Bearer resource_metadata="file:///etc/passwd"`)
+	testing.expect_value(t, c.metadata, "")
+}
+
+@(test)
+test_only_the_awaited_answer_lands :: proc(t: ^testing.T) {
+	REDIRECT :: "http://127.0.0.1:7000/callback"
+	l, problem := landing("127.0.0.1:7000/callback?code=c%2F1&state=s&iss=https%3A%2F%2Fa", REDIRECT, "s")
+	testing.expect(t, problem == nil && l == {"c/1", "https://a", ""})
+	l, problem = landing(" <http://localhost:7000/callback?error=access_denied&state=s> ", REDIRECT, "s")
+	testing.expect(t, problem == nil && l.refusal == "access_denied")
+	for address in ([]string {
+		"http://127.0.0.1:7000/callback?code=c&state=other",
+		"http://127.0.0.1:7001/callback?code=c&state=s",
+		"http://127.0.0.1:7000/else?code=c&state=s",
+		"http://evil.example:7000/callback?code=c&state=s",
+		"https://127.0.0.1:7000/callback?code=c&state=s",
+		"http://127.0.0.1:7000/callback?state=s",
+	}) {
+		_, problem = landing(address, REDIRECT, "s")
+		testing.expectf(t, problem != nil, "%s went through", address)
+	}
+}
+
+@(test)
+test_tokens_are_kept_and_renewed_in_time :: proc(t: ^testing.T) {
+	answer, _ := wire.parse(`{"access_token":"new","expires_in":3600}`, allocator = context.temp_allocator)
+	tokens := tokens_of(answer, {access = "old", refresh = "r", scope = "x"}, 1000)
+	testing.expect_value(t, tokens, Tokens{"new", "r", "x", 1000, 4600})
+	testing.expect(t, !expires_soon(tokens, 4569) && expires_soon(tokens, 4570))
+	// One that lives shortly is not renewed at every request.
+	testing.expect(t, !expires_soon({issued = 1000, expires = 1010}, 1004) && !expires_soon({access = "for ever"}, 9999))
+	testing.expect(t, covers("https://a.example/mcp", "https://a.example/mcp/x") && covers("https://a.example", "https://a.example/mcp"))
+	testing.expect(t, !covers("https://a.example/mcp", "https://a.example/mcpx") && !covers("https://b.example/", "https://a.example/"))
+	// The pair of RFC 7636, appendix B.
+	testing.expect_value(t, url_base64(digest("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+}
+
+@(test)
+test_a_client_shows_itself_as_the_server_takes_it :: proc(t: ^testing.T) {
+	secret := Client{id = "i", secret = "s"}
+	headers, body := authenticated({}, secret, {{"a", "1 2"}})
+	testing.expect_value(t, body, "a=1%202")
+	testing.expect_value(t, headers[2], nc.Header{"authorization", "Basic aTpz"})
+	headers, body = authenticated({auth_methods = {"client_secret_post"}}, secret, {{"a", "1"}})
+	testing.expect(t, len(headers) == 2 && body == "a=1&client_id=i&client_secret=s")
+	headers, body = authenticated({auth_methods = {"none"}}, {id = "i"}, {{"a", "1"}})
+	testing.expect(t, len(headers) == 2 && body == "a=1&client_id=i")
+	spec := Spec{oauth = {registration = "auto"}}
+	c, problem := choose_client(spec, {takes_documents = true, register = "https://a/r"}, {}, "http://127.0.0.1:1/callback", "")
+	testing.expect(t, problem == nil && c.id == CLIENT_DOCUMENT)
+	c, problem = choose_client(spec, {}, {id = "k", via = "registered", redirects = {"http://127.0.0.1:1/callback"}}, "http://127.0.0.1:1/callback", "")
+	testing.expect(t, problem == nil && c.id == "k")
+	_, problem = choose_client(spec, {}, {}, "http://127.0.0.1:1/callback", "")
+	testing.expect(t, problem != nil)
+}

@@ -13,6 +13,7 @@ import os
 import posixpath
 import queue
 import re
+import secrets
 import select
 import shutil
 import signal
@@ -26,6 +27,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 WINDOWS = os.name == "nt"
 if WINDOWS:
@@ -1538,6 +1542,19 @@ def discord(run, env, root):
 
 MCP_PROGRAM = r"""
 import json, os, sys, threading
+if sys.argv[2:]:
+    # As mcp-remote: nothing is answered until a browser came by.
+    import http.server
+    class Back(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/back?code=c1&state=s1"
+            self.send_response(200)
+            self.end_headers()
+        def log_message(self, *args):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Back)
+    print(f"Please visit https://sign.example/authorize?response_type=code&client_id=x&state=s1&redirect_uri=http%3A%2F%2F127.0.0.1%3A{server.server_port}%2Fback", file=sys.stderr, flush=True)
+    server.handle_request()
 write = threading.Lock()
 def say(message):
     with write:
@@ -1636,6 +1653,77 @@ class McpApi(http.server.BaseHTTPRequestHandler):
 
     def result(self, body, result, **headers):
         self.answer(200, json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode(), Content_Type="application/json", **headers)
+
+
+class McpGuard(McpApi):
+    """One that lets nobody in without a sign-in, and who does the signing in."""
+
+    clients, codes, revoked = [], {}, []
+    # The token that opens it, and the one that gets another.
+    access = refresh = None
+
+    def base(self):
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def document(self, value, status=200):
+        self.answer(status, json.dumps(value).encode(), Content_Type="application/json")
+
+    def do_DELETE(self):
+        self.answer(200)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == "/about":
+            self.document({"resource": self.base() + "/mcp", "authorization_servers": [self.base() + "/as"], "scopes_supported": ["read", "offline_access"]})
+        elif url.path == "/.well-known/oauth-authorization-server/as":
+            issuer = self.base() + "/as"
+            self.document({"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "registration_endpoint": issuer + "/register",
+                           "revocation_endpoint": issuer + "/revoke", "code_challenge_methods_supported": ["S256"], "authorization_response_iss_parameter_supported": True})
+        elif url.path == "/as/authorize":
+            asked = dict(urllib.parse.parse_qsl(url.query))
+            assert asked["client_id"] == "c1" and asked["scope"] == "read offline_access" and asked["prompt"] == "consent" and asked["resource"] == self.base() + "/mcp", asked
+            assert asked["redirect_uri"] in McpGuard.clients[0]["redirect_uris"], asked
+            code = f"code{len(McpGuard.codes)}"
+            McpGuard.codes[code] = asked
+            back = {"code": code, "state": asked["state"], "iss": self.base() + "/as"}
+            self.answer(302, Location=asked["redirect_uri"] + "?" + urllib.parse.urlencode(back))
+        else:
+            self.answer(404)
+
+    def do_POST(self):
+        if self.path == "/mcp":
+            if self.headers["Authorization"] == f"Bearer {McpGuard.access}":
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if body["method"] == "tools/call":
+                    self.result(body, {"content": [{"type": "text", "text": "let in"}]})
+                elif "id" not in body:
+                    self.answer(202)
+                else:
+                    self.result(body, {"tools": [{"name": "enter"}]})
+            else:
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.answer(401, WWW_Authenticate=f'Bearer error="invalid_token", resource_metadata="{self.base()}/about"')
+            return
+        text = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if self.path == "/as/register":
+            McpGuard.clients.append(json.loads(text))
+            self.document({"client_id": "c1", "redirect_uris": McpGuard.clients[-1]["redirect_uris"]}, 201)
+            return
+        given = dict(urllib.parse.parse_qsl(text))
+        assert given["client_id"] == "c1", given
+        if self.path == "/as/revoke":
+            McpGuard.revoked.append(given["token"])
+            self.answer(200)
+        elif given["grant_type"] == "refresh_token" and given["refresh_token"] != McpGuard.refresh:
+            self.document({"error": "invalid_grant"}, 400)
+        else:
+            if given["grant_type"] == "authorization_code":
+                asked = McpGuard.codes.pop(given["code"])
+                proof = base64.urlsafe_b64encode(hashlib.sha256(given["code_verifier"].encode()).digest()).decode().rstrip("=")
+                assert proof == asked["code_challenge"] and given["redirect_uri"] == asked["redirect_uri"], given
+            assert given["resource"] == self.base() + "/mcp", given
+            McpGuard.access, McpGuard.refresh = secrets.token_hex(8), secrets.token_hex(8)
+            self.document({"access_token": McpGuard.access, "refresh_token": McpGuard.refresh, "token_type": "Bearer", "expires_in": 3600})
 
 
 def serve(handler):
@@ -1762,6 +1850,74 @@ def mcp(run, env, root):
     ask(server="web", tool="look_up", arguments={"word": "salt"})
     heard("heard: found salt")
 
+    # One that wants a sign-in, from the first call to the last.
+    store = posixpath.join(root, ".nodecode/odin/data/mcp/oauth.json")
+    servers["guarded"] = {"url": serve(McpGuard) + "/mcp"}
+    settings(root, mcp={"servers": servers})
+    ask(server="guarded", tool="enter")
+    heard("guarded needs a sign-in: the operator runs /mcp login guarded")
+
+    def page():
+        """What a login says to open."""
+        term.say("/mcp login guarded")
+        term.until("sign in to guarded:")
+        said = term.until("It waits 10 minutes")
+        term.until("› ")
+        return re.sub(r"\s", "", re.sub(r"\x1b\[[\d;?]*[a-zA-Z]", "", said))
+
+    browser = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    address = page()
+    back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))["redirect_uri"]
+    try:
+        browser.open(back + "?code=x&state=forged", timeout=10)
+        raise AssertionError("a forged answer was taken")
+    except urllib.error.HTTPError as refused:
+        assert refused.code == 400
+    assert "Nodecode has the answer" in browser.open(address, timeout=10).read().decode()
+    term.until("mcp: signed in to guarded")
+    ask(server="guarded", tool="enter")
+    heard("heard: let in")
+    with open(store) as f:
+        assert is_private(store) and McpGuard.access in f.read()
+    # The server took the token back: it is renewed, and the call goes through.
+    old, McpGuard.access = McpGuard.access, "none"
+    ask(server="guarded", tool="enter")
+    heard("heard: let in")
+    assert McpGuard.access not in ("none", old)
+    # Nor does the other do any more: another sign-in, from a browser elsewhere.
+    McpGuard.access = McpGuard.refresh = "none"
+    ask(server="guarded", tool="enter")
+    heard("invalid_grant")
+    address = urllib.parse.urlsplit(page())
+    elsewhere = http.client.HTTPConnection(address.netloc, timeout=10)
+    elsewhere.request("GET", f"{address.path}?{address.query}")
+    landed = elsewhere.getresponse().headers["Location"]
+    elsewhere.close()
+    tell("/mcp login guarded " + landed.replace("state=", "state=x"), "belongs to another sign-in")
+    tell("/mcp login guarded " + landed, "signed in. guarded")
+    ask(server="guarded", tool="enter")
+    heard("heard: let in")
+    assert len(McpGuard.clients) == 1, "it was registered again"
+    access, refresh = McpGuard.access, McpGuard.refresh
+    tell("/mcp logout guarded", "signed out of guarded")
+    with open(store) as f:
+        assert McpGuard.revoked == [refresh, access] and access not in f.read()
+    ask(server="guarded", tool="enter")
+    heard("needs a sign-in")
+
+    # A program that signs in by itself, and answers nothing before.
+    servers["remote"] = {**program, "args": [*program["args"], "sign-in"]}
+    settings(root, mcp={"servers": servers})
+    ask(server="remote", tool="say-back", arguments={"text": "hi"})
+    waits = re.search(r"127\.0\.0\.1%3A(\d+)%2Fback", heard("/mcp login remote ADDRESS"))[1]
+    tell(f"/mcp login remote http://127.0.0.1:{waits}/back?code=c1&state=s2", "belongs to another sign-in")
+    tell(f"/mcp login remote http://127.0.0.1:{waits}/back?code=c1&state=s1", "has it. remote")
+    ask(server="remote", tool="say-back", arguments={"text": "hi"})
+    heard('heard: back: {"text": "hi"}')
+    for name in ("guarded", "remote"):
+        del servers[name]
+    settings(root, mcp={"servers": servers})
+
     # Off is for good, and what goes with a server that is taken out is its program.
     tell("/mcp off web", "web is off")
     ask(server="web", tool="look_up", arguments={"word": "tea"})
@@ -1785,6 +1941,8 @@ def mcp(run, env, root):
         with open(posixpath.join(folder, name)) as f:
             text = f.read()
         assert is_private(posixpath.join(folder, name)) and "sesame" not in text and "the-key-of-it" not in text, name
+    with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
+        assert "crashed" not in (log := f.read()), log
 
 
 class SlackApi(Upgraded):
