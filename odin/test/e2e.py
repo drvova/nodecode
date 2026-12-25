@@ -21,6 +21,7 @@ import select
 import shutil
 import signal
 import socket
+import socketserver
 import sqlite3
 import ssl
 import struct
@@ -5448,6 +5449,192 @@ def cell_asked_for(run, env, root):
     term.tty.wait()
 
 
+def varint(n):
+    out = b""
+    while n > 127:
+        out, n = out + bytes([n & 127 | 128]), n >> 7
+    return out + bytes([n])
+
+
+def field(number, value):
+    """A field of a protobuf message: a number, or a text, bytes or message."""
+    if isinstance(value, int):
+        return varint(number << 3) + varint(value)
+    value = value.encode() if isinstance(value, str) else value
+    return varint(number << 3 | 2) + varint(len(value)) + value
+
+
+def fields(message):
+    """Those of a message, as lists by their numbers."""
+    found, at = {}, 0
+
+    def number():
+        nonlocal at
+        value = shift = 0
+        while True:
+            value |= (message[at] & 127) << shift
+            shift, at = shift + 7, at + 1
+            if message[at - 1] < 128:
+                return value
+
+    while at < len(message):
+        tag = number()
+        value = number()
+        if tag & 7 == 2:
+            at, value = at + value, message[at:at + value]
+        found.setdefault(tag >> 3, []).append(value)
+    return found
+
+
+class Grpc(socketserver.StreamRequestHandler):
+    """xAI's chat service: HTTP/2, a call to a connection."""
+
+    asked = []
+    # What it lets on its way before it says that it takes more.
+    window = 65535
+
+    def frame(self, kind, flags, stream, data=b""):
+        self.wfile.write(struct.pack(">I", len(data))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + data)
+
+    def handle(self):
+        assert self.rfile.read(24) == b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+        self.frame(4, 0, 0)
+        body, left, ended = b"", self.window, False
+
+        def more():
+            nonlocal left
+            left = self.window
+            self.frame(8, 0, 0, struct.pack(">I", left))
+            self.frame(8, 0, 1, struct.pack(">I", left))
+
+        while not ended:
+            head = self.rfile.read(9)
+            size, kind, flags, stream = int.from_bytes(head[:3], "big"), head[3], head[4], int.from_bytes(head[5:], "big")
+            data = self.rfile.read(size)
+            assert size <= 16384
+            if kind == 1:
+                assert b"/xai_api.Chat/GetCompletionChunk" in data and b"Bearer the-key" in data and b"application/grpc" in data and flags & 4, data
+            elif kind == 0:
+                body, left, ended = body + data, left - size, flags & 1
+                assert left >= 0, "more than it was let"
+                if left == 0:
+                    # Later than what was sent regardless would come.
+                    threading.Timer(0.1, more).start()
+        assert body[0] == 0 and int.from_bytes(body[1:5], "big") == len(body) - 5
+        asked = fields(body[5:])
+        Grpc.asked.append(asked)
+        if asked[2] == [b"poor"]:
+            # Alone, and its texts packed: grpc-status 7, grpc-message "no%20credits".
+            self.frame(1, 5, 1, b"\x88\x00\x0bgrpc-status\x017\x00\x0cgrpc-message" + bytes([128 | len(PACKED)]) + PACKED)
+            return
+        self.frame(1, 4, 1, b"\x88")
+        self.frame(6, 0, 0, b"are you?")
+        last = fields(asked[1][-1])
+        if last[2] == [5]:
+            said = [field(1, field(1, "heard ")), field(1, field(1, fields(last[1][0])[1][0])) + field(3, 3)]
+        else:
+            call = field(1, "c1") + field(2, 1) + field(10, field(1, "eval") + field(2, json.dumps({"run": 'nc.print("from the call")'})))
+            said = [field(1, field(4, "thinking of it")), field(1, field(5, "sealed") + field(3, call)) + field(3, 4)]
+        usage = field(1, 5) + field(2, 100) + field(3, 105) + field(7, 40)
+        stream = b"".join(b"\0" + struct.pack(">I", len(chunk)) + chunk for chunk in (field(2, each) + field(6, usage) for each in said))
+        # Cut anywhere, and once with padding.
+        self.frame(0, 0, 1, stream[:7])
+        self.frame(0, 8, 1, b"\x03" + stream[7:] + b"\0\0\0")
+        self.frame(1, 5, 1, b"\x00\x0bgrpc-status\x010")
+
+
+PACKED = bytes.fromhex("a8ea8804b0b21928")
+
+
+class Line(Upgraded):
+    """The Responses API over a WebSocket, which keeps its last answer for the line it was given on."""
+
+    asked = []
+    lines = 0
+    # The answers after which it hangs up, and that it forgets.
+    drops, forgets = set(), set()
+
+    def welcome(self):
+        assert self.path == "/v1/responses" and self.headers["Authorization"] == "Bearer the-key", self.headers
+        Line.lines += 1
+        self.kept = None
+
+    def heard(self, asked):
+        number = len(Line.asked) + 1
+        Line.asked.append((Line.lines, asked))
+        before = asked.get("previous_response_id")
+        if before and (before != self.kept or before in Line.forgets):
+            return self.say(type="error", status=400, error={"code": "previous_response_not_found", "message": "it is gone"})
+        if asked["input"][-1].get("type") == "function_call_output":
+            said = {"type": "response.output_text.delta", "output_index": 0, "delta": "heard " + asked["input"][-1]["output"]}
+        else:
+            said = {"type": "response.output_item.done", "output_index": 0, "item": {"type": "function_call", "call_id": f"c{number}", "name": "eval", "arguments": json.dumps({"run": 'nc.print("from the call")'})}}
+        self.say(**said)
+        self.kept = f"r{number}"
+        self.say(type="response.completed", response={"id": self.kept, "usage": {"input_tokens": 1, "output_tokens": 1}})
+        if self.kept in Line.drops:
+            self.end(1001)
+
+
+def lines(run, env, root):
+    """Model calls that are no plain HTTP: xAI's over gRPC, and the Responses API over a WebSocket."""
+    grpc = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Grpc)
+    grpc.daemon_threads = True
+    threading.Thread(target=grpc.serve_forever, daemon=True).start()
+    line = Server(("127.0.0.1", 0), Line)
+    threading.Thread(target=line.serve_forever, daemon=True).start()
+    with open(posixpath.join(root, ".nodecode/config.jsonc"), "w") as f:
+        json.dump({"providers": {
+            "rpc": {"sdk": "xai-grpc", "base_url": f"http://127.0.0.1:{grpc.server_address[1]}/v1", "api_key": "the-key"},
+            "line": {"sdk": "openai-responses", "websocket": True, "base_url": f"http://127.0.0.1:{line.server_port}/v1", "api_key": "the-key"},
+        }}, f)
+
+    def asks(prompt, provider, model):
+        more = {**env, "NODECODE_PROVIDER": provider, "NODECODE_MODEL": model, "NODECODE_REASONING_EFFORT": "high"}
+        return subprocess.run([BINARY, "--ephemeral"], input=prompt, env=more, cwd=root, text=True, encoding="utf-8", capture_output=True, timeout=60)
+
+    # More than it takes at once.
+    said = asks("long " * 40000, "rpc", "grok")
+    assert "heard from the call" in said.stdout, said
+    asked = [a for a in Grpc.asked if 17 in a]
+    assert asked[0][19] == [3] and fields(fields(asked[0][17][0])[1][0])[1] == [b"eval"], asked[0].keys()
+    answered = fields(asked[1][1][-2])
+    assert answered[2] == [2] and answered[5] == [b"thinking of it"] and answered[6] == [b"sealed"], answered
+    call = fields(answered[4][0])
+    assert call[1] == [b"c1"] and fields(call[10][0])[1] == [b"eval"], call
+    assert fields(asked[1][1][-1])[7] == [b"c1"], asked[1][1][-1]
+    said = asks("hi", "rpc", "poor")
+    assert "rpc answered HTTP 403: no credits" in said.stderr, said
+
+    # A line stays, and what was said on it is not sent again.
+    term = Terminal({**env, "NODECODE_PROVIDER": "line", "NODECODE_MODEL": "m"}, root)
+
+    def turn(prompt):
+        before = len(Line.asked)
+        term.until("› ")
+        term.say(prompt)
+        term.until("heard from the call")
+        return [(number, asked) for number, asked in Line.asked[before:] if asked.get("tools")]
+
+    first, second = turn("one")
+    assert first[1]["type"] == "response.create" and "stream" not in first[1] and "previous_response_id" not in first[1], first
+    assert second[0] == first[0] and second[1]["previous_response_id"] == f"r{Line.asked.index(first) + 1}", second
+    assert [each["type"] for each in second[1]["input"]] == ["function_call_output"] and second[1]["tools"] == first[1]["tools"], second
+    # The next turn goes on from the last answer; the line ends behind its first.
+    Line.drops = {f"r{len(Line.asked) + n}" for n in range(1, 2)}
+    third, fourth = turn("two")
+    assert third[0] == first[0] and third[1]["previous_response_id"] and len(third[1]["input"]) == 1, third
+    assert fourth[0] != first[0] and "previous_response_id" not in fourth[1] and len(fourth[1]["input"]) > 4, fourth
+    # An answer that was forgotten is told whole again, with no word of it.
+    Line.forgets = {f"r{len(Line.asked)}"}
+    refused, fifth, sixth = turn("three")
+    assert refused[1]["previous_response_id"] in Line.forgets and "previous_response_id" not in fifth[1] and sixth[1]["previous_response_id"], fifth
+    term.until("› ")
+    assert "trying again" not in term.seen, term.seen
+    term.say("/quit")
+    term.tty.wait()
+
+
 class Pages(Provider):
     """A provider's sign-in: a code to allow, as kilo has it, and a way back with a code to trade, as openrouter has."""
 
@@ -7001,7 +7188,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

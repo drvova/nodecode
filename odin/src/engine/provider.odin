@@ -157,7 +157,9 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		body = completions_body(p, system, messages, tools)
 		events.handle = completions_event
 	case .Openai_Responses:
-		body = responses_body(p, system, messages, prefix, tools)
+		if !p.websocket {
+			body = responses_body(p, system, messages, prefix, tools)
+		}
 		events.handle = responses_event
 	case .Google:
 		url = google_url(p)
@@ -167,6 +169,11 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		body = converse_body(p, system, messages, prefix, tools)
 		events.handle = converse_event
 		feed = frames_feed
+	case .Xai:
+		body = xai_body(p, system, messages, prefix, tools)
+		feed = xai_feed
+		clear(&headers)
+		append(&headers, http.Header{"content-type", "application/grpc"}, http.Header{"te", "trailers"}, http.Header{"user-agent", "nodecode-odin"})
 	}
 	if at, ok := http.parse_url(url); ok && (at.host == "openrouter.ai" || strings.has_suffix(at.host, ".openrouter.ai")) {
 		// It lists the programs its traffic comes from.
@@ -190,10 +197,17 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		late.watcher = thread.create_and_start_with_poly_data(&late, cut_when_late)
 	}
 	asked := time.tick_now()
-	response := http.send({
-		method = "POST", url = url, headers = headers[:], body = body, proxy = p.proxy,
-		idle = p.idle, cancel = cancel, on_body = feed, data = &events,
-	})
+	response: http.Response
+	talk: Talk
+	if p.websocket {
+		talk, response = ask_on_line(p, url, headers[:], system, messages, prefix, tools, cancel, &events)
+	} else {
+		response = http.send({
+			method = "POST", url = url, headers = headers[:], body = body, proxy = p.proxy,
+			idle = p.idle, cancel = cancel, on_body = feed, data = &events, h2 = p.dialect == .Xai,
+		})
+	}
+	defer end_talk(talk, result.outcome == .Answered && answer.complete, answer.id, result.message, cancel)
 	defer delete(response.headers)
 	if late.watcher != nil {
 		if events.begun != nil {
@@ -211,6 +225,15 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		result.trouble = .Slow_Start
 		result.detail = fmt.aprintf("no first token in %.0f s", time.duration_seconds(first_token))
 		return
+	}
+	if p.dialect == .Xai && response.status == 200 {
+		if status, why := grpc_ending(response); status == 200 {
+			answer.complete = true
+		} else if status != 0 && events.first == {} {
+			response.status, response.body = status, why
+		} else if status != 0 {
+			answer.error, answer.status = strings.clone(why), status
+		}
 	}
 	good := response.status >= 200 && response.status < 300
 	if !good {
@@ -248,7 +271,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		result.trouble = .Rate_Limit if answer.status == 429 else .Outage
 		result.detail = fmt.aprintf("%s failed while it answered: %s", p.id, answer.error)
 	case events.garbled:
-		result.detail = fmt.aprintf("%s sent an event that is not JSON", p.id)
+		result.detail = fmt.aprintf("%s sent an event that cannot be read", p.id)
 	case answer.looped != "":
 		result.detail = answer.looped
 	case !whole:

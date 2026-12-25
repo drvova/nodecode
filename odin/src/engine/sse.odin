@@ -61,6 +61,12 @@ dispatch :: proc(events: ^Events) {
 		return
 	}
 	events.handle(events.answer, value)
+	mark_begun(events)
+}
+
+// mark_begun notes when the answer's first word came.
+@(private)
+mark_begun :: proc(events: ^Events) {
 	if events.first == {} && (len(events.answer.blocks) > 0 || strings.builder_len(events.answer.text) > 0) {
 		events.first = time.tick_now()
 		if events.begun != nil {

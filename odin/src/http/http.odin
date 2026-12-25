@@ -1,5 +1,5 @@
-// http is the client a provider request goes through: HTTP/1.1 over
-// TLS 1.3 (../tls), one connection per request, the body handed over as it
+// http is the client a provider request goes through: HTTP/1.1, or HTTP/2 where it
+// is asked for, over TLS 1.3 (../tls), one connection per request, the body handed over as it
 // arrives. Compression is never offered, since a stream is read as it comes.
 package http
 
@@ -34,6 +34,9 @@ Request :: struct {
 	cancel:  ^Cancel,
 	// Asks for a WebSocket in place of an answer. open_websocket sets it.
 	upgrade: bool,
+	// Speaks HTTP/2, which the peer must know. The answer's trailers are put to its
+	// headers.
+	h2:      bool,
 }
 
 Failure :: enum {
@@ -224,10 +227,13 @@ read_line :: proc(c: ^Connection, limit := MAX_HEAD) -> (line: string, ok: bool)
 send :: proc(request: Request) -> (response: Response) {
 	c := new(Connection)
 	defer hang_up(c, request.cancel)
-	if !begin(c, request, &response) {
-		return
+	if request.h2 {
+		if url, _, ok := reach(c, request, &response); ok {
+			talk_h2(c, url, request, &response)
+		}
+	} else if begin(c, request, &response) {
+		read_body(c, request, &response)
 	}
-	read_body(c, request, &response)
 	if is_stopped(request.cancel) {
 		response.failure = .Cancelled
 	}
@@ -247,18 +253,28 @@ hang_up :: proc(c: ^Connection, cancel: ^Cancel) {
 	free(c)
 }
 
-// begin connects, sends the request and reads the head of its answer. false
-// when there is none, and response says why.
 @(private)
-begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
-	failed :: proc(r: ^Response, cancel: ^Cancel, failure: Failure, format: string, args: ..any) {
-		r.failure = .Cancelled if is_stopped(cancel) else failure
-		r.detail = fmt.aprintf(format, ..args)
-	}
-	url, url_ok := parse_url(request.url)
-	if !url_ok {
+failed :: proc(r: ^Response, cancel: ^Cancel, failure: Failure, format: string, args: ..any) {
+	r.failure = .Cancelled if is_stopped(cancel) else failure
+	r.detail = fmt.aprintf(format, ..args)
+}
+
+// Through is what a request says to a proxy that reads it, none when the
+// connection goes straight through.
+@(private)
+Through :: struct {
+	proxy:         bool,
+	authorization: string,
+}
+
+// reach connects to where the request goes, through the proxy and TLS where there
+// are. When it cannot, response says why.
+@(private)
+reach :: proc(c: ^Connection, request: Request, response: ^Response) -> (url: Url, through: Through, reached: bool) {
+	url_ok: bool
+	if url, url_ok = parse_url(request.url); !url_ok {
 		failed(response, request.cancel, .Bad_Url, "%q is not an http or https address", request.url)
-		return false
+		return
 	}
 	proxy_text := request.proxy if request.proxy != "" else proxy_for(url)
 	proxy: Url
@@ -268,7 +284,7 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 		// The address may hold a password, so it is not repeated.
 		if !proxy_ok || proxy.secure {
 			failed(response, request.cancel, .Proxy, "the proxy address is not http://HOST:PORT")
-			return false
+			return
 		}
 	}
 
@@ -277,7 +293,7 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 	c.tcp, dial_err = net.dial_tcp_from_hostname_with_port_override(target.host, target.port)
 	if dial_err != nil {
 		failed(response, request.cancel, .Connect, "cannot reach %s:%d: %v", target.host, target.port, dial_err)
-		return false
+		return
 	}
 	c.open = true
 	on_descriptor(request.cancel, sys.FD(c.tcp), true)
@@ -286,7 +302,7 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 	}
 	if is_stopped(request.cancel) {
 		failed(response, request.cancel, .Cancelled, "stopped")
-		return false
+		return
 	}
 
 	authorization := ""
@@ -301,20 +317,43 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 			status := read_head(c, nil) if ok else 0
 			if status != 200 {
 				failed(response, request.cancel, .Proxy, "the proxy at %s:%d answered %d to CONNECT %s", proxy.host, proxy.port, status, url.host)
-				return false
+				return
 			}
 		}
-		if err := tls.client_handshake(&c.tls, c.tcp, url.host); err != nil {
+		spoken := []tls.Alpn_Protocols{.Http_2} if request.h2 else nil
+		if err := tls.client_handshake(&c.tls, c.tcp, url.host, alpn_protocols = spoken); err != nil {
 			failed(response, request.cancel, .Tls, "TLS with %s failed: %v", url.host, err)
-			return false
+			return
 		}
 		c.secure = true
+		if request.h2 && c.tls.alpn_protocol != .Http_2 {
+			failed(response, request.cancel, .Tls, "%s does not speak HTTP/2", url.host)
+			return
+		}
+	} else if proxy_text != "" {
+		if request.h2 {
+			failed(response, request.cancel, .Proxy, "HTTP/2 goes through a proxy only to an https address")
+			return
+		}
+		through = {true, authorization}
+	}
+	c.host = url.host
+	return url, through, true
+}
+
+// begin connects, sends the request and reads the head of its answer. false
+// when there is none, and response says why.
+@(private)
+begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
+	url, through, reached := reach(c, request, response)
+	if !reached {
+		return false
 	}
 
 	head := strings.builder_make(context.temp_allocator)
 	default_port := url.port == (443 if url.secure else 80)
 	fmt.sbprintf(&head, "%s ", request.method)
-	if proxy_text != "" && !url.secure {
+	if through.proxy {
 		fmt.sbprintf(&head, "http://%s:%d", bracketed(url.host), url.port)
 	}
 	fmt.sbprintf(&head, "%s HTTP/1.1\r\nHost: %s", url.path, bracketed(url.host))
@@ -322,9 +361,7 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 		fmt.sbprintf(&head, ":%d", url.port)
 	}
 	strings.write_string(&head, "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" if request.upgrade else "\r\nConnection: close\r\n")
-	if !url.secure {
-		strings.write_string(&head, authorization)
-	}
+	strings.write_string(&head, through.authorization)
 	for header in request.headers {
 		// A line break in a key would start a header of its own.
 		if strings.contains_any(header.value, "\r\n") {
@@ -354,7 +391,6 @@ begin :: proc(c: ^Connection, request: Request, response: ^Response) -> bool {
 		failed(response, request.cancel, .Cut, "%s closed the connection, or stayed silent, before it answered", url.host)
 		return false
 	}
-	c.host = url.host
 	return true
 }
 
@@ -477,6 +513,16 @@ header :: proc(response: Response, name: string) -> string {
 		}
 	}
 	return ""
+}
+
+// forget_headers frees a response's headers.
+forget_headers :: proc(r: ^Response) {
+	for h in r.headers {
+		delete(h.name)
+		delete(h.value)
+	}
+	delete(r.headers)
+	r.headers = nil
 }
 
 @(private)
