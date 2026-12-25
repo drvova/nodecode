@@ -3542,6 +3542,11 @@ def telegram(run, env, root):
     assert "[telegram, a private chat: Ana (id 5) writes" in prompt, prompt
     assert "message_id" not in str(BotApi.came), "it was answered twice"
 
+    # A cell can tell a session of a room from one at a shell.
+    BotApi.write(evaluate('nc.print(nc.session_about(nc.session()))'))
+    assert '"room":true' in BotApi.said("heard: {")["rich_message"]["markdown"]
+    assert '"room":false' in run(stdin=evaluate('nc.print(nc.session_about(nc.session()))')).stdout
+
     # A group hears it when it is called, and is a conversation of its own.
     BotApi.write("nobody asked it", chat=group)
     BotApi.write("@nc_bot you there", chat=group, reply_to_message={"message_id": 1, "text": "an old story", "from": {"id": 6}})

@@ -113,6 +113,8 @@ wake :: proc(member, name, author: string, hop, most: int) -> string {
 	switch {
 	case !there:
 		return fmt.tprintf("%s cannot be opened any more", member)
+	case wire.at(about, "room").(bool) or_else false:
+		return fmt.tprintf("%s answers in a chat room, and is not woken. It reads the post at its next turn", member)
 	case is_working(about):
 		return fmt.tprintf("%s is working, and reads it at its next round", member)
 	case hop > most:

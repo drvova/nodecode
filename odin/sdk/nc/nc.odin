@@ -304,9 +304,9 @@ session_stop :: proc(session: string) -> string {
 	return taken(request(.Session_Stop, session))
 }
 
-// session_about is {"id","folder","title","parent","cell","apart","turn",
-// "working","waiting","provider","model"}: cell began it, turn is where it
-// stands, waiting counts the prompts behind the one that runs. It is empty when
+// session_about is {"id","folder","title","parent","cell","apart","room",
+// "turn","working","waiting","provider","model"}: cell began it, room says that it
+// answers in a chat room, turn is where it stands, waiting counts the prompts behind the one that runs. It is empty when
 // the session cannot be opened.
 session_about :: proc(session: string) -> string {
 	return taken(request(.Session_About, session))
