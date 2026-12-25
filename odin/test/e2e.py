@@ -607,7 +607,9 @@ def screen(run, env, root):
     shot = posixpath.join(work, "a shot.png")
     with open(shot, "wb") as out:
         out.write(base64.b64decode(PNG))
-    term.keys("\x1b[200~" + shot.replace(" ", "\\ ") + "\x1b[201~")
+    # As a terminal writes a file that is dropped on it.
+    dropped = '"' + shot.replace("/", "\\") + '"' if WINDOWS else shot.replace(" ", "\\ ")
+    term.keys(f"\x1b[200~{dropped}\x1b[201~")
     term.until("attached a shot.png")
     term.keys("tail")
     shown = term.until("▌ [Image #1]tail")
