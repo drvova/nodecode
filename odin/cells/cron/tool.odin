@@ -1,6 +1,5 @@
 package cron
 
-import own "declared:cron"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -10,76 +9,32 @@ import "nodecode:nc"
 
 // What the model and the operator call.
 
-@(private)
-MEDDLES :: cell.Problem{"a job's own session cannot add, edit, resume, run or remove jobs"}
+// id: the job
+// prompt: whole in itself: the job's session knows nothing of this one
+// folder: where it works; this session's unless given
+// check: a shell command run before each fire, at no cost: exit 0 fires with its output, 1 lets it pass
+// minutes (1..1440): a fire's time limit
+@(tool = "cron")
+ABOUT :: "Schedules prompts. add takes schedule and prompt: \"30m\" or \"every 2h\" (recurring), \"in 45m\", " +
+	"\"at 17:30\" or \"2026-09-10T09:00\" (once), \"every day at 9am\", \"weekdays at 9:30\", \"every mon,wed at 18:00\", " +
+	"or five-field cron, in local time. Each job runs in a session of its own, and a fire's whole answer comes to this " +
+	"session as its next prompt: never wait or poll for it, end your turn. Jobs run only while a nodecode process does. " +
+	"nc.help(\"cron\") has the rest: checks, limits, wakes."
 
-cron_add :: proc(call: own.Cron_Add) -> cell.Answer {
-	origin := root_session(nc.session())
-	return MEDDLES if is_of_a_job(origin) else add(call, origin)
-}
-
-cron_list :: proc() -> cell.Answer {
+// Lists the jobs.
+@(command = "cron")
+overview :: proc() -> cell.Answer {
 	return list()
 }
 
-cron_show :: proc(call: own.Cron_Show) -> cell.Answer {
-	return show(call.id)
-}
-
-cron_runs :: proc(call: own.Cron_Runs) -> cell.Answer {
-	return runs(call.id)
-}
-
-cron_edit :: proc(call: own.Cron_Edit) -> cell.Answer {
-	return MEDDLES if is_of_a_job(root_session(nc.session())) else edit(call)
-}
-
-cron_pause :: proc(call: own.Cron_Pause) -> cell.Answer {
-	return pause(call.id)
-}
-
-cron_resume :: proc(call: own.Cron_Resume) -> cell.Answer {
-	return MEDDLES if is_of_a_job(root_session(nc.session())) else go_on(call.id)
-}
-
-cron_remove :: proc(call: own.Cron_Remove) -> cell.Answer {
-	return MEDDLES if is_of_a_job(root_session(nc.session())) else remove(call.id)
-}
-
-cron_run :: proc(call: own.Cron_Run) -> cell.Answer {
-	return MEDDLES if is_of_a_job(root_session(nc.session())) else fire_now(call.id, call.note.? or_else "")
-}
-
-cron_next_wake :: proc(call: own.Cron_Next_Wake) -> cell.Answer {
-	return pick_next(nc.session(), call.schedule, call.note.? or_else "", now_of())
-}
-
-command_cron :: proc(args: string) -> cell.Answer {
-	verb, _, rest := strings.partition(strings.trim_space(args), " ")
-	id := strings.trim_space(rest)
-	switch verb {
-	case "", "list":
-		return list()
-	case "show":
-		return show(id)
-	case "runs":
-		return runs(id)
-	case "pause":
-		return pause(id)
-	case "resume":
-		return go_on(id)
-	case "remove":
-		return remove(id)
-	case "run":
-		return fire_now(id, "")
-	case "add":
-		schedule, bar, prompt := strings.partition(rest, "|")
-		if bar == "" {
-			return "it goes /cron add SCHEDULE | PROMPT, as in /cron add every day at 9am | sum up my inbox"
-		}
-		return add({schedule = schedule, prompt = prompt}, root_session(nc.session()))
+// Adds a job: SCHEDULE | PROMPT, as in /cron add every day at 9am | sum up my inbox.
+@(command = "cron add")
+add_line :: proc(job: string) -> cell.Answer {
+	schedule, bar, prompt := strings.partition(job, "|")
+	if bar == "" {
+		return "it goes /cron add SCHEDULE | PROMPT, as in /cron add every day at 9am | sum up my inbox"
 	}
-	return fmt.tprintf("/cron %s is not one of its choices: show, runs, run, pause, resume, remove, or add SCHEDULE | PROMPT", verb)
+	return add(schedule = schedule, prompt = prompt)
 }
 
 @(private)
@@ -132,27 +87,29 @@ folder_for :: proc(said, from: string) -> (folder, problem: string) {
 	return folder, "" if os.is_directory(folder) else fmt.tprintf("there is no folder %s", folder)
 }
 
-@(private)
-add :: proc(call: own.Cron_Add, origin: string) -> cell.Answer {
+// Adds a job.
+// model: with its provider; the job keeps it for good
+@(tool = "cron add")
+add :: proc(schedule, prompt: string, name := "", folder := "", check := "", minutes: Maybe(int) = nil, provider := "", model := "") -> cell.Answer {
 	context.allocator = context.temp_allocator
-	now, prompt := now_of(), strings.trim_space(call.prompt)
-	zone, zone_problem := zone_named(own.settings().timezone)
-	if prompt == "" {
+	origin := root_session(nc.session())
+	now, text, title := now_of(), strings.trim_space(prompt), strings.trim_space(name)
+	zone, zone_problem := zone_named(cell.settings(Settings).timezone)
+	if text == "" {
 		return cell.wrong("a job needs a prompt")
 	}
-	if call.model != nil && call.provider == nil {
+	if model != "" && provider == "" {
 		return cell.wrong("a model goes with its provider: name both")
 	}
-	schedule, problem := parse_schedule(call.schedule, now, zone)
+	times, problem := parse_schedule(schedule, now, zone)
 	if problem != "" {
 		return cell.Problem{problem}
 	}
-	folder: string
-	if folder, problem = folder_for(call.folder.? or_else "", cell.session(origin).folder); problem != "" {
+	place: string
+	if place, problem = folder_for(folder, cell.session(origin).folder); problem != "" {
 		return cell.Problem{problem}
 	}
-	name := strings.trim_space(call.name.? or_else "")
-	next, _ := next_fire(schedule, now, zone)
+	next, _ := next_fire(times, now, zone)
 
 	sync.guard(&lock)
 	if problem = open_book(); problem != "" {
@@ -161,68 +118,73 @@ add :: proc(call: own.Cron_Add, origin: string) -> cell.Answer {
 	if len(book.jobs) >= MOST_JOBS {
 		return cell.wrong("there are %d jobs, the most there can be; remove one first", MOST_JOBS)
 	}
-	id := id_for(name if name != "" else prompt)
+	id := id_for(title if title != "" else text)
 	append(&book.jobs, Job {
 		id       = id,
-		name     = first_line(name) if name != "" else id,
-		prompt   = prompt,
-		folder   = folder,
-		schedule = schedule,
+		name     = first_line(title) if title != "" else id,
+		prompt   = text,
+		folder   = place,
+		schedule = times,
 		next     = next,
-		minutes  = call.minutes.? or_else 0,
-		provider = call.provider.? or_else "",
-		model    = call.model.? or_else "",
-		check    = strings.trim_space(call.check.? or_else ""),
+		minutes  = minutes.? or_else 0,
+		provider = provider,
+		model    = model,
+		check    = strings.trim_space(check),
 		made     = now,
 		origin   = origin,
 	})
 	if problem = store(); problem != "" {
 		return cell.Problem{problem}
 	}
-	own.again(.tick)
-	return fmt.tprintf("job %s is added: %s, next %s. Its answers come to this session. It runs only while nodecode does%s%s", id, schedule.shown, at_text(next, now, zone), "; " if zone_problem != "" else "", zone_problem)
+	cell.again(tick)
+	return fmt.tprintf("job %s is added: %s, next %s. Its answers come to this session. It runs only while nodecode does%s%s", id, times.shown, at_text(next, now, zone), "; " if zone_problem != "" else "", zone_problem)
 }
 
-@(private)
-edit :: proc(call: own.Cron_Edit) -> cell.Answer {
+// Changes what is said of a job.
+// folder: where it works from now on
+// check: in place of the one it has; "" drops it
+@(tool = "cron edit")
+edit :: proc(id: string, schedule, prompt, name, folder, check: Maybe(string), minutes: Maybe(int)) -> cell.Answer {
 	now, zone := now_of(), zone_now()
 	sync.guard(&lock)
-	job, problem := job_named(call.id)
+	job, problem := job_named(id)
 	if problem == "" && is_wake(job) {
 		problem = "the wake is the operator's, who sets it with /wake on"
 	}
 	// On its own until all of it is right.
 	set := job^ if problem == "" else {}
-	if schedule, given := call.schedule.?; given && problem == "" {
-		if set.schedule, problem = parse_schedule(schedule, now, zone); problem == "" {
+	if times, given := schedule.?; given && problem == "" {
+		if set.schedule, problem = parse_schedule(times, now, zone); problem == "" {
 			set.next, _ = next_fire(set.schedule, now, zone)
 			set.state = .Active if set.state == .Done else set.state
 		}
 	}
-	if prompt, given := call.prompt.?; given {
-		set.prompt = strings.trim_space(prompt)
+	if text, given := prompt.?; given {
+		set.prompt = strings.trim_space(text)
 	}
-	if folder, given := call.folder.?; given && problem == "" {
-		set.folder, problem = folder_for(folder, job.folder)
+	if place, given := folder.?; given && problem == "" {
+		set.folder, problem = folder_for(place, job.folder)
 	}
 	if problem != "" {
 		return cell.Problem{problem}
 	}
-	if name := strings.trim_space(call.name.? or_else ""); name != "" {
-		set.name = first_line(name)
+	if text := strings.trim_space(name.? or_else ""); text != "" {
+		set.name = first_line(text)
 	}
-	set.minutes = call.minutes.? or_else set.minutes
-	set.check = strings.trim_space(call.check.? or_else set.check)
+	set.minutes = minutes.? or_else set.minutes
+	set.check = strings.trim_space(check.? or_else set.check)
 	job^ = set
 	if problem = store(); problem != "" {
 		return cell.Problem{problem}
 	}
-	own.again(.tick)
-	return job_text(job_of(call.id), now, zone)
+	cell.again(tick)
+	return job_text(job_of(id), now, zone)
 }
 
-@(private)
-fire_now :: proc(id, extra: string) -> cell.Answer {
+// Fires a job now, beside its schedule.
+// note: what this fire is told besides
+@(tool = "cron run", command = "cron run")
+fire_now :: proc(id: string, note := "") -> cell.Answer {
 	{
 		sync.guard(&lock)
 		job, problem := job_named(id)
@@ -233,16 +195,17 @@ fire_now :: proc(id, extra: string) -> cell.Answer {
 			return cell.wrong("the wake is the operator's, who wakes it with /wake now")
 		}
 	}
-	session, turn, problem := begin_fire(id, now_of(), zone_now(), extra, .Asked)
+	session, turn, problem := begin_fire(id, now_of(), zone_now(), note, .Asked)
 	if problem != "" {
 		return cell.wrong("%s is not fired: %s", id, problem)
 	}
 	return fmt.tprintf("%s is fired in %s, turn %s", id, session, turn)
 }
 
-@(private)
+// Lists the jobs.
+@(tool = "cron list", command = "cron list")
 list :: proc() -> cell.Answer {
-	zone, zone_problem := zone_named(own.settings().timezone)
+	zone, zone_problem := zone_named(cell.settings(Settings).timezone)
 	sync.guard(&lock)
 	if problem := open_book(); problem != "" {
 		return cell.Problem{problem}
@@ -250,7 +213,8 @@ list :: proc() -> cell.Answer {
 	return fmt.tprintf("%s%s%s", jobs_text(now_of(), zone), "\n" if zone_problem != "" else "", zone_problem)
 }
 
-@(private)
+// Shows a job whole.
+@(tool = "cron show", command = "cron show")
 show :: proc(id: string) -> cell.Answer {
 	zone := zone_now()
 	sync.guard(&lock)
@@ -258,7 +222,8 @@ show :: proc(id: string) -> cell.Answer {
 	return job_text(job, now_of(), zone) if problem == "" else cell.Answer(cell.Problem{problem})
 }
 
-@(private)
+// Lists how a job's fires went.
+@(tool = "cron runs", command = "cron runs")
 runs :: proc(id: string) -> cell.Answer {
 	zone := zone_now()
 	sync.guard(&lock)
@@ -266,7 +231,8 @@ runs :: proc(id: string) -> cell.Answer {
 	return runs_text(job, zone) if problem == "" else cell.Answer(cell.Problem{problem})
 }
 
-@(private)
+// Stops a job from firing until it is resumed.
+@(tool = "cron pause", command = "cron pause")
 pause :: proc(id: string) -> cell.Answer {
 	sync.guard(&lock)
 	job, problem := job_named(id)
@@ -283,7 +249,8 @@ pause :: proc(id: string) -> cell.Answer {
 	return changed(id, fmt.tprintf("%s is paused", id))
 }
 
-@(private)
+// Has a paused job fire again.
+@(tool = "cron resume", command = "cron resume")
 go_on :: proc(id: string) -> cell.Answer {
 	now, zone := now_of(), zone_now()
 	sync.guard(&lock)
@@ -302,7 +269,8 @@ go_on :: proc(id: string) -> cell.Answer {
 	return changed(id, fmt.tprintf("%s goes on, next %s", id, at_text(next, now, zone)))
 }
 
-@(private)
+// Drops a job.
+@(tool = "cron remove", command = "cron remove")
 remove :: proc(id: string) -> cell.Answer {
 	sync.guard(&lock)
 	job, problem := job_named(id)
@@ -331,7 +299,7 @@ changed :: proc(id, said: string) -> cell.Answer {
 	if problem := store(); problem != "" {
 		return cell.Problem{problem}
 	}
-	own.again(.tick)
+	cell.again(tick)
 	// What stood of it is over.
 	nc.notice("", key = id)
 	return said

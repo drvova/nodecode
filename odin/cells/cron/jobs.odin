@@ -1,6 +1,5 @@
 package cron
 
-import own "declared:cron"
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
@@ -11,6 +10,7 @@ import "core:strings"
 import "core:sync"
 import "core:time/datetime"
 import "nodecode:files"
+import "nodecode:cell"
 import "nodecode:nc"
 
 // What the cell keeps: jobs.json in its data folder, written whole before anything
@@ -252,7 +252,7 @@ first_line :: proc(text: string) -> string {
 }
 
 limit_of :: proc(job: ^Job) -> i64 {
-	return i64(job.minutes if job.minutes > 0 else own.settings().timeout_minutes) * MINUTE
+	return i64(job.minutes if job.minutes > 0 else cell.settings(Settings).timeout_minutes) * MINUTE
 }
 
 // What is told of them.

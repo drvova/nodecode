@@ -128,7 +128,8 @@ a_value_is_read_by_the_type_it_is_for :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.small, 200)
 	testing.expect_value(t, a.empty, 0)
 	testing.expect_value(t, read(All, nil).wait, 30 * time.Second)
-	for each in ([]string{"", "3", "s", "-3s", "99999999999h", "3 s"}) {
+	testing.expect_value(t, duration("1h30m") or_else 0, 90 * time.Minute)
+	for each in ([]string{"", "3", "s", "-3s", "99999999999h", "3 s", "1h30", "200000d"}) {
 		_, ok := duration(each)
 		testing.expect(t, !ok, each)
 	}

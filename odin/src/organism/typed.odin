@@ -174,17 +174,9 @@ described_by :: proc(r: ^Reader) -> (problem: string) {
 				return fmt.aprintf("%s: %s describes the tool %q, which is no tool with actions", at, name, said[.Tool])
 			}
 			tool["description"] = text
-			fields := make(json.Object)
-			lines: map[string]string
-			if _, lines, problem = comment_of(r, e, "", nil); problem != "" {
+			if _, tool["fields"], problem = comment_of(r, e, "", nil); problem != "" {
 				return
 			}
-			for key, line in lines {
-				field := make(json.Object)
-				field["description"] = line
-				fields[key] = field
-			}
-			tool["fields"] = fields
 			tools[said[.Tool]] = tool
 			continue
 		}
@@ -707,7 +699,7 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 			it.schema["default"] = it.usual
 		}
 	}
-	lines: map[string]string
+	lines: json.Object
 	if act.about, lines, problem = comment_of(r, e, act.name, takes); problem != "" {
 		return
 	}
@@ -715,8 +707,10 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 		return fmt.aprintf("%s: %s needs a comment above it that says what it does", at, act.name)
 	}
 	for &it in takes {
-		if text := lines[it.name]; text != "" {
-			it.schema["description"] = text
+		if line, there := lines[it.name].(json.Object); there {
+			for key, value in line {
+				it.schema[key] = value
+			}
 		}
 	}
 	act.takes = takes
@@ -729,9 +723,9 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 // "example: 3 -> paused" or "wrong: 99 -> no job". A line goes on until the next
 // one of these or an empty one.
 @(private)
-comment_of :: proc(r: ^Reader, e: doc.Entity, part: string, takes: []Taken) -> (about: string, lines: map[string]string, problem: string) {
+comment_of :: proc(r: ^Reader, e: doc.Entity, part: string, takes: []Taken) -> (about: string, lines: json.Object, problem: string) {
 	at := placed(r, e)
-	lines = make(map[string]string)
+	lines = make(json.Object)
 	text := strings.builder_make()
 	key := ""
 	for whole in strings.split_lines(strings.trim_space(doc.from_string(r.h, e.docs)), context.temp_allocator) {
@@ -746,7 +740,9 @@ comment_of :: proc(r: ^Reader, e: doc.Entity, part: string, takes: []Taken) -> (
 				}
 				key = ""
 			} else if key != "" {
-				lines[key] = strings.concatenate({lines[key], " ", line})
+				said := lines[key].(json.Object)
+				said["description"] = strings.trim_space(fmt.aprintf("%s %s", wire.str(lines[key], "description"), line))
+				lines[key] = said
 			} else {
 				said := strings.to_string(text)
 				fmt.sbprintf(&text, "%s%s", " " if said != "" && !strings.has_suffix(said, "\n") else "", line)
@@ -767,27 +763,28 @@ comment_of :: proc(r: ^Reader, e: doc.Entity, part: string, takes: []Taken) -> (
 			continue
 		}
 		known := part == ""
-		for &it in takes {
-			if it.name != name {
-				continue
-			}
-			known = true
-			low, _, high := strings.partition(strings.trim(bounds, "()"), "..")
-			for bound, i in ([]string{low, high}) {
-				if bound != "" {
-					n := constant(r, bound)
-					if n == nil {
-						return "", nil, fmt.aprintf("%s: the bounds of %s are numbers: %s (1..30): …", at, name, name)
-					}
-					it.schema["minimum" if i == 0 else "maximum"] = n
-				}
-			}
+		for it in takes {
+			known ||= it.name == name
 		}
 		if !known {
 			return "", nil, fmt.aprintf("%s: the comment says what %q is, and there is no parameter of that name", at, name)
 		}
+		said := make(json.Object)
+		if rest != "" {
+			said["description"] = strings.clone(rest)
+		}
+		low, _, high := strings.partition(strings.trim(bounds, "()"), "..")
+		for bound, i in ([]string{low, high}) {
+			if bound != "" {
+				n := constant(r, bound)
+				if n == nil {
+					return "", nil, fmt.aprintf("%s: the bounds of %s are numbers: %s (1..30): …", at, name, name)
+				}
+				said["minimum" if i == 0 else "maximum"] = n
+			}
+		}
 		key = strings.clone(name)
-		lines[key] = strings.clone(rest)
+		lines[key] = said
 	}
 	return strings.trim_space(strings.to_string(text)), lines, ""
 }

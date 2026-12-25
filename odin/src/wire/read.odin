@@ -25,28 +25,42 @@ enum_word :: proc(name: string, allocator := context.temp_allocator) -> string {
 }
 
 // TIME_WORD is what a time.Duration is to look like, as a pattern.
-TIME_WORD :: "^[0-9]+(ms|s|m|h)$"
+TIME_WORD :: "^([0-9]+(ms|s|m|h|d))+$"
 
+// duration reads 500ms, 30s, 5m, 1h30m or 2d.
 duration :: proc(text: string) -> (length: time.Duration, ok: bool) {
-	digits := 0
-	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
-		digits += 1
+	rest := text
+	for rest != "" {
+		digits, letters := 0, 0
+		for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+			digits += 1
+		}
+		for digits + letters < len(rest) && rest[digits + letters] >= 'a' {
+			letters += 1
+		}
+		number := strconv.parse_i64_of_base(rest[:digits], 10) or_return
+		unit: time.Duration
+		switch rest[digits:][:letters] {
+		case "ms":
+			unit = time.Millisecond
+		case "s":
+			unit = time.Second
+		case "m":
+			unit = time.Minute
+		case "h":
+			unit = time.Hour
+		case "d":
+			unit = 24 * time.Hour
+		case:
+			return 0, false
+		}
+		if digits > 18 || number > i64(max(time.Duration) - length) / i64(unit) {
+			return 0, false
+		}
+		length += unit * time.Duration(number)
+		rest = rest[digits + letters:]
 	}
-	number := strconv.parse_int(text[:digits], 10) or_return
-	unit: time.Duration
-	switch text[digits:] {
-	case "ms":
-		unit = time.Millisecond
-	case "s":
-		unit = time.Second
-	case "m":
-		unit = time.Minute
-	case "h":
-		unit = time.Hour
-	case:
-		return
-	}
-	return unit * time.Duration(number), i64(number) <= i64(max(time.Duration)) / i64(unit)
+	return length, text != ""
 }
 
 @(private)
