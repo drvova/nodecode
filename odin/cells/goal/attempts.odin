@@ -85,8 +85,9 @@ excluded :: proc(g: ^Goal) -> string {
 
 // snapshot_script prints the commit of the folder as it stands: tracked files as
 // they are and untracked ones, what git ignores left out. It has an index of its
-// own, so the person's index, files and branches stay as they are.
-snapshot_script :: proc(g: ^Goal) -> string {
+// own, so the person's index, files and branches stay as they are. What a commit
+// it is `since` has counts as tracked, whatever is ignored by now.
+snapshot_script :: proc(g: ^Goal, since := "", index := "index") -> string {
 	return fmt.tprintf(
 		`mkdir -p %s || exit
 GIT_INDEX_FILE=%s
@@ -95,13 +96,14 @@ export GIT_INDEX_FILE GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_CO
 rm -f "$GIT_INDEX_FILE"
 parent=
 if git rev-parse -q --verify HEAD >/dev/null; then parent='-p HEAD'; git read-tree HEAD || exit; fi
-git add -A %s || exit
+%sgit add -A %s || exit
 tree=$(git write-tree) || exit
 rm -f "$GIT_INDEX_FILE"
 git commit-tree "$tree" $parent -m %s
 `,
 		cell.shell_word(copies(g)),
-		cell.shell_word(fmt.tprintf("%s/index", copies(g))),
+		cell.shell_word(fmt.tprintf("%s/%s", copies(g), index)),
+		fmt.tprintf("git read-tree %s || exit\n", since) if since != "" else "",
 		excluded(g),
 		cell.shell_word(fmt.tprintf("%s: the folder its attempts start from", g.id)),
 	)

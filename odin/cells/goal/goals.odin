@@ -58,6 +58,8 @@ Goal :: struct {
 	start, best, noise:            f64,
 	tries:                         [dynamic]Try,
 	before, after:                 string,
+	// What the last try changed could not be put back, and is in the folder.
+	stuck:                         bool,
 	// The line that stands for it.
 	row:                           string `json:"-"`,
 

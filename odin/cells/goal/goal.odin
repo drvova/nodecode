@@ -94,8 +94,10 @@ command_goal :: proc(args: string) -> cell.Answer {
 	return fmt.tprintf("%s\n%s", said, "the attempts start as soon as the session is idle" if request.ways > 1 else "its first turn starts as soon as the session is idle")
 }
 
-// on_turn notes that a turn was cancelled, and has `every_step` look.
+// on_turn notes that a turn was cancelled, and what a try left, and has
+// `every_step` look.
 on_turn :: proc(turn: cell.Turn) {
+	note_end(turn.id)
 	sync.guard(&lock)
 	for g in goals {
 		if is_done(g) {

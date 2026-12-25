@@ -77,7 +77,7 @@ step_measured :: proc(g: ^Goal) -> Step {
 		return close_try(g)
 	}
 	if g.turn == "" {
-		return give_try(g)
+		return open_again(g)
 	}
 	given := cell.turn(g.turn)
 	if under_way(g, given, g.session) {
@@ -89,7 +89,7 @@ step_measured :: proc(g: ^Goal) -> Step {
 			return judge_try(g, given)
 		}
 		fallthrough
-	case .Cancelled, .Withdrawn, .Failed:
+	case .Cancelled, .Failed:
 		left, problem := put_back(g)
 		if problem == "" {
 			forget_try(g)
@@ -101,17 +101,29 @@ step_measured :: proc(g: ^Goal) -> Step {
 		if given.stage == .Failed {
 			how, why = .Failed, fmt.tprintf("its turn failed: %s", given.reason)
 		}
+		note_stuck(g)
 		finish(g, how, fmt.tprintf("%s%s%s", why, "\n" if problem != "" else "", problem))
 		return .Went_On
+	case .Withdrawn:
+		// It never ran.
+		forget_try(g)
+		finish(g, .Cancelled, "a turn was stopped")
+		return .Went_On
 	}
-	return again(g, "its turn did not begin", give_try)
+	return again(g, "its turn did not begin", open_again)
+}
+
+// open_again is for a try whose turn never began: the folder may be another by now.
+open_again :: proc(g: ^Goal) -> Step {
+	forget_try(g)
+	return open_try(g)
 }
 
 // open_try measures where it begins, or ends it, or has the next try begin from
 // the folder as it stands.
 open_try :: proc(g: ^Goal) -> Step {
 	about, there := cell.session(g.session)
-	if !there || cell.busy(about) {
+	if !there || cell.busy(about) || is_unsettled(g.session) {
 		return .Idle
 	}
 	if !g.started {
@@ -134,6 +146,10 @@ open_try :: proc(g: ^Goal) -> Step {
 		finish(g, .Failed, problem)
 		return .Went_On
 	}
+	// What another turn did meanwhile would pass for the try's.
+	if after := cell.session(g.session); cell.busy(after) || after.turn != about.turn {
+		return .Idle if cell.busy(after) else .Went_On
+	}
 	{
 		sync.guard(&lock)
 		if g.end != .None {
@@ -143,6 +159,18 @@ open_try :: proc(g: ^Goal) -> Step {
 		save(g)
 	}
 	return give_try(g)
+}
+
+// is_unsettled says whether a goal of the session that ended has its try in the
+// folder yet.
+is_unsettled :: proc(session: string) -> bool {
+	sync.guard(&lock)
+	for g in goals {
+		if g.session == session && g.end != .None && g.before != "" {
+			return true
+		}
+	}
+	return false
 }
 
 give_try :: proc(g: ^Goal) -> Step {
@@ -162,6 +190,7 @@ give_try :: proc(g: ^Goal) -> Step {
 judge_try :: proc(g: ^Goal, given: cell.Turn) -> Step {
 	// At once: what changes from here on is somebody else's.
 	if problem := note_after(g); problem != "" {
+		note_stuck(g)
 		finish(g, .Failed, problem)
 		return .Went_On
 	}
@@ -171,6 +200,7 @@ judge_try :: proc(g: ^Goal, given: cell.Turn) -> Step {
 	}
 	changed, problem := differences(g, g.before, g.after)
 	if problem != "" {
+		note_stuck(g)
 		finish(g, .Failed, problem)
 		return .Went_On
 	}
@@ -213,6 +243,7 @@ judged :: proc(g: ^Goal) -> bool {
 close_try :: proc(g: ^Goal) -> Step {
 	left, problem := put_back(g)
 	if problem != "" {
+		note_stuck(g)
 		finish(g, .Failed, problem)
 		return .Went_On
 	}
@@ -224,6 +255,12 @@ close_try :: proc(g: ^Goal) -> Step {
 	return .Went_On
 }
 
+// note_stuck has it told that an open try is in the folder yet.
+note_stuck :: proc(g: ^Goal) {
+	sync.guard(&lock)
+	g.stuck = g.before != ""
+}
+
 forget_try :: proc(g: ^Goal) {
 	sync.guard(&lock)
 	g.before, g.after = "", ""
@@ -232,10 +269,12 @@ forget_try :: proc(g: ^Goal) {
 
 // settle puts back the try that was open when its goal ended.
 settle :: proc(g: ^Goal) -> Step {
-	if g.turn != "" && under_way(g, cell.turn(g.turn), g.session) {
+	given := cell.turn(g.turn)
+	if g.turn != "" && under_way(g, given, g.session) {
 		return .Idle
 	}
-	if g.turn != "" && (g.end == .Stopped || g.end == .Replaced) {
+	ran := given.stage == .Completed || given.stage == .Cancelled || given.stage == .Failed
+	if ran && (g.end == .Stopped || g.end == .Replaced) {
 		problem := note_after(g)
 		left: string
 		changed: []Change
@@ -244,6 +283,7 @@ settle :: proc(g: ^Goal) -> Step {
 			left, problem = put_back(g)
 		}
 		if problem != "" {
+			note_stuck(g)
 			nc.notice(fmt.tprintf("[goal] %s", problem), .Warning)
 		} else if len(changed) > 0 {
 			nc.notice(fmt.tprintf("[goal] the try that was under way is put back%s", but_for(left)))
@@ -396,13 +436,19 @@ named_files :: proc(command, top, prefix: string) -> []string {
 }
 
 // RAW has git take files as they are, whatever a repository would have it do to
-// their line endings, so that what is put back is the same to the byte.
-RAW :: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false GIT_ATTR_SOURCE=$(git hash-object -t tree /dev/null) || exit
-export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_ATTR_SOURCE
+// their line endings, so that what is put back is the same to the byte. A git
+// before 2.41, and .git/info/attributes in any, have their way all the same, which
+// back_script undoes. No hook of the person's runs.
+RAW :: `GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=core.fsmonitor GIT_CONFIG_VALUE_2=false GIT_ATTR_SOURCE=$(git hash-object -t tree /dev/null) || exit
+export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 GIT_CONFIG_KEY_2 GIT_CONFIG_VALUE_2 GIT_ATTR_SOURCE
 `
 
 snapshot :: proc(g: ^Goal) -> (commit, problem: string) {
-	said, code, late := shell(fmt.tprintf("%s%s", RAW, snapshot_script(g)), g.top, true)
+	script := fmt.tprintf("%s%s", RAW, snapshot_script(g, g.before))
+	if g.before == "" {
+		script = fmt.tprintf("mkdir -p %s && git ls-files -z --others --ignored --exclude-standard --directory >%s || exit\n%s", cell.shell_word(copies(g)), cell.shell_word(ignored_file(g)), script)
+	}
+	said, code, late := shell(script, g.top, true)
 	commit = strings.trim_space(said)
 	if code != 0 || late {
 		return "", fmt.tprintf("the folder could not be copied: %s", cell.clip(cell.one_line(commit), 300))
@@ -410,16 +456,91 @@ snapshot :: proc(g: ^Goal) -> (commit, problem: string) {
 	return
 }
 
-// note_after keeps the folder as the turn left it, once.
+// ignored_file names what git ignored ahead of the open try. A try may have
+// changed that, and nothing of it is the try's to take away.
+ignored_file :: proc(g: ^Goal) -> string {
+	return fmt.tprintf("%s/ignored", copies(g))
+}
+
+// read_ignored reads that. A folder stands for all in it, unless what is in it
+// is named too: then new files there were none that are ignored.
+read_ignored :: proc(text: string) -> []string {
+	list := make([dynamic]string, context.temp_allocator)
+	rest := text
+	for path in strings.split_iterator(&rest, "\x00") {
+		if len(list) > 0 && strings.has_suffix(list[len(list) - 1], "/") && strings.has_prefix(path, list[len(list) - 1]) {
+			pop(&list)
+		}
+		if path != "" {
+			append(&list, path)
+		}
+	}
+	return list[:]
+}
+
+was_ignored :: proc(ignored: []string, path: string) -> bool {
+	for each in ignored {
+		if each == path || strings.has_suffix(each, "/") && strings.has_prefix(path, each) {
+			return true
+		}
+	}
+	return false
+}
+
+// note_end keeps the folder as a try's turn left it. It runs on the session's own
+// thread, ahead of what waits there, while `every_step` may be busy for minutes:
+// what somebody does meanwhile is not the try's.
+note_end :: proc(turn: string) {
+	g: ^Goal
+	script, top, before: string
+	{
+		sync.guard(&lock)
+		for each in goals {
+			if each.aim != .None && each.turn == turn && each.before != "" && each.after == "" {
+				g = each
+				script = fmt.tprintf("( %s%s ) 2>/dev/null", RAW, snapshot_script(g, g.before, "index.end"))
+				top, before = strings.clone(g.top, context.temp_allocator), strings.clone(g.before, context.temp_allocator)
+			}
+		}
+	}
+	if g == nil {
+		return
+	}
+	said, code := nc.sh_status(script, top, END_SECONDS)
+	if code != 0 {
+		// `every_step` does it then.
+		return
+	}
+	sync.guard(&lock)
+	if slice.contains(goals[:], g) && g.turn == turn && g.before == before && g.after == "" {
+		g.after = kept(g, strings.trim_space(said))
+		save(g)
+	}
+}
+
+// nodecode gives up on an on_turn after 30 s.
+END_SECONDS :: 25
+
+// note_after keeps the folder as the turn left it, once, for a turn whose end
+// `note_end` did not hear or was too slow for.
 note_after :: proc(g: ^Goal) -> (problem: string) {
 	if g.after != "" {
+		return
+	}
+	if about := cell.session(g.session); about.turn != g.turn {
+		sync.guard(&lock)
+		if g.after == "" {
+			return "what the try changed is not put back: the session went on before it could be told apart"
+		}
 		return
 	}
 	commit: string
 	if commit, problem = snapshot(g); problem == "" {
 		sync.guard(&lock)
-		g.after = kept(g, commit)
-		save(g)
+		if g.after == "" {
+			g.after = kept(g, commit)
+			save(g)
+		}
 	}
 	return
 }
@@ -470,7 +591,11 @@ put_back :: proc(g: ^Goal) -> (left, problem: string) {
 	if since, problem = differences(g, g.before, now); problem != "" {
 		return
 	}
-	script, others := back_script(made, since, g.prefix)
+	named, unread := os.read_entire_file(ignored_file(g), context.temp_allocator)
+	if unread != nil {
+		return "", "the try could not be put back: what git ignored ahead of it is not known"
+	}
+	script, others := back_script(made, since, read_ignored(string(named)), g.prefix)
 	left = strings.join(others, ", ", context.temp_allocator)
 	if script == "" {
 		return
@@ -479,7 +604,7 @@ put_back :: proc(g: ^Goal) -> (left, problem: string) {
 	if err := os.write_entire_file(at, script); err != nil {
 		return "", fmt.tprintf("the try could not be put back: %v", err)
 	}
-	if said, code, late := shell(fmt.tprintf("sh %s", cell.shell_word(at)), g.top, true); code != 0 || late {
+	if said, code, late := shell(fmt.tprintf("%ssh %s", RAW, cell.shell_word(at)), g.top, true); code != 0 || late {
 		return "", fmt.tprintf("the try could not be put back whole: %s. In git the folder as it was before is %s", cell.clip(cell.one_line(said), 300), g.before)
 	}
 	return
@@ -487,8 +612,9 @@ put_back :: proc(g: ^Goal) -> (left, problem: string) {
 
 // back_script undoes what a try made. `since` is how the folder differs by now
 // from what it was: a file that is not in it is back already, and one that is
-// there in another way than the try left it is somebody else's.
-back_script :: proc(made, since: []Change, prefix: string) -> (script: string, left: []string) {
+// there in another way than the try left it is somebody else's. One that was
+// ignored was there before, though it looks as if the try had made it.
+back_script :: proc(made, since: []Change, ignored: []string, prefix: string) -> (script: string, left: []string) {
 	b := strings.builder_make(context.temp_allocator)
 	others := make([dynamic]string, context.temp_allocator)
 	now := make(map[string]Change, context.temp_allocator)
@@ -499,7 +625,7 @@ back_script :: proc(made, since: []Change, prefix: string) -> (script: string, l
 	for writing in ([]bool{false, true}) {
 		for c in made {
 			n, differs := now[c.path]
-			if !differs || c.old_mode == "160000" || c.new_mode == "160000" || writing != (c.old_mode != "000000") {
+			if !differs || c.old_mode == "160000" || c.new_mode == "160000" || writing != (c.old_mode != "000000") || !writing && was_ignored(ignored, c.path) {
 				continue
 			}
 			if n.new != c.new || n.new_mode != c.new_mode {
@@ -509,6 +635,13 @@ back_script :: proc(made, since: []Change, prefix: string) -> (script: string, l
 			file := cell.shell_word(fmt.tprintf("./%s", c.path))
 			if !writing {
 				fmt.sbprintf(&b, "rm -f %s || bad=1\n", file)
+				for other in made {
+					if other.old_mode != "000000" && strings.has_prefix(c.path, fmt.tprintf("%s/", other.path)) {
+						// Its folder took a file's place. One with more in it stays.
+						fmt.sbprintf(&b, "rmdir -p %s 2>/dev/null\n", cell.shell_word(fmt.tprintf("./%s", c.path[:strings.last_index_byte(c.path, '/')])))
+						break
+					}
+				}
 				continue
 			}
 			if at := strings.last_index_byte(c.path, '/'); at >= 0 && c.new_mode == "000000" {
@@ -521,8 +654,9 @@ back_script :: proc(made, since: []Change, prefix: string) -> (script: string, l
 				fmt.sbprintf(&b, "ln -s \"$(git cat-file blob %s)\" %s || bad=1\n", c.old, file)
 				continue
 			}
-			// Into the file that is there, whose rights then stay.
-			fmt.sbprintf(&b, "git cat-file blob %s >%s || bad=1\n", c.old, file)
+			// Into the file that is there, whose rights then stay. What git makes of a
+			// file on its way in is undone on its way out.
+			fmt.sbprintf(&b, "git cat-file --filters --path=%s %s >%s || bad=1\n", cell.shell_word(c.path), c.old, file)
 			if c.old_mode != c.new_mode {
 				fmt.sbprintf(&b, "chmod %s %s || bad=1\n", "+x" if c.old_mode == "100755" else "-x", file)
 			}
@@ -589,6 +723,8 @@ outcome :: proc(g: ^Goal) -> string {
 	switch {
 	case !g.started:
 		return "nothing was measured"
+	case g.stuck:
+		return fmt.tprintf("measured %s -> %s (%s is better) in %s; what the last try changed is still in the folder", number_text(g.start), number_text(g.best), aim_name(g), counted_tries(len(g.tries)))
 	case g.best == g.start:
 		return fmt.tprintf("measured %s (%s is better), and no better in %s; the folder is as it was%s", number_text(g.start), aim_name(g), counted_tries(len(g.tries)), last)
 	}

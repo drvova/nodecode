@@ -5463,6 +5463,117 @@ def measure(run, env, root):
     assert read("number") == "790\n" and not os.path.exists(folder + "/waits")
 
 
+def put_back(run, env, root):
+    """What a try without a gain leaves of files that are none of it."""
+    server = Server(("127.0.0.1", 0), Worker)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(re.sub(r"127\.0\.0\.1:\d+/v1\"", f'127.0.0.1:{server.server_port}/v1"', text))
+    assert "goal is on" in run("cells", "goal", "on").stdout
+    data = posixpath.join(root, ".nodecode/odin/data/goal")
+    elsewhere = posixpath.join(root, "elsewhere")
+    folder = posixpath.join(root, "repository")
+    os.makedirs(elsewhere)
+    os.makedirs(folder)
+
+    def git(*words):
+        done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.invalid", *words], cwd=folder, env=env, text=True, capture_output=True)
+        assert done.returncode == 0, done
+
+    def write(name, text):
+        with open(posixpath.join(folder, name), "w", newline="") as f:
+            f.write(text)
+
+    def read(name):
+        with open(posixpath.join(folder, name), newline="") as f:
+            return f.read()
+
+    def slash(client, line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def told(client, text):
+        return client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 60)[0]
+
+    git("init", "-q")
+    # The line endings are made anew at a checkout, and what is ignored is not git's.
+    write(".git/info/attributes", "win.txt eol=crlf\n")
+    write(".gitignore", "secret\n")
+    write("win.txt", "one\r\ntwo\r\n")
+    write("plain", "a file\n")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+    write("secret", "the only copy\n")
+    write("loose", "not told to git\n")
+    hooked = posixpath.join(root, "hooked")
+    write(".git/hooks/post-index-change", f"#!/bin/sh\n: >'{hooked}'\n")
+    os.chmod(folder + "/.git/hooks/post-index-change", 0o755)
+    client = Program(env, folder, "rpc")
+    client.until(lambda m: "session_id" in m)
+    Worker.works["be tidier"] = lambda prompt: evaluate('_ = nc.sh("echo loose >.gitignore; echo worse >loose; echo worse >win.txt; rm plain; mkdir -p plain/in; echo x >plain/in/x")')
+    slash(client, 'goal measure "echo 5" lower turns 1 be tidier')
+    ending = told(client, "Goal ended")
+    assert "the one try is done: measured 5 (lower is better), and no better in 1 try; the folder is as it was" in str(ending), ending
+    assert read("secret") == "the only copy\n"
+    assert (read(".gitignore"), read("loose"), read("win.txt"), read("plain")) == ("secret\n", "not told to git\n", "one\r\ntwo\r\n", "a file\n")
+    assert not os.path.exists(hooked)
+
+    # The cell is busy with another goal as the try ends, and the person goes on meanwhile.
+    held = posixpath.join(root, "held")
+    checking = posixpath.join(root, "checking")
+    write("waits", "")
+    with open(held, "w"):
+        pass
+    Worker.works["be faster"] = lambda prompt: evaluate('_ = nc.sh("echo slower >loose; while test -e waits; do sleep 0.05; done")')
+    Worker.works["be right"] = lambda prompt: "done"
+    slash(client, 'goal measure "echo 5" lower turns 1 be faster')
+    eventually(lambda: read("loose") == "slower\n")
+    other = Program(env, elsewhere, "rpc")
+    other.until(lambda m: "session_id" in m)
+    slash(other, f'goal check ": >{checking}; while test -e {held}; do sleep 0.05; done" be right')
+    eventually(lambda: os.path.exists(checking))
+    os.remove(folder + "/waits")
+
+    def noted():
+        for name in os.listdir(data):
+            if name.endswith(".json"):
+                with open(posixpath.join(data, name)) as f:
+                    if (kept := json.load(f))["condition"] == "be faster" and kept["after"]:
+                        return True
+
+    eventually(noted)
+    write("mine", "the person's\n")
+    write("loose", "the person's\n")
+    os.remove(held)
+    ending = told(client, "Goal ended")
+    assert "but not loose, which changed meanwhile" in str(ending), ending
+    assert (read("mine"), read("loose")) == ("the person's\n", "the person's\n")
+
+    # The person's prompt comes while the folder is noted ahead of a try, which then waits.
+    slow = posixpath.join(root, "slow")
+    noting = posixpath.join(root, "noting")
+    git("config", "filter.slow.clean", f": >'{noting}'; while test -e '{slow}'; do sleep 0.05; done; cat")
+    with open(slow, "w"):
+        pass
+    write("slowly", "a file\n")
+    write(".git/info/attributes", "win.txt eol=crlf\nslowly filter=slow\n")
+    Worker.works["be last"] = lambda prompt: evaluate('_ = nc.sh("echo worse >loose")')
+    slash(client, 'goal measure "echo 5" lower turns 1 be last')
+    eventually(lambda: os.path.exists(noting))
+    client.say(type="start_turn", command_id="ahead", request={"prompt": evaluate('_ = nc.sh("echo asked for >theirs")')})
+    told(client, "turn.completed")
+    os.remove(slow)
+    ending = told(client, "Goal ended")
+    assert "the folder is as it was" in str(ending), ending
+    assert (read("theirs"), read("loose")) == ("asked for\n", "the person's\n")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -7940,7 +8051,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal, measure, check)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

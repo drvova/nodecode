@@ -338,19 +338,23 @@ and as a patch.
 **The number** (`measure.odin`), which the Lisp's cell has not. The command runs three
 times and the middle value counts: the last number of the last line it prints. Where it
 begins, the values' spread is the noise, and a gain has to be more. Before each try the
-folder is committed as for the ways, and once more as its turn ends. A try without a gain
-is put back from the first commit, file by file: one that is no longer as the turn left
-it is somebody else's by now, stays, and is named to the model and in `/goal`. What
-changed while the turn itself ran counts as the turn's, since a shell command may have
-written it. The files are taken and written as they are, without git's line endings or
-filters, into the file that is there, so its rights stay; a folder that a try made may
-stay empty. A try that changed a file among the command's words is put back unmeasured.
-It takes a turn but is none of the 5 tries in a row that end it. The repository, the
-command and its number are looked at first; the last two take as long as the command
-does, so they are refused in a notice and not in the answer to `/goal`. The verdict is in
-the goal's file ahead of the putting back, so a restart goes on from there; the model's
-turn that was cut off ends the goal, as with any other. The model's tool sets no such
-goal.
+folder is committed as for the ways, and once more as its turn ends, on the session's
+thread, so that nothing done after it is taken for the try's. A try without a gain is put
+back from the first commit, file by file: one that is no longer as the turn left it is
+somebody else's by now, stays, and is named to the model and in `/goal`. What changed
+while the turn itself ran counts as the turn's, since a shell command may have written it.
+Where nodecode came too late to see how a turn left the folder, nothing is put back, and
+the goal ends and says so. What git ignored ahead of a try is let be, whatever the try did
+to `.gitignore`. The files are taken as they are, without git's line endings or filters;
+where git insists on them, before 2.41 or by `.git/info/attributes`, it undoes them again.
+They are written into the file that is there, so its rights stay; a folder that a try made
+may stay empty. A try that changed a file among the command's words is put back
+unmeasured. It takes a turn but is none of the 5 tries in a row that end it. The
+repository, the command and its number are looked at first; the last two take as long as
+the command does, so they are refused in a notice and not in the answer to `/goal`. The
+verdict is in the goal's file ahead of the putting back, so a restart goes on from there;
+the model's turn that was cut off ends the goal, as with any other. The model's tool sets
+no such goal.
 
 **The end** is a notice to the operator, and the session's model is told of it once, as
 its next turn begins.

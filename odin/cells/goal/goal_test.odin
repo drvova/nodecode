@@ -131,6 +131,19 @@ test_a_gain_is_more_than_the_noise :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(said, "\n#1 · cache the table · 1204 -> 800 · kept\n#2 · unroll · 800 -> 803 · put back\n"), said)
 	testing.expect(t, strings.has_suffix(said, "\n#6 · cheat · the measure itself was changed · put back\n#7 · again · 800 -> 800 · put back, but not a.txt, which changed meanwhile"), said)
 	testing.expect_value(t, row_text(&g), "goal · 800 from 1204 · try 8 of 12")
+	g.stuck = true
+	testing.expect_value(t, outcome(&g), "measured 1204 -> 800 (higher is better) in 7 tries; what the last try changed is still in the folder")
+}
+
+@(test)
+test_what_was_ignored_is_not_the_try_s_to_take_away :: proc(t: ^testing.T) {
+	ignored := read_ignored("a/b/\x00a/b/z.o\x00nm/\x00secret\x00")
+	testing.expect(t, slice.equal(ignored, []string{"a/b/z.o", "nm/", "secret"}))
+	testing.expect(t, was_ignored(ignored, "nm/x/f") && was_ignored(ignored, "secret") && !was_ignored(ignored, "a/b/new") && !was_ignored(ignored, "secrets"))
+	made := read_changes(":000000 100644 00 s1 A\x00secret\x00:100644 000000 f1 00 D\x00x\x00:000000 100644 00 n1 A\x00x/in/n\x00")
+	script, left := back_script(made, made, ignored, "")
+	testing.expect(t, len(left) == 0)
+	testing.expect_value(t, script, "bad=0\nrm -f './x/in/n' || bad=1\nrmdir -p './x/in' 2>/dev/null\ngit cat-file --filters --path='x' f1 >'./x' || bad=1\nchmod -x './x' || bad=1\nexit $bad\n")
 }
 
 @(test)
@@ -139,13 +152,13 @@ test_only_what_the_try_left_is_put_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(made), 5)
 	// d is somebody else's by now, and e is back.
 	since := read_changes(":100644 100644 a1 a2 M\x00in/a\x00:000000 100644 00 b2 A\x00in/b's\x00:100755 000000 c1 00 D\x00in/c\x00:100644 100644 d1 d3 M\x00in/d\x00")
-	script, left := back_script(made, since, "in/")
+	script, left := back_script(made, since, nil, "in/")
 	testing.expect(t, slice.equal(left, []string{"d"}))
 	testing.expect_value(t, script, `bad=0
 rm -f './in/b'\''s' || bad=1
-git cat-file blob a1 >'./in/a' || bad=1
+git cat-file --filters --path='in/a' a1 >'./in/a' || bad=1
 mkdir -p './in' || bad=1
-git cat-file blob c1 >'./in/c' || bad=1
+git cat-file --filters --path='in/c' c1 >'./in/c' || bad=1
 chmod +x './in/c' || bad=1
 exit $bad
 `)
