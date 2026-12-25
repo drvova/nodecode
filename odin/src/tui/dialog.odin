@@ -38,6 +38,10 @@ Dialog_Kind :: enum {
 	// What fills the model's window: its parts, and what one of them holds.
 	Context,
 	Held,
+	// Signing in: the providers, the accounts of one, and a key for one.
+	Login,
+	Accounts,
+	Key,
 	// How the organism stands, and what was spent: a line for each fact.
 	Status,
 	Usage,
@@ -127,6 +131,8 @@ Dialog :: struct {
 	id, session, title, detail: string,
 	// What the title goes on with.
 	beside:  string,
+	// Accounts: the detail is the one that is about to be forgotten.
+	form:    Key_Form,
 	expires, came: time.Tick,
 	// Beside: the detail is why there is no answer.
 	bad:     bool,
@@ -158,6 +164,9 @@ DIALOGS := [Dialog_Kind]struct {
 	.Rename   = {"Name this session", "Type a new name", "name it", false, ""},
 	.Context  = {"Context", "", "look inside", false, ""},
 	.Held     = {"Context", "Search what it holds", "read it", false, ""},
+	.Login    = {"Sign in", "Search every provider by its name", "sign in", true, ""},
+	.Accounts = {"", "", "use it", true, ""},
+	.Key      = {"", "Paste the API key", "next", false, ""},
 	.Status   = {"Status", "", "details / refresh", false, ""},
 	.Usage    = {"Usage", "", "open session", false, ""},
 	.Generations = {},
@@ -238,6 +247,9 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 	case .Models:
 		d.loading = true
 		send(app, .Models, "list_models")
+	case .Login:
+		d.loading = true
+		send(app, .Logins, "list_logins")
 	case .Cells:
 		d.loading = true
 		send(app, .Cells, "list_cells")
@@ -455,6 +467,7 @@ close_dialog :: proc(app: ^App) {
 	delete(d.detail)
 	delete(d.beside)
 	delete(d.back)
+	close_key_form(&d.form)
 	forget_preview(&d.preview)
 	forget_mentions(&d.mentions)
 	d^ = {items = d.items, look = d.look, full = d.full}
@@ -636,7 +649,14 @@ fitting :: proc(d: ^Dialog) -> []int {
 		}
 		append(&found, i)
 	}
-	if d.kind == .Menu && len(words) > 0 {
+	if d.kind == .Login && len(words) == 0 {
+		for at := len(found) - 1; at >= 0; at -= 1 {
+			if item := d.items[found[at]]; !item.here && !slice.contains(FIRST_PROVIDERS, item.value) {
+				ordered_remove(&found, at)
+			}
+		}
+	}
+	if (d.kind == .Menu || d.kind == .Login) && len(words) > 0 {
 		rank_menu(d, found[:], words[0])
 	} else if by_use(d) {
 		slice.sort_by_with_data(found[:], used_later, d)
@@ -790,7 +810,16 @@ dialog_key :: proc(app: ^App, key: Key) {
 	case key.code == .Escape,
 	     is(k, key, .Sessions_Dialog) && d.kind == .Sessions,
 	     is(k, key, .History_Dialog) && d.kind == .History:
-		if d.within > 0 && d.kind == .Held {
+		if d.kind == .Accounts {
+			open_dialog(app, .Login)
+		} else if d.kind == .Key {
+			// To the accounts, if there are any.
+			if slice.contains(d.form.asks[:], ASK_NAME) {
+				open_accounts(app, d.form.provider)
+			} else {
+				open_dialog(app, .Login)
+			}
+		} else if d.within > 0 && d.kind == .Held {
 			part := d.within - 1
 			open_dialog(app, .Context)
 			d.at = part
@@ -825,6 +854,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 		sync.atomic_store(&d.local.stop, true)
 	case (d.kind == .Exec || d.kind == .Execs) && (ctrl && key.r == 'x' || key.code == .Delete):
 		stop_exec(app)
+	case d.kind == .Accounts && (ctrl && key.r == 'x' || key.code == .Delete):
+		drop_account(app)
 	case d.kind == .Question:
 		if n := int(key.r - '1'); key.code == .Rune && key.mods == {} && n >= 0 && n < len(d.items) {
 			d.at = n
@@ -880,6 +911,14 @@ dialog_choose :: proc(app: ^App) {
 		}
 		return
 	}
+	if d.kind == .Key {
+		take_key(app)
+		return
+	}
+	if d.kind == .Accounts {
+		choose_account(app)
+		return
+	}
 	if d.naming != "" {
 		name := strings.trim_space(said(&d.look))
 		send(app, .Rename, "slash", {"line", fmt.tprintf("rename %s", name)}, session = d.naming)
@@ -902,6 +941,10 @@ dialog_choose :: proc(app: ^App) {
 	}
 	if kind == .Context {
 		open_held(app, d.at)
+		return
+	}
+	if kind == .Login && value != OWN_SERVICE {
+		open_accounts(app, value)
 		return
 	}
 	if kind == .Held {
@@ -949,6 +992,8 @@ dialog_choose :: proc(app: ^App) {
 	lead := strings.clone(strings.trim_space(d.items[shown[d.at]].lead), context.temp_allocator)
 	close_dialog(app)
 	#partial switch kind {
+	case .Login:
+		sign_in(app)
 	case .Menu:
 		switch lead {
 		case "command":
@@ -1172,12 +1217,12 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	}
 	if searches {
 		end := right
-		if len(d.look.text) > 0 && d.naming == "" && d.kind != .Rename {
+		if len(d.look.text) > 0 && d.naming == "" && d.kind != .Rename && d.kind != .Key {
 			found := fmt.tprintf("%d found", len(shown))
 			end = max(right - width_of(found) - 2, x + 1)
 			put(s, end + 2, row, found, muted, right)
 		}
-		draw_search(app, x, row, end, "The new name" if d.naming != "" else about.look)
+		draw_search(app, x, row, end, "The new name" if d.naming != "" else key_look(d) if d.kind == .Key else about.look)
 		row += 1 + gap
 	}
 	for text_line, i in told {
@@ -1229,7 +1274,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		last += 1
 	}
 	d.top = clamp(clamp(d.top, last - rows + 1, max(chosen, last - rows + 1)), 0, max(count - rows, 0))
-	if count == 0 && d.kind != .Context && d.kind != .Rename {
+	if count == 0 && d.kind != .Context && d.kind != .Rename && d.kind != .Key {
 		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Looking in what was said…" if seeking(d) else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", muted, right)
 	}
 	end := right - (2 if needs > rows else 0)
@@ -1260,6 +1305,10 @@ dialog_title :: proc(app: ^App) -> string {
 	d := &app.dialog
 	title := DIALOGS[d.kind].title
 	#partial switch d.kind {
+	case .Key:
+		return fmt.tprintf("Add a key · %s", d.form.name)
+	case .Accounts:
+		return fmt.tprintf("Accounts · %s", d.title)
 	case .Held:
 		return fmt.tprintf("%s · %s · %d", title, CONTEXT_PARTS[d.within - 1], len(d.items))
 	case .Answer:
@@ -1310,6 +1359,9 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 		return told[:min(len(told), max(rows - len(d.items), 1))]
 	case .Context:
 		told := context_lines(app, width)
+		return told[:min(len(told), max(rows, 0))]
+	case .Accounts, .Key:
+		told := told_of_login(app, width)
 		return told[:min(len(told), max(rows, 0))]
 	case .Exec:
 		return exec_told(app, width)
@@ -1703,6 +1755,13 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 	if len(d.items) > 1 {
 		append(&hints, Hint{sign = "↑↓", does = "navigate"})
 	}
+	if d.kind == .Key && len(d.form.got) + 1 >= len(d.form.asks) {
+		enter = "save"
+	} else if name, on := stood_account(d); d.kind == .Accounts && !on {
+		enter = "add"
+	} else if on && name != "" {
+		append(&hints, hint(stop, "forget"))
+	}
 	if enter != "" {
 		append(&hints, hint({code = .Enter}, enter))
 	}
@@ -1727,7 +1786,7 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 	if !is_sheet(d.kind) && (d.full || over) {
 		of(&hints, k.actions[.Toggle_Dialog_Fullscreen], "restore" if d.full else "full screen")
 	}
-	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "back" if d.within > 0 else "close"))
+	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "back" if d.within > 0 || d.kind == .Accounts || d.kind == .Key else "close"))
 	return hints[:]
 }
 

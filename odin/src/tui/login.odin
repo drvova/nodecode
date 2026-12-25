@@ -1,0 +1,341 @@
+package tui
+
+import "../wire"
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+
+// Signing in: every provider in one list, the accounts of one, and the lines a
+// key is typed into.
+
+// The account's own service, which signs in with a browser.
+@(private)
+OWN_SERVICE :: "nodecode"
+// What it calls the key of its free models. It comes and goes with the other.
+@(private)
+OWN_FREE :: "nodecode-free"
+
+// Shown before anything is typed, with those there is a key for. The others are
+// found by their names.
+@(private)
+FIRST_PROVIDERS := []string{OWN_SERVICE, "anthropic", "openai", "google", "openrouter", "deepseek", "groq", "mistral", "xai"}
+
+// Key_Form is what is asked for to add an account, a line at a time: the blanks
+// of the address, the key, and a name when there is an account already.
+@(private)
+Key_Form :: struct {
+	provider, name, page: string,
+	asks, got:            [dynamic]string,
+}
+
+@(private)
+ASK_KEY :: "key"
+@(private)
+ASK_NAME :: "account"
+
+@(private)
+close_key_form :: proc(f: ^Key_Form) {
+	delete(f.provider)
+	delete(f.name)
+	delete(f.page)
+	for list in ([][]string{f.asks[:], f.got[:]}) {
+		for text in list {
+			delete(text)
+		}
+	}
+	delete(f.asks)
+	delete(f.got)
+	f^ = {}
+}
+
+// asking is what the line that is typed into is for.
+@(private)
+asking :: proc(d: ^Dialog) -> string {
+	return d.form.asks[len(d.form.got)] if d.kind == .Key && len(d.form.got) < len(d.form.asks) else ""
+}
+
+@(private)
+key_look :: proc(d: ^Dialog) -> string {
+	switch ask := asking(d); ask {
+	case ASK_KEY:
+		return "Paste the API key"
+	case ASK_NAME:
+		return "Name this account, such as work"
+	case "":
+		return ""
+	case:
+		return fmt.tprintf("Type %s", ask)
+	}
+}
+
+@(private)
+open_accounts :: proc(app: ^App, provider: string) {
+	// It may be the dialog's own.
+	id, title := strings.clone(provider), strings.clone(provider)
+	close_dialog(app)
+	d := &app.dialog
+	d.kind, d.loading = .Accounts, true
+	d.id, d.title = id, title
+	send(app, .Logins, "list_logins", {"provider", id})
+}
+
+@(private)
+open_key_form :: proc(app: ^App, login: wire.Value, first: bool) {
+	close_dialog(app)
+	d := &app.dialog
+	d.kind = .Key
+	f := &d.form
+	f.provider, f.name, f.page = strings.clone(wire.str(login, "id")), strings.clone(wire.str(login, "name")), strings.clone(wire.str(login, "page"))
+	for blank in wire.array(login, "blanks") {
+		append(&f.asks, strings.clone(wire.str(blank)))
+	}
+	append(&f.asks, strings.clone(ASK_KEY))
+	if !first {
+		append(&f.asks, strings.clone(ASK_NAME))
+	}
+}
+
+// take_key keeps the line that was typed, and sends them all after the last.
+@(private)
+take_key :: proc(app: ^App) {
+	d := &app.dialog
+	f := &d.form
+	typed := strings.trim_space(said(&d.look))
+	if typed == "" || d.loading || len(f.got) == len(f.asks) {
+		return
+	}
+	append(&f.got, strings.clone(typed))
+	empty(&d.look)
+	if len(f.got) < len(f.asks) {
+		return
+	}
+	d.loading = true
+	b := strings.builder_make(context.temp_allocator)
+	key, account: string
+	strings.write_string(&b, `"vars":{`)
+	for ask, i in f.asks {
+		switch ask {
+		case ASK_KEY:
+			key = f.got[i]
+		case ASK_NAME:
+			account = f.got[i]
+		case:
+			wire.str_member(&b, ask, f.got[i])
+		}
+	}
+	strings.write_byte(&b, '}')
+	send(app, .Login, "save_login", {"provider", f.provider}, {"account", account}, {"key", key}, raw = strings.to_string(b), text = f.provider)
+}
+
+// ask_key_again begins the form anew after a key was not taken.
+@(private)
+ask_key_again :: proc(app: ^App, provider: string) {
+	d := &app.dialog
+	if d.kind != .Key || d.form.provider != provider {
+		return
+	}
+	d.loading = false
+	for text in d.form.got {
+		delete(text)
+	}
+	clear(&d.form.got)
+}
+
+// login_changed goes back to the list after an account was added or dropped, or
+// with the first model still to be picked, on to those of the provider.
+@(private)
+login_changed :: proc(app: ^App, provider: string, response: wire.Value) {
+	notice(app, wire.str(response, "text"))
+	kind := app.dialog.kind
+	if kind != .Key && kind != .Accounts {
+		return
+	}
+	if kind == .Key && app.model == "" {
+		open_dialog(app, .Models)
+		set_text(&app.dialog.look, fmt.tprintf("%s/", provider))
+		return
+	}
+	if kind == .Accounts {
+		for login in wire.array(response, "logins") {
+			if wire.str(login, "id") == provider && has_key(login) {
+				fill_accounts(app, login)
+				return
+			}
+		}
+	}
+	close_dialog(app)
+	app.dialog.kind = .Login
+	fill_logins(app, response)
+}
+
+@(private)
+has_key :: proc(login: wire.Value) -> bool {
+	return len(wire.array(login, "accounts")) > 0 || wire.str(login, "from") != ""
+}
+
+@(private)
+fill_logins :: proc(app: ^App, response: wire.Value) {
+	d := &app.dialog
+	if only := wire.str(response, "only"); only != "" {
+		if d.kind != .Accounts || d.id != only {
+			return
+		}
+		for login in wire.array(response, "logins") {
+			if has_key(login) {
+				fill_accounts(app, login)
+			} else {
+				open_key_form(app, login, true)
+			}
+			return
+		}
+		close_dialog(app)
+		notice(app, fmt.tprintf("no key can be saved for %s", only), bad = true)
+		return
+	}
+	if d.kind != .Login {
+		return
+	}
+	d.loading = false
+	stood := strings.clone(d.items[d.at].value if d.at < len(d.items) else "", context.temp_allocator)
+	clear_items(d)
+	own := false
+	row :: proc(d: ^Dialog, login: wire.Value) {
+		id, name := wire.str(login, "id"), wire.str(login, "name")
+		if id == OWN_SERVICE {
+			offer(d, id, "nodecode.ai", "your account, in a browser", here = has_key(login)).aside = strings.clone("signed in" if has_key(login) else "")
+			return
+		}
+		about := id
+		if models := wire.integer(login, "models"); models > 0 {
+			about = fmt.tprintf("%s · %d model%s", id, models, "" if models == 1 else "s")
+		}
+		item := offer(d, id, name, about, here = has_key(login))
+		if accounts := wire.array(login, "accounts"); wire.str(login, "from") != "" {
+			item.aside = strings.clone(wire.str(login, "from"))
+		} else if len(accounts) == 1 {
+			item.aside = strings.clone(wire.str(accounts[0]))
+		} else if len(accounts) > 1 {
+			item.aside = fmt.aprintf("%s · %d accounts", wire.str(accounts[0]), len(accounts))
+		}
+	}
+	for login in wire.array(response, "logins") {
+		own |= wire.str(login, "id") == OWN_SERVICE
+		if wire.str(login, "id") != OWN_FREE {
+			row(d, login)
+		}
+	}
+	if !own {
+		offer(d, OWN_SERVICE, "nodecode.ai", "your account, in a browser")
+	}
+	delete(d.beside)
+	d.beside = fmt.aprintf("%d providers", len(d.items))
+	// The account's own service, those there is a key for, those most know, the rest.
+	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {
+		place :: proc(item: Item) -> int {
+			if item.value == OWN_SERVICE {
+				return 0
+			}
+			if item.here {
+				return 1
+			}
+			at, first := slice.linear_search(FIRST_PROVIDERS, item.value)
+			return 2 + (at if first else len(FIRST_PROVIDERS))
+		}
+		return place(a) < place(b)
+	})
+	d.at = 0
+	for n, i in fitting(d) {
+		if d.items[n].value == stood {
+			d.at = i
+		}
+	}
+}
+
+// fill_accounts has an account's name as its row's value; the others have none.
+@(private)
+fill_accounts :: proc(app: ^App, login: wire.Value) {
+	d := &app.dialog
+	d.loading = false
+	keep(&d.title, wire.str(login, "name"))
+	clear_items(d)
+	in_use := wire.at(login, "in_use").(bool) or_else false
+	if from := wire.str(login, "from"); from != "" {
+		offer(d, "", from, "in use; it is changed there, not here", here = true).still = true
+	}
+	for account, i in wire.array(login, "accounts") {
+		offer(d, wire.str(account), wire.str(account), "", here = i == 0 && in_use)
+	}
+	offer(d, "", "Add an account", "")
+	d.at = 0
+	stand_on_here(d)
+}
+
+@(private)
+stood_account :: proc(d: ^Dialog) -> (name: string, ok: bool) {
+	if d.kind != .Accounts || d.at >= len(d.items) || d.items[d.at].value == "" {
+		return
+	}
+	return d.items[d.at].value, true
+}
+
+@(private)
+choose_account :: proc(app: ^App) {
+	d := &app.dialog
+	if name, is_account := stood_account(d); is_account {
+		if !d.items[d.at].here {
+			send(app, .Login, "use_login", {"provider", d.id}, {"account", name}, text = d.id)
+		}
+	} else if d.at < len(d.items) && !d.items[d.at].still {
+		send(app, .Add_Login, "list_logins", {"provider", d.id})
+	}
+}
+
+// drop_account forgets the account stood on, at the second press.
+@(private)
+drop_account :: proc(app: ^App) {
+	d := &app.dialog
+	name, is_account := stood_account(d)
+	if !is_account {
+		return
+	}
+	if d.detail != name {
+		keep(&d.detail, name)
+		return
+	}
+	keep(&d.detail, "")
+	send(app, .Login, "drop_login", {"provider", d.id}, {"account", name}, text = d.id)
+}
+
+// told_of_login is what stands over the rows of an account's dialogs.
+@(private)
+told_of_login :: proc(app: ^App, width: int) -> []Line {
+	d, p := &app.dialog, &app.palette
+	context.allocator = context.temp_allocator
+	lines := make([dynamic]Line)
+	add :: proc(lines: ^[dynamic]Line, text: string, tone: Style, width: int) {
+		for line in wrap(one(text, tone), width) {
+			append(lines, line)
+		}
+	}
+	muted := Style{fg = p[.Muted].fg}
+	if d.kind == .Accounts {
+		if name, on := stood_account(d); on && d.detail == name {
+			add(&lines, fmt.tprintf("Press Ctrl+X again to forget %s here. The key itself stays good.", name), {fg = p[.Danger].fg}, width)
+		}
+		return lines[:]
+	}
+	if d.loading {
+		add(&lines, fmt.tprintf("Asking %s whether it knows the key…", d.form.name), muted, width)
+		return lines[:]
+	}
+	if len(d.form.asks) > 1 {
+		add(&lines, fmt.tprintf("%d of %d", len(d.form.got) + 1, len(d.form.asks)), muted, width)
+	}
+	if asking(d) == ASK_KEY {
+		if d.form.page != "" {
+			add(&lines, fmt.tprintf("About its models and keys: %s", d.form.page), muted, width)
+		}
+		add(&lines, "It is kept in auth.json, for your eyes alone, and is not shown again.", muted, width)
+	}
+	return lines[:]
+}

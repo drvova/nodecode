@@ -570,8 +570,8 @@ Way :: struct {
 
 @(private)
 WAYS := [?]Way {
-	{"/login", "Sign in to nodecode.ai in a browser"},
-	{"/models", "Pick one, with an API key in the environment"},
+	{"/login", "Sign in: nodecode.ai, or any provider with an API key"},
+	{"/models", "Pick one of those there is a key for"},
 	{"/import", "Bring over another agent's keys and settings"},
 }
 

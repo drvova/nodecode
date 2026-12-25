@@ -282,21 +282,47 @@ credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: st
 		}
 	}
 	if key = first_set(configured, wire.str(home.auth, "api_keys", p.id, "key")); key == "" {
-		key = env(environment_key(p))
+		key = env(environment_key(home, p))
 	}
 	return key if key != "" else "public", ""
 }
 
 // environment_key is the variable that holds a provider's key, empty when none does.
 @(private)
-environment_key :: proc(p: Provider) -> string {
+environment_key :: proc(home: Home, p: Provider) -> string {
 	lane := LANES[p.dialect]
-	for name in ([]string{key_name(p.id), lane.sdk_key if same_origin(p.endpoint, lane.vendor) else "", "ANTHROPIC_AUTH_TOKEN" if p.id == "anthropic" else ""}) {
+	names := make([dynamic]string, context.temp_allocator)
+	append(&names, key_name(p.id), lane.sdk_key if same_origin(p.endpoint, lane.vendor) else "", "ANTHROPIC_AUTH_TOKEN" if p.id == "anthropic" else "")
+	if wire.str(home.config, "providers", p.id, "base_url") == "" {
+		// An address of the person's own is not the vendor's, whose key it would get.
+		sync.guard(&catalog_lock)
+		for name in key_variables(catalog(), p.id) {
+			append(&names, strings.clone(name, context.temp_allocator))
+		}
+	}
+	for name in names {
 		if name != "" && env(name) != "" {
-			return name
+			return strings.clone(name)
 		}
 	}
 	return ""
+}
+
+// key_variables are those a provider's key is read from: the one named after it,
+// and what the catalog names, but for the blanks of its address. The caller
+// holds the catalog's lock.
+@(private)
+key_variables :: proc(c: ^Catalog, id: string) -> []string {
+	names := make([dynamic]string, context.temp_allocator)
+	append(&names, key_name(id))
+	if v := vendor(c, id); v != nil {
+		for name in v.env {
+			if !strings.contains(v.api, fmt.tprintf("${{%s}}", name)) {
+				append(&names, name)
+			}
+		}
+	}
+	return names[:]
 }
 
 // key_from_environment is the variable the default model's key comes from,
@@ -309,7 +335,7 @@ key_from_environment :: proc(home: Home) -> string {
 	if key, _ := secret(home, p.id); key != "" {
 		return ""
 	}
-	return "NODECODE_API_KEY" if env("NODECODE_API_KEY") != "" else environment_key(p)
+	return "NODECODE_API_KEY" if env("NODECODE_API_KEY") != "" else environment_key(home, p)
 }
 
 // secret is a provider's key from a file of its own, its first line.
@@ -460,8 +486,10 @@ offers :: proc(home: Home) -> []Offer {
 	sync.guard(&catalog_lock)
 	c := catalog()
 	for &v in c.vendors {
-		if env(key_name(v.id)) != "" {
-			add(&ids, v.id)
+		for name in key_variables(c, v.id) {
+			if env(name) != "" {
+				add(&ids, v.id)
+			}
 		}
 	}
 	slice.sort(ids[:])

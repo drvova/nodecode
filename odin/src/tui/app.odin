@@ -49,6 +49,10 @@ Asked :: enum {
 	Cell,
 	Facts,
 	Held,
+	// The providers, or one. A change of an account, and what a form for another needs.
+	Logins,
+	Login,
+	Add_Login,
 	Answer,
 	Generations,
 	Way_Back,
@@ -736,6 +740,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		case .Way_Back, .Go_Back:
 			went_back(app, message, false)
 			return
+		case .Login:
+			ask_key_again(app, waited.text)
 		case .Beside:
 			beside_answered(app, waited.request, message, bad = true)
 			return
@@ -804,6 +810,14 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
+	case .Logins:
+		fill_logins(app, response)
+	case .Login:
+		login_changed(app, waited.text, response)
+	case .Add_Login:
+		for login in wire.array(response, "logins") {
+			open_key_form(app, login, len(wire.array(login, "accounts")) == 0)
+		}
 	case .Held:
 		fill_dialog(app, .Held, response, waited.text)
 	case .Preview:
@@ -1033,7 +1047,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/themes", about = "List themes or switch the active theme"},
 	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
-	{text = "/login", about = "Sign in to nodecode.ai in a browser"},
+	{text = "/login", about = "Sign in to a provider, or switch between your accounts"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
 	{text = "/review", about = "Read what this session changed, and comment on its lines"},
@@ -1226,7 +1240,7 @@ line :: proc(app: ^App, text: string) {
 		app.dialog.local = run_local(argv[:], app.folder, text[1:])
 		return
 	case "login":
-		sign_in(app)
+		open_dialog(app, .Login)
 		return
 	case "plan":
 		open_plan(app)

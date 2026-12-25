@@ -56,7 +56,8 @@ Price :: struct {
 @(private)
 Vendor :: struct {
 	id, npm, api: string,
-	// The variables its key is read from.
+	name, doc:    string,
+	// The variables its key and the blanks of its address are read from.
 	env:          []string,
 	models:       []Model,
 }
@@ -70,6 +71,22 @@ Catalog :: struct {
 	vendors: []Vendor,
 }
 
+// PLAIN_ADDRESSES are those of vendors for which the catalog names a package of
+// their own and no address, and that speak openai-completions as well.
+@(private)
+PLAIN_ADDRESSES := [][2]string {
+	{"aihubmix", "https://aihubmix.com/v1"},
+	{"cerebras", "https://api.cerebras.ai/v1"},
+	{"cohere", "https://api.cohere.ai/compatibility/v1"},
+	{"deepinfra", "https://api.deepinfra.com/v1/openai"},
+	{"groq", "https://api.groq.com/openai/v1"},
+	{"mistral", "https://api.mistral.ai/v1"},
+	{"togetherai", "https://api.together.xyz/v1"},
+	{"venice", "https://api.venice.ai/api/v1"},
+	{"vercel", "https://ai-gateway.vercel.sh/v1"},
+	{"xai", "https://api.x.ai/v1"},
+}
+
 // Guards what follows. What is read under it is cloned before it is let go.
 @(private)
 catalog_lock: sync.Mutex
@@ -80,8 +97,8 @@ catalog_fetched: time.Tick
 @(private)
 catalog_news: int
 
-// catalog_count moves each time a fetch brought a catalog, so whoever resolved
-// a model before knows to do so again.
+// catalog_count moves each time a fetch brought a catalog or another key was put
+// to use, so whoever resolved a model before knows to do so again.
 catalog_count :: proc() -> int {
 	return sync.atomic_load(&catalog_news)
 }
@@ -139,6 +156,12 @@ vendor_of :: proc(id: string, entry: wire.Value) -> (v: Vendor) {
 	v.id = strings.clone(id)
 	v.npm = strings.clone(wire.str(entry, "npm"))
 	v.api = strings.clone(wire.str(entry, "api"))
+	v.name, v.doc = strings.clone(wire.str(entry, "name")), strings.clone(wire.str(entry, "doc"))
+	for known in PLAIN_ADDRESSES {
+		if known[0] == id && v.api == "" {
+			v.npm, v.api = LANES[.Openai_Completions].npm[0], known[1]
+		}
+	}
 	names := wire.array(entry, "env")
 	v.env = make([]string, len(names))
 	for name, i in names {
@@ -305,6 +328,11 @@ agreed :: proc(c: ^Catalog, id: string) -> (rungs: []string) {
 		}
 	}
 	return
+}
+
+// keys_changed has every session read its key again before its next turn.
+keys_changed :: proc() {
+	sync.atomic_add(&catalog_news, 1)
 }
 
 // has_catalog says whether this machine ever got one.
