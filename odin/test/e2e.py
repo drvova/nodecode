@@ -4714,10 +4714,11 @@ def goal(run, env, root):
 
     def until(words, holds):
         deadline = time.time() + 40
-        while not holds(about(words)):
-            assert time.time() < deadline, (run("cells").stdout, about(words), [str(body["messages"][-1])[-1200:] for body in Provider.asked[-8:]])
+        # What held is given back: read again, it might be away for a moment.
+        while not holds(kept := about(words)):
+            assert time.time() < deadline, (run("cells").stdout, kept, [str(body["messages"][-1])[-1200:] for body in Provider.asked[-8:]])
             time.sleep(0.02)
-        return about(words)
+        return kept
 
     def ended(words, how):
         kept = until(words, lambda kept: kept.get("end", "None") != "None")
