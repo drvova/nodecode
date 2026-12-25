@@ -614,6 +614,9 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value, title := "") {
 fitting :: proc(d: ^Dialog) -> []int {
 	found := make([dynamic]int, context.temp_allocator)
 	words := sought_words(d)
+	if d.kind == .Menu && len(words) == 0 {
+		return first_of_menu(d)
+	}
 	provider := providers_of(d)[d.tab - 1] if d.kind == .Models && d.tab > 0 && len(d.items) > 0 else ""
 	next: for item, i in d.items {
 		if provider != "" && item.group != provider {

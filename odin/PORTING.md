@@ -300,6 +300,10 @@ generations. Other terminals were studied for ideas, none for its looks.
   step. Nothing is taken out there; `/evict` does that. `/usage` sets amounts side by
   side so too. What has no room under the prompt goes, the least needed first. Each part
   does on a click what it is about.
+- `/` and the menu begin with the few commands of every day (`EVERYDAY`), so that they
+  do not overwhelm. The others come with the first letters typed, or with a word of what
+  they do; found that way, Enter puts one in the prompt and does not run it. Models and
+  themes come into the menu with the words too. `/help` has everything.
 - `▌` stands before what the person says, typed or sent. Code stands along a rail
   that names its language.
 - One accent, for what is alive or can be acted on; the rest is shades of one ink.

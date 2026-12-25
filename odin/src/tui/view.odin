@@ -553,7 +553,7 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	case .Suggestion:
 		if found := suggestions(app); r.n < len(found.list) {
 			app.chosen = r.n
-			accept(app, found, found.command)
+			accept(app, found, found.command && !found.guessed)
 		}
 	case .Dialog_Row:
 		app.dialog.at = r.n

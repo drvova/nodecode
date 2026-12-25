@@ -524,6 +524,18 @@ def screen(run, env, root):
     term.until("/ for commands")
 
     # A command that picks something says what is picked.
+    # Before anything is typed there are only the everyday ones; a word of what
+    # one does finds the others, and Enter does not run what was only guessed.
+    term.keys("/")
+    shown = term.until("more: keep typing, or /help for all")
+    assert "/models" in shown and "/rollback" not in shown and "/usage" not in shown, shown
+    term.keys("cost")
+    term.until("tokens and the cost")
+    term.keys("\r")
+    term.until("▌ /usage")
+    term.gone("tokens and the cost")
+    term.keys("\x03")
+    term.gone("/usage")
     term.keys("/mod")
     term.until(re.compile(r"/models +\S+/m · ").search)
     term.keys("\x03")

@@ -327,6 +327,30 @@ a_late_answer_does_not_put_an_effort_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.effort, "off")
 }
 
+// A bare slash is not to overwhelm; what it leaves out is one word away.
+@(test)
+a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {
+	commands := []Suggestion{
+		{text = "/clear", alias = "/new", about = "Start a fresh session"},
+		{text = "/undo", about = "Rewind the last turn"},
+		{text = "/evict", about = "Take old turns out of the context"},
+		{text = "/usage", about = "What the tokens cost"},
+	}
+	e: Editor
+	f: Files
+	defer delete(e.text)
+	set_text(&e, "/")
+	bare := suggest(&e, commands, &f, "")
+	testing.expect(t, len(bare.list) == 2 && bare.others == 2 && !bare.guessed)
+	for look in ([][2]string{{"/new", "/clear"}, {"/evi", "/evict"}, {"/Cost", "/usage"}}) {
+		set_text(&e, look[0])
+		found := suggest(&e, commands, &f, "")
+		testing.expect(t, len(found.list) == 1 && found.list[0].text == look[1], look[0])
+		// What was only guessed at does not run on Enter.
+		testing.expect_value(t, found.guessed, look[1] == "/usage")
+	}
+}
+
 @(test)
 the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
 	app := new(App)
@@ -347,6 +371,10 @@ the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
 		_, known := place_of(command.text)
 		testing.expectf(t, known, "%s is not in the guide", command.text)
 		append(&app.commands, command)
+	}
+	for command in EVERYDAY {
+		_, known := place_of(command)
+		testing.expectf(t, known, "%s is no command", command)
 	}
 	append(&app.commands, Suggestion{text = "/weather", about = "What a cell tells"})
 

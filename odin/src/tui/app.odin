@@ -1029,7 +1029,7 @@ notice :: proc(app: ^App, text: string, bad := false) {
 LOCAL_COMMANDS := []Suggestion{
 	{text = "/help", about = "Show commands and key bindings"},
 	{text = "/history", about = "Pick a past prompt into the composer"},
-	{text = "/settings", about = "Every setting, a page for each part; /settings NAME opens at one"},
+	{text = "/settings", about = "Every setting, a page for each part"},
 	{text = "/themes", about = "List themes or switch the active theme"},
 	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
@@ -1622,7 +1622,7 @@ on_key :: proc(app: ^App, key: Key) {
 			accept(app, suggested, false)
 			return
 		case is(k, key, .Submit):
-			accept(app, suggested, suggested.command)
+			accept(app, suggested, suggested.command && !suggested.guessed)
 			return
 		}
 	}
