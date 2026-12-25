@@ -1625,6 +1625,179 @@ def crew(run, env, root):
     assert told("/crew about " + judge, '"model":"m"}')["apart"]
 
 
+def cron(run, env, root):
+    """Jobs from their making to the answer that comes back, what holds a fire up, a crash and a wake."""
+    shutil.copytree(posixpath.join(HERE, "../cells/cron"), posixpath.join(root, ".nodecode/odin/cells/cron"))
+    settings(root, cron={"pause_after_failures": 2, "timezone": "UTC"})
+    # A provider that is down has nobody to stand in for it.
+    path = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text.replace('"chain": [{"provider": "fake", "model": "thinker"}]', '"chain": []'))
+    out = run("cells", "cron", "on")
+    assert out.returncode == 0, out
+    checked(env, root, "cron")
+    kept = posixpath.join(root, ".nodecode/odin/data/cron/jobs.json")
+
+    def call(**arguments):
+        out = run(stdin="call cron: " + json.dumps(arguments))
+        assert out.returncode == 0, out
+        return out.stdout
+
+    def stored():
+        with open(kept, encoding="utf-8") as f:
+            return {job["id"]: job for job in json.load(f)["jobs"]}
+
+    def until(true, what):
+        deadline = time.time() + 30
+        while not (found := true()):
+            assert time.time() < deadline, f"{what}: {stored()}"
+            time.sleep(0.05)
+        return found
+
+    def came(text):
+        """The first request whose last message has the text, which is taken out."""
+        def find():
+            for i, body in enumerate(Provider.asked):
+                if text in str(body["messages"][-1]["content"]):
+                    return Provider.asked.pop(i)
+        return until(find, f"nobody asked {text!r}")
+
+    def last(job):
+        return (stored()[job]["outcomes"] or [{"result": None}])[-1]["result"]
+
+    process = serving(env)
+    process.stdout.readline()
+
+    # Once, a second from now: its turn is in a session of its own, and the answer goes to who asked.
+    said = call(action="add", schedule="in 1s", name="Tea Time", prompt="say that tea is ready")
+    assert "job tea-time is added: once, in 1s" in said, said
+    prompt = came("say that tea is ready\"}")["messages"][-1]["content"]
+    fired = came("Time\", fire 1")["messages"]
+    assert '[cron "Tea Time", fire 1, ' in fired[-1]["content"] and len([m for m in fired if m["role"] == "user"]) == 1, fired
+    back = came("its session is ")["messages"]
+    assert ", schedule once, in 1s; its session is s-" in back[-1]["content"] and "]: heard: say that tea is ready" in back[-1]["content"], back
+    assert prompt in [m["content"] for m in back], back
+    until(lambda: not stored()["tea-time"]["report"], "the report is still owed")
+    job = stored()["tea-time"]
+    assert (job["state"], job["fires"], last("tea-time")) == ("Done", 1, "Ok"), job
+
+    # A check with nothing to do costs no turn; with something, its fire is told what it printed.
+    call(action="add", schedule="in 1s", name="idle", prompt="never asked", check="exit 1")
+    call(action="add", schedule="in 1s", name="busy", prompt="look at it", check="echo 3 new; pwd", folder=root)
+    call(action="add", schedule="in 1s", name="broken", prompt="never asked either", check="echo oh no; exit 7")
+    told = came('"busy", fire 1')["messages"][-1]["content"]
+    assert "it printed:]\n3 new\n" in told and posixpath.basename(root) in told and "\n\nlook at it" in told, told
+    until(lambda: last("idle") == "Quiet" and last("broken") == "Check_Failed" and last("busy") == "Ok", "the checks")
+    assert "and was to come once" in came('"broken" failed')["messages"][-1]["content"]
+    assert stored()["idle"]["fires"] == 0 and "never asked" not in str([body["messages"][-1] for body in Provider.asked if "fire " in str(body["messages"][-1])])
+
+    # What is refused, and why.
+    for arguments, why in (
+        ({"action": "add", "schedule": "30s", "prompt": "x"}, "an interval under a minute is refused"),
+        ({"action": "add", "schedule": "whenever", "prompt": "x"}, "a schedule is one of"),
+        ({"action": "add", "schedule": "every day at 9am"}, "a job needs a prompt"),
+        ({"action": "add", "schedule": "every day at 9am", "prompt": "x", "folder": "/not/there"}, "there is no folder /not/there"),
+        ({"action": "pause", "id": "nope"}, "there is no job \"nope\"; there are tea-time, idle"),
+        ({"action": "resume", "id": "tea-time"}, "has no fire left"),
+        ({"action": "next_wake", "schedule": "1h"}, "only a wake picks its next"),
+    ):
+        assert why in call(**arguments), (arguments, call(**arguments))
+    call(action="add", schedule="in 1s", name="busybody", prompt='call cron: {"action": "remove", "id": "tea-time"}')
+    assert "a job's own session cannot add" in came("a job's own session")["messages"][-1]["content"] and "tea-time" in stored()
+
+    # A failure is not in what the next fire is told, and the second in a row pauses.
+    assert "every weekday at 9:30" in call(action="add", schedule="every weekday at 9:30", name="Doomed", prompt="try it", provider="down", model="m")
+    for fire in (1, 2):
+        assert "doomed is fired in s-" in call(action="run", id="doomed", note="by hand")
+        body = came(f'"Doomed", fire {fire}')["messages"]
+        assert "\n\nby hand\n\ntry it" in body[-1]["content"] and len([m for m in body if m["role"] == "user"]) == 1, body
+        until(lambda: last("doomed") == "Failed" and not stored()["doomed"]["fire"]["began"], "it did not fail")
+    assert stored()["doomed"]["state"] == "Paused"
+    assert "after 2 failed fires in a row" in came('"Doomed" paused')["messages"][-1]["content"]
+    assert "next 20" in call(action="resume", id="doomed") and stored()["doomed"]["failures"] == 0
+    changed = call(action="edit", id="doomed", schedule="*/5 * * * *", minutes=3)
+    assert "schedule: */5 * * * *" in changed and "time limit: 3m" in changed, changed
+    until(lambda: not any(job["report"] for job in stored().values()), "a report is still owed")
+
+    # One that is at work is not fired beside itself.
+    call(action="add", schedule="0 0 1 1 *", name="long", prompt=evaluate('for !os.exists("go") { time.sleep(10 * time.Millisecond) }'))
+    assert "long is fired" in call(action="run", id="long")
+    came('"long", fire 1')
+    assert "the fire before still runs" in call(action="run", id="long") and last("long") == "Overrun" and stored()["long"]["fires"] == 1
+
+    # It died: that turn is taken up and ends, what came due long ago is missed, what just did goes
+    # out, and what was being fired is not fired twice.
+    process.kill()
+    process.wait(20)
+    now = int(time.time())
+    with open(kept, encoding="utf-8") as f:
+        book = json.load(f)
+    blank = {"state": "Active", "folder": root, "origin": "s-gone", "outcomes": []}
+    book["jobs"] += [
+        {**blank, "id": "old", "name": "old", "prompt": "too late", "schedule": {"kind": "Every", "seconds": 600, "shown": "every 10m"}, "next": now - 3000},
+        {**blank, "id": "late", "name": "late", "prompt": "just in time", "schedule": {"kind": "Every", "seconds": 600, "shown": "every 10m"}, "next": now - 30},
+        {**blank, "id": "cut", "name": "cut", "prompt": "not again", "schedule": {"kind": "Every", "seconds": 600, "shown": "every 10m"}, "next": now + 500, "fires": 1, "fire": {"began": now - 9}},
+    ]
+    with open(kept, "w", encoding="utf-8") as f:
+        json.dump(book, f)
+    Provider.asked.clear()
+    process = serving(env)
+    process.stdout.readline()
+    assert "just in time" in came("fire 1")["messages"][-1]["content"]
+    until(lambda: (last("old"), last("late"), last("cut")) == ("Missed", "Ok", "Not_Fired"), "the restart")
+    jobs = stored()
+    assert jobs["late"]["next"] == now + 570 and now < jobs["old"]["next"] <= now + 600 and (jobs["old"]["fires"], jobs["cut"]["fires"]) == (0, 1), jobs
+    until(lambda: last("long") == "Ok" and not stored()["long"]["report"], "the turn that was cut off")
+    until(lambda: not stored()["late"]["report"], "a report to nobody is not dropped")
+    assert "fire " not in str([body["messages"][-1]["content"] for body in Provider.asked])
+
+    # A person's own way to them, and the wake, which speaks to where it was turned on.
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/cron add every day at 9am | sum up the news")
+    term.until("job sum-up-the-news is added")
+    term.say("/cron remove sum-up-the-news")
+    term.until("sum-up-the-news is removed")
+    term.say("/cron")
+    term.until("tea-time · once, in 1s · done")
+    term.say("/wake on min=30s")
+    term.until("min under a minute is refused")
+    term.say("/wake on min=5m max=1h calls=1")
+    term.until("wakes are on, next ")
+    term.say("/wake now")
+    term.until("woken, turn ")
+    woken = came("No one asked for this turn")["messages"][-1]["content"]
+    assert "because the operator woke you" in woken and "\nNothing is new since then." in woken, woken
+    came('[cron "wake" fired')
+    until(lambda: last("wake") == "Ok", "the wake")
+    term.say("/wake off")
+    term.until("wakes are off")
+    term.say("/quit")
+    term.tty.wait()
+    until(lambda: not stored()["wake"]["report"], "the wake's report is still owed")
+
+    # What it may do.
+    stop(process)
+    process.wait(20)
+    with open(kept, encoding="utf-8") as f:
+        book = json.load(f)
+    wake = next(job for job in book["jobs"] if job["id"] == "wake")
+    wake.update(state="Active", next=now, prompt=evaluate('nc.write_file("mark", "x")'))
+    wake["wake"].update(cursor=1, fired=1)
+    with open(kept, "w", encoding="utf-8") as f:
+        json.dump(book, f)
+    process = serving(env)
+    process.stdout.readline()
+    woken = came('[cron "wake", fire 2')["messages"][-1]["content"]
+    assert "because your clock ran out" in woken and "\n- the job old: missed" in woken and "\n- a turn ended " in woken, woken
+    came("a wake may only look: nc.write_file is not among what only reads")
+    until(lambda: stored()["wake"]["wake"]["count"] == 2, "the second wake")
+    stop(process)
+    process.wait(20)
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3199,7 +3372,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, cron)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
