@@ -296,6 +296,14 @@ most, and three times at most. Forks, cells' turns, turns with a time of their o
 that a restart took up again do not wait. A prompt that is to steer goes with the first
 request after the wait.
 
+**The machine stays awake while a turn works** (`src/proc_run/awake.odin`). Five seconds after
+the first turn began the gateway asks the system not to fall asleep by idleness, and five
+seconds after the last ended it lets go. A turn that waits for the person's answer or for a
+limit to end does not count. On Linux a child does it, `systemd-inhibit` around a `cat` that
+reads a pipe of the gateway's, so that it is gone however the gateway ends; where that is not
+there or fails, it is not tried again and nothing is said. On Windows it is a thread's
+execution state. `general.stay_awake` turns it off.
+
 **An answer that reaches the output limit goes on**, at most twice in a row. The harness
 asks for the rest, or for less thinking where nothing else was written. What it asks is kept
 with the answer it follows (`onward` in its event) and goes behind it in each request, so it

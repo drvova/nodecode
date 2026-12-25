@@ -70,3 +70,40 @@ runaway_output_is_cut :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.ending, Ending.Output_Limit)
 	testing.expect(t, strings.has_prefix(r.output, "y\ny\n"))
 }
+
+@(test)
+work_is_held_awake_once_and_let_go_once :: proc(t: ^testing.T) {
+	Span :: struct {
+		from, to: int,
+	}
+	// count goes through a minute in seconds, with work in those spans.
+	count :: proc(work: ..Span) -> (takes, gives, first, last: int) {
+		a: Awake
+		for second in 0 ..< 60 {
+			busy := false
+			for w in work {
+				busy |= second >= w.from && second < w.to
+			}
+			switch awake_due(&a, busy, time.Tick{i64(second) * i64(time.Second)}) {
+			case .Take:
+				takes += 1
+				first = second
+			case .Give:
+				gives += 1
+				last = second
+			case .Nothing:
+			}
+		}
+		return
+	}
+	takes, gives, first, last := count({2, 20}, {10, 30})
+	testing.expect_value(t, [4]int{takes, gives, first, last}, [4]int{1, 1, 7, 35})
+	// A short turn takes nothing, and a short pause gives nothing back.
+	takes, gives, _, _ = count({2, 3})
+	testing.expect_value(t, [2]int{takes, gives}, [2]int{0, 0})
+	takes, gives, _, _ = count({2, 20}, {22, 40})
+	testing.expect_value(t, [2]int{takes, gives}, [2]int{1, 1})
+	// A question in between that waits longer does.
+	takes, gives, _, _ = count({2, 20}, {40, 50})
+	testing.expect_value(t, [2]int{takes, gives}, [2]int{2, 2})
+}

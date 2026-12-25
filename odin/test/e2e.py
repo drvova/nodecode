@@ -6523,6 +6523,52 @@ def holds(run, env, root):
     term.gone("esc stops")
     os.kill(term.tty.pid, signal.SIGTERM)
     term.tty.wait()
+    Provider.limited = ()
+    if WINDOWS:
+        return
+    ended(root)
+
+    # A turn that lasts holds the machine awake, until it ends or waits for the person,
+    # and the one that holds it ends with nodecode, however that ends.
+    programs, held = posixpath.join(root, "programs"), posixpath.join(root, "held")
+    os.mkdir(programs)
+    with open(posixpath.join(programs, "systemd-inhibit"), "w") as f:
+        f.write(f'#!/bin/sh\necho "took $*" >> {held}\nfor last; do :; done\n"$last"\necho gave >> {held}\n')
+    os.chmod(posixpath.join(programs, "systemd-inhibit"), 0o755)
+
+    def lines(count):
+        deadline = time.time() + 30
+        while True:
+            said = open(held).read().splitlines() if os.path.exists(held) else []
+            if len(said) >= count:
+                assert len(said) == count, said
+                return said
+            assert time.time() < deadline, said
+            time.sleep(0.05)
+
+    until = 'nc.sh("while [ ! -e %s ]; do sleep 0.1; done");'
+    term = Terminal(dict(env, PATH=programs + ":" + env["PATH"]), root)
+    term.until("› ")
+    term.say(evaluate((until % "one") + 'said, ok := nc.ask("Go on?", "yes", "no"); ' + until % "two"))
+    took = lines(1)[0]
+    assert took == "took --what=idle --who=Nodecode --why=a turn is running --mode=block cat", took
+    open(posixpath.join(root, "one"), "w").close()
+    term.until("? Go on?")
+    assert lines(2)[1] == "gave"
+    term.say("1")
+    assert lines(3)[2] == took
+    os.kill(organism(root), signal.SIGKILL)
+    assert lines(4)[3] == "gave"
+    open(posixpath.join(root, "two"), "w").close()
+    with open(config, "w") as f:
+        f.write(text.replace('"general": {', '"general": {"stay_awake": false, '))
+    term.say("/new")
+    term.until("› ")
+    term.say(evaluate('nc.sh("sleep 7"); nc.print("rested")'))
+    term.until("heard: rested")
+    assert len(lines(4)) == 4
+    term.say("/quit")
+    term.tty.wait()
 
 
 def questions(run, env, root):

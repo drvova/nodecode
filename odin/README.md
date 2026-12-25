@@ -163,6 +163,9 @@ When a provider's usage limit is reached, the failure says until when, and with 
 `failover.chain` the next model answers until then. `limits.wait_for_reset` in `/settings` has
 a turn wait instead when no model is left, up to a day; Escape ends that.
 
+While a turn runs, a machine that is left alone does not fall asleep, though its screen may,
+and closing the lid still ends it. `general.stay_awake` in `/settings` turns that off.
+
 The plans of GitHub Copilot, Codex, Cursor, Gemini CLI and fifteen others work through the
 vendor's own program: install it, pick it in `/login`, and it does the turns on the
 sign-in it has. It brings its own tools, so nodecode's cells are not part of such a turn.
