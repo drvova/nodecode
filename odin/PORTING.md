@@ -266,6 +266,24 @@ any fork begins. `scout` comes with nodecode, and a skill of your own by that na
 stands in its place. The choices go behind the tasks as one JSON object with a mark no
 task begins with, so a cell built before there were any forks as it did.
 
+## Worktrees
+
+`/worktree [BRANCH]` forks the session into a git worktree and goes on there, at rest
+only. The folder is `~/.nodecode/odin/worktrees/REPO-BRANCH`; without a name the branch is
+`nodecode/` and the session's title. It branches off HEAD. What is not committed comes
+along by way of a tree, written through a copy of the index: the index, the stash and
+the files that are left are only read, and staged or not is all one afterwards. Ignored
+files stay behind and are named. What fails half way takes the folder and the branch away
+again. The session stands in the same subfolder as before, and the model is told of the
+move with the next prompt. The turns from before the fork worked in the other folder, so
+undoing them moves no file in either.
+
+`/worktree list` shows those made here for the repository, with what is not committed
+and how many commits are on no other branch. `/worktree remove NAME` refuses one with
+something uncommitted or an open session, and deletes the branch only when no commit
+goes with it. There is no force, and nothing goes by itself. Git runs in a person's
+repository with no hooks and otherwise with that person's settings (`src/vcs`).
+
 ## Models
 
 **Settings.** What the config says of a provider comes first, then the

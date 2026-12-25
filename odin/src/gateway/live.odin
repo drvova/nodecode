@@ -334,6 +334,9 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		if standing := standing_text(live.g); standing != "" {
 			fmt.sbprintf(&b, "%s<harness kind=\"notices\">\n%s</harness>", "\n" if strings.builder_len(b) > 0 else "", standing)
 		}
+		if words, _ := history.unheard(live.past); len(words) > 0 {
+			fmt.sbprintf(&b, "%s<harness kind=\"session\">\n%s\n</harness>", "\n" if strings.builder_len(b) > 0 else "", strings.join(words, "\n", context.temp_allocator))
+		}
 		if news := engine.news(&live.conversation, "start", observer); news != "" {
 			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", news)
 		}

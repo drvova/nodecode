@@ -582,3 +582,26 @@ a_blank_branch_has_none_of_the_conversation :: proc(t: ^testing.T) {
 	testing.expect(t, child.parent == s.id && is_fork(child.id))
 	testing.expect_value(t, line(t, child), "alone k=")
 }
+
+@(test)
+a_word_left_is_told_once_and_again_after_an_undo :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	testing.expect_value(t, leave_word(s, `it "moved"`), "")
+	words, problem := unheard(s)
+	testing.expect(t, problem == "" && len(words) == 1 && words[0] == `it "moved"`, problem)
+	record_all(t, s, {role = .User, text = "two", aside = "<harness>\nit \"moved\"\n</harness>"})
+	finish(s, .Completed, "")
+	words, _ = unheard(s)
+	testing.expect_value(t, len(words), 0)
+	_, _, problem = undo(s)
+	testing.expect_value(t, problem, "")
+	words, _ = unheard(s)
+	testing.expect_value(t, len(words), 1)
+	// Nor does a fork hear what was left to its parent.
+	child, _ := fork(s)
+	words, _ = unheard(child)
+	testing.expect_value(t, len(words), 0)
+}

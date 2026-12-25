@@ -203,12 +203,23 @@ shift :: proc(s: ^Session, target, files: string) -> (move: Move, problem: strin
 	return
 }
 
+// folder_of is where a turn worked: a fork may go on in another folder.
+@(private)
+folder_of :: proc(s: ^Session, turn: string) -> string {
+	found, _ := store.rows(s.log, "select json_extract(c.payload, '$.cwd') from events t join events c on c.session = t.session and c.kind = '" + CREATED + "' where t.turn = ? and t.kind = '" + STARTED + "'", turn)
+	return found[0][0] if len(found) > 0 else ""
+}
+
 @(private)
 carry_files :: proc(s: ^Session, turn, from, to: string, restored, theirs: ^map[string]bool, notes: ^[dynamic]string) {
 	say :: proc(notes: ^[dynamic]string, text: string) {
 		if !slice.contains(notes[:], text) {
 			append(notes, text)
 		}
+	}
+	if folder := folder_of(s, turn); folder != "" && folder != s.folder {
+		say(notes, fmt.tprintf("files were not touched: that turn worked in %s", folder))
+		return
 	}
 	trees, problem := captured(s, turn)
 	if problem == "" && (trees[from] == "" || trees[to] == "") {

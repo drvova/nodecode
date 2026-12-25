@@ -2225,6 +2225,119 @@ def fork_kinds(run, env, root):
     term.tty.wait()
 
 
+def git_in(folder, *args):
+    said = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", folder, *args], text=True, capture_output=True)
+    assert said.returncode == 0, said
+    return said.stdout
+
+
+def repository(root, **files):
+    """A repository at root/app with a commit of some files."""
+    app = posixpath.join(root, "app")
+    os.makedirs(posixpath.join(app, "sub"))
+    git_in(app, "init", "-q", "-b", "main")
+    git_in(app, "config", "core.autocrlf", "false")
+    for name, text in {"a.go": "one\ntwo\nthree\n", "b.go": "b\n", "sub/c.go": "c\n", ".gitignore": ".env\n", **files}.items():
+        with open(posixpath.join(app, name), "w", newline="") as f:
+            f.write(text)
+    git_in(app, "add", "-A")
+    git_in(app, "commit", "-q", "-m", "first")
+    return app
+
+
+def worktrees(run, env, root):
+    """/worktree goes on in a folder of its own, and leaves the one before as it is."""
+    def text(*path):
+        with open(posixpath.join(*path), newline="") as f:
+            return f.read()
+
+    def told(line):
+        term.say(line)
+        return term.until("› ")
+
+    term = Terminal(env, root)
+    term.until("› ")
+    assert "is in no git repository" in told("/worktree x")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    app = repository(root)
+    sub = posixpath.join(app, "sub")
+    term = Terminal(env, sub)
+    term.until("› ")
+    term.say(evaluate('nc.write_file("c.go", "changed")'))
+    term.until("heard: ")
+    term.until("› ")
+    with open(posixpath.join(app, ".env"), "w") as f:
+        f.write("SECRET=1")
+    with open(posixpath.join(app, "new.go"), "w") as f:
+        f.write("new")
+    told("/rename Fix a/b: the *parser*")
+    before = git_in(app, "status", "--porcelain")
+    with open(posixpath.join(app, ".git/index"), "rb") as f:
+        index = f.read()
+    assert "main exists; name another" in told("/worktree main")
+    said = told("/worktree")
+    trees = posixpath.join(root, ".nodecode/odin/worktrees")
+    assert "in ~/.nodecode/odin/worktrees/app-fix-a-b-the-parser on nodecode/fix-a-b-the-parser, with 2 uncommitted files. Ignored files such as .env stayed behind" in said, said
+    made = posixpath.join(trees, "app-fix-a-b-the-parser")
+    assert (text(made, "sub/c.go"), text(made, "new.go"), os.path.exists(posixpath.join(made, ".env"))) == ("changed", "new", False)
+    # The shell went there, and the model is told once.
+    term.say(evaluate('nc.write_file("c.go", "changed there"); nc.print(nc.sh("pwd"))'))
+    assert made + "/sub" in term.until("› ")
+    asked = Provider.asked[-2]["messages"]
+    assert "this session works in " + made + "/sub" in json.dumps(asked[-1]) and "Fix a/b" not in json.dumps(asked[0]) and "changed" in json.dumps(asked[1:-1]), asked
+    told("more")
+    assert json.dumps(Provider.asked[-1]["messages"]).count("this session works in") == 1
+    assert (text(app, "sub/c.go"), git_in(app, "status", "--porcelain")) == ("changed", before)
+    with open(posixpath.join(app, ".git/index"), "rb") as f:
+        assert f.read() == index
+    # Its own turns are taken back with their files, and those before with none.
+    told("/undo")
+    assert "files put back: c.go" in told("/undo") and text(made, "sub/c.go") == "changed"
+    assert "files were not touched: that turn worked in " + sub in told("/undo")
+    assert text(made, "sub/c.go") == text(app, "sub/c.go") == "changed"
+    listed = told("/worktree list")
+    assert "app-fix-a-b-the-parser  nodecode/fix-a-b-the-parser  2 not committed" in listed and "ahead" not in listed, listed
+    assert "a session is open in app-fix" in told("/worktree remove app-fix-a-b-the-parser")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+
+    term = Terminal(env, app)
+    term.until("› ")
+    assert "2 files that are not committed" in told("/worktree remove app-fix-a-b-the-parser")
+    git_in(made, "add", "-A")
+    git_in(made, "commit", "-q", "-m", "there")
+    assert "all committed, 1 commit ahead" in told("/worktree list")
+    assert "is gone. Its branch nodecode/fix-a-b-the-parser stays, with 1 commit" in told("/worktree remove app-fix-a-b-the-parser")
+    assert not os.path.exists(made) and "fix-a-b" in git_in(app, "branch")
+    # A session with nothing in it goes along too. One that works stays.
+    git_in(app, "checkout", "-q", "-f")
+    os.remove(posixpath.join(app, "new.go"))
+    assert "in ~/.nodecode/odin/worktrees/app-spike on spike. Ignored" in told("/worktree spike")
+    term.say("a slow one")
+    term.until("thinking it over")
+    there, = [line for line in run("sessions").stdout.splitlines() if "app-spike" in line]
+    program = Program(env, app, "rpc", there.split()[0])
+    program.until(lambda m: True)
+    program.say(type="slash", command_id="w", line="/worktree other")
+    said = program.until(result("w"))[0]
+    assert "a turn is running" in json.dumps(said), said
+    program.leave()
+    term.interrupt()
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    term = Terminal(env, app)
+    term.until("› ")
+    assert "app-spike and its branch spike are gone" in told("/worktree remove spike")
+    assert git_in(app, "worktree", "list").count("\n") == 1
+    term.say("/quit")
+    term.tty.wait()
+
+
 class Hub(http.server.BaseHTTPRequestHandler):
     cells = []
 
@@ -7635,7 +7748,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

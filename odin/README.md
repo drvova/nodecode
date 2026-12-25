@@ -119,7 +119,8 @@ What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
 Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
-off. `/export` writes the session to a Markdown file. `/help` lists the rest.
+off. `/worktree BRANCH` goes on in a folder and a branch of its own, and leaves what you
+have here alone; the work comes back as any branch does, with `git merge BRANCH`. `/export` writes the session to a Markdown file. `/help` lists the rest.
 
 `/status` says how the organism stands and `/usage` what was spent, today or
 over 7 or 30 days. `/settings limits` caps what a session or a day may spend.

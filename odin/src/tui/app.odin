@@ -707,7 +707,7 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 	app.waiting[id] = {kind, strings.clone(session), strings.clone(text), strings.clone(request)}
 	if kind == .Line {
 		name, _, _ := strings.partition(strings.trim_prefix(text, "/"), " ")
-		if name == "new" || name == "clear" || name == "fork" {
+		if name == "new" || name == "clear" || name == "fork" || name == "worktree" {
 			keep(&app.begins, id)
 		}
 	}
@@ -1114,6 +1114,7 @@ GUIDE := []Guide_Part{
 		{command = "/pin"},
 		{action = .Pin},
 		{command = "/fork"},
+		{command = "/worktree"},
 		{command = "/tree"},
 		{command = "/export"},
 		{command = "/exit", action = .Quit},

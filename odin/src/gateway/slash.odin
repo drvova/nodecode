@@ -27,6 +27,7 @@ SLASHES := []Slash{
 	{"redo", "Return to the branch the last rewind left", true},
 	{"tree", "Browse the session tree: continue from a turn, or rewind", true},
 	{"fork", "Fork a new session at the current head", true},
+	{"worktree", "Go on in a git worktree of its own: /worktree BRANCH; list, remove NAME", true},
 	{"new", "Start a fresh session", true},
 	{"clear", "Start a fresh session", true},
 	{"sessions", "Pick a session and switch to it", false},
@@ -159,6 +160,8 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 			return answered(problem)
 		}
 		return answered(fmt.tprintf("This session: %d tokens in, %d read from cache, %d written to it, %d out\n\n%s", u.input, u.cache_read, u.cache_write, u.output, usage_text(t)))
+	case "worktree":
+		return worktree(live, args)
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)

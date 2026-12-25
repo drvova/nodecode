@@ -28,6 +28,8 @@ CAPTURED :: "session.workspace_captured"
 EVICTED :: "session.context.evicted"
 EDITED :: "session.context.edited"
 STATE :: "session.state_set"
+// Something the model is to be told with the next prompt.
+WORD :: "session.word_left"
 // A request beside the conversation, and what it spent.
 SIDE_CALL :: "side_call.usage"
 // The model a person chose. It belongs to no turn, so no undo takes it back.
@@ -567,6 +569,24 @@ picked :: proc(s: ^Session) -> Target {
 // set_state keeps a value nc.state_set was given. Undo takes it back with its turn.
 set_state :: proc(s: ^Session, key, value: string) -> (problem: string) {
 	_, problem = note(s, STATE, value, {"key", key})
+	return
+}
+
+// leave_word has the model told something with the session's next prompt.
+leave_word :: proc(s: ^Session, text: string) -> (problem: string) {
+	_, problem = note(s, WORD, text)
+	return
+}
+
+// unheard is the words left that no turn the session shows was told.
+unheard :: proc(s: ^Session) -> (texts: []string, problem: string) {
+	found: [][]string
+	found, problem = store.rows(s.log, CHAIN + "select e.text from events e where e.session = ? and e.kind = '" + WORD + `' and not exists (select 1 from chain join events x on x.turn = chain.turn and x.kind = '` + STARTED + `'
+    where x.seq > e.seq and instr(coalesce(json_extract(x.payload, '$.aside'), ''), e.text) > 0) order by e.seq`, s.head, s.head, s.id)
+	texts = make([]string, len(found))
+	for row, i in found {
+		texts[i] = row[0]
+	}
 	return
 }
 
