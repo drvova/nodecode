@@ -132,9 +132,9 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 	}
 	sections := wire.array(response, "sections")
 	v.loading = false
-	v.pages = make([]Page, len(sections) + 1)
-	v.pages[0] = own_page(app)
-	for section, i in sections {
+	pages := make([dynamic]Page, 0, len(sections) + 1)
+	append(&pages, own_page(app))
+	for section in sections {
 		page := Page{copied(section, "key"), copied(section, "label"), copied(section, "group"), copied(section, "guide"), nil}
 		entries := wire.array(section, "settings")
 		page.settings = make([]Setting, len(entries))
@@ -161,9 +161,20 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 				s.options = slice.clone([]string{"true", "false"})
 			}
 			page.settings[n] = s
+			if s.id == "general.diff_colors" && (s.value == BLUE_ORANGE) != app.blue_orange {
+				app.blue_orange = !app.blue_orange
+				repaint(app)
+			}
 		}
-		v.pages[i + 1] = page
+		if own := &pages[0]; page.key == own.key {
+			// What the config has of this page stands ahead of the reset.
+			last := len(own.settings) - 1
+			own.settings = slice.concatenate([][]Setting{own.settings[:last], page.settings, own.settings[last:]})
+			continue
+		}
+		append(&pages, page)
 	}
+	v.pages = pages[:]
 }
 
 @(private)
@@ -300,6 +311,8 @@ option_label :: proc(option: string) -> string {
 		return "Automatic"
 	case "ask":
 		return "Ask first"
+	case BLUE_ORANGE:
+		return "Blue and orange"
 	}
 	return titled(option)
 }

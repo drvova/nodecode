@@ -733,6 +733,20 @@ def pages(run, env, root):
     assert list(section("cells", "lamp")) == ["key_file"] and section("general", "auxiliary_model"), section("cells")
     term.keys("\x03")
     term.gone("Nothing changed")
+
+    # Beside the themes a sample stands in the one stood on.
+    term.keys("/themes\r")
+    shown = term.until("Edited src/lexer.odin +1 −1")
+    assert "Search themes" in shown and "✕ Run the tests failed" in shown, shown
+    term.keys(ESC)
+    term.gone("Search themes")
+    term.keys("/settings general\r")
+    term.until(re.compile(r"Diff colours +Standard").search)
+    term.keys(DOWN, DOWN, "\x1b[C")
+    term.until(re.compile(r"Reset to defaults +1 changed").search)
+    assert section("general", "diff_colors") == "blue_orange", section("general")
+    term.keys("\x03")
+    term.gone("Diff colours")
     term.keys("\x04")
     term.leave()
 

@@ -165,6 +165,8 @@ App :: struct {
 	top:             int,
 	view:            View,
 	panel_hidden:    bool,
+	// Diffs are blue and orange, whatever the theme.
+	blue_orange:     bool,
 
 	toast:           string,
 	toast_bad:       bool,
@@ -208,6 +210,7 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app.screen.profile = detect_profile()
 	app.keys = read_keys(app.home)
 	app.theme = strings.clone(chosen_theme(app.home))
+	app.blue_orange = wire.str(app.home.config, "general", "diff_colors") == BLUE_ORANGE
 	repaint(app)
 	if problem = take_terminal(); problem != "" {
 		return
@@ -222,9 +225,9 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 
 @(private)
 repaint :: proc(app: ^App) {
-	palette, known := palette_named(app.home, app.theme, app.ground)
+	palette, known := palette_named(app.home, app.theme, app.ground, app.blue_orange)
 	if !known {
-		palette, _ = palette_named(app.home, DEFAULT_THEME, app.ground)
+		palette, _ = palette_named(app.home, DEFAULT_THEME, app.ground, app.blue_orange)
 	}
 	app.palette = palette
 	app.look += 1
