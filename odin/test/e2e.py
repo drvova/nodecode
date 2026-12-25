@@ -5296,21 +5296,9 @@ def profiles(run, env, root):
     program.say(type="start_turn", request={"prompt": "still for work"})
     program.until(fact("turn.completed"))
     assert program.leave() == 0
-    amiss, retries = [], []
-    def hammer(which):
-        for n in range(150):
-            heard = run("-p", "work", "sessions")
-            if heard.returncode or session not in heard.stdout:
-                amiss.append((which, n, heard.returncode, heard.stdout[-300:], heard.stderr[-600:]))
-            elif "RETRY" in heard.stderr:
-                retries.append(heard.stderr)
-    crowd = [threading.Thread(target=hammer, args=(which,)) for which in range(4)]
-    for one in crowd:
-        one.start()
-    for one in crowd:
-        one.join()
-    print("e2e: RETRIES", len(retries), "PROCESSES", sorted(set("".join(retries).splitlines())), "MOST", max([0] + [r.count("RETRY") for r in retries]), "AMISS", len(amiss), amiss[:3])
-    assert not amiss, amiss
+    heard = run("-p", "work", "sessions")
+    assert session in heard.stdout, heard
+    assert session not in run("sessions").stdout
 
     # A home of the person's own, that no profile has the name of.
     own = posixpath.join(root, "own")

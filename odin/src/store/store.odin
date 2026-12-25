@@ -86,7 +86,6 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 		if s.code & 0xff != IO_ERROR || time.tick_since(began) > LETTING_GO {
 			break
 		}
-		fmt.eprintfln("RETRY %s", problem)
 		close_v2(s.db)
 		s.db = nil
 		time.sleep(20 * time.Millisecond)
