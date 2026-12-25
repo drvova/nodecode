@@ -103,6 +103,9 @@ role_of :: proc(live: ^Live, name: string) -> (role: knowledge.Entry, target: hi
 }
 
 @(private)
+FORK_APART :: "You work in a copy of the folder, the git worktree %s: what you change there is brought back once all have ended. Ignored files are missing there. Do not commit. "
+
+@(private)
 fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem: string) {
 	context.allocator = runtime.heap_allocator()
 	g := live.g
@@ -121,6 +124,13 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 			return "", "a task is empty"
 		}
 	}
+	apart: Apart
+	if wire.at(options, "apart").(bool) or_else false {
+		if problem = start_apart(&apart, live, cancel); problem != "" {
+			return "", fmt.aprintf("fork cannot work apart: %s. Leave out apart, and the forks share the folder", problem)
+		}
+	}
+	defer end_apart(&apart)
 	blank := wire.at(options, "fresh").(bool) or_else false
 	target := live.past.asked
 	role: knowledge.Entry
@@ -152,14 +162,20 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 		if past, problem = history.branch(live.past, back, blank = blank); problem != "" {
 			break
 		}
-		if child, problem = hold(g, past); problem != "" {
+		at := ""
+		if apart.on {
+			if at, problem = put_apart(&apart, past.id, cancel); problem != "" {
+				break
+			}
+		}
+		if child, problem = hold(g, past, at); problem != "" {
 			break
 		}
 		append(&children, child)
 		child.conversation.deadline = deadline
 		organism.fork(child.seat)
 		history.name(past, fmt.tprintf("fork %d: %s", i + 1, history.line_of(task, 50)))
-		others := FORK_OTHERS if len(tasks) > 1 else ""
+		others := fmt.tprintf(FORK_APART, at) if apart.on else FORK_OTHERS if len(tasks) > 1 else ""
 		prompt := fmt.tprintf(FRESH_PROMPT, i + 1, len(tasks), task, others) if blank else fmt.tprintf(FORK_PROMPT, i + 1, len(tasks), task, others)
 		if role.name != "" {
 			prompt = fmt.tprintf(ROLE, role.name, role.body, prompt)
@@ -170,13 +186,21 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 		}
 	}
 
+	// Whether each ended after its time was up, with less than it was asked for.
+	late: [MOST_FORKS]bool
+	over: [MOST_FORKS]bool
 	shown := -1
 	stopped := false
 	for {
 		done := 0
-		for child in children {
+		for child, i in children {
 			sync.guard(&child.lock)
-			done += int(!child.working && len(child.queue) == 0)
+			if !child.working && len(child.queue) == 0 {
+				if !over[i] {
+					over[i], late[i] = true, time.tick_since(deadline) > 0
+				}
+				done += 1
+			}
 		}
 		if done != shown {
 			shown = done
@@ -206,10 +230,13 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 			strings.write_string(&b, "\n\n")
 		}
 		write_answer(&b, child, i + 1, len(children), FORK_ROOM / len(children))
-		organism.join(child.seat)
+		organism.join(child.seat, child.past.folder)
 		{
 			sync.guard(&child.work)
-			child.conversation.deadline = {}
+			child.conversation.deadline, child.conversation.folder = {}, child.past.folder
+		}
+		if apart.on && !stopped {
+			fmt.sbprintf(&b, "\n[%s]", bring_back(&apart, i, child.ending == .Completed && !late[i]))
 		}
 		let_go(child)
 	}

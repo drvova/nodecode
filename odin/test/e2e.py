@@ -115,6 +115,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             Provider.was_busy = True
             self.refuse(529, "too many at once", Retry_After="3")
             return
+        if body["messages"][-1]["role"] == "tool" and "broken for good" in str(body["messages"][-1]["content"]):
+            self.refuse(400, "no more of this")
+            return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
             self.send_response(400)
@@ -2237,12 +2240,103 @@ def repository(root, **files):
     os.makedirs(posixpath.join(app, "sub"))
     git_in(app, "init", "-q", "-b", "main")
     git_in(app, "config", "core.autocrlf", "false")
-    for name, text in {"a.go": "one\ntwo\nthree\n", "b.go": "b\n", "sub/c.go": "c\n", ".gitignore": ".env\n", **files}.items():
+    for name, text in {"a.go": "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", "b.go": "b\n", "sub/c.go": "c\n", ".gitignore": ".env\n", **files}.items():
         with open(posixpath.join(app, name), "w", newline="") as f:
             f.write(text)
     git_in(app, "add", "-A")
     git_in(app, "commit", "-q", "-m", "first")
     return app
+
+
+def forks_apart(run, env, root):
+    """Forks that each work in a worktree, whose changes come back in order, whole or not."""
+    app = repository(root)
+    trees = posixpath.join(root, ".nodecode/odin/worktrees/forks")
+
+    def text(name):
+        try:
+            with open(posixpath.join(app, name), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def writes(code):
+        return "eval: " + json.dumps({"run": code})
+
+    def told(line, end="› "):
+        term.say(line)
+        said = term.until("heard: ") if end == "› " else ""
+        return said + term.until(end)
+
+    def forked(*tasks, more=""):
+        return told("eval: " + json.dumps({"run": "nc.print(nc.fork(" + ", ".join(f'nc.text("t{i}")' for i in range(len(tasks))) + ", apart = true" + more + "))", "strings": {f"t{i}": task for i, task in enumerate(tasks)}}))
+
+    term = Terminal(env, root)
+    term.until("› ")
+    before = len(Provider.asked)
+    said = forked("look")
+    assert "is in no git repository. Leave out apart" in said and len(Provider.asked) == before + 2, said
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    term = Terminal(env, app)
+    term.until("› ")
+    with open(posixpath.join(app, "mine.txt"), "w") as f:
+        f.write("not committed")
+    with open(posixpath.join(app, ".env"), "w") as f:
+        f.write("SECRET=1")
+    told("hello")
+    index = text(".git/index")
+    # A new file, a deleted one and a binary one; the person's own is seen and stays.
+    said = forked(
+        writes('nc.write_file("one.txt", nc.read_file("mine.txt")); nc.edit("a.go", "one", "1"); nc.print(os.exists(".env"), nc.sh("pwd"))'),
+        writes('os.remove(nc.sh("printf %s $PWD/b.go")); nc.sh("printf \'\\\\000\\\\377\' > bin"); nc.edit("a.go", "nine", "9")'))
+    assert "[its changes are in: 2 files]" in said and "[its changes are in: 3 files]" in said and "false " + trees in said, said
+    assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (b"not committed", b"1\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n9\n", None, b"\0\xff", b"not committed"), said
+    assert text(".git/index") == index and os.listdir(trees) == [] and git_in(app, "worktree", "list").count("\n") == 1
+    told_of = [str(body["messages"][-1]["content"]) for body in Provider.asked if "Your one task:" in str(body["messages"][-1]["content"])]
+    assert all("Ignored files are missing there. Do not commit." in each for each in told_of) and len(told_of) == 2, told_of
+    # One that is over is gone on with in the session's own folder.
+    fork = re.search(r"s-fork-\w+", said)[0]
+    assert "heard: " + app in run("resume", fork, stdin=evaluate('nc.print(nc.sh("pwd"))')).stdout
+    term.say("/undo")
+    said = term.until("› ")
+    assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (None, b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", b"b\n", None, b"not committed"), said
+    # The same line twice: the second stays out whole, and so does what failed.
+    said = forked(
+        writes('nc.edit("a.go", "two", "2")'),
+        writes('nc.edit("a.go", "two", "zwei"); nc.write_file("whole.txt", "x")'),
+        writes('nc.write_file("half.txt", "x"); nc.print("broken", "for good")'))
+    assert "it did not finish, so its changes were not applied: 1 file. They are in " in said and text("half.txt") is None, said
+    assert "its changes are in: 1 file]" in said and "its changes did not apply: a.go was changed by fork 1 too. They are in " in said, said
+    patch = re.search(r"They are in (\S+\.patch)", said)[1]
+    assert text("a.go").startswith(b"one\n2\nthree\n") and text("whole.txt") is None and "zwei" in open(patch).read()
+    # A cancelled call leaves none.
+    term.say("eval: " + json.dumps({"run": 'nc.fork("sl" + "ow", apart = true)'}))
+    deadline = time.time() + 20
+    while git_in(app, "worktree", "list").count("\n") < 2 or "slow" not in json.dumps(Provider.asked[-1]["messages"][-1]):
+        assert time.time() < deadline
+        time.sleep(0.02)
+    term.interrupt()
+    term.until("stopped")
+    term.until("› ")
+    assert git_in(app, "worktree", "list").count("\n") == 1, os.listdir(trees)
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    # What a crash left goes at a start, once it is a week old.
+    left = posixpath.join(trees, "s-fork-LEFT")
+    git_in(app, "worktree", "add", "-q", "--detach", left)
+    for path in (left, patch):
+        os.utime(path, (time.time() - 8 * 86400,) * 2)
+    term = Terminal(env, app)
+    term.until("› ")
+    deadline = time.time() + 10
+    while os.path.exists(left) or os.path.exists(patch) or git_in(app, "worktree", "list").count("\n") > 1:
+        assert time.time() < deadline, os.listdir(trees)
+        time.sleep(0.02)
+    term.say("/quit")
+    term.tty.wait()
 
 
 def worktrees(run, env, root):
@@ -7748,7 +7842,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

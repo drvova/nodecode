@@ -311,10 +311,14 @@ fork :: proc(seat: ^Seat) {
 }
 
 // join makes a fork's seat an ordinary one. What it defined goes, and so do
-// the evaluations it left running, without a word.
-join :: proc(seat: ^Seat) {
+// the evaluations it left running, without a word. One that worked in another
+// folder than its session's goes to that.
+join :: proc(seat: ^Seat, folder: string) {
 	sync.guard(&seat.lock)
 	seat.forked, seat.own = false, nil
+	if seat.folder != folder {
+		seat.folder = strings.clone(folder)
+	}
 	for e in seat.evals {
 		cancel(e)
 		sync.guard(&e.lock)

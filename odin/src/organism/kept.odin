@@ -187,7 +187,14 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 project_of :: proc(folder: string) -> string {
 	at := folder
 	for len(at) > 1 {
-		if os.exists(fmt.tprintf("%s/.git", at)) {
+		if git := fmt.tprintf("%s/.git", at); os.exists(git) {
+			// A worktree that nodecode made is of the project it was made for.
+			if strings.contains(at, "/odin/worktrees/") {
+				text, _ := os.read_entire_file(git, context.temp_allocator)
+				if whole, inside, _ := strings.partition(strings.trim_prefix(string(text), "gitdir: "), "/.git/worktrees/"); inside != "" {
+					return whole
+				}
+			}
 			return at
 		}
 		at = at[:max(strings.last_index_byte(at, '/'), 0)]

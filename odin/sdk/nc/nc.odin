@@ -285,13 +285,14 @@ plan :: proc(steps: ..string, done := 0) {
 // their answers. seconds is how long each may work, and back how many turns
 // earlier than this one they begin. fresh ones begin without the conversation.
 // role names a skill that each goes by; one that names another model than the
-// session's makes them fresh.
-fork :: proc(tasks: ..string, seconds := 0, back := 0, fresh := false, role := "") -> string {
+// session's makes them fresh. With apart each works in a git worktree of its
+// own, and what it changed there is brought back when all have ended.
+fork :: proc(tasks: ..string, seconds := 0, back := 0, apart := false, fresh := false, role := "") -> string {
 	arguments := make([dynamic]string, context.temp_allocator)
 	append(&arguments, fmt.tprint(seconds), fmt.tprint(back))
 	append(&arguments, ..tasks)
-	if fresh || role != "" {
-		append(&arguments, fmt.tprintf(`%s{{"fresh":%v,"role":%q}}`, FORK_OPTIONS, fresh, role))
+	if apart || fresh || role != "" {
+		append(&arguments, fmt.tprintf(`%s{{"apart":%v,"fresh":%v,"role":%q}}`, FORK_OPTIONS, apart, fresh, role))
 	}
 	return request(.Fork, ..arguments[:])
 }

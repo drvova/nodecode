@@ -124,6 +124,7 @@ create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := fa
 listen :: proc(g: ^Gateway) -> (problem: string) {
 	g.path = socket_path(g.root)
 	if g.listener, problem = sys.listen(g.path); problem == "" {
+		sys.apart(g, sweep_forks)
 		host_page(g)
 	}
 	return

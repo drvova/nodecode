@@ -266,6 +266,16 @@ any fork begins. `scout` comes with nodecode, and a skill of your own by that na
 stands in its place. The choices go behind the tasks as one JSON object with a mark no
 task begins with, so a cell built before there were any forks as it did.
 
+`apart = true` gives each a git worktree of its own, on no branch, with the files as they
+are at the call, uncommitted ones too. Once all have ended, what each changed is applied
+to the folder in the order of the tasks, whole or not at all (`git apply --check` first),
+and the answer says under each text which it was. A patch that did not fit, and what a
+fork that failed or ran out of time had changed, stays as a file under
+`odin/worktrees/forks/` for a week. The index is not touched, and the changes are the
+turn's, so `/undo` takes them back. The worktrees go when the call ends, a crash's at a
+start when they are a week old. Such a fork is recorded with the session's own folder,
+which it works in when a person goes on with it.
+
 ## Worktrees
 
 `/worktree [BRANCH]` forks the session into a git worktree and goes on there, at rest
