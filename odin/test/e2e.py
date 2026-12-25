@@ -5466,10 +5466,11 @@ def context_looked_into(run, env, root):
     term.keys("\x1b[A", "\r")
     term.until("Context · tools · 1")
     term.keys("\r")
-    term.until("Evaluate Odin in the running process.")
+    # The list has the first line of it too.
+    term.until("Context · tools · eval")
+    assert "Evaluate Odin in the running process." in term.text(), term.text()
     term.keys(ESC)
     term.until("Context · tools · 1")
-    # What follows an escape at once is another key to a terminal of Windows.
     term.keys(ESC)
     term.until("▌ ▣ tools")
     term.keys("\x1b[A", "\r")
