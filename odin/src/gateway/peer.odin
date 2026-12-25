@@ -28,7 +28,6 @@ Peer :: struct {
 	outbox:   [dynamic]string,
 	behind:   int,
 	over:     bool,
-	trace:    string,
 	// The sessions it asked something beside, whose threads have yet to tell it.
 	beside:   [dynamic]^Live,
 }
@@ -57,14 +56,10 @@ peer_read :: proc(peer: ^Peer) {
 			break
 		}
 		if line = strings.trim_space(line); line != "" {
-			peer.trace = strings.clone(line[:min(len(line), 160)], runtime.heap_allocator())
 			obey(peer, line)
-			peer.trace = strings.concatenate({"DONE ", peer.trace}, runtime.heap_allocator())
 		}
 	}
-	peer.trace = "unfollow"
 	unfollow(peer)
-	peer.trace = "join"
 	{
 		sync.guard(&peer.lock)
 		peer.over = true
@@ -73,7 +68,6 @@ peer_read :: proc(peer: ^Peer) {
 	sys.hang_up(peer.fd)
 	thread.join(writer)
 	thread.destroy(writer)
-	peer.trace = "beside"
 	{
 		sync.guard(&peer.lock)
 		for live in peer.beside {
