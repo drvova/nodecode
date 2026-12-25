@@ -286,6 +286,19 @@ recall_reads_what_the_window_lost :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(found, s.id) && strings.count(found, "\n") == 1, found)
 	_, problem = search(s, "  ", 20)
 	testing.expect(t, problem != "")
+
+	said: []Mention
+	said, problem = mentions(log, "TO answer")
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, len(said), 1)
+	testing.expect_value(t, said[0].session, s.id)
+	testing.expect_value(t, said[0].count, 3)
+	testing.expect(t, strings.contains(said[0].text, "after the fork"), said[0].text)
+	// A person's % is a sign like any other, and what code printed was not said.
+	for words in ([]string{"%", "a_swer", "result of", " "}) {
+		said, _ = mentions(log, words)
+		testing.expect_value(t, len(said), 0)
+	}
 	found, _ = entry(s, 5)
 	testing.expect_value(t, found, "result of one")
 	_, problem = entry(s, 9999)
@@ -357,4 +370,36 @@ spending_sums_what_was_asked_since :: proc(t: ^testing.T) {
 	sums, problem = spending(log, "9999")
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, len(sums.calls) + len(sums.turns) + len(sums.firsts), 0)
+}
+
+@(test)
+a_fork_spends_for_its_parent :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	answer := engine.Message{role = .Assistant, text = "1", provider = "p", model = "m", usage = {input = 7}}
+	record_all(t, s, {role = .User, text = "one"}, answer)
+	_, problem := finish(s, .Completed, "")
+	testing.expect_value(t, problem, "")
+	own: ^Session
+	own, problem = fork(s)
+	testing.expect_value(t, problem, "")
+	helper: ^Session
+	helper, problem = branch(s)
+	testing.expect_value(t, problem, "")
+	for other in ([]^Session{own, helper}) {
+		load(other, new(engine.Session))
+		record_all(t, other, {role = .User, text = "two"}, answer)
+	}
+	testing.expect_value(t, payer(own), own.id)
+	testing.expect_value(t, payer(helper), s.id)
+	asked :: proc(log: ^store.Store, of: string) -> (count: int) {
+		sums, _ := calls(log, "", of)
+		for c in sums {
+			count += c.count
+		}
+		return
+	}
+	testing.expect_value(t, asked(log, s.id), 2)
+	testing.expect_value(t, asked(log, own.id), 1)
+	testing.expect_value(t, asked(log, ""), 3)
 }

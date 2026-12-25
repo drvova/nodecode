@@ -65,6 +65,7 @@ the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
 		delete(e.text)
 		delete(e.pastes)
 		delete(e.pictures)
+		delete(e.files)
 	}
 	press :: proc(e: ^Editor, code: Code, mods: bit_set[Mod] = {}, r: rune = 0) {
 		edit(e, {code, r, mods})
@@ -83,15 +84,28 @@ the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
 	set_text(&e, "see ")
 	long := strings.repeat("line\n", 20, context.temp_allocator)
 	paste(&e, long)
-	testing.expect_value(t, said(&e), "see [Paste #1]")
+	testing.expect_value(t, said(&e), "see [Paste #1 · 20 lines]")
 	insert(&e, " ok")
 	text, _ := whole(&e)
 	testing.expect_value(t, text, fmt.tprintf("see %s ok", long))
-	set_text(&e, "see [Paste #1]")
+	set_text(&e, "see [Paste #1 · 20 lines]")
 	press(&e, .Left)
 	testing.expect_value(t, e.at, len("see "))
 	press(&e, .Delete)
 	testing.expect_value(t, said(&e), "see ")
+
+	// A file that was picked goes whole, and nothing ahead of it with it.
+	add_file(&e, "@src/a.odin")
+	press(&e, .Rune, {.Ctrl}, 'w')
+	testing.expect_value(t, said(&e), "see ")
+	insert(&e, "@src/a.odin ")
+	press(&e, .Backspace)
+	press(&e, .Backspace)
+	testing.expect_value(t, said(&e), "see ")
+	// Another's name that begins as it does is text.
+	insert(&e, "@src/a.odin2")
+	press(&e, .Left)
+	testing.expect_value(t, e.at, len("see @src/a.odin"))
 }
 
 @(test)

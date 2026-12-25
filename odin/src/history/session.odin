@@ -160,6 +160,11 @@ is_fork :: proc(id: string) -> bool {
 	return strings.has_prefix(id, FORK_PREFIX)
 }
 
+// payer is the session whose spending this one's is: a fork works for its parent.
+payer :: proc(s: ^Session) -> string {
+	return s.parent if is_fork(s.id) else s.id
+}
+
 // branch makes such a session from where `from` stands, or `back` turns
 // earlier, or at one it shows. Its turn may be open: a call in it that has no
 // result yet reads as interrupted there. An empty id is one made for the task.

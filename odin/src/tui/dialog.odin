@@ -90,6 +90,7 @@ Dialog :: struct {
 	// Execs, Exec, Sessions: when it was last asked how things stand.
 	asked:   time.Tick,
 	preview: Preview,
+	mentions: Mentions,
 	selves:  ^Selves,
 	settings: ^Settings,
 	review:  ^Review,
@@ -119,9 +120,9 @@ DIALOGS := [Dialog_Kind]struct {
 	.Menu     = {"Menu", "Search commands, sessions, models and themes", "go", false, ""},
 	.Help     = {"Shortcuts · %d", "Search shortcuts", "to composer", false, ""},
 	.History  = {"History · %d", "Search prompts", "to composer", false, ""},
-	.Sessions = {"Sessions", "Search names and folders", "open", false, ""},
+	.Sessions = {"Sessions", "Search names, folders and what was said", "open", false, ""},
 	.Tree     = {"Session tree", "Search checkpoints", "go there", false, ""},
-	.Models   = {"Models", "Search models", "select", true, ""},
+	.Models   = {"Models", "Search models; prices are for a million tokens", "select", true, ""},
 	.Effort   = {"Reasoning effort", "", "select", true, ""},
 	.Themes   = {"Themes", "Search themes", "select", true, ""},
 	.Cells    = {"Cells", "Search cells", "on or off", true, ""},
@@ -404,6 +405,7 @@ close_dialog :: proc(app: ^App) {
 	delete(d.beside)
 	delete(d.back)
 	forget_preview(&d.preview)
+	forget_mentions(&d.mentions)
 	d^ = {items = d.items, look = d.look, full = d.full}
 }
 
@@ -481,7 +483,9 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			provider, model := wire.str(entry, "provider"), wire.str(entry, "model")
 			append(&taken, fmt.tprintf("%s/%s", provider, model))
 			name := wire.str(entry, "name")
-			offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model).group = strings.clone(provider)
+			item := offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model)
+			item.group = strings.clone(provider)
+			item.aside = strings.clone(model_facts(entry))
 		}
 		if app.model != "" && !slice.contains(taken[:], fmt.tprintf("%s/%s", app.provider, app.model)) {
 			// One the config names that neither it nor the catalog lists.
@@ -543,7 +547,7 @@ fitting :: proc(d: ^Dialog) -> []int {
 		group := "" if d.kind == .Help else item.value if d.kind == .Models else item.group
 		text := strings.to_lower(strings.join({item.lead, item.label, item.about, item.aside, group}, " ", context.temp_allocator), context.temp_allocator)
 		for word in words {
-			if !strings.contains(text, word) {
+			if !strings.contains(text, word) && mention_of(d, item) == nil {
 				continue next
 			}
 		}
@@ -905,6 +909,9 @@ Shown :: struct {
 // Beside the sessions or the themes there is one of them, where both have room.
 @(private)
 RAIL :: 26
+// From this width on a model's row has room for what is known of it.
+@(private)
+FACTS_FROM :: 70
 
 // draw_dialog stands at the end of those rows, or as a sheet in all of them,
 // and answers its first.
@@ -1056,7 +1063,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	}
 	d.top = clamp(clamp(d.top, last - rows + 1, max(chosen, last - rows + 1)), 0, max(count - rows, 0))
 	if count == 0 && d.kind != .Context && d.kind != .Rename {
-		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", muted, right)
+		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Looking in what was said…" if seeking(d) else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", muted, right)
 	}
 	end := right - (2 if needs > rows else 0)
 	words := sought_words(d)
@@ -1191,7 +1198,8 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 		append(&list, Shown{n = i, about = said.about})
 		from := item_inset(d, said^) + names + 2
 		// The scroll bar's columns are kept free.
-		room := width - 2 - from - (width_of(said.aside) + 2 if said.aside != "" else 0)
+		aside, _ := aside_of(d, said^, width)
+		room := width - 2 - from - (width_of(aside) + 2 if aside != "" else 0)
 		if room < READABLE || width_of(said.about) <= room {
 			continue
 		}
@@ -1300,6 +1308,48 @@ item_name :: proc(app: ^App, item: Item, here: bool) -> []Span {
 	return spans[:]
 }
 
+// model_facts is how much a model reads at once and what a million tokens cost
+// in and out, each in a column of its own; nothing where neither is known.
+@(private)
+model_facts :: proc(entry: wire.Value) -> string {
+	money :: proc(entry: wire.Value, key: string) -> string {
+		if wire.at(entry, key) == nil {
+			return ""
+		}
+		price := wire.number(entry, key)
+		text := fmt.tprintf("%.3f", price)
+		return fmt.tprintf("$%s", strings.trim_suffix(strings.trim_suffix(text, "0"), ".00"))
+	}
+	window := wire.integer(entry, "window")
+	input, output := money(entry, "input_price"), money(entry, "output_price")
+	if window <= 0 && input == "" {
+		return ""
+	}
+	costs := fmt.tprintf("%7s in %7s out", input, output) if input != "" else fmt.tprintf("%22s", "price not known")
+	return fmt.tprintf("%6s %s", short_count(window) if window > 0 else "", costs)
+}
+
+// aside_of is what stands at the right end of an item. A session that is not
+// done says so in place of its age, and one that is looked for how often it was
+// said. The names of the models go ahead of what is known of them.
+@(private)
+aside_of :: proc(d: ^Dialog, item: Item, room: int) -> (aside: string, tone: Tone) {
+	aside, tone = item.aside, .Muted
+	if d.kind == .Models && room < FACTS_FROM {
+		return "", tone
+	}
+	if d.kind != .Sessions {
+		return
+	}
+	if item.state != .Done {
+		aside, tone = STATES[item.state].word, STATES[item.state].tone
+	}
+	if m := mention_of(d, item); m != nil {
+		aside = fmt.tprintf("said %d× · %s", m.count, aside)
+	}
+	return
+}
+
 @(private)
 draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y, end, names: int) {
 	s, d, p := &app.screen, &app.dialog, &app.palette
@@ -1331,12 +1381,7 @@ draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y
 		}
 	}
 	tail := end
-	// A session that is not done says so, in place of its age.
-	aside, tone := item.aside, Tone.Muted
-	if d.kind == .Sessions && item.state != .Done {
-		aside, tone = state.word, state.tone
-	}
-	if aside != "" {
+	if aside, tone := aside_of(d, item, end - x); aside != "" {
 		tail = end - width_of(aside)
 		put(s, tail, y, aside, {fg = p[tone].fg})
 		tail -= 2

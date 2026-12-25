@@ -181,6 +181,11 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 	warned := false
 	for {
 		free_all(context.temp_allocator)
+		if observer.barred != nil {
+			if why := observer.barred(observer.data); why != "" {
+				return .Failed, why
+			}
+		}
 		take_tools(s)
 		if problem = take_edits(s, system, observer); problem != "" {
 			return .Failed, problem

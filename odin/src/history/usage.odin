@@ -38,19 +38,10 @@ Told :: struct {
 // What was brought over from other programs names no provider and is left out:
 // nothing was asked for it here.
 spending :: proc(log: ^store.Store, since: string) -> (s: Spending, problem: string) {
-	found: [][]string
-	if found, problem = store.rows(log, `
-select session, json_extract(payload, '$.provider'), json_extract(payload, '$.model'), kind = '` + SIDE_CALL + `', count(*),
-  total(json_extract(payload, '$.usage.input')), total(json_extract(payload, '$.usage.output')),
-  total(json_extract(payload, '$.usage.cache-read')), total(json_extract(payload, '$.usage.cache-write'))
-from events where kind in ('` + ANSWER + `', '` + SIDE_CALL + `') and at >= ? and coalesce(json_extract(payload, '$.provider'), '') <> ''
-group by 1, 2, 3, 4`, since); problem != "" {
+	if s.calls, problem = calls(log, since); problem != "" {
 		return
 	}
-	s.calls = make([]Calls, len(found))
-	for row, i in found {
-		s.calls[i] = {row[0], row[1], row[2], row[3] == "1", count(row[4]), {count(row[5]), count(row[6]), count(row[7]), count(row[8])}}
-	}
+	found: [][]string
 	if found, problem = store.rows(log, `
 select e.session, count(*), sum(e.kind = '` + FAILED + `'), total(max((julianday(e.at) - julianday(b.at)) * 86400000, 0))
 from events e join events b on b.turn = e.turn and b.kind = '` + STARTED + `'
@@ -71,6 +62,34 @@ where kind = '` + ANSWER + `' and at >= ? and ms is not null order by ms`, since
 	s.firsts = make([]int, len(found))
 	for row, i in found {
 		s.firsts[i] = count(row[0])
+	}
+	return
+}
+
+// calls is what was asked since a stamp: all of it, or what one session did and
+// the forks that worked for it.
+calls :: proc(log: ^store.Store, since: string, of := "") -> (sums: []Calls, problem: string) {
+	WHAT :: `
+select session, json_extract(payload, '$.provider'), json_extract(payload, '$.model'), kind = '` + SIDE_CALL + `', count(*),
+  total(json_extract(payload, '$.usage.input')), total(json_extract(payload, '$.usage.output')),
+  total(json_extract(payload, '$.usage.cache-read')), total(json_extract(payload, '$.usage.cache-write'))
+from events where kind in ('` + ANSWER + `', '` + SIDE_CALL + `') and at >= ? and coalesce(json_extract(payload, '$.provider'), '') <> ''
+`
+	BY :: ` group by 1, 2, 3, 4`
+	found: [][]string
+	if of == "" {
+		found, problem = store.rows(log, WHAT + BY, since)
+	} else {
+		found, problem = store.rows(log, WHAT + `
+and session in (select ? union all select session from events
+  where kind = '` + CREATED + `' and session glob '` + FORK_PREFIX + `*' and json_extract(payload, '$.parent') = ?)` + BY, since, of, of)
+	}
+	if problem != "" {
+		return
+	}
+	sums = make([]Calls, len(found))
+	for row, i in found {
+		sums[i] = {row[0], row[1], row[2], row[3] == "1", count(row[4]), {count(row[5]), count(row[6]), count(row[7]), count(row[8])}}
 	}
 	return
 }

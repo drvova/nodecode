@@ -92,8 +92,19 @@ Observer :: struct {
 	part:   proc(data: rawptr, kind: Part_Kind, text: string),
 	result: proc(data: rawptr, call: Tool_Call, text: string),
 	notice: proc(data: rawptr, text: string),
+	// Asked ahead of each request: why it may not be made, or nothing.
+	barred: proc(data: rawptr) -> string,
+	// A request that failed is made again after a while.
+	retry:  proc(data: rawptr, r: Retry),
 	// What the answer said so far does not count: it is asked again whole.
 	voided: proc(data: rawptr),
+}
+
+// Retry is a try to come: the count-th of so many, and why it is needed.
+Retry :: struct {
+	why:       string,
+	wait:      time.Duration,
+	count, of: int,
 }
 
 // Journal makes a conversation durable as it happens. A turn stops at the

@@ -42,6 +42,7 @@ Asked :: enum {
 	// For the first screen.
 	Recent,
 	Preview,
+	Mentions,
 	Turns,
 	Models,
 	Cells,
@@ -128,6 +129,12 @@ App :: struct {
 	waited:          time.Duration,
 	waits_since:     time.Tick,
 	activity:        string,
+	// A try to come, until something of an answer does: when, and which it is.
+	retry:           struct {
+		why:       string,
+		at:        time.Tick,
+		count, of: int,
+	},
 	// What the session had spent when the turn began.
 	before:          Usage,
 	stopping:        bool,
@@ -294,6 +301,9 @@ loop :: proc(app: ^App) {
 		if left := pulse_sessions(app, now); left >= 0 {
 			sooner(&wait, left)
 		}
+		if left := seek_mentions(app, now); left >= 0 {
+			sooner(&wait, left)
+		}
 		if app.toast != "" && !app.toast_held {
 			sooner(&wait, time.tick_diff(now, app.toast_until))
 		}
@@ -347,7 +357,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	app := (^App)(data)
 	context.allocator = runtime.heap_allocator()
 	kept := event
-	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps}) {
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.retry.why}) {
 		text^ = strings.clone(text^)
 	}
 	{
@@ -369,7 +379,7 @@ hear :: proc(app: ^App) {
 		if event.session == "" || event.session == app.session {
 			on_news(app, event)
 		}
-		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps}) {
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.retry.why}) {
 			delete(text)
 		}
 	}
@@ -379,6 +389,9 @@ hear :: proc(app: ^App) {
 @(private)
 on_news :: proc(app: ^App, event: client.Event) {
 	app.heard = time.tick_now()
+	if event.kind in (bit_set[client.Kind]{.Started, .Text, .Thinking, .Answer, .Call, .Completed, .Failed, .Cancelled, .Lost, .Replay}) {
+		app.retry.of = 0
+	}
 	switch event.kind {
 	case .Reply:
 		on_reply(app, event.command, event.text)
@@ -483,6 +496,12 @@ on_news :: proc(app: ^App, event: client.Event) {
 		}
 		return
 	case .Note:
+		if event.retry.of > 0 {
+			keep(&app.retry.why, one_line(event.retry.why))
+			app.retry.at = time.tick_add(app.heard, event.retry.wait)
+			app.retry.count, app.retry.of = event.retry.count, event.retry.of
+			break
+		}
 		keep(&app.activity, event.text)
 		if !app.busy {
 			// Nothing runs whose line would show it.
@@ -638,6 +657,9 @@ on_reply :: proc(app: ^App, id, text: string) {
 		case .Preview:
 			refuse_preview(app, message)
 			return
+		case .Mentions:
+			// The names still answer; what was said does not until the words change.
+			settle_mentions(&app.dialog.mentions)
 		case .Setting, .Reset:
 			setting_changed(app, waited.kind, waited.text, nil, message)
 			return
@@ -713,6 +735,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		fill_dialog(app, waited.kind, response)
 	case .Preview:
 		take_preview(app, response)
+	case .Mentions:
+		take_mentions(app, response)
 	case .Recent:
 		take_recent(app, response)
 	case .Cell:
@@ -1573,7 +1597,11 @@ accept :: proc(app: ^App, s: Suggestions, run: bool) {
 	e := &app.editor
 	remove_range(&e.text, s.from, e.at)
 	e.at = s.from
-	insert(e, taken.text)
+	if s.command || taken.opens {
+		insert(e, taken.text)
+	} else {
+		add_file(e, taken.text)
+	}
 	if run {
 		submit(app)
 		return

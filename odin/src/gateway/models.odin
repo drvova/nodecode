@@ -214,6 +214,14 @@ list_models :: proc(g: ^Gateway) -> Answer {
 		wire.str_member(&b, "provider", offer.provider)
 		wire.str_member(&b, "model", offer.model)
 		wire.str_member(&b, "name", offer.name)
+		if offer.window > 0 {
+			wire.raw_member(&b, "window", fmt.tprint(offer.window))
+		}
+		if price, known := offer.price.?; known {
+			// Dollars for a million tokens.
+			wire.raw_member(&b, "input_price", fmt.tprint(price.input))
+			wire.raw_member(&b, "output_price", fmt.tprint(price.output))
+		}
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')

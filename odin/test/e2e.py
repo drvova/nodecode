@@ -66,6 +66,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     # What it calls a conversation it is asked to name. Without one it refuses to.
     title = None
     named = []
+    # Whether it was too busy once, and asked for three seconds.
+    was_busy = False
 
     def log_message(self, *args):
         pass
@@ -74,8 +76,10 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
         self.wfile.flush()
 
-    def refuse(self, status, text):
+    def refuse(self, status, text, **headers):
         self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
         self.send_header("Content-Length", str(len(text)))
         self.end_headers()
         self.wfile.write(text.encode())
@@ -99,6 +103,10 @@ class Provider(http.server.BaseHTTPRequestHandler):
             return
         if not self.path.endswith("/chat/completions"):
             self.other_dialect(body)
+            return
+        if "a busy day" in str(body["messages"][-1]["content"]) and not Provider.was_busy:
+            Provider.was_busy = True
+            self.refuse(529, "too many at once", Retry_After="3")
             return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
@@ -496,9 +504,23 @@ def screen(run, env, root):
     term.keys("sess")
     term.until(lambda text: "▌ command  /sessions" in text)
     term.keys("\r")
-    term.until("Search names and folders")
+    # A session is found by what was said in it, which its name does not have.
+    term.until("Search names, folders and what was said")
+    term.keys("heard three")
+    term.until("Nothing matches")
+    term.keys("\x15", "heard: 1")
+    term.until("1 found")
+    term.until("said 1× · ")
+    term.until("Where it was said last")
+    term.keys(ESC)
+    term.until("Search names, folders and what was said")
     term.keys(ESC)
     term.until("/ for commands")
+
+    # A command that picks something says what is picked.
+    term.keys("/mod")
+    term.until(re.compile(r"/models +\S+/m · ").search)
+    term.keys("\x03")
 
     # The help has a command and its key in one row, and Enter gives the command.
     term.keys("?")
@@ -528,6 +550,12 @@ def screen(run, env, root):
     term.keys("\x03")
     term.gone("a slow one")
 
+    # A request that is to be made again is counted down to, and leaves no row.
+    term.keys("a busy day\r")
+    term.until(re.compile(r"asking again in [123]s · try 1 of \d+ · .*too many at once").search)
+    term.until("heard: a busy day")
+    assert "too many" not in term.until("asked again once")
+
     # Escape twice: the turns. The first one is gone back to.
     term.keys(ESC)
     time.sleep(0.1)
@@ -538,7 +566,7 @@ def screen(run, env, root):
     term.gone("heard: 1")
     # Said of the session by this shell alone; the next prompt goes on from turn 1.
     term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
-    term.until("[Paste #1]")
+    term.until("[Paste #1 · ")
     term.keys(" and more\r")
     term.until("heard: many lines and more")
     assert len(prompts()) == 2 and prompts()[-1].count("many lines") == 11, prompts()
@@ -756,6 +784,33 @@ def pages(run, env, root):
     term.until("This week, $0.99")
     term.keys(ESC)
     term.gone("This week")
+
+    # Past a limit nothing is asked; raised, the turn that ended for it goes on.
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"general": {', '"limits": {"session_dollars": 0.5}, "general": {', 1))
+    asked = len(Provider.asked)
+    term.keys("is it lit\r")
+    term.until("this session has spent $0.99 of the $0.50 allowed")
+    assert len(Provider.asked) == asked, Provider.asked[asked:]
+    term.keys("/settings limits\r")
+    term.until("A session may spend")
+    term.keys("\r")
+    term.until("ctrl+u")
+    term.keys("\x15" "1\r")
+    term.until("1 dollars")
+    term.keys("\x03")
+    term.gone("A session may spend")
+    term.keys("/retry\r")
+    term.until("heard: is it lit")
+    term.until("this session has spent $0.99 of the $1.00 allowed")
+    term.keys("/models\r")
+    term.until(re.compile(r"fake/m .*\$1000 in +\$10000 out").search)
+    term.until(re.compile(r"fake/thinker .*100k +price not known").search)
+    term.keys(ESC)
+    term.gone("price not known")
+
     term.keys("/usage never\r")
     term.until("no range by that name")
     term.keys("/status\r")
@@ -889,7 +944,7 @@ def aside(run, env, root):
 
     # The draft goes out to the editor whole, and what it wrote comes back.
     term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
-    term.until("[Paste #1]")
+    term.until("[Paste #1 · ")
     term.keys("\x07")
     term.until(lambda text: "one\n" in text and "two words" in text)
     with open(posixpath.join(work, "seen")) as f:
@@ -5241,7 +5296,9 @@ def profiles(run, env, root):
     program.say(type="start_turn", request={"prompt": "still for work"})
     program.until(fact("turn.completed"))
     assert program.leave() == 0
-    assert session in run("-p", "work", "sessions").stdout and session not in run("sessions").stdout
+    heard = run("-p", "work", "sessions")
+    assert session in heard.stdout, heard
+    assert session not in run("sessions").stdout
 
     # A home of the person's own, that no profile has the name of.
     own = posixpath.join(root, "own")

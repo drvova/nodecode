@@ -269,6 +269,11 @@ about :: proc(c: ^Catalog, provider, model: string) -> (row: ^Model, own: bool) 
 price_of :: proc(provider, model: string) -> (price: Price, known: bool) {
 	sync.guard(&catalog_lock)
 	c := catalog()
+	return asked_price(c, provider, model)
+}
+
+@(private)
+asked_price :: proc(c: ^Catalog, provider, model: string) -> (price: Price, known: bool) {
 	row := model_row(vendor(c, provider), model)
 	if row == nil || row.price == nil {
 		seller, _, id := strings.partition(model, "/")

@@ -428,6 +428,9 @@ fitting :: proc(p: Provider, effort: string) -> (rung: string) {
 // Offer is a model a person can pick.
 Offer :: struct {
 	provider, model, name: string,
+	// How many tokens it reads at once; 0 is not known.
+	window:                int,
+	price:                 Maybe(Price),
 }
 
 // offers is the models of every provider there is a key for: those the config
@@ -471,7 +474,12 @@ offers :: proc(home: Home) -> []Offer {
 		listed := wire.array(entry, "models")
 		for m in listed {
 			if model := wire.str(m, "id"); model != "" {
-				append(&found, Offer{strings.clone(id), strings.clone(model), strings.clone(model)})
+				row, _ := about(c, id, model)
+				window := wire.integer(m, "context_window")
+				if window <= 0 && row != nil {
+					window = row.window
+				}
+				append(&found, Offer{strings.clone(id), strings.clone(model), strings.clone(model), window, offered_price(c, id, model)})
 			}
 		}
 		if sold_by == nil {
@@ -484,11 +492,17 @@ offers :: proc(home: Home) -> []Offer {
 				}
 			}
 			if m.works {
-				append(&found, Offer{strings.clone(id), strings.clone(m.id), strings.clone(m.name if m.name != "" else m.id)})
+				append(&found, Offer{strings.clone(id), strings.clone(m.id), strings.clone(m.name if m.name != "" else m.id), m.window, offered_price(c, id, m.id)})
 			}
 		}
 	}
 	return found[:]
+}
+
+@(private)
+offered_price :: proc(c: ^Catalog, provider, model: string) -> Maybe(Price) {
+	price, known := asked_price(c, provider, model)
+	return price if known else nil
 }
 
 // listed_secrets is the providers whose key is a file of its own.

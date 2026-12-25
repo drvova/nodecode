@@ -46,6 +46,8 @@ Event :: struct {
 }
 
 Store :: struct {
+	// SQLite's extended code for the last trouble.
+	code:  c.int,
 	db:    Db,
 	// One statement sequence at a time: evaluated code reads from its own threads.
 	lock:  sync.Mutex,
@@ -76,15 +78,39 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 			return nil, fmt.aprintf("%s.locks cannot be opened: %s", path, sys.failure())
 		}
 	}
+	began := time.tick_now()
+	for {
+		if problem = ready(s, name); problem == "" {
+			return s, ""
+		}
+		if s.code & 0xff != IO_ERROR || time.tick_since(began) > LETTING_GO {
+			break
+		}
+		close_v2(s.db)
+		s.db = nil
+		time.sleep(20 * time.Millisecond)
+	}
+	problem = fmt.aprintf("%s cannot be used: %s", path, problem)
+	close(s)
+	return nil, problem
+}
+
+// LETTING_GO is how long a log that cannot be read is tried again. Windows has
+// what a process shared of it mapped for a moment after the process ended, and
+// SQLite cannot begin that file anew until then.
+@(private)
+LETTING_GO :: 2 * time.Second
+
+@(private)
+ready :: proc(s: ^Store, name: cstring) -> (problem: string) {
+	s.code = OK
 	if open_v2(name, &s.db, OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX, nil) != OK {
-		problem = fmt.aprintf("%s cannot be opened: %s", path, errmsg(s.db))
-		close(s)
-		return nil, problem
+		return trouble(s)
 	}
 	busy_timeout(s.db, 5000)
 	version := 0
 	if version, problem = number(s, "pragma user_version"); problem == "" && version > SCHEMA_VERSION {
-		problem = fmt.aprintf("%s was written by a newer nodecode-odin", path)
+		return "it was written by a newer nodecode-odin"
 	}
 	if problem == "" {
 		problem = script(s, "pragma journal_mode = wal; pragma synchronous = normal")
@@ -92,12 +118,7 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 	if problem == "" && version < SCHEMA_VERSION {
 		problem = script(s, fmt.ctprintf("begin immediate; %s pragma user_version = %d; commit", SCHEMA, SCHEMA_VERSION))
 	}
-	if problem != "" {
-		problem = fmt.aprintf("%s cannot be used: %s", path, problem)
-		close(s)
-		return nil, problem
-	}
-	return s, ""
+	return
 }
 
 // look opens a database that is another program's, to read and nothing else.
@@ -105,7 +126,7 @@ look :: proc(path: string) -> (s: ^Store, problem: string) {
 	s = new(Store)
 	s.locks = sys.NONE
 	if open_v2(strings.clone_to_cstring(path, context.temp_allocator), &s.db, OPEN_READONLY | OPEN_FULLMUTEX, nil) != OK {
-		problem = fmt.aprintf("cannot be opened: %s", errmsg(s.db))
+		problem = fmt.aprintf("cannot be opened: %s", trouble(s))
 		close(s)
 		return nil, problem
 	}
@@ -138,10 +159,18 @@ close :: proc(s: ^Store) {
 	free(s)
 }
 
+// trouble is what SQLite says went wrong, with its number where that tells more
+// than the words: a disk I/O error is one of some thirty.
+@(private)
+trouble :: proc(s: ^Store) -> string {
+	s.code = extended_errcode(s.db)
+	return fmt.tprintf("%s (%d)", errmsg(s.db), s.code) if s.code > 0xff else string(errmsg(s.db))
+}
+
 @(private)
 script :: proc(s: ^Store, sql: cstring) -> (problem: string) {
 	if exec(s.db, sql, nil, nil, nil) != OK {
-		problem = fmt.aprintf("%s", errmsg(s.db))
+		problem = fmt.aprintf("%s", trouble(s))
 		// Outside a transaction this only fails.
 		exec(s.db, "rollback", nil, nil, nil)
 	}
@@ -167,7 +196,7 @@ append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: strin
 		stmt, problem = prepared(s, "insert into events (session, turn, kind, at, text, payload) values (?, nullif(?, ''), ?, ?, ?, ?)",
 			event.session, event.turn, event.kind, event.at, event.text, event.payload if event.payload != "" else "{}")
 		if problem == "" && step(stmt) != DONE {
-			problem = fmt.aprintf("%s", errmsg(s.db))
+			problem = fmt.aprintf("%s", trouble(s))
 		}
 		finalize(stmt)
 		if problem != "" {
@@ -185,7 +214,7 @@ append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: strin
 @(private)
 prepared :: proc(s: ^Store, sql: string, args: ..Arg) -> (stmt: Stmt, problem: string) {
 	if prepare_v2(s.db, strings.clone_to_cstring(sql, context.temp_allocator), -1, &stmt, nil) != OK {
-		return nil, fmt.aprintf("%s", errmsg(s.db))
+		return nil, fmt.aprintf("%s", trouble(s))
 	}
 	for arg, i in args {
 		code: c.int
@@ -198,7 +227,7 @@ prepared :: proc(s: ^Store, sql: string, args: ..Arg) -> (stmt: Stmt, problem: s
 			code = bind_text(stmt, c.int(i + 1), raw_data(value) if len(value) > 0 else &empty[0], c.int(len(value)), TRANSIENT)
 		}
 		if code != OK {
-			problem = fmt.aprintf("%s", errmsg(s.db))
+			problem = fmt.aprintf("%s", trouble(s))
 			finalize(stmt)
 			return nil, problem
 		}
@@ -228,7 +257,7 @@ rows :: proc(s: ^Store, sql: string, args: ..Arg) -> (found: [][]string, problem
 		case DONE:
 			return out[:], ""
 		case:
-			return nil, fmt.aprintf("%s", errmsg(s.db))
+			return nil, fmt.aprintf("%s", trouble(s))
 		}
 	}
 }
@@ -247,7 +276,7 @@ number :: proc(s: ^Store, sql: string, args: ..Arg) -> (value: int, problem: str
 	case DONE:
 		return 0, ""
 	}
-	return 0, fmt.aprintf("%s", errmsg(s.db))
+	return 0, fmt.aprintf("%s", trouble(s))
 }
 
 // EVENT_COLUMNS is what events reads, for a query that names the table e.
@@ -276,7 +305,7 @@ events :: proc(s: ^Store, sql: string, args: ..Arg) -> (found: []Event, problem:
 		case DONE:
 			return out[:], ""
 		case:
-			return nil, fmt.aprintf("%s", errmsg(s.db))
+			return nil, fmt.aprintf("%s", trouble(s))
 		}
 	}
 }

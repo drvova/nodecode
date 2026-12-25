@@ -135,6 +135,11 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 		unpriced := fmt.tprintf(" · %s unpriced calls", grouped(t.all.unpriced)) if t.all.unpriced > 0 else ""
 		spend := fmt.tprintf("%s%s", "at least " if t.all.unpriced > 0 else "", spend_text(t.all)) if is_priced(t.all) else "unavailable"
 		fact(&facts, "Estimated spend", fmt.tprintf("%s%s", spend, unpriced), "/usage today")
+		if most, amiss := limit_of(h, .Day); amiss != "" {
+			fact(&facts, "Day's limit", amiss, kind = .bad)
+		} else if most > 0 {
+			fact(&facts, "Day's limit", dollars(most), "/settings limits", .bad if t.all.cost >= most else .plain)
+		}
 		fact(&facts, "Turns", fmt.tprintf("%s · %s failed · %s", grouped(t.all.turns), grouped(t.all.failed), counted(t.all.calls, "model call")), "/usage today")
 		fact(&facts, "From cache", share_text(t.all.usage), "/usage today")
 		fact(&facts, "First word", first_word(t), "/usage today")

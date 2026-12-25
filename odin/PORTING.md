@@ -136,7 +136,7 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`preview_session`, `list_commands`, `list_models`, `select_model`,
+`preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
 `select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
@@ -290,6 +290,13 @@ says why the call failed, whatever else is cut. A copy leaves the edges out.
 
 What a turn took is under its answer: the time, and the tokens in and out but for those
 a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.
+A request that failed and is to be made again is counted down to over the prompt: its
+`organism.note` has a `retry` with `why`, `wait_ms`, `count` and `of`. No row is left
+of it; the turn's end says how often it was.
+
+**The prompt.** A long paste, an image and a file picked behind `@` are chips: the
+cursor passes one in one step, and Backspace or Ctrl+W takes it whole. A paste says how
+long it is. The list behind `/` says how what a command picks stands now, as the model.
 
 **Sessions.** `list_sessions` gives each session a `state`: `working`, `asking`
 while a question of its waits, else how its last turn ended: `done`, `stopped` or
@@ -297,7 +304,10 @@ while a question of its waits, else how its last turn ended: `done`, `stopped` o
 has none. `preview_session` tells of one: its last prompt, the reply or what went
 wrong, and the files its turns changed. It reads the log and wakes no session. The
 preview stands beside the list from 100 columns on. The list is read again every
-two seconds while something in it is at work.
+two seconds while something in it is at work. What is typed there finds a session by
+its name, its folder or what was said in it: once the typing rests, `search_sessions`
+answers in which sessions a prompt or an answer has all the words, how many do, and the
+newest of them around the first word. What code printed is not searched.
 
 **Pins and second tries.** `/pin`, or Alt+K in the list, has a session stand first
 there; the log keeps it (`session.pinned`) and it does not count as use of the
@@ -698,6 +708,13 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **`/usage` prices a call at what models.dev says for its model**, without the
   dearer rate some have past a length. `/status` stands as it was
   read: Enter on *Refresh snapshots* reads it again.
+- **`limits` holds spending back.** `session_dollars` counts a session with its
+  forks, `day_dollars` every session since midnight, at the prices `/usage` goes by;
+  a model without a known price counts for nothing. They are looked at ahead of
+  each request, so the one that goes past a limit is still answered. Then the turn
+  fails and says so, and `/retry` goes on with it once the limit is raised.
+- **`/models` says of each what the catalog does**: how many tokens it reads at once
+  and its price, where the window is wide enough.
 - **`/execs` knows an evaluation by nodecode's number for it**, and keeps the last
   eight that ended for as long as the organism has the session. What `nc.sh` runs is
   shown as it prints; the code still gets it whole, at the command's end.
