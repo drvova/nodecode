@@ -4966,11 +4966,12 @@ class SlackApi(Upgraded):
     refused = {}
     address = None
     acked = []
-    opened = 0
+    greeted = None
     last = 0
 
     def welcome(self):
         self.say(type="hello", num_connections=1)
+        SlackApi.greeted = self
 
     def heard(self, message):
         SlackApi.acked.append(message["envelope_id"])
@@ -4992,7 +4993,6 @@ class SlackApi(Upgraded):
         if self.headers["Authorization"] != ("Bearer xapp-good" if app else "Bearer xoxb-good"):
             self.reply(200, ok=False, error="invalid_auth")
         elif app:
-            SlackApi.opened += 1
             self.reply(200, ok=True, url=SlackApi.address.replace("http", "ws") + "/link")
         elif self.path == "/auth.test":
             self.reply(200, ok=True, user="nc", user_id="U0", bot_id="B0")
@@ -5040,13 +5040,12 @@ def slack(run, env, root):
     SlackApi.said("Stopped.")
 
     # Slack moves the connection now and then, and what is not acknowledged it sends again.
-    before = SlackApi.opened
-    SlackApi.socket.say(type="disconnect", reason="refresh_requested")
+    before = SlackApi.greeted
+    before.say(type="disconnect", reason="refresh_requested")
     deadline = time.time() + 15
-    while SlackApi.opened == before or SlackApi.socket.close_connection is None:
+    while SlackApi.greeted is before:
         assert time.time() < deadline
         time.sleep(0.05)
-    time.sleep(0.3)
     SlackApi.refused["/chat.postMessage"] = 503, {"ok": False, "error": "service_unavailable"}
     SlackApi.write("after it moved")
     time.sleep(0.5)
