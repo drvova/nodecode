@@ -583,9 +583,11 @@ report :: proc(e: ^Eval) -> string {
 	b := strings.builder_make()
 	output := strings.to_string(e.output)[e.seen:]
 	e.seen += len(output)
-	path := keep_output(e, output) if len(output) > RESULT_LIMIT else ""
-	strings.write_string(&b, clipped(output, path))
-	if len(output) > 0 && output[len(output) - 1] != '\n' {
+	shown := plain(output)
+	defer delete(shown)
+	path := keep_output(e, output) if len(shown) > RESULT_LIMIT else ""
+	strings.write_string(&b, clipped(shown, path))
+	if len(shown) > 0 && shown[len(shown) - 1] != '\n' {
 		strings.write_byte(&b, '\n')
 	}
 	if e.overran {

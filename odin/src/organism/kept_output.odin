@@ -4,6 +4,7 @@ import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strings"
 import "core:sync"
 import "core:time"
 
@@ -125,4 +126,96 @@ clipped :: proc(text: string, path := "") -> string {
 	head := boundary(text, RESULT_LIMIT * 3 / 4)
 	tail := boundary(text, len(text) - RESULT_LIMIT / 4)
 	return fmt.aprintf("%s\n%s\n%s", text[:head], cut_mark(tail - head, path), text[tail:])
+}
+
+// How often a line is repeated before it is told as a number.
+@(private = "file")
+REPEATED :: 4
+
+// plain is a printed text without what only a terminal understands: escape
+// sequences and control bytes go, a line that was written over keeps its last
+// state, and a line that comes again and again is told once and counted.
+@(private)
+plain :: proc(text: string) -> string {
+	bare := strings.builder_make(0, len(text), context.temp_allocator)
+	for i := 0; i < len(text); {
+		c := text[i]
+		switch {
+		case c == 0x1b:
+			i += escape_length(text[i:])
+			continue
+		case c >= 0x20 && c != 0x7f, c == '\t', c == '\n', c == '\r':
+			strings.write_byte(&bare, c)
+		}
+		i += 1
+	}
+	rest := strings.to_string(bare)
+	open := !strings.has_suffix(rest, "\n")
+	b := strings.builder_make(0, len(rest) + 2)
+	last, last_end: string
+	times := 0
+	flush :: proc(b: ^strings.Builder, line, end: string, times: int) {
+		for _ in 0 ..< (1 if times >= REPEATED else times) {
+			strings.write_string(b, line)
+			strings.write_string(b, end)
+		}
+		if times >= REPEATED {
+			fmt.sbprintf(b, "[the same line %d more times]%s", times - 1, end)
+		}
+	}
+	for len(rest) > 0 {
+		line, _, after := strings.partition(rest, "\n")
+		rest = after
+		end := "\r\n" if strings.has_suffix(line, "\r") && (rest != "" || !open) else "\n"
+		line = strings.trim_right(line, "\r")
+		line = line[strings.last_index_byte(line, '\r') + 1:]
+		if times > 0 && line == last && (end == last_end || rest == "" && open) {
+			times += 1
+			continue
+		}
+		flush(&b, last, last_end, times)
+		last, last_end, times = line, end, 1
+	}
+	flush(&b, last, last_end, times)
+	said := strings.to_string(b)
+	return strings.trim_suffix(strings.trim_suffix(said, "\n"), "\r") if open else said
+}
+
+// escape_length is how long the sequence is that a text begins with. One that is
+// broken off ends ahead of what does not belong to it.
+@(private = "file")
+escape_length :: proc(text: string) -> int {
+	if len(text) < 2 {
+		return 1
+	}
+	at := 2
+	switch text[1] {
+	case '[':
+		for at < len(text) && text[at] >= 0x20 && text[at] < 0x40 {
+			at += 1
+		}
+		if at < len(text) && text[at] >= 0x40 && text[at] < 0x7f {
+			at += 1
+		}
+	case ']', 'P', 'X', '^', '_':
+		for at < len(text) && text[at] >= 0x20 {
+			at += 1
+		}
+		if strings.has_prefix(text[at:], "\a") {
+			at += 1
+		} else if strings.has_prefix(text[at:], "\x1b\\") {
+			at += 2
+		}
+	case 0x20 ..< 0x30:
+		for at < len(text) && text[at] >= 0x20 && text[at] < 0x30 {
+			at += 1
+		}
+		if at < len(text) && text[at] >= 0x30 && text[at] < 0x7f {
+			at += 1
+		}
+	case 0x30 ..< 0x7f:
+	case:
+		return 1
+	}
+	return at
 }

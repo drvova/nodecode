@@ -375,3 +375,50 @@ kept_outputs_go_when_old_or_too_many :: proc(t: ^testing.T) {
 	sweep_outputs(root, 10)
 	testing.expect(t, there(root, "b/2") && !there(root, "c"))
 }
+
+@(test)
+what_a_terminal_alone_understands_is_left_out :: proc(t: ^testing.T) {
+	same :: "y\ny\ny\n"
+	for c in ([][2]string{
+		{"", ""},
+		{"\x1b[1;31mred\x1b[0m and \x1b(B\x1b[mplain\n", "red and plain\n"},
+		{"a  10%\r a  50%\r a 100%\nb", " a 100%\nb"},
+		{"10%\r20%\r", "20%"},
+		{"one\r\ntwo\r\n\r\n", "one\r\ntwo\r\n\r\n"},
+		{"1%\r2%\r\nb\r\n", "2%\r\nb\r\n"},
+		{same, same},
+		{"x\n" + same + "y\nz", "x\ny\n[the same line 3 more times]\nz"},
+		{same + "y", "y\n[the same line 3 more times]"},
+		{"y\n\ny\n\ny\n\ny\n", "y\n\ny\n\ny\n\ny\n"},
+		{"y\r\ny\r\ny\r\ny\r\n", "y\r\n[the same line 3 more times]\r\n"},
+		{"see \x1b]8;;http://a.example\x1b\\the page\x1b]8;;\x1b\\ \x1b]0;title\a.", "see the page ."},
+		// Broken off by what follows, and by the end.
+		{"a\x1b[31\nb\x1b]0;tit\nc\x1b\x1b[1md", "a\nb\ncd"},
+		{"a\x1b[3", "a"},
+		{"a\x1b]0;tit", "a"},
+		{"a\x1b", "a"},
+		{"a\tb\x07\x08\x00c\x7f \u00e9", "a\tbc \u00e9"},
+		{"\xff\x1b[1m\xfe\r\xfd\n", "\xfd\n"},
+	}) {
+		got := plain(c[0])
+		defer delete(got)
+		testing.expect_value(t, got, c[1])
+	}
+	context.allocator = context.temp_allocator
+	testing.expect_value(t, plain(strings.repeat("y\n", 38)), "y\n[the same line 37 more times]\n")
+}
+
+@(test)
+only_what_the_model_reads_is_cleaned :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	says(b, {run = `said := nc.sh("printf '\\033[1mbold\\033[0m\\n'"); nc.print(len(said)); nc.print(said)`}, "13\nbold\n")
+	// A bar that was drawn a thousand times pushes nothing out.
+	said := says(b, {run = `nc.print("before"); for i in 0 ..= 9999 { nc.printf("\r%d of 9999", i) }; nc.print("\nafter")`}, "before\n9999 of 9999\nafter\n")
+	testing.expect(t, !strings.contains(said, "bytes cut"))
+	said = says(b, {run = `nc.printf("\x1b[1m\r"); for i in 0 ..< 20000 { nc.print(i) }`}, "all of it is in ")
+	testing.expect(t, strings.has_prefix(said, "0\n1\n"))
+	kept, _ := os.read_entire_file(fmt.tprintf("%s/odin/outputs/none/3-1.txt", b.root), context.allocator)
+	testing.expect(t, strings.has_prefix(string(kept), "\x1b[1m\r0\n1\n"))
+}

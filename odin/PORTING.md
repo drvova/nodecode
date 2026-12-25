@@ -101,6 +101,11 @@ At 16 MB it is stopped. What `nc.print` is given past 1 MB unread is dropped, wi
 that says so. The files go after seven days, the oldest sooner while they are more than
 200 MB. `--ephemeral` writes none.
 
+**What only a terminal understands** is left out of what the model reads, ahead of the
+measuring: escape sequences and control bytes, the earlier states of a line that was
+written over (`\r`), and the repeats of a line that comes four times or more in a row, which
+are counted. The string that `nc.sh` returns and the kept file have every byte.
+
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
 reported with advice to restart for that reason. SBCL had no such hazard in
