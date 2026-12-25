@@ -114,6 +114,9 @@ draw :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, &app.view
 	clear(&v.regions)
 	clear_screen(s, p[.Background].bg)
+	defer if len(app.tags) > 0 {
+		draw_tags(app)
+	}
 	width, height := s.width, s.height
 	roomy := height >= ROOMY
 	margin := 2 if width >= 24 else 0
@@ -857,6 +860,8 @@ composer_most :: proc(s: ^Screen) -> int {
 @(private)
 said_now :: proc(app: ^App) -> (text: string, bad: bool) {
 	switch {
+	case len(app.tags) > 0:
+		return "Type a letter; any other key goes back", false
 	case app.toast != "":
 		return app.toast, app.toast_bad
 	case len(app.questions) > 0:
@@ -1469,6 +1474,9 @@ copy_selection :: proc(app: ^App) {
 on_mouse :: proc(app: ^App, m: Mouse) {
 	WHEEL :: 3
 	v := &app.view
+	if len(app.tags) > 0 {
+		close_tags(app)
+	}
 	spot := Spot{v.first + clamp(m.y - v.y, 0, v.height - 1), clamp(m.x - v.x, 0, v.width)}
 	inside := m.x >= v.x && m.x < v.x + v.width && m.y >= v.y && m.y < v.y + v.height
 	switch m.kind {
@@ -1600,6 +1608,13 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	}
 }
 
+// opens is whether a click on a row does something.
+@(private)
+opens :: proc(part: Placed) -> bool {
+	row := part.row
+	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought)
+}
+
 // open_row shows more of what was clicked, or less.
 @(private)
 open_row :: proc(app: ^App, at: int) {
@@ -1609,15 +1624,15 @@ open_row :: proc(app: ^App, at: int) {
 			continue
 		}
 		row := part.row
-		if part.fold {
+		if !opens(part) {
+			return
+		} else if part.fold {
 			row.unfolded = !row.unfolded
-		} else if row != nil && row.kind == .Closed && row.changed > 0 {
+		} else if row.kind == .Closed {
 			open_review(app)
 			return
-		} else if row != nil && (row.kind == .Call || row.kind == .Thought) {
-			row.detail = .Usual if row.detail == .Whole else .Whole
 		} else {
-			return
+			row.detail = .Usual if row.detail == .Whole else .Whole
 		}
 		// What was clicked stays where it is.
 		app.top, app.follow = app.view.first, false

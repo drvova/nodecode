@@ -412,6 +412,24 @@ an_answer_knows_its_headings_and_its_code :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_is_on_the_screen_has_names :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	for count in ([]int{0, 1, 26, 27, 200, 5000}) {
+		names := tag_names(count)
+		testing.expect_value(t, len(names), min(count, 234))
+		for name, i in names {
+			for other in names[:i] {
+				testing.expectf(t, !strings.has_prefix(name, other) && !strings.has_prefix(other, name), "%s and %s of %d", name, other, count)
+			}
+		}
+	}
+	for address in ([]string{"file:///tmp/a.desktop", "javascript:alert(1)", "https://a b", "https://a\x1b]0;b", "-x", ""}) {
+		testing.expect(t, opened_by(address, afar = false) == nil, address)
+	}
+	testing.expect(t, opened_by("https://example.com", afar = true) == nil)
+}
+
+@(test)
 diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
 	DIFFS :: bit_set[Tone]{.Added, .Removed, .Card_Added, .Card_Removed, .Word_Added, .Word_Removed}
 	for name in theme_names({}) {

@@ -36,6 +36,7 @@ Action :: enum {
 	Next_Prompt,
 	Review,
 	Panel,
+	Tags,
 }
 
 @(private)
@@ -43,7 +44,7 @@ Action_About :: struct {
 	name, chords, about: string,
 }
 
-// The names are keybinds.json's, the Lisp shell's own but for the last six.
+// The names are keybinds.json's, the Lisp shell's own but for the last seven.
 @(private)
 ACTIONS := [Action]Action_About{
 	.Quit                     = {"quit", "ctrl+q ctrl+d", "Quit"},
@@ -72,6 +73,7 @@ ACTIONS := [Action]Action_About{
 	.Next_Prompt              = {"next_prompt", "alt+pgdn", "Jump to the prompt after"},
 	.Review                   = {"review", "alt+r", "Read what changed, and comment on it"},
 	.Panel                    = {"panel", "alt+b", "Show or hide the panel beside the conversation"},
+	.Tags                     = {"tags", "alt+o", "Name what is on the screen, to open or copy it by its letter"},
 }
 
 // Keys is what each chord does.

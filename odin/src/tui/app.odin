@@ -167,6 +167,11 @@ App :: struct {
 	top:             int,
 	view:            View,
 	panel_hidden:    bool,
+	// What can be opened by its name now, how much of one is typed, and whether
+	// the end was followed before.
+	tags:            [dynamic]Tag,
+	tag_typed:       string,
+	followed:        bool,
 	// Diffs are blue and orange, whatever the theme.
 	blue_orange:     bool,
 
@@ -1000,6 +1005,7 @@ GUIDE := []Guide_Part{
 	}},
 	{"Look and find", {
 		{command = "/find", action = .Find},
+		{action = .Tags},
 		{action = .Previous_Prompt},
 		{action = .Next_Prompt},
 		{action = .Page_Up},
@@ -1348,6 +1354,10 @@ changed :: proc(app: ^App) {
 on_key :: proc(app: ^App, key: Key) {
 	k := &app.keys
 	e := &app.editor
+	if len(app.tags) > 0 {
+		tag_key(app, key)
+		return
+	}
 	if key == (Key{.Rune, 'c', {.Ctrl}}) {
 		switch {
 		case app.dialog.kind != .None:
@@ -1434,6 +1444,8 @@ on_key :: proc(app: ^App, key: Key) {
 		open_dialog(app, .Find)
 	case is(k, key, .Review):
 		open_review(app)
+	case is(k, key, .Tags):
+		open_tags(app)
 	case is(k, key, .Panel):
 		turn_panel(app)
 	case is(k, key, .Previous_Prompt):
