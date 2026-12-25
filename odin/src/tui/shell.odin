@@ -230,7 +230,9 @@ draw_standing :: proc(app: ^App, y, width: int) {
 	if app.model == "" {
 		append(&left, Segment{one("no model; /models", warn), .Models, 0})
 	} else {
-		append(&left, Segment{one(fitted(app.model, 32), accent), .Models, 0})
+		// A vendor's own program with the model it is set to: only its name says which.
+		shown := app.provider if app.model == home.AGENT_MODEL else app.model
+		append(&left, Segment{one(fitted(shown, 32), accent), .Models, 0})
 		if app.effort != "" {
 			append(&left, Segment{one(fmt.tprintf("%s %s", effort_sign(app), app.effort), muted), .Effort, 3})
 		}
