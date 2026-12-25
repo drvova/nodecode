@@ -10,10 +10,12 @@ import "core:unicode/utf8"
 Editor :: struct {
 	text:     [dynamic]u8,
 	at:       int,
-	// Long pastes and images are a word in the text, [Paste #1] or [Image #1],
-	// that stands for the whole until it is sent.
+	// Long pastes and images are a chip in the text, [Paste #1 · 40 lines] or
+	// [Image #1], that stands for the whole until it is sent.
 	pastes:   [dynamic]string,
 	pictures: [dynamic]client.Picture,
+	// The files that were picked, as they stand in the text: @src/a.odin.
+	files:    [dynamic]string,
 }
 
 said :: proc(e: ^Editor) -> string {
@@ -35,8 +37,12 @@ empty :: proc(e: ^Editor) {
 	for picture in e.pictures {
 		delete(picture.data)
 	}
+	for file in e.files {
+		delete(file)
+	}
 	clear(&e.pastes)
 	clear(&e.pictures)
+	clear(&e.files)
 }
 
 insert :: proc(e: ^Editor, text: string) {
@@ -61,12 +67,27 @@ paste :: proc(e: ^Editor, pasted: string) {
 		return
 	}
 	append(&e.pastes, strings.clone(text))
-	insert(e, fmt.tprintf("[Paste #%d]", len(e.pastes)))
+	insert(e, paste_chip(e, len(e.pastes) - 1))
+}
+
+@(private)
+paste_chip :: proc(e: ^Editor, i: int) -> string {
+	text := strings.trim_space(e.pastes[i])
+	if lines := strings.count(text, "\n") + 1; lines > 1 {
+		return fmt.tprintf("[Paste #%d · %d lines]", i + 1, lines)
+	}
+	return fmt.tprintf("[Paste #%d · %d characters]", i + 1, strings.rune_count(text))
 }
 
 paste_picture :: proc(e: ^Editor, picture: client.Picture) {
 	append(&e.pictures, picture)
 	insert(e, fmt.tprintf("[Image #%d]", len(e.pictures)))
+}
+
+// add_file puts a file that was picked in the text.
+add_file :: proc(e: ^Editor, name: string) {
+	append(&e.files, strings.clone(name))
+	insert(e, name)
 }
 
 // whole is what is sent: the text with its pastes in place, and the images it
@@ -80,25 +101,51 @@ whole :: proc(e: ^Editor) -> (text: string, pictures: []client.Picture) {
 		}
 	}
 	for full, i in e.pastes {
-		text, _ = strings.replace(text, fmt.tprintf("[Paste #%d]", i + 1), full, 1, context.temp_allocator)
+		text, _ = strings.replace(text, paste_chip(e, i), full, 1, context.temp_allocator)
 	}
 	return strings.trim_space(text), shown[:]
 }
 
-// token_beside is a paste's or an image's word that ends at `at`, or begins
-// there: it goes as one.
+// chips are where the pastes, the images and the picked files stand in the text.
+// A file's name is one only by itself: written on, it is another's.
 @(private)
-token_beside :: proc(e: ^Editor, at: int, before: bool) -> (from, to: int) {
+chips :: proc(e: ^Editor) -> []Extent {
+	context.allocator = context.temp_allocator
+	names := make([dynamic]string)
+	for _, i in e.pastes {
+		append(&names, paste_chip(e, i))
+	}
+	for i in 1 ..= len(e.pictures) {
+		append(&names, fmt.tprintf("[Image #%d]", i))
+	}
+	append(&names, ..e.files[:])
+	BLANKS :: " \t\n"
 	text := said(e)
-	for i in 1 ..= max(len(e.pastes), len(e.pictures)) {
-		for name in ([]string{"Paste", "Image"}) {
-			token := fmt.tprintf("[%s #%d]", name, i)
-			if before && strings.has_suffix(text[:at], token) {
-				return at - len(token), at
+	found := make([dynamic]Extent)
+	for name in names {
+		from := 0
+		for {
+			at := strings.index(text[from:], name)
+			if at < 0 {
+				break
 			}
-			if !before && strings.has_prefix(text[at:], token) {
-				return at, at + len(token)
+			chip := Extent{from + at, from + at + len(name)}
+			from = chip.to
+			if name[0] == '@' && (chip.from > 0 && !strings.contains_rune(BLANKS, rune(text[chip.from - 1])) || chip.to < len(text) && !strings.contains_rune(BLANKS, rune(text[chip.to]))) {
+				continue
 			}
+			append(&found, chip)
+		}
+	}
+	return found[:]
+}
+
+// chip_beside is one that ends at `at`, or begins there: it goes as one.
+@(private)
+chip_beside :: proc(e: ^Editor, at: int, before: bool) -> (from, to: int) {
+	for chip in chips(e) {
+		if at == (chip.to if before else chip.from) {
+			return chip.from, chip.to
 		}
 	}
 	return at, at
@@ -106,7 +153,7 @@ token_beside :: proc(e: ^Editor, at: int, before: bool) -> (from, to: int) {
 
 @(private)
 previous :: proc(e: ^Editor, at: int) -> int {
-	if from, to := token_beside(e, at, true); from != to {
+	if from, to := chip_beside(e, at, true); from != to {
 		return from
 	}
 	// A cluster never spans lines.
@@ -124,7 +171,7 @@ previous :: proc(e: ^Editor, at: int) -> int {
 
 @(private)
 next :: proc(e: ^Editor, at: int) -> int {
-	if from, to := token_beside(e, at, false); from != to {
+	if from, to := chip_beside(e, at, false); from != to {
 		return to
 	}
 	if at >= len(e.text) {
@@ -147,6 +194,9 @@ word_at :: proc(e: ^Editor, at: int) -> bool {
 word_before :: proc(e: ^Editor, at: int) -> int {
 	at := at
 	for at > 0 && !word_at(e, previous(e, at)) {
+		if from, to := chip_beside(e, at, true); from != to {
+			return from
+		}
 		at = previous(e, at)
 	}
 	for at > 0 && word_at(e, previous(e, at)) {
@@ -159,6 +209,9 @@ word_before :: proc(e: ^Editor, at: int) -> int {
 word_after :: proc(e: ^Editor, at: int) -> int {
 	at := at
 	for at < len(e.text) && !word_at(e, at) {
+		if from, to := chip_beside(e, at, false); from != to {
+			return to
+		}
 		at = next(e, at)
 	}
 	for at < len(e.text) && word_at(e, at) {

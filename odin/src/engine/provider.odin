@@ -64,11 +64,11 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http
 			return answer, answer.detail
 		}
 		delay := retry_delay(count, answer.status, answer.retry_after)
-		if observer.notice != nil {
-			observer.notice(observer.data, fmt.tprintf("%s; trying again in %.1fs (%d of %d)", answer.detail, time.duration_seconds(delay), count, budget))
-		}
 		if observer.voided != nil {
 			observer.voided(observer.data)
+		}
+		if observer.retry != nil {
+			observer.retry(observer.data, {answer.detail, delay, count, budget})
 		}
 		if !pause(delay, cancel) {
 			answer.outcome = .Cancelled

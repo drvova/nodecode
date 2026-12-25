@@ -301,7 +301,7 @@ run_session :: proc(live: ^Live) {
 @(private)
 run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	sync.guard(&live.work)
-	observer := engine.Observer{data = live, part = on_part, notice = on_notice, voided = on_voided}
+	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, voided = on_voided}
 	ending: engine.Ending
 	target := prompt.origin.target if prompt.origin.turn != "" else live.past.asked
 	problem := resolve(live, wanted(live, target))
@@ -468,6 +468,27 @@ on_voided :: proc(data: rawptr) {
 	strings.builder_reset(&live.said)
 	strings.builder_reset(&live.thought)
 	broadcast(live, delta(live.running, "stream_reset", ""))
+}
+
+// on_retry is a note that also says in numbers what its text does, for a client
+// that counts down.
+@(private)
+on_retry :: proc(data: rawptr, r: engine.Retry) {
+	live := (^Live)(data)
+	sync.guard(&live.lock)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "type", "organism.note")
+	wire.str_member(&b, "session_id", live.past.id)
+	wire.str_member(&b, "text", fmt.tprintf("%s; trying again in %.1fs (%d of %d)", r.why, time.duration_seconds(r.wait), r.count, r.of))
+	wire.member(&b, "retry")
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "why", r.why)
+	wire.raw_member(&b, "wait_ms", fmt.tprint(i64(time.duration_milliseconds(r.wait))))
+	wire.raw_member(&b, "count", fmt.tprint(r.count))
+	wire.raw_member(&b, "of", fmt.tprint(r.of))
+	strings.write_string(&b, "}}")
+	broadcast(live, strings.to_string(b))
 }
 
 @(private)

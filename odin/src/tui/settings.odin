@@ -97,6 +97,7 @@ close_settings :: proc(v: ^Settings) {
 	delete(v.field.text)
 	delete(v.field.pastes)
 	delete(v.field.pictures)
+	delete(v.field.files)
 	delete(v.said)
 	delete(v.wanted)
 	free(v)

@@ -85,11 +85,20 @@ Event :: struct {
 	// 0 where that was not told.
 	tokens:        int,
 	wake:          bool,
+	// Note: a try to come, if of is not 0.
+	retry:         Retry,
 	// From a replay of the whole session, so it was there before.
 	past:          bool,
 	// Ready, Busy: the link was lost before this, and which connection it is of.
 	again:         bool,
 	connection:    int,
+}
+
+// Retry is an engine.Retry as the gateway tells it.
+Retry :: struct {
+	why:       string,
+	wait:      time.Duration,
+	count, of: int,
 }
 
 Link :: struct {
@@ -442,7 +451,13 @@ hear :: proc(link: ^Link, line: string) {
 		wire.encode(&b, wire.at(payload, "result"))
 		tell(link, {kind = .Reply, command = wire.str(payload, "result", "command_id"), text = strings.to_string(b)})
 	case "organism.note":
-		tell(link, {kind = .Note, text = wire.str(payload, "text")})
+		retry := Retry {
+			why   = wire.str(payload, "retry", "why"),
+			wait  = time.Duration(wire.integer(payload, "retry", "wait_ms")) * time.Millisecond,
+			count = wire.integer(payload, "retry", "count"),
+			of    = wire.integer(payload, "retry", "of"),
+		}
+		tell(link, {kind = .Note, text = wire.str(payload, "text"), retry = retry})
 	case "organism.notice":
 		text := wire.str(payload, "text")
 		if cell := wire.str(payload, "cell"); cell != "" {

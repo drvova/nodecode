@@ -150,6 +150,8 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 			verb = "stopping…"
 		} else if waits {
 			verb = "waiting for you"
+		} else if app.retry.of > 0 {
+			verb = retrying(app, now)
 		} else if call := last_live(&app.transcript, .Call); call != nil && call.noted {
 			verb = call.title
 		}
@@ -157,7 +159,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		tail := fmt.tprintf(" · %s", brief(spent))
 		if waits {
 			tail = fmt.tprintf(" · paused at %s", span_of(spent))
-		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping {
+		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping && app.retry.of == 0 {
 			tail = fmt.tprintf("%s · quiet %ds", tail, int(time.duration_seconds(quiet)))
 		}
 		STOPS :: " · esc stops"
@@ -187,6 +189,17 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 	}
 	row.line.spans = spans[:]
 	return
+}
+
+// retrying counts down to the next try, then says that it is made.
+@(private)
+retrying :: proc(app: ^App, now: time.Tick) -> string {
+	r := &app.retry
+	when_ := "asking again"
+	if left := time.tick_diff(now, r.at); left > 0 {
+		when_ = fmt.tprintf("asking again in %ds", int(math.ceil(time.duration_seconds(left))))
+	}
+	return fmt.tprintf("%s · try %d of %d · %s", when_, r.count, r.of, r.why)
 }
 
 // Segment is a part of the line under the prompt. The higher `gives` is, the
@@ -407,8 +420,14 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 	}
 	y := top + pad
 	last := 0
+	marked := chips(e)
 	for row, i in rows[first:min(first + most, len(rows))] {
 		last = put(s, x, y + i, text[row.from:row.to], box, width)
+		for chip in marked {
+			if from, to := max(chip.from, row.from), min(chip.to, row.to); from < to {
+				put(s, x + width_of(text[row.from:from]), y + i, text[from:to], {fg = p[.Accent].fg, bg = box.bg}, width)
+			}
+		}
 	}
 	s.cursor_x = min(x + width_of(text[rows[at].from:e.at]), s.width - 1)
 	s.cursor_y = y + at - first
@@ -452,6 +471,31 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 	}
 }
 
+// now_of is how what a command changes or shows stands now.
+@(private)
+now_of :: proc(app: ^App, command: string) -> string {
+	switch command {
+	case "/models":
+		return fmt.tprintf("%s/%s", app.provider, app.model) if app.model != "" else "none yet"
+	case "/think":
+		return "" if len(app.efforts) == 0 else app.effort if app.effort != "" else "default"
+	case "/context":
+		return fmt.tprintf("%d%% full", app.tokens * 100 / app.window) if app.window > 0 else ""
+	case "/themes":
+		return app.theme
+	case "/details":
+		return "developer" if app.developer else "standard"
+	case "/plan":
+		plan := &app.plan
+		return fmt.tprintf("%d of %d done", plan.done, len(plan.steps)) if len(plan.steps) > 0 else ""
+	case "/questions":
+		return fmt.tprintf("%d waiting", len(app.questions)) if len(app.questions) > 0 else ""
+	case "/sessions":
+		return fmt.tprintf("%d more running", app.elsewhere) if app.elsewhere > 0 else ""
+	}
+	return ""
+}
+
 // draw_suggestions lists over the prompt what completes it.
 @(private)
 draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
@@ -481,7 +525,12 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 		}
 		at := put(s, 2, y + i, fitted(item.text, names), name)
 		put(s, at, y + i, alias(item), muted, 2 + names)
-		put(s, 4 + names, y + i, fitted(item.about, max(about_end - 4 - names, 0)), muted)
+		about := 4 + names
+		if now := now_of(app, item.text); now != "" && found.command {
+			about = put(s, about, y + i, fitted(now, max(about_end - about, 0)), {fg = p[.Foreground].fg})
+			about = put(s, about, y + i, " · ", muted, about_end)
+		}
+		put(s, about, y + i, fitted(item.about, max(about_end - about, 0)), muted)
 		put(s, right - keys, y + i, key_of(app, item.text), muted)
 		append(&app.view.regions, Region{0, y + i, width, 1, .Suggestion, first + i, {}})
 	}

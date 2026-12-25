@@ -3,6 +3,7 @@ package history
 import "../store"
 import "../wire"
 import "core:fmt"
+import "core:strconv"
 import "core:strings"
 
 // Reading the log back. Undone turns and evicted ones are both in it. Thinking
@@ -48,6 +49,58 @@ search :: proc(s: ^Session, words: string, limit: int) -> (text, problem: string
 	found: []store.Event
 	found, problem = store.events(s.log, strings.to_string(b), ..args[:])
 	return listed(found, true), problem
+}
+
+// Mention is what was found of some words in a session: how many prompts and
+// answers have every one of them, and the newest of these around the first word.
+Mention :: struct {
+	session, text: string,
+	count:         int,
+}
+
+// mentions is the sessions in which it was said. What code printed is not
+// searched: a listing has any word.
+mentions :: proc(log: ^store.Store, words: string) -> (found: []Mention, problem: string) {
+	context.allocator = context.temp_allocator
+	looked := strings.fields(words)
+	if len(looked) == 0 {
+		return
+	}
+	args := make([dynamic]store.Arg)
+	b := strings.builder_make()
+	// Beside a lone max() SQLite answers the text of that very row.
+	strings.write_string(&b, "select session, count(*), text, max(seq) from events where kind in ('" + STARTED + "', '" + ANSWER + "')")
+	for word in looked {
+		// Typed by a person: % and _ are themselves.
+		strings.write_string(&b, ` and text like ? escape '\'`)
+		plain, _ := strings.replace_all(word, `\`, `\\`)
+		plain, _ = strings.replace_all(plain, "%", `\%`)
+		plain, _ = strings.replace_all(plain, "_", `\_`)
+		append(&args, like(plain))
+	}
+	strings.write_string(&b, " group by session")
+	rows: [][]string
+	rows, problem = store.rows(log, strings.to_string(b), ..args[:])
+	found = make([]Mention, len(rows))
+	for row, i in rows {
+		count, _ := strconv.parse_int(row[1])
+		found[i] = {row[0], around(row[2], looked[0]), count}
+	}
+	return
+}
+
+// around is the part of a text that a word is in, on one line.
+@(private)
+around :: proc(text, word: string) -> string {
+	BEFORE, LENGTH :: 40, 240
+	context.allocator = context.temp_allocator
+	line := strings.join(strings.fields(text), " ")
+	// Runes: a letter's other case may take more bytes.
+	lower := strings.to_lower(line)
+	at := strings.index(lower, strings.to_lower(word))
+	from := max(strings.rune_count(lower[:max(at, 0)]) - BEFORE, 0)
+	part := strings.cut(line, from, LENGTH)
+	return fmt.tprintf("%s%s%s", "…" if from > 0 else "", part, "…" if from + LENGTH < strings.rune_count(line) else "")
 }
 
 // entry is one event, whole.

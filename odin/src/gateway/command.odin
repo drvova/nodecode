@@ -105,6 +105,8 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = list_sessions(peer.g, wire.str(command, "cwd"))
 	case "preview_session":
 		answer = preview_session(peer.g, session)
+	case "search_sessions":
+		answer = search_sessions(peer.g, wire.str(command, "words"))
 	case "list_commands":
 		answer = list_commands(peer.g)
 	case "list_models":
@@ -629,6 +631,30 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("sessions", strings.to_string(b))
+}
+
+// search_sessions is the sessions in which all the words were said at once. The
+// words come back with it: a person goes on typing.
+@(private)
+search_sessions :: proc(g: ^Gateway, words: string) -> Answer {
+	found, problem := history.mentions(g.log, words)
+	if problem != "" {
+		return rejected("admission_failed", problem)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "words", words)
+	wire.member(&b, "sessions")
+	strings.write_byte(&b, '[')
+	for m in found {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "id", m.session)
+		wire.raw_member(&b, "count", fmt.tprint(m.count))
+		wire.str_member(&b, "text", m.text)
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("mentions", strings.to_string(b))
 }
 
 // preview_session is what a list of sessions says of the one it stands on. It

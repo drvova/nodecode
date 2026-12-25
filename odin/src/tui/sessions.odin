@@ -134,6 +134,111 @@ pulse_sessions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 	return EVERY
 }
 
+// Mentions is where the words of the search were said, as the gateway tells it.
+// Its texts are its own.
+@(private)
+Mentions :: struct {
+	// What is in the field, and since when: it is asked for once the typing rests.
+	typed: string,
+	since: time.Tick,
+	// What was asked for last, and what `found` is of.
+	asked: string,
+	of:    string,
+	found: map[string]Mentioned,
+}
+
+@(private)
+Mentioned :: struct {
+	text:  string,
+	count: int,
+}
+
+@(private)
+forget_mentions :: proc(m: ^Mentions) {
+	settle_mentions(m)
+	delete(m.found)
+	delete(m.typed)
+	delete(m.asked)
+	delete(m.of)
+	m^ = {}
+}
+
+// SOUGHT is how much of a word is looked for: one letter was said everywhere.
+@(private)
+SOUGHT :: 2
+
+@(private)
+looked_for :: proc(d: ^Dialog) -> string {
+	if d.kind != .Sessions || d.naming != "" {
+		return ""
+	}
+	words := strings.trim_space(said(&d.look))
+	return words if strings.rune_count(words) >= SOUGHT else ""
+}
+
+// seek_mentions asks where the words were said, and answers how long until it
+// is to look again, or -1.
+@(private)
+seek_mentions :: proc(app: ^App, now: time.Tick) -> time.Duration {
+	RESTS :: 200 * time.Millisecond
+	m := &app.dialog.mentions
+	words := looked_for(&app.dialog)
+	if words != m.typed {
+		keep(&m.typed, words)
+		m.since = now
+	}
+	if words == "" || words == m.asked || app.lost {
+		return -1
+	}
+	if left := RESTS - time.tick_diff(m.since, now); left > 0 {
+		return left
+	}
+	keep(&m.asked, words)
+	send(app, .Mentions, "search_sessions", {"words", words})
+	return -1
+}
+
+// seeking says whether the answer for what is in the field is on its way.
+@(private)
+seeking :: proc(d: ^Dialog) -> bool {
+	words := looked_for(d)
+	return words != "" && words != d.mentions.of
+}
+
+// settle_mentions has nothing found of what was asked for last.
+@(private)
+settle_mentions :: proc(m: ^Mentions) {
+	for id, found in m.found {
+		delete(id)
+		delete(found.text)
+	}
+	clear(&m.found)
+	keep(&m.of, m.asked)
+}
+
+@(private)
+take_mentions :: proc(app: ^App, response: wire.Value) {
+	m := &app.dialog.mentions
+	if app.dialog.kind != .Sessions || wire.str(response, "words") != m.asked {
+		return
+	}
+	settle_mentions(m)
+	for entry in wire.array(response, "sessions") {
+		m.found[strings.clone(wire.str(entry, "id"))] = {strings.clone(wire.str(entry, "text")), wire.integer(entry, "count")}
+	}
+}
+
+// mention_of is what was found of the words in a session. What was found of
+// their beginning stands until the rest is answered.
+@(private)
+mention_of :: proc(d: ^Dialog, item: Item) -> ^Mentioned {
+	words := looked_for(d)
+	if words == "" || d.mentions.of == "" || !strings.has_prefix(words, d.mentions.of) {
+		return nil
+	}
+	return &d.mentions.found[item.value]
+}
+
 // want_preview asks for the session stood on, unless it is there. While one is
 // being read another waits: going down a long list asks for few of it.
 @(private)
@@ -216,6 +321,13 @@ draw_preview :: proc(app: ^App, item: Item, x, y, inner, height: int) {
 			row^ += 1
 		}
 		row^ += 1
+	}
+	if m := mention_of(&app.dialog, item); m != nil {
+		from := row
+		part(app, "Where it was said last", m.text, .Foreground, x, inner, last, &row, PROMPT + 1)
+		for at in from + 1 ..< row {
+			underline(app, x, at, x + inner, sought_words(&app.dialog))
+		}
 	}
 	part(app, "You asked", v.prompt, .Foreground, x, inner, last, &row, PROMPT)
 	if v.problem != "" {

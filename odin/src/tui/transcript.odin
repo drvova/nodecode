@@ -56,6 +56,8 @@ Row :: struct {
 	turned:       bool,
 	// Closed: how many tokens the turn took, 0 where that is not known.
 	tokens:       int,
+	// Closed and Ended: how often a request had to be made again.
+	tries:        int,
 	// Whether the work of the turn this row begins is listed.
 	unfolded:     bool,
 
@@ -86,6 +88,8 @@ Transcript :: struct {
 	round:     int,
 	// What the answers of the turn that runs took.
 	taken:     int,
+	// How often one of its requests had to be made again.
+	tries:     int,
 	// The key that switches the viewport, as it is told.
 	expand:    string,
 	plan:      Plan,
@@ -143,7 +147,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		if !event.wake {
 			prompted(t)
 		}
-		t.taken = 0
+		t.taken, t.tries = 0, 0
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
 		row.clock = clock_of(event.at)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
@@ -222,9 +226,11 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			row := add(t, .Ended, event.turn, outcome)
 			row.clock = clock_of(event.at)
 			row.took, row.waited = turn_took(t, event)
+			row.tries = t.tries
 		} else if took, waited := turn_took(t, event); took > 0 {
 			row := add(t, .Closed, event.turn, "")
 			row.took, row.waited, row.tokens, row.changed = took, waited, t.taken, len(files_of(t, event.turn))
+			row.tries = t.tries
 		}
 	case .Plan:
 		list, _ := wire.parse(event.steps, false, context.temp_allocator)
@@ -232,8 +238,22 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			take_plan(t, entry)
 		}
 	case .Note:
+		if event.retry.of > 0 {
+			// The shell counts it down, and the turn's end has the sum.
+			t.tries += 1
+			return
+		}
 		add(t, .Note, event.turn, event.text)
 	}
+}
+
+// tried is what a turn's end says of the requests that were made again.
+@(private)
+tried :: proc(row: ^Row) -> string {
+	if row.tries == 0 {
+		return ""
+	}
+	return fmt.aprintf(" · asked again %s", "once" if row.tries == 1 else fmt.tprintf("%d times", row.tries))
 }
 
 // turn_took is how long a turn worked, and how long it waited for the person.
@@ -494,6 +514,7 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		if row.took > 0 {
 			fmt.sbprintf(&b, " · %s", span_of(row.took))
 		}
+		strings.write_string(&b, tried(row))
 		if row.clock != "" {
 			fmt.sbprintf(&b, " · %s", row.clock)
 		}
@@ -505,6 +526,9 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		}
 		if row.waited >= time.Second {
 			spans = with(spans, {fmt.aprintf(" · waited %s for you", span_of(row.waited)), p[.Muted]})
+		}
+		if row.tries > 0 {
+			spans = with(spans, {tried(row), p[.Muted]})
 		}
 		if row.changed > 0 {
 			spans = with(spans, {fmt.aprintf(" · %d file%s changed ", row.changed, "" if row.changed == 1 else "s"), p[.Muted]})

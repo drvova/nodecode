@@ -286,6 +286,19 @@ recall_reads_what_the_window_lost :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(found, s.id) && strings.count(found, "\n") == 1, found)
 	_, problem = search(s, "  ", 20)
 	testing.expect(t, problem != "")
+
+	said: []Mention
+	said, problem = mentions(log, "TO answer")
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, len(said), 1)
+	testing.expect_value(t, said[0].session, s.id)
+	testing.expect_value(t, said[0].count, 3)
+	testing.expect(t, strings.contains(said[0].text, "after the fork"), said[0].text)
+	// A person's % is a sign like any other, and what code printed was not said.
+	for words in ([]string{"%", "a_swer", "result of", " "}) {
+		said, _ = mentions(log, words)
+		testing.expect_value(t, len(said), 0)
+	}
 	found, _ = entry(s, 5)
 	testing.expect_value(t, found, "result of one")
 	_, problem = entry(s, 9999)
