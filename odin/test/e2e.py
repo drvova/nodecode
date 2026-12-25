@@ -1687,6 +1687,26 @@ def rpc(run, env, root):
     assert run("rpc", session, "--cursor", "five").returncode == 2
     assert run("rpc", "s-NOSUCH00").returncode == 1
 
+    # What the model reads of the files it works on.
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+
+    def told(code, **more):
+        program.say(type="start_turn", command_id=secrets.token_hex(4), request={"prompt": evaluate(code, **more)})
+        program.until(fact("turn.completed"))
+        return Provider.asked[-1]["messages"][-1]["content"]
+
+    path = posixpath.join(root, "kept.txt")
+    with open(path, "w", newline="") as f:
+        f.write("if a {\r\n    if b {\r\n        c()\r\n    }\r\n}\r\n")
+    said = told('nc.edit("kept.txt", nc.text("old"), nc.text("new"))', strings={"old": "if b {\n    c()\n}", "new": "if b {\n    d()\n}"})
+    assert said.startswith("edit kept.txt: matched at line 2 but for its indentation"), said
+    with open(path, newline="") as f:
+        assert f.read() == "if a {\r\n    if b {\r\n        d()\r\n    }\r\n}\r\n"
+    said = told('nc.edit("kept.txt", nc.text("old"), "")', strings={"old": "if b {\n    c()\n}"})
+    assert "edit kept.txt: the old text is not in the file. The nearest place, line 2:\n1: if a {\n2:     if b {\n3:         d()\n" in said, said
+    assert program.leave() == 0
+
 
 def tools(run, env, root):
     """Another agent asks over MCP."""

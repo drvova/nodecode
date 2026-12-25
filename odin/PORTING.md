@@ -84,6 +84,14 @@ never come back, and a file written would take its place. `/dev/null`, and `nul`
 Windows, has nothing and takes everything. Code that opens such a thing by itself is
 not kept from it.
 
+**An edit that nearly fits** (`src/organism/near.odin`). `nc.edit` wants its old text
+exactly once. Where it is there but for the file's line endings, for one indentation that
+the whole block has more or less, or for blanks at line ends, and in one place only, the
+edit is made with the new text shifted likewise, and the output says so in a line. Another
+word, sign or inner blank never passes, and a file with mixed line endings, or one that is
+no UTF-8, is only matched exactly. An edit that misses is answered with the lines where the
+old text stands several times, or with the nearest place, twelve lines at most.
+
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
 reported with advice to restart for that reason. SBCL had no such hazard in

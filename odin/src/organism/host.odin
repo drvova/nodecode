@@ -124,14 +124,15 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
 			text := string(data)
-			count := strings.count(text, old) if old != "" else 0
-			if count != 1 {
-				failed(e, "edit %s: the old text occurs %d times, not once", path, count)
+			edited, line, but_for, missed := replaced(text, old, new)
+			if missed != "" {
+				failed(e, "edit %s: %s", path, missed)
 			}
-			at := strings.index(text, old)
-			edited := strings.concatenate({text[:at], new, text[at + len(old):]})
 			if problem := write_through(target, edited); problem != "" {
 				failed(e, "%s", problem)
+			}
+			if but_for != "" {
+				say(e, fmt.tprintf("edit %s: matched at line %d but for %s", path, line, but_for))
 			}
 			did_write(e, path, text, edited)
 		},
@@ -291,6 +292,17 @@ failed :: proc(e: ^Eval, format: string, args: ..any) -> ! {
 	e.failure = text
 	sync.unlock(&e.lock)
 	park(e, .Failed)
+}
+
+// say adds a line of the host's own to what the evaluation printed.
+@(private)
+say :: proc(e: ^Eval, line: string) {
+	sync.guard(&e.lock)
+	if printed := strings.to_string(e.output); len(printed) > e.seen && !strings.has_suffix(printed, "\n") {
+		strings.write_byte(&e.output, '\n')
+	}
+	strings.write_string(&e.output, line)
+	strings.write_byte(&e.output, '\n')
 }
 
 @(private)
