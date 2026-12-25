@@ -143,6 +143,11 @@ catalog :: proc() -> ^Catalog {
 			append(&vendors, listed_vendor(k))
 		}
 	}
+	for a in AGENTS {
+		if a.id not_in wire.object(root) {
+			append(&vendors, agent_vendor(a))
+		}
+	}
 	slice.sort_by(vendors[:], proc(a, b: Vendor) -> bool {return a.id < b.id})
 	catalog_read.vendors = vendors[:]
 	return &catalog_read

@@ -14,7 +14,6 @@ import "core:encoding/hex"
 import "core:encoding/pem"
 import "core:fmt"
 import "core:os"
-import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -310,10 +309,7 @@ aws_keys :: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (held: Held,
 // told_by is what a vendor's own tool says, which holds a sign-in that is not read here.
 @(private)
 told_by :: proc(p: Provider, words: []string, environment: ..string) -> (held: Held, refusal: Refusal) {
-	// Some of these are scripts there, which only a shell runs.
-	SHELL := []string{"cmd.exe", "/d", "/c"} when ODIN_OS == .Windows else []string{}
-	argv := slice.concatenate([][]string{SHELL, words}, context.temp_allocator)
-	quiet := proc_run.run({argv = argv, environment = environment, timeout = time.Minute, stdout_only = true}, context.temp_allocator)
+	quiet := proc_run.run({argv = words, environment = environment, timeout = time.Minute, stdout_only = true}, context.temp_allocator)
 	if said := strings.trim_space(quiet.output); quiet.ending == .Exited && quiet.exit_code == 0 && said != "" {
 		return {token = said}, {}
 	}

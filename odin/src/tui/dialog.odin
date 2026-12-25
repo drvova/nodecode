@@ -84,6 +84,8 @@ Item :: struct {
 	used:                string,
 	// Something is being written in it.
 	draft:               bool,
+	// Login: its program is on this machine.
+	there:               bool,
 	// Tree: how many turns a move there leaves behind.
 	leaves:              int,
 }
@@ -649,7 +651,7 @@ fitting :: proc(d: ^Dialog) -> []int {
 	}
 	if d.kind == .Login && len(words) == 0 {
 		for at := len(found) - 1; at >= 0; at -= 1 {
-			if item := d.items[found[at]]; !item.here && !slice.contains(FIRST_PROVIDERS, item.value) {
+			if item := d.items[found[at]]; !item.here && !item.there && !slice.contains(FIRST_PROVIDERS, item.value) {
 				ordered_remove(&found, at)
 			}
 		}

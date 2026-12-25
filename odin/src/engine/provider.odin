@@ -137,6 +137,9 @@ pause :: proc(duration: time.Duration, cancel: ^http.Cancel) -> bool {
 attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration, tools: []organism.Tool) -> (result: Attempt) {
 	answer := Assembly{observer = observer, guard = {level = p.watch}}
 	defer assembly_destroy(&answer)
+	if p.dialect == .Acp {
+		return {outcome = .Request_Failed, status = 400, detail = fmt.aprintf("%s answers only in the conversation itself: it is a program that works in a folder, not a model that can be asked", p.id), trouble = .Outage}
+	}
 	events := Events{answer = &answer}
 	defer events_destroy(&events)
 
@@ -165,6 +168,8 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		url = google_url(p)
 		body = google_body(p, system, messages, prefix, tools)
 		events.handle = google_event
+	case .Acp:
+		// Refused above.
 	case .Converse:
 		body = converse_body(p, system, messages, prefix, tools)
 		events.handle = converse_event

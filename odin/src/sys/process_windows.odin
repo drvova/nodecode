@@ -40,11 +40,24 @@ start :: proc(argv: []string, directory: string, standard: [3]FD, how: bit_set[S
 		return {}, fmt.aprintf("%s cannot be run: there is no such program", argv[0])
 	}
 	line := strings.builder_make(context.temp_allocator)
+	script := is_script(program)
+	if script {
+		// Only the shell runs it. With /s it takes off the outer quotes, and those alone.
+		strings.write_string(&line, `cmd.exe /d /s /c "`)
+	}
 	for word, i in argv {
+		// It fills in a %NAME% within quotes too, and reads a quote its own way.
+		if script && i > 0 && strings.contains_any(word, "\"%\r\n") {
+			return {}, fmt.aprintf("%s cannot be run: it is a script, which cannot be given %q", argv[0], word)
+		}
 		if i > 0 {
 			strings.write_byte(&line, ' ')
 		}
-		write_word(&line, program if i == 0 else word)
+		write_word(&line, (native(program) if script else program) if i == 0 else word)
+	}
+	if script {
+		strings.write_byte(&line, '"')
+		program = fmt.tprintf("%s/System32/cmd.exe", slashes(os.get_env("SystemRoot", context.temp_allocator)))
 	}
 
 	info: win.STARTUPINFOEXW
@@ -194,6 +207,17 @@ write_word :: proc(b: ^strings.Builder, word: string) {
 	strings.write_byte(b, '"')
 }
 
+@(private)
+is_script :: proc(path: string) -> bool {
+	return strings.has_suffix(path, ".cmd") || strings.has_suffix(path, ".bat")
+}
+
+// has_program says whether a program can be run by its name.
+has_program :: proc(name: string) -> bool {
+	_, found := program_of(name)
+	return found
+}
+
 // program_of finds a program by its name. The shell and its tools are Git's,
 // and tar is the system's own: Git's takes C: for another machine.
 program_of :: proc(name: string) -> (path: string, found: bool) {
@@ -234,8 +258,15 @@ on_path :: proc(name: string) -> (path: string, found: bool) {
 		if folder == "" {
 			continue
 		}
-		if path, found = with_suffix(fmt.tprintf("%s/%s", strings.trim_right(slashes(folder), "/"), name)); found {
-			return
+		whole := fmt.tprintf("%s/%s", strings.trim_right(slashes(folder), "/"), name)
+		// npm puts one for another shell beside its script, under the bare name.
+		for suffix in ([]string{".exe", ".cmd", ".bat"}) {
+			if path = strings.concatenate({whole, suffix}, context.temp_allocator); os.is_file(path) {
+				return path, true
+			}
+		}
+		if (strings.has_suffix(name, ".exe") || is_script(name)) && os.is_file(whole) {
+			return whole, true
 		}
 	}
 	return "", false

@@ -32,6 +32,12 @@ Login :: struct {
 	key:        string,
 	// Whether it makes one for whoever signs in on its page.
 	browser:    bool,
+	// The program that has the sign-in, and takes no key from here. "" when keys do.
+	program:    string,
+	// Whether that program is on this machine.
+	there:      bool,
+	// What is to be known of that program: how to get it, or what its vendor asks.
+	mind:       string,
 }
 
 // Page is how a provider's own page hands a key to this program.
@@ -77,7 +83,14 @@ logins :: proc(home: Home, only := "") -> []Login {
 			continue
 		}
 		entry, sold_by := wire.at(home.config, "providers", id), vendor(c, id)
-		if _, problem := dialect_of(id, entry, nil, sold_by); problem != "" {
+		dialect, problem := dialect_of(id, entry, nil, sold_by)
+		if problem != "" {
+			continue
+		}
+		if dialect == .Acp {
+			if a := agent_named(id); a != nil {
+				append(&found, agent_login(a^))
+			}
 			continue
 		}
 		l := Login{id = strings.clone(id), name = strings.clone(id), browser = browser_page(id) != .None}
@@ -115,6 +128,20 @@ logins :: proc(home: Home, only := "") -> []Login {
 	}
 	slice.sort_by(found[:], proc(a, b: Login) -> bool {return a.id < b.id})
 	return found[:]
+}
+
+@(private)
+agent_login :: proc(a: Agent) -> (l: Login) {
+	l.id, l.name, l.page, l.program = strings.clone(a.id), strings.clone(a.name), strings.clone(a.page), strings.clone(a.signs[0])
+	l.mind = strings.clone(a.mind)
+	l.there = is_there(a)
+	switch {
+	case !l.there:
+		l.mind = strings.clone(how_to_get(a))
+	case is_met(a):
+		l.from = fmt.aprintf("its own program, %s", a.signs[0])
+	}
+	return
 }
 
 @(private)

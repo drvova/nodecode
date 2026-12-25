@@ -1,5 +1,6 @@
 package main
 
+import "../engine"
 import "../home"
 import "../http"
 import "../proc_run"
@@ -10,6 +11,7 @@ import "core:crypto/hash"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:net"
+import "core:os"
 import "core:strings"
 import "core:time"
 
@@ -21,6 +23,9 @@ SIGN_IN_LIMIT :: 10 * time.Minute
 
 @(private)
 login_with_provider :: proc(h: home.Home, id: string) -> (problem: string) {
+	if a := home.agent_named(id); a != nil {
+		return login_with_agent(h, a^)
+	}
 	if home.browser_page(id) == .None {
 		return fmt.aprintf("%s has no sign-in in a browser; /login takes its key. nodecode-odin login without a name is for nodecode.ai", plain(id))
 	}
@@ -43,6 +48,33 @@ login_with_provider :: proc(h: home.Home, id: string) -> (problem: string) {
 	account := home.free_name(h, id)
 	if problem = home.save_account(h, id, account, key, nil); problem == "" {
 		fmt.printfln("Signed in. The key is saved to %s as %q.", home.path(h, home.AUTH, context.temp_allocator), account)
+	}
+	return
+}
+
+// login_with_agent has a vendor's own program sign in, on this terminal, and then
+// starts it as a turn does: only that tells whether it took, and which models it has.
+@(private)
+login_with_agent :: proc(h: home.Home, a: home.Agent) -> (problem: string) {
+	if !home.is_there(a) {
+		return strings.clone(home.how_to_get(a))
+	}
+	if a.mind != "" {
+		fmt.println(a.mind)
+	}
+	fmt.printfln("%s signs in by itself: %s%s", a.name, strings.join(a.signs, " ", context.temp_allocator), "\nSign in there, then leave it to come back." if len(a.signs) == 1 else "")
+	folder, _ := os.get_working_directory(context.temp_allocator)
+	if code, started := proc_run.attend(a.signs, folder); !started || (code != 0 && len(a.signs) > 1) {
+		return fmt.aprintf("%s did not sign in", a.name)
+	}
+	fmt.printfln("Asking %s for its models. The first time takes longer.", a.name)
+	p: home.Provider
+	if p, problem = home.chosen(h, a.id, home.AGENT_MODEL); problem != "" {
+		return
+	}
+	models: int
+	if models, problem = engine.meet(p, folder); problem == "" {
+		fmt.printfln("%s is ready: %s.", a.name, fmt.tprintf("%d models", models) if models > 1 else "it uses the model it is set to")
 	}
 	return
 }

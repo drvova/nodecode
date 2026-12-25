@@ -33,7 +33,17 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	}
 	append(&argv, nil)
 	directory := strings.clone_to_cstring(options.directory, context.temp_allocator)
-	input := strings.clone_to_cstring(options.input if options.input != "" else "/dev/null", context.temp_allocator)
+	null := posix.open("/dev/null", {.RDWR, .CLOEXEC})
+	defer posix.close(null)
+	input := null
+	if options.input != "" {
+		if input = posix.open(strings.clone_to_cstring(options.input, context.temp_allocator), {.CLOEXEC}); input == -1 {
+			return {ending = .Exited, exit_code = 126}
+		}
+	}
+	defer if input != null {
+		posix.close(input)
+	}
 	limit := options.limit if options.limit > 0 else OUTPUT_LIMIT
 
 	pipe: [2]posix.FD
@@ -51,7 +61,7 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		posix.close(pipe[1])
 		return {ending = .Not_Started, exit_code = -1}
 	case 0:
-		become(raw_data(argv[:]), directory, len(options.directory) > 0, input, pipe[1], options.stdout_only)
+		become(raw_data(argv[:]), directory, len(options.directory) > 0, input, pipe[1], null if options.stdout_only else pipe[1])
 	}
 	// Both sides set the group, so neither a kill nor the exec can come first.
 	posix.setpgid(pid, pid)
@@ -126,18 +136,13 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 // become is the child's half, between fork and exec: only async-signal-safe
 // calls, because another thread may have held any lock when the fork happened.
 @(private)
-become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool, input: cstring, output: posix.FD, stdout_only: bool) -> ! {
+become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool, input, output, errors: posix.FD) -> ! {
 	posix.setpgid(0, 0)
 	// An ignored signal stays ignored across exec, and the host ignores SIGPIPE.
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
-	null := posix.open("/dev/null", {.RDWR})
-	from := posix.open(input, {})
-	if from == -1 {
-		posix._exit(126)
-	}
-	posix.dup2(from, posix.STDIN_FILENO)
+	posix.dup2(input, posix.STDIN_FILENO)
 	posix.dup2(output, posix.STDOUT_FILENO)
-	posix.dup2(null if stdout_only else output, posix.STDERR_FILENO)
+	posix.dup2(errors, posix.STDERR_FILENO)
 	if change && posix.chdir(directory) != .OK {
 		message := "cannot enter the folder\n"
 		posix.write(posix.STDERR_FILENO, raw_data(message), len(message))

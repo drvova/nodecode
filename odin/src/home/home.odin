@@ -27,6 +27,8 @@ Dialect :: enum {
 	Converse,
 	// xAI's own, over gRPC.
 	Xai,
+	// A vendor's own program, over the Agent Client Protocol.
+	Acp,
 }
 
 // How closely a model's stream is watched for going in circles.
@@ -61,6 +63,8 @@ Provider :: struct {
 	summary:   string,
 	// Whether openai-responses goes over a WebSocket.
 	websocket: bool,
+	// Acp: what starts it.
+	command:   []string,
 	idle:      time.Duration,
 	request_retries, stream_retries: int,
 }

@@ -195,6 +195,8 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 		for login in wire.array(response, "logins") {
 			if has_key(login) {
 				fill_accounts(app, login)
+			} else if wire.str(login, "program") != "" {
+				sign_in_by_program(app, login)
 			} else {
 				open_key_form(app, login, true)
 			}
@@ -217,9 +219,10 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 			offer(d, id, "nodecode.ai", "signed in" if has_key(login) else "your account, in a browser", here = has_key(login))
 			return
 		}
-		about := "in a browser, or with a key" if wire.at(login, "browser").(bool) or_else false else ""
+		program := wire.str(login, "program")
+		about := fmt.tprintf("its own program, %s", program) if program != "" else "in a browser, or with a key" if wire.at(login, "browser").(bool) or_else false else ""
 		if accounts := wire.array(login, "accounts"); wire.str(login, "from") != "" {
-			about = fmt.tprintf("key from %s", wire.str(login, "from"))
+			about = fmt.tprintf("%s%s", "" if program != "" else "key from ", wire.str(login, "from"))
 		} else if len(accounts) == 1 {
 			name_of_one := wire.str(accounts[0])
 			// One that nobody gave a name.
@@ -228,6 +231,7 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 			about = fmt.tprintf("%s · %d accounts", wire.str(accounts[0]), len(accounts))
 		}
 		item := offer(d, id, name, about, here = has_key(login))
+		item.there = wire.at(login, "there").(bool) or_else false
 		if models := wire.integer(login, "models"); models > 0 {
 			item.aside = fmt.aprintf("%d model%s", models, "" if models == 1 else "s")
 		}
@@ -248,15 +252,18 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 		item.group = strings.clone("Ready" if item.here else "Add one")
 	}
 	d.beside = fmt.aprintf("%d ready", ready)
-	// Those there is a key for, those most know, the rest; the account's own service
+	// Those there is a key for, those whose program is here, those most know, the rest; the account's own service
 	// ahead of its kind.
 	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {
 		place :: proc(item: Item) -> int {
 			if item.here {
 				return 0 if item.value == OWN_SERVICE else 1
 			}
+			if item.there {
+				return 2
+			}
 			at, first := slice.linear_search(FIRST_PROVIDERS, item.value)
-			return 2 + (at if first else len(FIRST_PROVIDERS))
+			return 3 + (at if first else len(FIRST_PROVIDERS))
 		}
 		return place(a) < place(b)
 	})
@@ -279,6 +286,12 @@ fill_accounts :: proc(app: ^App, login: wire.Value) {
 	if from := wire.str(login, "from"); from != "" {
 		offer(d, "", from, "in use; it is changed there, not here", here = true).still = true
 	}
+	if wire.str(login, "program") != "" {
+		offer(d, SIGN_IN_AGAIN, "+ Sign in again", "")
+		keep(&d.beside, wire.str(login, "page"))
+		d.at = 1
+		return
+	}
 	places := wire.array(login, "places")
 	for account, i in wire.array(login, "accounts") {
 		now := i == 0 && in_use
@@ -290,9 +303,26 @@ fill_accounts :: proc(app: ^App, login: wire.Value) {
 	stand_on_here(d)
 }
 
+// The value of the row that has a program sign in; no account's name begins so.
+@(private)
+SIGN_IN_AGAIN :: "\x00again"
+
+// sign_in_by_program leaves the terminal to a vendor's own program, if it is there.
+@(private)
+sign_in_by_program :: proc(app: ^App, login: wire.Value) {
+	id, how := wire.str(login, "id"), wire.str(login, "mind")
+	there := wire.at(login, "there").(bool) or_else false
+	close_dialog(app)
+	if there {
+		sign_in(app, id)
+	} else {
+		notice(app, how, bad = true)
+	}
+}
+
 @(private)
 stood_account :: proc(d: ^Dialog) -> (name: string, ok: bool) {
-	if d.kind != .Accounts || d.at >= len(d.items) || d.items[d.at].value == "" {
+	if d.kind != .Accounts || d.at >= len(d.items) || d.items[d.at].value == "" || d.items[d.at].value == SIGN_IN_AGAIN {
 		return
 	}
 	return d.items[d.at].value, true
@@ -301,7 +331,11 @@ stood_account :: proc(d: ^Dialog) -> (name: string, ok: bool) {
 @(private)
 choose_account :: proc(app: ^App) {
 	d := &app.dialog
-	if name, is_account := stood_account(d); is_account {
+	if d.at < len(d.items) && d.items[d.at].value == SIGN_IN_AGAIN {
+		id := strings.clone(d.id, context.temp_allocator)
+		close_dialog(app)
+		sign_in(app, id)
+	} else if name, is_account := stood_account(d); is_account {
 		if !d.items[d.at].here {
 			send(app, .Login, "use_login", {"provider", d.id}, {"account", name}, text = d.id)
 		}

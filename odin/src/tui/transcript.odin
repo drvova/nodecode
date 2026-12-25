@@ -167,6 +167,9 @@ take :: proc(t: ^Transcript, event: client.Event) {
 				thought.took = time.tick_since(thought.began)
 				thought.version += 1
 			}
+		} else {
+			// Another program's answer goes back and forth between the two.
+			row.took = 0
 		}
 		strings.write_string(&row.text, event.text)
 		row.version += 1
@@ -432,6 +435,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 				folds |= !at_it(t, row, going)
 				busy = !row.done
 			case .Thought:
+				work.calls += told_steps(strings.to_string(row.text))
 				folds = true
 				busy = row.live && row.took == 0
 			case .Answer:

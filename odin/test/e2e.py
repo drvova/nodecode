@@ -5710,6 +5710,179 @@ def browser_keys(run, env, root):
     assert auth()["api_keys"]["openrouter"] == {"key": "from-page", "account": "default"}, auth()
 
 
+AGENT = """
+import json, os, sys
+
+model, sessions, turns, waiting, vouched = "small", 0, [], None, "stdio" not in sys.argv
+
+def say(**message):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\\n")
+    sys.stdout.flush()
+
+def update(what, **more):
+    say(method="session/update", params={"sessionId": "s%d" % sessions, "update": {"sessionUpdate": what, **more}})
+
+def options():
+    return [{"id": "which", "name": "Model", "category": "model", "type": "select", "currentValue": model,
+             "options": [{"group": "g", "name": "G", "options": [{"value": "small", "name": "Small"}, {"value": "large", "name": "Large One"}]}]}]
+
+note = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "heard"), "a")
+print("a word of its own, which is no message")
+for line in sys.stdin:
+    note.write(line)
+    note.flush()
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params")
+    if method == "initialize":
+        sys.stderr.write("it complains\\n")
+        say(id=m["id"], result={"protocolVersion": 1, "agentCapabilities": {"promptCapabilities": {"image": True}}, "authMethods": [{"id": "a page"}, {"id": "cached_token"}]})
+    elif method == "authenticate":
+        vouched = params["methodId"] == "cached_token"
+        say(id=m["id"], result={})
+    elif method == "session/new":
+        if not vouched or not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "signed-in")):
+            say(id=m["id"], error={"code": -32000, "message": "Authentication required"})
+            continue
+        sessions += 1
+        turns = []
+        say(id=m["id"], result={"sessionId": "s%d" % sessions, "configOptions": options()})
+    elif method == "session/set_config_option":
+        model = params["value"]
+        say(id=m["id"], result={"configOptions": options()})
+    elif method == "session/prompt":
+        text = params["prompt"][0]["text"]
+        turns.append(text)
+        waiting = m["id"]
+        if text.split()[-1] == "die":
+            sys.exit(3)
+        if text.split()[-1] == "linger":
+            update("agent_message_chunk", content={"type": "text", "text": "lingering"})
+            continue
+        update("agent_thought_chunk", content={"type": "text", "text": "let me see"})
+        update("agent_message_chunk", content={"type": "text", "text": "I look."})
+        update("tool_call", toolCallId="t", title="Read notes.txt", kind="read", status="pending")
+        say(id="p1", method="session/request_permission", params={"sessionId": "s%d" % sessions, "toolCall": {"toolCallId": "t"},
+            "options": [{"optionId": "always", "name": "Always", "kind": "allow_always"}, {"optionId": "once", "name": "Yes", "kind": "allow_once"}]})
+    elif method == "session/cancel":
+        say(id=waiting, result={"stopReason": "cancelled"})
+    elif m.get("id") == "p1":
+        assert m["result"] == {"outcome": {"outcome": "selected", "optionId": "once"}}, m
+        say(id=7, method="fs/read_text_file", params={})
+    elif m.get("id") == 7:
+        assert m["error"]["code"] == -32601, m
+        update("agent_message_chunk", content={"type": "text", "text": "turn %d on %s in %s" % (len(turns), model, os.path.basename(os.getcwd()))})
+        say(id=waiting, result={"stopReason": "end_turn", "usage": {"inputTokens": 9, "outputTokens": 4}})
+"""
+
+
+def agents(run, env, root):
+    """The vendors whose own program does the turn: found on the path, signed in on the terminal, and told only what is new."""
+    tools, work = posixpath.join(root, "tools"), posixpath.join(root, "work")
+    os.makedirs(tools)
+    os.makedirs(work)
+    script = posixpath.join(tools, "agent.py")
+    with open(script, "w") as f:
+        f.write(AGENT)
+
+    def tool(name, *words):
+        path = posixpath.join(tools, name + (".cmd" if WINDOWS else ""))
+        with open(path, "w") as f:
+            line = subprocess.list2cmdline([sys.executable, *words])
+            f.write(f"@{line} %*\n" if WINDOWS else f'#!/bin/sh\nexec {line} "$@"\n')
+        os.chmod(path, 0o755)
+
+    def heard():
+        with open(posixpath.join(tools, "heard")) as f:
+            return [json.loads(line) for line in f]
+
+    # Only the fake ones are to be found, whatever this machine has.
+    env = dict(env, PATH=tools + os.pathsep + env["PATH"])
+    said = subprocess.run([BINARY, "login", "junie"], env=env, cwd=work, text=True, capture_output=True, timeout=60)
+    assert said.returncode == 1 and "`junie`, which is not on this machine: https://" in said.stderr, said
+    tool("copilot", script)
+    asks = dict(env, NODECODE_PROVIDER="copilot", NODECODE_MODEL="default")
+
+    def one(prompt, **more):
+        return subprocess.run([BINARY], input=prompt, env=dict(asks, **more), cwd=work, text=True, capture_output=True, timeout=60)
+
+    said = one("hello")
+    assert "copilot is not signed in; `nodecode-odin login copilot` does that" in said.stderr, said
+    signed_in = posixpath.join(tools, "signed-in")
+    open(signed_in, "w").close()
+    # Any other program that speaks the protocol, by the config.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"providers": {', '"providers": {"mine": {"sdk": "acp", "command": ' + json.dumps([sys.executable, script]) + "}, "))
+    said = one("hello", NODECODE_PROVIDER="mine")
+    assert "turn 1 on small in work" in said.stdout, said
+    said = one("hello", NODECODE_PROVIDER="mine", NODECODE_MODEL="huge")
+    assert "mine has no model huge; it has small, large" in said.stderr, said
+    # One that has to be told to take the sign-in it has.
+    tool("grok", script)
+    said = one("hello", NODECODE_PROVIDER="grok")
+    assert "turn 1 on small in work" in said.stdout, said
+    # What decides over calls is not asked by it, so it does not run.
+    shutil.copytree(posixpath.join(HERE, "../cells/guard"), posixpath.join(root, ".nodecode/odin/cells/guard"))
+    turned = run("cells", "guard", "on")
+    assert "guard is on" in turned.stdout, turned
+    said = one("hello", NODECODE_PROVIDER="mine")
+    assert "runs its own without asking it" in said.stderr and "turn 1" not in said.stdout, said
+    run("cells", "guard", "off")
+    os.remove(signed_in)
+
+    signs = posixpath.join(tools, "signs.py")
+    with open(signs, "w") as f:
+        f.write(f"""import os, sys
+if sys.argv[1:] == ["login"]:
+    open({signed_in!r}, "w")
+    print("a page of its own")
+else:
+    os.execv(sys.executable, [sys.executable, {script!r}]) if os.name != "nt" else sys.exit(__import__("subprocess").call([sys.executable, {script!r}]))
+""")
+    tool("copilot", signs)
+
+    term = Screen(env, work)
+    term.until("▌ ")
+    term.keys("/login\r")
+    shown = term.until(re.compile(r"GitHub Copilot CLI +its own program, copilot").search)
+    assert "Junie" not in shown and "Cursor" not in shown, shown
+    term.keys("junie")
+    term.until("1 found")
+    term.keys("\r")
+    term.until("which is not on this machine")
+    term.keys("/login\r")
+    term.until("GitHub Copilot CLI")
+    term.keys("copilot cli\r")
+    term.until("signed in")
+    term.keys("/models\r")
+    shown = term.until("Large One")
+    term.keys("large one\r")
+    term.until("copilot/large")
+    term.keys("first thing\r")
+    shown = term.until("turn 1 on large in work")
+    assert "I look." in shown and "1 step" in shown, shown
+    term.keys("second thing\r")
+    term.until("turn 2 on large in work")
+    prompts = [m["params"]["prompt"] for m in heard() if m.get("method") == "session/prompt"]
+    assert prompts[-1][0]["text"].endswith("second thing") and "first thing" not in prompts[-1][0]["text"], prompts
+    # Stopped, it goes on in the same session.
+    term.keys("linger\r")
+    term.until("lingering")
+    term.keys(ESC)
+    term.until("[stopped here]")
+    term.keys("third thing\r")
+    term.until("turn 4 on large in work")
+    # One that is gone is begun anew, and told what was said.
+    term.keys("die\r")
+    term.until("ended in the middle of its work")
+    term.keys("fourth thing\r")
+    term.until("turn 1 on large in work")
+    told = [m["params"]["prompt"] for m in heard() if m.get("method") == "session/prompt"][-1][0]["text"]
+    assert "This conversation began without you" in told and "first thing" in told and told.endswith("fourth thing"), told
+
+
 class Ways(http.server.BaseHTTPRequestHandler):
     """The services that know who asks in a way of their own: each checks that, and answers in its protocol."""
 
@@ -7229,7 +7402,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

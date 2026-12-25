@@ -670,6 +670,12 @@ owner :: proc(h: Hook) -> string {
 	return fmt.tprintf("%s %s", fmt.tprintf("the cell %s's", h.cell.name) if h.cell != nil else "the kept", h.name)
 }
 
+// guarded_by names what decides which calls may run; "" when nothing does.
+guarded_by :: proc(o: ^Organism) -> string {
+	found := hooks(o, HOOK_TOOL, ON_CALL)
+	return owner(found[0]) if len(found) > 0 else ""
+}
+
 // refused asks every hook_tool about a call, and answers why it must not run.
 // One that fails refuses too: a guard that is broken guards nothing.
 refused :: proc(seat: ^Seat, tool, arguments: string) -> (why: string) {
