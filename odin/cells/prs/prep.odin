@@ -1,6 +1,7 @@
 package prs
 
 import own "declared:prs"
+import "base:runtime"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
@@ -44,6 +45,8 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 	drop(p.report)
 	preparation = {repo = kept(repo), n = n, tell = tell}
 	sync.atomic_store(&preparing, true)
+	// The thread's own record is to outlive this call.
+	context.allocator = runtime.heap_allocator()
 	thread.create_and_start(proc() {
 		context.allocator = context.temp_allocator
 		p := &preparation

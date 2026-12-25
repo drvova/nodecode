@@ -142,8 +142,10 @@ run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
 	if how != .Found {
 		return {missing = how == .Missing, problem = "" if how == .Missing else "it is a script here, which is not run"}
 	}
-	heap := runtime.heap_allocator()
-	job := new(Job, heap)
+	// The thread's own record is to outlive this call, as the job is.
+	caller, heap := context.allocator, runtime.heap_allocator()
+	context.allocator = heap
+	job := new(Job)
 	job.argv = make([]string, len(argv), heap)
 	for word, i in argv {
 		job.argv[i] = strings.clone(word if i > 0 else program, heap)
@@ -163,8 +165,8 @@ run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
 		time.sleep(2 * time.Millisecond)
 	}
 	ran := Ran {
-		output  = strings.clone(string(job.output[:])),
-		errors  = strings.clone(string(job.errors[:])),
+		output  = strings.clone(string(job.output[:]), caller),
+		errors  = strings.clone(string(job.errors[:]), caller),
 		code    = job.code,
 		problem = job.problem,
 		missing = job.code == 127 && job.problem == "",
