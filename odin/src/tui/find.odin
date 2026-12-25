@@ -146,41 +146,25 @@ find_key :: proc(app: ^App, key: Key) {
 // draw_find stands where the composer does, and answers its first row.
 @(private)
 draw_find :: proc(app: ^App, bottom: int, roomy: bool) -> int {
-	s, p, d, v := &app.screen, &app.palette, &app.dialog, &app.view
-	gap := 1 if roomy else 0
-	x := 4 if s.width >= 24 else 1
-	right := s.width - x
-	y := max(bottom - 2 - 3 * gap, 0)
-	fill(s, 0, y, s.width, bottom - y, p[.Composer].bg)
-	row := y + gap
-	look := said(&d.look)
-	count := ""
+	d, v := &app.dialog, &app.view
+	title := DIALOGS[.Find].title
 	if len(v.found) > 0 {
-		count = fmt.tprintf("%d of %d", v.at_found + 1, len(v.found))
-	} else if look != "" {
-		count = "not there"
+		title = fmt.tprintf("%s · %d of %d", title, v.at_found + 1, len(v.found))
+	} else if len(d.look.text) > 0 {
+		title = fmt.tprintf("%s · not there", title)
 	}
-	end := right - width_of(count)
-	put(s, end, row, count, p[.Muted])
-	at := put(s, x, row, "Find", p[.Dialog_Accent]) + 2
-	if look == "" {
-		put(s, at, row, DIALOGS[.Find].look, p[.Muted], end - 1)
+	height := 5 if roomy else 4
+	y := max(bottom - height, 0)
+	b := draw_box(app, y, bottom - y, title, roomy)
+	draw_search(app, b.x, b.y, b.x + b.width)
+	hints := make([dynamic]Hint, context.temp_allocator)
+	append(&hints, hint({code = .Enter}, "further up"), hint({code = .Down}, "further down"))
+	if keys := app.keys.actions[.Toggle_Viewport]; len(keys) > 0 {
+		append(&hints, hint(keys[0], "without outputs" if app.developer else "in outputs too"))
 	}
-	put(s, at, row, look, p[.Foreground], end - 1)
-	s.cursor_x, s.cursor_y = min(at + width_of(look[:d.look.at]), max(end - 1, x)), row
-	hint := x
-	more :: proc(app: ^App, x: ^int, y: int, key: Key, does: string) {
-		if x^ + width_of(chord_of(key)) + width_of(does) + 3 <= app.screen.width - 4 {
-			x^ = chip(app, x^, y, key, does)
-		}
-	}
-	more(app, &hint, bottom - 1 - gap, {code = .Enter}, "further up")
-	more(app, &hint, bottom - 1 - gap, {code = .Down}, "further down")
-	if key := app.keys.actions[.Toggle_Viewport]; len(key) > 0 {
-		more(app, &hint, bottom - 1 - gap, key[0], "without outputs" if app.developer else "in outputs too")
-	}
-	more(app, &hint, bottom - 1 - gap, {code = .Escape}, "close")
-	return y - gap + 1 if gap > 0 else y
+	append(&hints, hint({code = .Escape}, "close"))
+	draw_hints(app, b, hints[:])
+	return y
 }
 
 // draw_found marks the places on the screen, the one stood on in the accent.
@@ -193,7 +177,7 @@ draw_found :: proc(app: ^App) {
 		}
 		mark := p[.Selection]
 		if i == v.at_found {
-			mark = {fg = p[.Canvas].bg, bg = p[.Dialog_Accent].fg}
+			mark = {fg = p[.Canvas].bg, bg = p[.Accent].fg}
 		}
 		for line in max(found.from.line, app.top) ..= min(found.to.line, app.top + v.height - 1) {
 			from := found.from.column if line == found.from.line else 0

@@ -141,19 +141,12 @@ fill_exec :: proc(d: ^Dialog, entry: wire.Value) {
 	}
 }
 
-// exec_told is the head of the view: how it stands, and its code.
+// exec_told is the head of the view: its code.
 @(private)
-exec_told :: proc(app: ^App, width: int) -> (beside: string, told: []Line) {
+exec_told :: proc(app: ^App, width: int) -> []Line {
 	MOST :: 8
 	context.allocator = context.temp_allocator
 	x := app.dialog.exec
-	beside = x.state
-	if x.count > 0 {
-		beside = fmt.tprintf("%s · %d line%s", beside, x.count, "" if x.count == 1 else "s")
-	}
-	if x.hidden > 0 {
-		beside = fmt.tprintf("%s · +%d hidden", beside, x.hidden)
-	}
 	lines := make([dynamic]Line)
 	comment := false
 	if x.code != "" {
@@ -166,7 +159,7 @@ exec_told :: proc(app: ^App, width: int) -> (beside: string, told: []Line) {
 		lines[MOST - 1] = {spans = one(fmt.tprintf("+%d lines", over + 1), app.palette[.Muted])}
 	}
 	append(&lines, Line{})
-	return beside, lines[:]
+	return lines[:]
 }
 
 // stop_exec interrupts the one in view, or the one the list stands on.

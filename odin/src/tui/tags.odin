@@ -310,8 +310,7 @@ draw_tags :: proc(app: ^App) {
 				}
 				x = min(x, s.width - wide)
 			}
-			style := p[.Tab]
-			style.bold = true
+			style := Style{fg = p[.Canvas].bg, bg = p[.Accent].fg, bold = true}
 			put(s, x, thing.y, text, style)
 			append(&taken, Region{x = x, y = thing.y, width = wide})
 			break

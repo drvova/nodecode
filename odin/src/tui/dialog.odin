@@ -12,8 +12,8 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 
-// A dialog stands where the composer does, over the transcript's end: a list
-// that typing filters, or what a local command prints.
+// A dialog is a list that typing filters, or what a local command prints. It
+// stands where the composer does, over the transcript's end, or as a sheet.
 
 Dialog_Kind :: enum {
 	None,
@@ -37,7 +37,7 @@ Dialog_Kind :: enum {
 	// How the organism stands, and what was spent: a line for each fact.
 	Status,
 	Usage,
-	// Sheets, over the whole screen: see sheet.odin.
+	// Pages, each with keys of its own: see sheet.odin.
 	Generations,
 	Settings,
 	Review,
@@ -78,7 +78,8 @@ Dialog :: struct {
 	look:    Editor,
 	at, top: int,
 	full:    bool,
-	// Sessions: 0 this folder's, 1 all. Usage: which range.
+	// Sessions: 0 this folder's, 1 all. Usage: which range. Models: 0 all, or one
+	// provider's.
 	tab:     int,
 	// F2: the look is the new name of this session.
 	naming:  string,
@@ -99,46 +100,48 @@ Dialog :: struct {
 	theme:   string,
 	// Question: which, all it says, and when it came up under the person's hands.
 	id, session, title, detail: string,
-	// Muted, beside the title.
+	// What the title goes on with.
 	beside:  string,
 	expires, came: time.Tick,
 }
 
-// What a dialog is headed by, what its search asks for if it has one, what
-// Enter does, whether the item in use is marked, and what is said of it all.
+// What a dialog is headed by, whether typing goes to its look, what Enter does,
+// whether the item in use is marked, and what is said of it all.
 @(private)
 DIALOGS := [Dialog_Kind]struct {
-	title, look, enter: string,
-	marks:              bool,
-	about:              string,
+	title:           string,
+	searches:        bool,
+	enter:           string,
+	marks:           bool,
+	about:           string,
 } {
 	.None     = {},
-	.Menu     = {"Menu", "Search commands, sessions, models and themes", "go", false, ""},
-	.Help     = {"Shortcuts (%d)", "Type to search shortcuts…", "to composer", false, ""},
-	.History  = {"History (%d)", "Type to search prompts…", "to composer", false, ""},
-	.Sessions = {"Sessions", "Search names and folders", "open", false, ""},
-	.Tree     = {"Session tree", "Search checkpoints", "navigate", false, ""},
-	.Models   = {"Models", "Search models", "select", true, ""},
-	.Effort   = {"Reasoning effort", "", "select", true, ""},
-	.Themes   = {"Themes", "Search themes", "select", false, ""},
-	.Cells    = {"Cells", "Search cells", "on or off", true, ""},
-	.Viewport = {"Viewport", "", "select", true, "Ctrl+O switches them too"},
-	.Evict    = {"Evict context", "", "evict", false, "Drop the oldest turns from what the model is sent; the transcript keeps them"},
-	.Gateway  = {"Gateway", "", "do it", false, "This organism kept running by the operating system: in the background, at every login"},
-	.Profiles = {"Profiles", "Search profiles", "go on in it", true, ""},
-	.Rename   = {"Name this session", "Type a new name", "name it", false, ""},
-	.Context  = {"Context", "", "", false, ""},
-	.Status   = {"Status", "", "details / refresh", false, ""},
-	.Usage    = {"Usage", "", "open session", false, ""},
+	.Menu     = {"Menu", true, "go", false, ""},
+	.Help     = {"Keyboard Shortcuts", true, "to composer", false, ""},
+	.History  = {"History", true, "to composer", false, ""},
+	.Sessions = {"Resume Session", true, "open", true, ""},
+	.Tree     = {"Session Tree", true, "navigate", false, ""},
+	.Models   = {"Models", true, "select", true, ""},
+	.Effort   = {"Reasoning effort", false, "select", true, ""},
+	.Themes   = {"Themes", true, "select", true, ""},
+	.Cells    = {"Cells", true, "on or off", false, ""},
+	.Viewport = {"Viewport", false, "select", true, "Ctrl+O switches them too"},
+	.Evict    = {"Evict context", false, "evict", false, "Drop the oldest turns from what the model is sent; the transcript keeps them"},
+	.Gateway  = {"Gateway", false, "do it", false, "This organism kept running by the operating system: in the background, at every login"},
+	.Profiles = {"Profiles", true, "go on in it", true, ""},
+	.Rename   = {"Name this session", true, "name it", false, ""},
+	.Context  = {"Context", false, "", false, ""},
+	.Status   = {"Status", false, "details / refresh", false, ""},
+	.Usage    = {"Usage", false, "open session", false, ""},
 	.Generations = {},
 	.Settings = {},
 	.Review   = {},
-	.Answer   = {"Answer", "Search", "copy", false, ""},
-	.Question = {"", "", "answer", false, ""},
+	.Answer   = {"Answer", true, "copy", false, ""},
+	.Question = {"Ask", false, "answer", false, ""},
 	.Local    = {},
-	.Execs    = {"Execs (%d)", "", "open", false, ""},
+	.Execs    = {"Execs (%d)", false, "open", false, ""},
 	.Exec     = {},
-	.Find     = {"", "Type to find in the conversation…", "", false, ""},
+	.Find     = {"Find", true, "", false, ""},
 }
 
 // The lead of a turn in the tree is the time in so many bytes, then its marks.
@@ -226,8 +229,8 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		d.id, d.session = strings.clone(q.id), strings.clone(q.session)
 		d.title, d.detail = strings.clone(q.title), strings.clone(q.detail)
 		d.expires, d.came = q.expires, time.tick_now()
-		for choice, i in q.choices {
-			offer(d, choice, fmt.tprintf("%d  %s", i + 1, choice), "")
+		for choice in q.choices {
+			offer(d, choice, choice, "")
 		}
 	case .Effort:
 		offer(d, "default", "Default", "Use the provider default", here = app.effort == "")
@@ -533,12 +536,17 @@ fitting :: proc(d: ^Dialog) -> []int {
 	if d.naming != "" {
 		words = nil
 	}
+	provider := providers_of(d)[d.tab - 1] if d.kind == .Models && d.tab > 0 && len(d.items) > 0 else ""
 	next: for item, i in d.items {
+		if provider != "" && item.group != provider {
+			continue
+		}
 		if d.kind == .Sessions && d.tab == 0 && item.elsewhere {
 			continue
 		}
 		// A part of the help named as a command is, Sessions, is not to bring all it has.
-		group := item.group if d.kind != .Help else ""
+		// A model is looked for as it is shown, by its provider and its name.
+		group := "" if d.kind == .Help else item.value if d.kind == .Models else item.group
 		text := strings.to_lower(strings.join({item.lead, item.label, item.about, item.aside, group}, " ", context.temp_allocator), context.temp_allocator)
 		for word in words {
 			if !strings.contains(text, word) {
@@ -554,7 +562,8 @@ fitting :: proc(d: ^Dialog) -> []int {
 }
 
 // dialog_tab shows the sessions of this folder, or all, and keeps to the one
-// it stood on where that is there too. In Usage it goes to another range.
+// it stood on where that is there too. In Models it goes to a provider's, in
+// Usage to another range.
 @(private)
 dialog_tab :: proc(app: ^App, tab: int) {
 	d := &app.dialog
@@ -577,11 +586,11 @@ dialog_tab :: proc(app: ^App, tab: int) {
 @(private)
 dialog_type :: proc(app: ^App, text: string) {
 	d := &app.dialog
-	if is_sheet(d.kind) {
-		sheet_type(app, text)
+	if is_page(d.kind) {
+		page_type(app, text)
 		return
 	}
-	if DIALOGS[d.kind].look == "" && d.naming == "" {
+	if !DIALOGS[d.kind].searches && d.naming == "" {
 		return
 	}
 	insert(&d.look, text)
@@ -635,8 +644,8 @@ dialog_move :: proc(app: ^App, by: int) {
 
 @(private)
 dialog_key :: proc(app: ^App, key: Key) {
-	if is_sheet(app.dialog.kind) {
-		sheet_key(app, key)
+	if is_page(app.dialog.kind) {
+		page_key(app, key)
 		return
 	} else if app.dialog.kind == .Find {
 		find_key(app, key)
@@ -653,6 +662,9 @@ dialog_key :: proc(app: ^App, key: Key) {
 		dialog_tab(app, 1 - d.tab)
 	case key.code == .Tab && d.kind == .Usage:
 		dialog_tab(app, (d.tab + (len(gateway.Range) - 1 if .Shift in key.mods else 1)) % len(gateway.Range))
+	case d.kind == .Models && (key.code == .Tab || len(d.look.text) == 0 && (key.code == .Left || key.code == .Right)):
+		count := len(providers_of(d)) + 1
+		dialog_tab(app, (d.tab + (count - 1 if key.code == .Left || .Shift in key.mods else 1)) % count)
 	case key.code == .Escape && d.naming != "" && d.kind == .Sessions:
 		keep(&d.naming, "")
 		empty(&d.look)
@@ -702,7 +714,7 @@ dialog_key :: proc(app: ^App, key: Key) {
 		if shown := fitting(d); d.at < len(shown) {
 			send(app, .Rename, "slash", {"line", "pin"}, session = d.items[shown[d.at]].value)
 		}
-	case DIALOGS[d.kind].look != "" || d.naming != "":
+	case DIALOGS[d.kind].searches || d.naming != "":
 		length := len(d.look.text)
 		if key.code == .Rune || key.code == .Backspace || key.code == .Delete || key.code == .Left || key.code == .Right {
 			edit(&d.look, key)
@@ -885,376 +897,603 @@ day_of :: proc(at: string) -> string {
 	}
 }
 
-// draw_dialog stands where the composer does, as wide as the screen, and
-// answers its first row.
+// Shown is a row of the list: an item, or what stands over or between items.
+@(private)
+Shown :: struct {
+	// Its place among the items shown, or -1.
+	n:     int,
+	// Without them the item is drawn as its kind is.
+	spans: []Span,
+}
+
+// Beside the sessions or the themes there is one of them, where both have room.
+@(private)
+RAIL :: 26
+
+// draw_dialog stands at the end of those rows, or as a sheet in all of them,
+// and answers its first.
 @(private)
 draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	s, p := &app.screen, &app.palette
 	d := &app.dialog
-	panel := p[.Composer].bg
-	x := 4 if s.width >= 24 else 1
-	right := s.width - x
-	gap := 1 if roomy && bottom - top >= ROOMY else 0
-	// Beside the sessions or the themes there is one of them, where both have room.
-	beside_list := (d.kind == .Sessions || d.kind == .Themes) && s.width >= WIDE && gap > 0
-	if beside_list {
-		right = x + (right - x) * 11 / 20
-	}
-	width := right - x
 	about := &DIALOGS[d.kind]
+	muted := Style{fg = p[.Muted].fg}
+	whole := is_sheet(d.kind)
+	reach := bottom - top
+	gap := 1 if roomy && reach >= ROOMY else 0
+	x, right := 2, s.width - 2
+	// The rule that parts what stands beside the list from it.
+	split := 0
+	rail := d.kind == .Models && s.width >= 84 && gap > 0
+	aside := (d.kind == .Sessions || d.kind == .Themes) && s.width >= WIDE && gap > 0
+	if rail {
+		split = x + RAIL + 1
+		x = split + 2
+	} else if aside {
+		split = x + (right - x) * 11 / 20
+		right = split - 1
+	}
+	width := max(right - x, 1)
 
 	lines: []string
 	shown: []int
-	title := d.title if d.kind == .Answer else fmt.tprintf(about.title, len(d.items)) if strings.contains(about.title, "%d") else about.title
 	if d.kind == .Local {
 		sync.lock(&d.local.lock)
 		lines = d.local.lines[:]
-		title = fmt.tprintf("! %s · %s", d.local.command, local_state(d.local))
 	} else if d.kind == .Exec {
 		lines = d.exec.lines
-		title = fmt.tprintf("Exec %d", d.exec.id)
 	} else {
 		shown = fitting(d)
 	}
-	beside := d.beside
 	defer if d.kind == .Local {
 		sync.unlock(&d.local.lock)
 	}
-	searches := about.look != "" || d.naming != ""
-	told: []Line
-	if d.kind == .Context {
-		told = context_lines(app, width)
-	} else if d.kind == .Exec {
-		beside, told = exec_told(app, width)
-	} else if says := fmt.tprintf("%s/%s", app.provider, app.model) if d.kind == .Effort else fmt.tprintf("Now: %s", app.title if app.title != "" else app.session) if d.kind == .Rename else about.about; says != "" && roomy {
-		told = make([]Line, 2, context.temp_allocator)
-		context.allocator = context.temp_allocator
-		told[0] = {spans = one(fitted(says, width), p[.Muted])}
-	}
-	if d.kind == .Question {
-		title = fmt.tprintf("%s · %s", d.title, span_of(max(time.tick_diff(time.tick_now(), d.expires), 0)))
-		if d.session != "" && d.session != app.session {
-			title = fmt.tprintf("%s · session %s", title, d.session)
-		}
-		if d.detail != "" {
-			context.allocator = context.temp_allocator
-			told = wrap(one(tabs(strings.trim_space(d.detail)), p[.Foreground]), width)
-			// What is to be allowed is to be read whole, as far as there is room.
-			if room := max(bottom - top - 2 - 5 * gap - len(d.items), 3); len(told) > room {
-				told = told[:room]
-				told[room - 1] = {spans = one("… the rest does not fit here", p[.Danger])}
-			}
-			if gap > 0 {
-				// Apart from the answers.
-				apart := make([]Line, len(told) + 1)
-				copy(apart, told)
-				told = apart
-			}
-		}
-	}
-
-	// A heading takes a row above the items it is over.
-	Shown :: struct {
-		heading: string,
-		n:       int,
-	}
-	list := make([dynamic]Shown, context.temp_allocator)
-	d.at = clamp(d.at, 0, max(len(shown) - 1, 0))
-	chosen := 0
-	group := ""
-	for item, i in shown {
-		if over := d.items[item].group; over != group {
-			group = over
-			append(&list, Shown{over, i})
-		}
-		if i == d.at {
-			chosen = len(list)
-		}
-		append(&list, Shown{"", i})
-	}
+	title := dialog_title(app)
 	streams := d.kind == .Local || d.kind == .Exec
+	searches := about.searches || d.naming != ""
+
+	// What the frame takes: its edges, the keys, the rule over them.
+	FRAME :: 3
+	chrome := FRAME + gap + (1 + 2 * gap if searches else 0) + (1 + gap if d.kind == .Usage else 0)
+	told := dialog_told(app, width, reach - chrome, roomy)
+	chrome += len(told)
+
+	d.at = clamp(d.at, 0, max(len(shown) - 1, 0))
+	list := dialog_rows(app, shown, width - 2)
+	chosen := 0
+	for entry, i in list {
+		if entry.n == d.at {
+			chosen = i
+			break
+		}
+	}
 	count := len(lines) if streams else len(list)
 
-	chrome := 2 + 4 * gap + len(told) + (1 + gap if searches else 0)
-	reach := bottom - top - gap
 	// How things stand is to be seen at once, where there is room.
-	most := reach if d.full || d.kind == .Status else max(s.height / 2, chrome + 3)
-	d.rows = clamp(min(count, most - chrome), 1, max(reach - chrome, 1))
-	if d.full {
-		d.rows = max(reach - chrome, 1)
-	} else if beside_list {
-		d.rows = clamp(PREVIEWED - chrome, d.rows, max(reach - chrome, 1))
+	most := reach if whole || d.full || d.kind == .Status || d.kind == .Question else min(max(s.height / 2, chrome + 3), reach)
+	rows := max(reach - chrome, 1)
+	if !whole && !d.full {
+		least := PREVIEWED - chrome if aside else 1
+		rows = clamp(max(min(count, most - chrome), least), 1, rows)
 	}
-	y := max(bottom - d.rows - chrome, 0)
-	fill(s, 0, y, s.width, bottom - y, panel)
-	row := y + gap
-	if beside_list && d.at < len(shown) {
-		if d.kind == .Themes {
-			draw_sample(app, right + 2, y, s.width - right - 2, bottom - y)
-		} else {
-			draw_preview(app, d.items[shown[d.at]], right + 2, y, s.width - right - 2, bottom - y)
-		}
-	}
+	// Each of the help's is two rows, with the rule under it.
+	d.rows = max(rows / 2, 1) if d.kind == .Help else rows
+	y := max(bottom - rows - chrome, 0)
+	b := draw_box(app, y, bottom - y, title, gap > 0)
+	row := b.y
 
-	if d.kind == .Sessions || d.kind == .Usage {
-		at := x - 1
-		tabs := make([dynamic]string, context.temp_allocator)
-		if d.kind == .Usage {
-			at = put(s, x, row, title, p[.Muted]) + 2
-			for range in gateway.RANGES {
-				append(&tabs, fmt.tprintf(" %s ", range.name))
-			}
-			EVERY :: "every session"
-			put(s, right - len(EVERY), row, EVERY, p[.Muted])
+	if split > 0 {
+		draw_split(app, split, y, b.y + b.height)
+	}
+	if rail {
+		draw_providers(app, b.x, b.y, b.height)
+	} else if aside && d.at < len(shown) {
+		if d.kind == .Themes {
+			draw_sample(app, split + 1, b.y, s.width - 1 - split - 1, b.height)
 		} else {
-			here := 0
-			for item in d.items {
-				here += 0 if item.elsewhere else 1
-			}
-			append(&tabs, fmt.tprintf(" This folder  %d ", here), fmt.tprintf(" All  %d ", len(d.items)))
-		}
-		for text, i in tabs {
-			end := put(s, at, row, text, p[.Tab if d.tab == i else .Key_Chip])
-			append(&app.view.regions, Region{at, row, end - at, 1, .Tab, i, {}})
-			at = end + 2
-		}
-	} else {
-		accent := p[.Dialog_Accent]
-		at := put(s, x, row, fitted(title, width), accent)
-		if d.kind == .Context {
-			put(s, at + 1, row, short_count(app.tokens), p[.Muted], right)
-		}
-		if beside != "" {
-			put(s, at + 2, row, beside, p[.Muted], right)
+			draw_preview(app, d.items[shown[d.at]], split + 2, b.y, s.width - 2 - split - 2, b.height)
 		}
 	}
-	row += 1 + gap
-	if searches {
-		look := said(&d.look)
-		if len(look) == 0 {
-			put(s, x, row, fitted("The new name" if d.naming != "" else about.look, width), p[.Muted])
+	if d.kind == .Usage {
+		names: [len(gateway.Range)]string
+		for range, i in gateway.RANGES {
+			names[int(i)] = range.name
 		}
-		put(s, x, row, look, p[.Foreground], right)
-		s.cursor_x, s.cursor_y = min(x + width_of(look[:d.look.at]), right), row
+		draw_tabs(app, x, row, right, names[:], d.tab)
+		row += 1 + gap
+	}
+	if searches {
+		row += gap
+		draw_search(app, x, row, right)
 		row += 1 + gap
 	}
 	for text_line in told {
-		at := x
-		for span in text_line.spans {
-			at = put(s, at, row, span.text, span.style)
-		}
+		draw_line(app, text_line, x, row, width)
 		row += 1
 	}
-
-	hints := x
-	keys :: proc(app: ^App, x: ^int, y, right: int, key: Key, does: string) {
-		if x^ + width_of(chord_of(key)) + width_of(does) + 3 <= right {
-			x^ = chip(app, x^, y, key, does)
-		}
-	}
-	hint_row := bottom - 1 - gap
 	if streams {
 		// top counts from the end here, which it follows at 0.
-		d.top = clamp(d.top, 0, max(count - d.rows, 0))
-		from := max(count - d.rows - d.top, 0)
-		for text, i in lines[from:min(from + d.rows, count)] {
+		d.top = clamp(d.top, 0, max(count - rows, 0))
+		from := max(count - rows - d.top, 0)
+		for text, i in lines[from:min(from + rows, count)] {
 			why := d.kind == .Exec && from + i >= count - d.exec.why
-			put(s, x, row + i, text, p[.Danger if why else .Foreground], right - 1)
+			put(s, x, row + i, text, {fg = p[.Danger if why else .Foreground].fg}, right - 2)
 		}
 		if d.kind == .Exec && count == 0 {
-			put(s, x, row, "(no output yet)" if d.exec.running else "(no output)", p[.Muted])
+			put(s, x, row, "(no output yet)" if d.exec.running else "(no output)", muted)
 		}
-		if count > d.rows {
-			draw_bar(app, right - 1, row, d.rows, count, from)
-		}
-		if text, bad := said_now(app); d.kind == .Exec && app.toast != "" {
-			put(s, x, hint_row, fitted(text, width), p[.Danger if bad else .Muted])
-			return y - gap + 1 if gap > 0 else y
-		}
-		if d.kind == .Exec {
-			if d.exec.running {
-				keys(app, &hints, hint_row, right, {.Rune, 'x', {.Ctrl}}, "interrupt")
-			}
-		} else if d.local.ended {
-			keys(app, &hints, hint_row, right, {code = .Enter}, "to the composer")
-		} else {
-			keys(app, &hints, hint_row, right, {.Rune, 'x', {.Ctrl}}, "stop")
-		}
-		keys(app, &hints, hint_row, right, {code = .Escape}, "close")
-		return y - gap + 1 if gap > 0 else y
+		draw_scroll(app, right - 1, row, rows, from, count)
+		draw_hints(app, b, dialog_hints(app, false))
+		return y
 	}
 
 	if chosen < d.top {
-		// Its heading comes with it.
-		d.top = chosen - 1 if chosen > 0 && list[chosen - 1].heading != "" else chosen
+		// What heads it comes with it.
+		over := chosen
+		for over > 0 && list[over - 1].n < 0 && chosen - over + 1 < rows {
+			over -= 1
+		}
+		d.top = over
 	}
 	if first := slice.linear_search_proc(d.items[:], proc(item: Item) -> bool {return !item.still}) or_else 0; d.kind == .Status && d.at <= first {
 		d.top = 0
 	}
-	d.top = clamp(max(d.top, chosen - d.rows + 1), 0, max(count - d.rows, 0))
+	d.top = clamp(max(d.top, chosen - rows + 1), 0, max(count - rows, 0))
 	if count == 0 && d.kind != .Context && d.kind != .Rename {
-		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", p[.Muted], right)
+		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", muted, right)
 	}
-	end := right - (2 if count > d.rows else 0)
+	end := right - (2 if count > rows else 0)
 	names := 0
 	for entry in list {
-		if entry.heading == "" {
-			item := d.items[shown[entry.n]]
-			names = max(names, width_of(item.label))
+		if entry.n >= 0 && entry.spans == nil {
+			names = max(names, spans_width(item_name(app, d.items[shown[entry.n]], false)))
 		}
 	}
 	names = min(names, width * (3 if d.kind == .Tree || d.kind == .History || d.kind == .Sessions || d.kind == .Menu else 2) / 4)
-	for entry, i in list[d.top:min(d.top + d.rows, len(list))] {
-		if entry.heading != "" {
-			style := p[.Muted]
-			style.bold = true
-			put(s, x, row + i, entry.heading, style)
-			continue
+	for entry, i in list[d.top:min(d.top + rows, len(list))] {
+		if entry.spans != nil {
+			draw_spans(app, x, row + i, end, entry.spans)
+		} else if entry.n >= 0 {
+			draw_item(app, d.items[shown[entry.n]], entry.n == d.at, x, row + i, end, names)
 		}
-		item := d.items[shown[entry.n]]
-		here := entry.n == d.at
-		if here && d.kind != .Status && d.kind != .Usage {
-			fill(s, x - 1, row + i, end - x + 1, 1, p[.Panel_Lift].bg)
-			put(s, x - 1, row + i, "▌", {fg = p[.Dialog_Accent].fg})
+		if entry.n >= 0 {
+			append(&app.view.regions, Region{x, row + i, end - x, 1, .Dialog_Row, entry.n, {}})
 		}
-		at := x
-		if d.kind == .Status || d.kind == .Usage {
-			mark := "!" if item.bad else ">" if here else " "
-			put(s, at, row + i, mark, {fg = p[.Danger if item.bad else .Dialog_Accent].fg})
-			at += 2
-		}
-		if about.marks {
-			put(s, at, row + i, "●" if item.here else " ", {fg = p[.Success].fg})
-			at += 2
-		}
-		if d.kind == .Sessions {
-			state := STATES[item.state]
-			at = put(s, at, row + i, state.mark, {fg = p[state.tone].fg}) + 1
-		}
-		if item.lead != "" {
-			quiet := Style{fg = p[.Chrome if here else .Muted].fg}
-			if d.kind == .Tree {
-				at = put(s, at, row + i, item.lead[:TREE_CLOCK], quiet)
-				at = put(s, at, row + i, item.lead[TREE_CLOCK:], {fg = p[.Dialog_Accent].fg}) + 2
-			} else {
-				at = put(s, at, row + i, item.lead, quiet) + 2
-			}
-		}
-		if d.kind == .Tree && item.here {
-			at = put(s, at, row + i, " HEAD ", {fg = p[.Canvas].bg, bg = p[.Dialog_Accent].fg, bold = true}) + 2
-		}
-		tail := end
-		if item.aside != "" {
-			tail = end - width_of(item.aside)
-			put(s, tail, row + i, item.aside, {fg = p[.Chrome if here else .Muted].fg})
-			if d.kind == .Sessions && item.state != .Done {
-				put(s, tail, row + i, STATES[item.state].word, {fg = p[STATES[item.state].tone].fg})
-			}
-			tail -= 2
-		}
-		label := p[.Dialog_Accent if here else .Muted if item.still else .Foreground]
-		label.bg = {}
-		if d.kind == .Tree {
-			label = {fg = p[.Title if here else .Foreground].fg, bold = here}
-		}
-		put(s, at, row + i, cut_to(item.label, min(names if item.about != "" else max(int), tail - at)), label, tail)
-		if from := at + names + 2; item.about != "" && from < tail {
-			put(s, from, row + i, cut_to(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
-		}
-		append(&app.view.regions, Region{x - 1, row + i, end - x + 1, 1, .Dialog_Row, entry.n, {}})
 	}
-	if count > d.rows {
-		draw_bar(app, right - 1, row, d.rows, count, d.top)
-	}
+	draw_scroll(app, right - 1, row, rows, d.top, count)
 	if d.kind == .Question {
-		s.cursor_x, s.cursor_y = x - 1, row + chosen - d.top
+		s.cursor_x, s.cursor_y = x, row + chosen - d.top
 	}
-
-	if text, bad := said_now(app); app.toast != "" {
-		line, _, _ := strings.partition(text, "\n")
-		put(s, x, hint_row, fitted(line, width), p[.Danger if bad else .Muted])
-		return y - gap + 1 if gap > 0 else y
-	}
-	if about.enter != "" {
-		keys(app, &hints, hint_row, right, {code = .Enter}, "name it" if d.naming != "" else about.enter)
-	}
-	if d.kind == .Sessions && d.naming == "" {
-		keys(app, &hints, hint_row, right, {code = .Tab}, "all" if d.tab == 0 else "this folder")
-		if key := app.keys.actions[.Rename]; len(key) > 0 {
-			keys(app, &hints, hint_row, right, key[0], "rename")
-		}
-		if key := app.keys.actions[.Pin]; len(key) > 0 {
-			keys(app, &hints, hint_row, right, key[0], "pin")
-		}
-	}
-	if d.kind == .Execs && d.at < len(d.items) && d.items[d.at].here {
-		keys(app, &hints, hint_row, right, {.Rune, 'x', {.Ctrl}}, "interrupt")
-	}
-	if d.kind == .Usage {
-		keys(app, &hints, hint_row, right, {code = .Tab}, "range")
-	}
-	keys(app, &hints, hint_row, right, {code = .Escape}, "later" if d.kind == .Question else "close")
-	if len(list) > 1 && hints + 20 <= right {
-		hints = put(s, hints, hint_row, " ↑↓ ", p[.Key_Chip])
-		hints = put(s, hints, hint_row, " navigate", p[.Muted]) + 2
-	}
-	if key := app.keys.actions[.Toggle_Dialog_Fullscreen]; len(key) > 0 && (d.full || count > d.rows && reach > d.rows + chrome) {
-		keys(app, &hints, hint_row, right, key[0], "restore" if d.full else "full screen")
-	}
-	return y - gap + 1 if gap > 0 else y
+	draw_hints(app, b, dialog_hints(app, count > rows))
+	return y
 }
 
-// context_lines draw the window as a field of cells, each the same share of
-// it, with what takes them beside.
 @(private)
-context_lines :: proc(app: ^App, width: int) -> []Line {
-	COLUMNS, ROWS :: 40, 5
+dialog_title :: proc(app: ^App) -> string {
+	d := &app.dialog
+	title := DIALOGS[d.kind].title
+	#partial switch d.kind {
+	case .Answer:
+		return d.title
+	case .Local:
+		return fmt.tprintf("! %s · %s", d.local.command, local_state(d.local))
+	case .Exec:
+		x := d.exec
+		title = fmt.tprintf("Exec %d · %s", x.id, x.state)
+		if x.count > 0 {
+			title = fmt.tprintf("%s · %d line%s", title, x.count, "" if x.count == 1 else "s")
+		}
+		if x.hidden > 0 {
+			title = fmt.tprintf("%s · +%d hidden", title, x.hidden)
+		}
+		return title
+	case .Question:
+		title = fmt.tprintf("Ask (%s)", span_of(max(time.tick_diff(time.tick_now(), d.expires), 0)))
+		if d.session != "" && d.session != app.session {
+			title = fmt.tprintf("%s · session %s", title, d.session)
+		}
+		return title
+	case .Sessions:
+		return fmt.tprintf("%s (%s)", title, "current folder" if d.tab == 0 else "all folders")
+	case .Context:
+		return fmt.tprintf("%s · %s", title, app.model)
+	case .Models:
+		if d.tab > 0 {
+			return fmt.tprintf("%s · %s", title, providers_of(d)[d.tab - 1])
+		}
+	}
+	if strings.contains(title, "%d") {
+		title = fmt.tprintf(title, len(d.items))
+	}
+	return fmt.tprintf("%s · %s", title, d.beside) if d.beside != "" else title
+}
+
+// dialog_told is what stands over the list, in no more rows than there are but one.
+@(private)
+dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
+	d, p := &app.dialog, &app.palette
+	context.allocator = context.temp_allocator
+	#partial switch d.kind {
+	case .Context:
+		return context_lines(app, width, rows)
+	case .Exec:
+		return exec_told(app, width)
+	case .Question:
+		told := make([dynamic]Line)
+		append(&told, ..wrap(one(tabs(strings.trim_space(d.title)), {fg = p[.Foreground].fg, bold = true}), width))
+		if d.detail != "" {
+			append(&told, ..wrap(one(tabs(strings.trim_space(d.detail)), {fg = p[.Foreground].fg}), width))
+		}
+		// What is to be allowed is to be read whole, as far as there is room.
+		if room := max(rows - len(d.items), 3); len(told) > room {
+			resize_dynamic_array(&told, room)
+			told[room - 1] = {spans = one("… the rest does not fit here", {fg = p[.Danger].fg})}
+		}
+		return told[:]
+	}
+	says := fmt.tprintf("%s/%s", app.provider, app.model) if d.kind == .Effort else fmt.tprintf("Now: %s", app.title if app.title != "" else app.session) if d.kind == .Rename else DIALOGS[d.kind].about
+	if says == "" || !roomy {
+		return nil
+	}
+	told := make([]Line, 2)
+	told[0] = {spans = one(fitted(says, width), {fg = p[.Muted].fg})}
+	return told
+}
+
+// dialog_rows has a heading over the items of each group.
+@(private)
+dialog_rows :: proc(app: ^App, shown: []int, width: int) -> []Shown {
+	d, p := &app.dialog, &app.palette
+	context.allocator = context.temp_allocator
+	if d.kind == .Help {
+		return help_rows(app, shown, width)
+	}
+	list := make([dynamic]Shown)
+	group := ""
+	for item, i in shown {
+		// A session has its own mark for it, and a model its provider's name.
+		if over := d.items[item].group; over != group && d.kind != .Sessions && d.kind != .Models {
+			group = over
+			append(&list, Shown{-1, one(over, {fg = p[.Muted].fg, underline = true})})
+		}
+		append(&list, Shown{i, nil})
+	}
+	return list[:]
+}
+
+// help_rows are the parts of the guide, each a table of its keys, its commands
+// and what they do.
+@(private)
+help_rows :: proc(app: ^App, shown: []int, width: int) -> []Shown {
+	d, p := &app.dialog, &app.palette
+	list := make([dynamic]Shown)
+	rule := Style{fg = p[.Border].fg}
+	HEADS := [?]string{"Key", "Command", "Action"}
+	// A command's row has it for its label, and its keys at the end.
+	cells_of :: proc(item: Item) -> [3]string {
+		return {item.aside, item.label, item.about} if item.value != "" else {item.label, "", item.about}
+	}
+	for from := 0; from < len(shown); {
+		group := d.items[shown[from]].group
+		to := from
+		wide: [3]int
+		for ; to < len(shown) && d.items[shown[to]].group == group; to += 1 {
+			for cell, i in cells_of(d.items[shown[to]]) {
+				wide[i] = max(wide[i], width_of(cell))
+			}
+		}
+		taken := 2
+		for head, i in HEADS {
+			// A column that is empty is left out.
+			wide[i] = max(wide[i], width_of(head)) if wide[i] > 0 else 0
+			taken += wide[i] + 3 if wide[i] > 0 else 0
+		}
+		wide[2] = max(wide[2] - max(taken - width, 0), 8)
+		edge :: proc(wide: [3]int, left, cross, right: string, rule: Style) -> Shown {
+			b := strings.builder_make()
+			for w in wide {
+				if w > 0 {
+					first := strings.builder_len(b) == 0
+					strings.write_string(&b, left if first else cross)
+					strings.write_string(&b, strings.repeat("─", w + (3 if first else 2)))
+				}
+			}
+			strings.write_string(&b, right)
+			return {-1, one(strings.to_string(b), rule)}
+		}
+		row :: proc(wide: [3]int, cells: [3]string, styles: [3]Style, rule: Style, here: bool, accent: Color) -> []Span {
+			spans := make([dynamic]Span)
+			for cell, i in cells {
+				if wide[i] == 0 {
+					continue
+				}
+				first := len(spans) == 0
+				if first {
+					// The cursor has its own column.
+					append(&spans, Span{"│", rule}, Span{CHOSEN if here else " ", {fg = accent}}, Span{" ", {}})
+				} else {
+					append(&spans, Span{"│", rule}, Span{" ", {}})
+				}
+				text := cut_to(cell, wide[i])
+				append(&spans, Span{text, styles[i]}, Span{strings.repeat(" ", wide[i] - width_of(text) + 1), {}})
+			}
+			append(&spans, Span{"│", rule})
+			return spans[:]
+		}
+		if from > 0 {
+			append(&list, Shown{-1, nil})
+		}
+		head := Style{fg = p[.Number].fg, bold = true}
+		append(&list, Shown{-1, one(group, {fg = p[.Heading].fg, bold = true})}, Shown{-1, nil}, edge(wide, "┌", "┬", "┐", rule), Shown{-1, row(wide, HEADS, {head, head, head}, rule, false, {})})
+		for n in from ..< to {
+			key, plain := Style{fg = p[.Success].fg}, Style{fg = p[.Foreground].fg}
+			styles := [3]Style{key, plain, plain}
+			here := n == d.at
+			if here {
+				styles = {0 ..= 2 = {fg = p[.Accent].fg, bold = true}}
+			}
+			append(&list, edge(wide, "├", "┼", "┤", rule), Shown{n, row(wide, cells_of(d.items[shown[n]]), styles, rule, here, p[.Accent].fg)})
+		}
+		append(&list, edge(wide, "└", "┴", "┘", rule))
+		from = to
+	}
+	return list[:]
+}
+
+// item_name is an item's label, with what is said of the item right after it.
+@(private)
+item_name :: proc(app: ^App, item: Item, here: bool) -> []Span {
+	d, p := &app.dialog, &app.palette
+	context.allocator = context.temp_allocator
+	spans := make([dynamic]Span)
+	accent := Style{fg = p[.Accent].fg}
+	name := Style{fg = p[.Accent if here else .Muted if item.still else .Foreground].fg, bold = here}
+	#partial switch d.kind {
+	case .Models:
+		append(&spans, Span{fmt.tprintf("%s/", item.group), {fg = p[.Muted].fg}})
+	case .Sessions:
+		name = {fg = p[.Foreground].fg, bold = true}
+	case .Tree:
+		if item.here {
+			append(&spans, Span{"HEAD ", {fg = p[.Accent].fg, bold = true}})
+		}
+	}
+	append(&spans, Span{item.label, name})
+	if item.here && DIALOGS[d.kind].marks {
+		append(&spans, Span{" current", accent})
+	}
+	if d.kind == .Sessions {
+		if item.group == PINS {
+			append(&spans, Span{" pinned", accent})
+		}
+		if state := STATES[item.state]; item.state != .Done {
+			append(&spans, Span{fmt.tprintf(" %s %s", state.mark, state.word), {fg = p[state.tone].fg}})
+		}
+	}
+	return spans[:]
+}
+
+@(private)
+draw_item :: proc(app: ^App, item: Item, here: bool, x, y, end, names: int) {
+	s, d, p := &app.screen, &app.dialog, &app.palette
+	muted, accent := Style{fg = p[.Muted].fg}, Style{fg = p[.Accent].fg}
+	if here && d.kind == .Tree {
+		fill(s, x, y, end - x, 1, p[.Selection].bg)
+	}
+	if item.bad && (d.kind == .Status || d.kind == .Usage) {
+		put(s, x, y, "!", {fg = p[.Danger].fg})
+	} else if here && !(item.still && d.kind != .Usage) {
+		put(s, x, y, CHOSEN, accent)
+	}
+	at := x + 2
+	#partial switch d.kind {
+	case .Question:
+		at = put(s, at, y, "◉" if here else "○", {fg = p[.Success if here else .Muted].fg}) + 1
+	case .Cells:
+		at = put(s, at, y, "●" if item.here else "○", {fg = p[.Success if item.here else .Muted].fg}) + 1
+	case .Tree:
+		at = put(s, at, y, item.lead[:TREE_CLOCK], muted)
+		at = put(s, at, y, item.lead[TREE_CLOCK:], accent) + 2
+	case:
+		if item.lead != "" {
+			at = put(s, at, y, item.lead, muted) + 2
+		}
+	}
+	tail := end
+	if item.aside != "" {
+		tail = end - width_of(item.aside)
+		put(s, tail, y, item.aside, muted)
+		tail -= 2
+	}
+	stop := min(at + names, tail) if item.about != "" else tail
+	draw_name(app, at, y, stop, item_name(app, item, here))
+	if from := at + names + 2; item.about != "" && from < tail {
+		put(s, from, y, cut_to(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
+	}
+}
+
+// draw_name cuts the label where the whole does not fit: what is said after it stays.
+@(private)
+draw_name :: proc(app: ^App, x, y, end: int, spans: []Span) {
+	over := spans_width(spans) - (end - x)
+	at := x
+	for span in spans {
+		text := span.text
+		if over > 0 && width_of(text) > over + 6 {
+			text = cut_to(text, width_of(text) - over)
+			over = 0
+		}
+		at = put(&app.screen, at, y, text, span.style, end)
+	}
+}
+
+// providers_of are those of the models, each once.
+@(private)
+providers_of :: proc(d: ^Dialog) -> []string {
+	found := make([dynamic]string, context.temp_allocator)
+	for item in d.items {
+		if !slice.contains(found[:], item.group) {
+			append(&found, item.group)
+		}
+	}
+	return found[:]
+}
+
+// draw_providers is the rail beside the models: all of them, or one provider's.
+@(private)
+draw_providers :: proc(app: ^App, x, y, rows: int) {
+	s, d, p := &app.screen, &app.dialog, &app.palette
+	entry :: proc(app: ^App, x, y, n, count: int, mark, name: string) {
+		s, p := &app.screen, &app.palette
+		on := n == app.dialog.tab
+		style := Style{fg = p[.Accent if on else .Foreground].fg, bold = on}
+		if on {
+			put(s, x, y, CHOSEN, style)
+		}
+		put(s, x + 2, y, mark, {fg = p[.Accent if n == 0 else .Success].fg})
+		tail := fmt.tprint(count)
+		put(s, x + RAIL - width_of(tail), y, tail, {fg = p[.Muted].fg})
+		put(s, x + 4, y, fitted(name, RAIL - 5 - width_of(tail)), style)
+		append(&app.view.regions, Region{x, y, RAIL, 1, .Tab, n, {}})
+	}
+	names := providers_of(d)
+	entry(app, x, y, 0, len(d.items), "⬢", "All models")
+	put(s, x, y + 1, strings.repeat("─", RAIL, context.temp_allocator), {fg = p[.Border].fg})
+	room := rows - 2
+	first := clamp(d.tab - room, 0, max(len(names) - room, 0))
+	for name, i in names[first:min(first + room, len(names))] {
+		count := 0
+		for item in d.items {
+			count += int(item.group == name)
+		}
+		entry(app, x, y + 2 + i, first + i + 1, count, "●", name)
+	}
+	draw_scroll(app, x + RAIL, y + 2, room, first, len(names))
+}
+
+// dialog_hints are the keys that act. over says that there is more than it shows.
+@(private)
+dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
+	d, k := &app.dialog, &app.keys
+	enter := DIALOGS[d.kind].enter
+	hints := make([dynamic]Hint, context.temp_allocator)
+	of :: proc(hints: ^[dynamic]Hint, keys: []Key, does: string) {
+		if len(keys) > 0 {
+			append(hints, hint(keys[0], does))
+		}
+	}
+	stop := Key{.Rune, 'x', {.Ctrl}}
+	escape := Key{code = .Escape}
+	#partial switch d.kind {
+	case .Exec:
+		if d.exec.running {
+			append(&hints, hint(stop, "interrupt"))
+		}
+		append(&hints, hint(escape, "close"))
+		return hints[:]
+	case .Local:
+		append(&hints, hint({code = .Enter}, "to the composer") if d.local.ended else hint(stop, "stop"), hint(escape, "close"))
+		return hints[:]
+	}
+	if d.naming != "" {
+		append(&hints, hint({code = .Enter}, "name it"), hint(escape, "cancel"))
+		return hints[:]
+	}
+	if len(d.items) > 1 {
+		append(&hints, Hint{sign = "↑/↓", does = "move"})
+	}
+	if enter != "" {
+		append(&hints, hint({code = .Enter}, enter))
+	}
+	#partial switch d.kind {
+	case .Question:
+		append(&hints, Hint{sign = fmt.tprintf("1–%d", len(d.items)), does = "answer"})
+	case .Sessions:
+		append(&hints, hint({code = .Tab}, "all folders" if d.tab == 0 else "current folder"))
+		of(&hints, k.actions[.Rename], "rename")
+		of(&hints, k.actions[.Pin], "pin")
+	case .Models:
+		if len(providers_of(d)) > 1 {
+			append(&hints, hint({code = .Tab}, "provider"))
+		}
+	case .Usage:
+		append(&hints, hint({code = .Tab}, "range"))
+	case .Execs:
+		if d.at < len(d.items) && d.items[d.at].here {
+			append(&hints, hint(stop, "interrupt"))
+		}
+	}
+	if DIALOGS[d.kind].searches {
+		append(&hints, Hint{sign = "type", does = "to search"})
+	}
+	if !is_sheet(d.kind) && (d.full || over) {
+		of(&hints, k.actions[.Toggle_Dialog_Fullscreen], "restore" if d.full else "full screen")
+	}
+	append(&hints, hint(escape, "later" if d.kind == .Question else "clear" if len(d.look.text) > 0 else "close"))
+	return hints[:]
+}
+
+// context_lines draw the window as a field of signs, each the same share of it,
+// with what takes them beside.
+@(private)
+context_lines :: proc(app: ^App, width, rows: int) -> []Line {
+	MOST, BESIDE, APART :: 16, 32, 3
 	context.allocator = context.temp_allocator
 	p := &app.palette
-	muted := p[.Muted]
+	muted, plain := Style{fg = p[.Muted].fg}, Style{fg = p[.Foreground].fg}
 	whole := app.window if app.window > 0 else max(app.tokens, 1)
 	// The parts are estimates, and the whole is what the provider counted.
 	tools, past := app.tool_tokens, app.past_tokens
 	if over := tools + past; over > app.tokens {
 		tools, past = tools * app.tokens / over, past * app.tokens / over
 	}
+	// Past this the oldest turns leave.
+	limit := whole * 85 / 100
 	Part :: struct {
-		name:   string,
-		tokens: int,
-		color:  Color,
+		sign, name: string,
+		tokens:     int,
+		tone:       Tone,
 	}
+	// In the window's order; the last two are what is left of it.
 	parts := [?]Part {
-		{"standing prompt", app.tokens - tools - past, p[.Link].fg},
-		{fmt.tprintf("tools · %d", app.tool_count), tools, p[.Tool].fg},
-		{"history", past, p[.Success].fg},
-		{"free", max(whole - app.tokens, 0), p[.Track].bg},
+		{"⛁", "Standing prompt", app.tokens - tools - past, .Accent},
+		{"⛁", fmt.tprintf("Tools · %d", app.tool_count), tools, .Warn},
+		{"⛃", "History", past, .Success},
+		{"⛶", "Free space", max(limit - app.tokens, 0), .Muted},
+		{"⛝", "Eviction buffer", min(whole - limit, max(whole - app.tokens, 0)), .Warn},
 	}
+	known := parts[:] if app.window > 0 else parts[:3]
 	lines := make([dynamic]Line)
-	about := fmt.tprintf("%s/%s · window %s", app.provider, app.model, short_count(app.window)) if app.window > 0 else fmt.tprintf("%s/%s · window unknown · set context_window for it in config.jsonc", app.provider, app.model)
 	if app.window > 0 {
-		about = fmt.tprintf("%s · the oldest turns leave past %s", about, short_count(app.window * 85 / 100))
+		append(&lines, Line{spans = one(fitted(fmt.tprintf("Used %s of %s tokens · %d%%", short_count(app.tokens), short_count(app.window), app.tokens * 100 / whole), width), muted)})
+		left := fmt.tprintf("%s left before the oldest turns leave at 85%%", short_count(limit - app.tokens)) if app.tokens < limit else "The oldest turns leave with the next request"
+		append(&lines, Line{spans = one(fitted(left, width), muted)})
+	} else {
+		append(&lines, ..wrap(one(fmt.tprintf("Used %s tokens · window unknown: set context_window for %s/%s in config.jsonc", short_count(app.tokens), app.provider, app.model), muted), width))
 	}
-	append(&lines, Line{spans = one(fitted(about, width), muted)}, Line{})
-	columns := COLUMNS if width >= COLUMNS + 38 else 0
-	for row in 0 ..< ROWS {
+	high := min(MOST, rows - len(lines))
+	apart := 1 if width >= 72 else 0
+	columns := min(MOST, (width - BESIDE - APART + apart) / (1 + apart)) if width >= 52 && high > 1 else 0
+	for row in 0 ..< (high if columns > 0 else min(high, len(known))) {
 		spans := make([dynamic]Span)
 		for column in 0 ..< columns {
-			at := (row * COLUMNS + column) * whole / (ROWS * COLUMNS)
-			color := parts[3].color
-			upto := 0
-			for part in parts {
-				upto += part.tokens
-				if at < upto {
-					color = part.color
+			// The one in the middle of its share.
+			at := (2 * (row * columns + column) + 1) * whole / (2 * columns * high)
+			for part in known {
+				if at -= part.tokens; at < 0 {
+					append(&spans, Span{part.sign, {fg = p[part.tone].fg}})
 					break
 				}
 			}
-			append(&spans, Span{"▀", {fg = color}})
+			append(&spans, Span{strings.repeat(" ", apart if column < columns - 1 else APART), {}})
 		}
-		if row < len(parts) && (row < 3 || app.window > 0) {
-			part := parts[row]
+		if row < len(known) {
+			part := known[row]
 			tenths := part.tokens * 1000 / whole
-			append(&spans, Span{"     " if columns > 0 else "", {}}, Span{"██", {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), p[.Foreground]}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
+			tail := fmt.tprintf("%7s", short_count(part.tokens))
+			share := fmt.tprintf("  %3d.%d%%", tenths / 10, tenths % 10)
+			append(&spans, Span{part.sign, {fg = p[part.tone].fg}}, Span{fmt.tprintf(" %s", part.name), plain})
+			append(&spans, Span{strings.repeat(" ", max(width - spans_width(spans[:]) - width_of(tail) - width_of(share), 0)), {}}, Span{tail, plain}, Span{share, muted})
 		}
 		append(&lines, Line{spans = spans[:]})
 	}

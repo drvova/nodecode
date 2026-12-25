@@ -504,7 +504,6 @@ draw_sample :: proc(app: ^App, left, y, width, height: int) {
 		take(&t, event)
 	}
 	t.rows[1].unfolded = true
-	fill(&app.screen, left, y, width, height, app.palette[.Canvas].bg)
 	placed, _ := lay_out(&t, width - 4, false)
 	for part in placed {
 		for text_line, i in part.lines {

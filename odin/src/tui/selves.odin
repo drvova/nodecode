@@ -41,9 +41,9 @@ SELF_KINDS := [Self_Kind]struct {
 	.Agent   = {"✦", .Success, "agent change", "agent changes", .Agent},
 	.Install = {"+", .Success, "install", "installs", .Cells},
 	.Remove  = {"−", .Danger, "removal", "removals", .Cells},
-	.Cell    = {"•", .System, "cell change", "cell changes", .Cells},
+	.Cell    = {"•", .Foreground, "cell change", "cell changes", .Cells},
 	.Edits   = {"~", .Muted, "edit by hand", "edits by hand", .All},
-	.Restore = {"↺", .Sheet_Restart, "restore", "restores", .All},
+	.Restore = {"↺", .Warning, "restore", "restores", .All},
 	.First   = {"○", .Muted, "first generation", "first generations", .All},
 }
 
@@ -293,10 +293,12 @@ selves_key :: proc(app: ^App, key: Key) {
 @(private)
 selves_click :: proc(app: ^App, r: Region) {
 	v := app.dialog.selves
-	if v.asking != 0 {
+	if v.asking != 0 && r.target != .Press {
 		return
 	}
 	#partial switch r.target {
+	case .Press:
+		on_key(app, r.key)
 	case .Tab:
 		filter_selves(app, Self_Filter(r.n))
 	case .Dialog_Row:
@@ -387,82 +389,83 @@ draw_spans :: proc(app: ^App, x, y, end: int, spans: []Span) {
 @(private)
 draw_selves :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, app.dialog.selves
-	b, _ := draw_sheet_ground(app, 112, 32)
-	pad := 3 if b.width >= 60 else 2
-	x, width := b.x + pad, b.width - 2 * pad
-	end := x + width
-	title := put(s, x, b.title, "Generations", p[.Title])
-	draw_search(app, title + 3, b.title, max(end - title - 3, 1), "Search changes, cells, sessions, #numbers")
+	roomy := s.height >= ROOMY
+	b := draw_box(app, 0, s.height, "Generations", roomy)
+	x, end := b.x, b.x + b.width
 	seen := visible_selves(app)
 	stands := slice.contains(seen, v.chosen)
 	muted := Style{fg = p[.Muted].fg}
 
-	y := b.title + 2
-	if b.height >= 18 {
-		at := x
+	draw_search(app, x, b.y, end)
+	y := b.y + 1
+	if s.height >= 18 {
+		names: [len(Self_Filter)]string
 		for filter in Self_Filter {
 			count := 0
 			for it in v.list {
 				count += 1 if filter == .All || SELF_KINDS[it.kind].filter == filter else 0
 			}
-			on := filter == v.filter
-			style := Style{fg = p[.Title].fg, bg = p[.Sheet_Chip].bg, bold = true} if on else muted
-			from := at
-			at = put(s, at, y, fmt.tprintf(" %v %d ", filter, count), style, end)
-			append(&app.view.regions, Region{from, y, at - from, 1, .Tab, int(filter), {}})
-			at += 1
+			names[int(filter)] = fmt.tprintf("%v %d", filter, count)
 		}
-		y += 2
+		draw_tabs(app, x, y, end, names[:], int(v.filter))
+		y += 1
+	}
+	if roomy {
+		draw_rule(app, y)
+		y += 1
 	}
 
-	card, keys := question_card(app, width) if v.asking != 0 else (nil), selves_keys(app, stands)
-	if room := b.keys - y - 4; len(card) > max(room, 1) {
-		card = card[:max(room, 1)]
-	}
-	gap := 1 if b.height >= 16 else 0
-	foot := b.keys - 1 - gap
-	last := b.keys - len(card) - 3 if len(card) > 0 else foot - 1 - gap
-	draw_self_list(app, x, y, width, max(last - y + 1, 1), seen, v.chosen if stands else -1, b.width >= 84)
-	if len(card) > 0 {
-		ground := p[.Sheet_Ask].bg
-		from := b.keys - 1 - len(card)
-		fill(s, x - 2, from - 1, width + 4, len(card) + 2, ground)
-		for spans, i in card {
-			draw_spans(app, x, from + i, end, spans)
+	// Under the list, what going back does, or whether to.
+	bottom := b.y + b.height
+	context.allocator = context.temp_allocator
+	foot := make([dynamic][]Span)
+	if v.asking != 0 {
+		append(&foot, ..question_card(app, b.width))
+		if room := max(bottom - y - 3, 1); len(foot) > room {
+			resize_dynamic_array(&foot, room)
 		}
 	} else if stands && v.chosen == 0 {
-		at := put(s, x, foot, "● You are here", {fg = p[.Success].fg, bold = true}, end)
-		put(s, at, foot, fmt.tprintf("   generation %d · nodecode %s", v.list[0].number, v.version), muted, end)
+		append(&foot, with(one("● You are here", {fg = p[.Success].fg, bold = true}), {fmt.tprintf("   generation %d · nodecode %s", v.list[0].number, v.version), muted}))
 	} else if stands {
-		at := put(s, x, foot, "↶ ", {fg = p[.Sheet_Restart].fg}, end)
-		put(s, at, foot, fitted(undone(v, v.chosen), end - at), muted, end)
+		append(&foot, with(one("↶ ", {fg = p[.Warning].fg}), {fitted(undone(v, v.chosen), b.width - 2), muted}))
 	} else if len(v.list) > 0 {
-		put(s, x, foot, fitted("Pick a change: this line says what going back to it undoes.", width), muted, end)
+		append(&foot, one(fitted("Pick a change: this line says what going back to it undoes.", b.width), muted))
 	}
-	draw_keys(app, x, b.keys, end, keys)
+	from := bottom - len(foot)
+	last := from
+	if roomy && len(foot) > 0 {
+		last -= 1
+		draw_rule(app, last)
+	}
+	draw_self_list(app, x, y, b.width, max(last - y, 1), seen, v.chosen if stands else -1, b.width >= 84)
+	for spans, i in foot {
+		draw_spans(app, x, from + i, end, spans)
+	}
+	draw_hints(app, b, selves_hints(app, stands))
 }
 
 @(private)
-selves_keys :: proc(app: ^App, stands: bool) -> [][2]string {
+selves_hints :: proc(app: ^App, stands: bool) -> []Hint {
 	v := app.dialog.selves
-	keys := make([dynamic][2]string, context.temp_allocator)
+	enter, escape := Key{code = .Enter}, Key{code = .Escape}
+	hints := make([dynamic]Hint, context.temp_allocator)
 	if v.asking != 0 {
 		if !v.going {
-			append(&keys, [2]string{"enter", "go back"}, [2]string{"esc", "stay"})
+			append(&hints, hint(enter, "go back"), hint(escape, "stay"))
 		}
-		return keys[:]
+		return hints[:]
 	}
 	searching := len(app.dialog.look.text) > 0
-	append(&keys, [2]string{"↑↓", "move" if searching else "change"})
+	append(&hints, Hint{sign = "↑/↓", does = "change"})
 	if stands && v.chosen > 0 {
-		append(&keys, [2]string{"enter", "go back here"})
+		append(&hints, hint(enter, "go back here"))
 	}
-	if searching {
-		append(&keys, [2]string{"esc", "clear"})
-	} else {
-		append(&keys, [2]string{"tab", "filter"}, [2]string{"type", "search"}, [2]string{"esc", "close"})
+	append(&hints, hint({code = .Tab}, "filter"))
+	if !searching {
+		append(&hints, Hint{sign = "type", does = "to search"})
 	}
-	return keys[:]
+	append(&hints, hint(escape, "clear" if searching else "close"))
+	return hints[:]
 }
 
 // question_card asks whether to go back, over what that moves.
@@ -481,7 +484,7 @@ question_card :: proc(app: ^App, width: int) -> [][]Span {
 	head[0] = {fmt.tprintf("Go back to %s, %s?", it.day, it.clock), {fg = p[.Foreground].fg, bold = true}}
 	head[1] = {fmt.tprintf("   generation %d", it.number), {fg = p[.Muted].fg}}
 	append(&lines, head)
-	add(&lines, undone(v, v.chosen), p[.Sheet_Restart].fg, width)
+	add(&lines, undone(v, v.chosen), p[.Warning].fg, width)
 	switch {
 	case v.problem != "":
 		add(&lines, v.problem, p[.Danger].fg, width)
@@ -506,7 +509,7 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 	s, p, v := &app.screen, &app.palette, app.dialog.selves
 	context.allocator = context.temp_allocator
 	end := x + width
-	muted, quiet := Style{fg = p[.Muted].fg}, Style{fg = p[.Sheet_Undone].fg}
+	muted := Style{fg = p[.Muted].fg}
 	searching := len(app.dialog.look.text) > 0
 	if len(seen) == 0 {
 		text := "No change of this kind"
@@ -524,6 +527,9 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 	told :: proc(it: Self, width: int, wide: bool) -> bool {
 		return wide && width >= 70 && width_of(it.session) <= width * WHERE_MOST / 100
 	}
+	// The cursor's column and one apart, the hour, the mark, and then the words.
+	HOUR, MARK, WORDS :: 2, 11, 13
+	bare := width - 2
 	lines := make([dynamic]Self_Line)
 	day := ""
 	from, to := 0, 0
@@ -536,7 +542,7 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 		append(&lines, Self_Line{kind = .Row, n = i})
 		if i == chosen {
 			from = len(lines) - 1
-			for spans in details(app, it, width - 11, told(it, width, wide)) {
+			for spans in details(app, it, bare - WORDS, told(it, width, wide)) {
 				append(&lines, Self_Line{.Detail, i, spans})
 			}
 			to = len(lines) - 1
@@ -545,16 +551,16 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 	// The heading of the one stood on comes with it, and what it carries too.
 	head := from - 1 if from > 0 && lines[from - 1].kind == .Day else from
 	v.top = clamp(min(head, max(min(v.top, head), to - rows + 1)), 0, max(len(lines) - rows, 0))
+	if len(lines) > rows {
+		end -= 2
+	}
 	for line, i in lines[v.top:min(v.top + rows, len(lines))] {
 		row := y + i
 		it := v.list[line.n]
 		on := line.n == chosen
-		if line.kind != .Day && on {
-			fill(s, x - 2, row, width + 4, 1, p[.Sheet_Focus].bg)
-		}
 		switch line.kind {
 		case .Day:
-			at := put(s, x, row, fitted(it.day, width), {fg = p[.Foreground].fg, bold = true})
+			at := put(s, x + HOUR, row, fitted(it.day, bare), {fg = p[.Muted].fg, underline = true})
 			count := 0
 			for n in seen {
 				count += 1 if v.list[n].day == it.day else 0
@@ -563,29 +569,28 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 				put(s, end - width_of(text), row, text, muted)
 			}
 		case .Detail:
-			draw_spans(app, x + 11, row, end, line.spans)
+			draw_spans(app, x + WORDS, row, end, line.spans)
 		case .Row:
 			undoes := line.n < chosen
-			if undoes {
-				put(s, x - 2, row, "↶", {fg = p[.Sheet_Restart].fg})
+			if on || undoes {
+				put(s, x, row, CHOSEN if on else "↶", {fg = p[.Accent if on else .Warning].fg})
 			}
-			plain := Style{fg = p[.Foreground].fg}
-			put(s, x, row, fmt.tprintf("%8s", it.clock), plain if on else quiet if undoes else muted)
+			put(s, x + HOUR, row, fmt.tprintf("%8s", it.clock), muted)
 			kind := SELF_KINDS[it.kind]
 			now := line.n == 0
-			put(s, x + 9, row, "●" if now else kind.glyph, {fg = p[.Success if now else .Sheet_Undone if undoes else kind.tone].fg})
+			put(s, x + MARK, row, "●" if now else kind.glyph, {fg = p[.Success if now else .Muted if undoes else kind.tone].fg})
 			right := end
 			if now {
 				put(s, end - 3, row, "now", {fg = p[.Success].fg, bold = true})
 				right -= 5
 			} else if it.session != "" && wide && width >= 70 {
 				session := fitted(it.session, width * WHERE_MOST / 100)
-				put(s, end - width_of(session), row, session, quiet if undoes else muted)
+				put(s, end - width_of(session), row, session, muted)
 				right -= width_of(session) + 2
 			}
-			put(s, x + 11, row, fitted(it.title, max(right - x - 11, 1)), {fg = p[.Foreground if on else .Sheet_Undone if undoes else .System].fg, bold = on})
-			append(&app.view.regions, Region{x - 2, row, width + 4, 1, .Dialog_Row, line.n, {}})
+			put(s, x + WORDS, row, fitted(it.title, max(right - x - WORDS, 1)), {fg = p[.Accent if on else .Muted if undoes else .Foreground].fg, bold = on})
+			append(&app.view.regions, Region{x, row, end - x, 1, .Dialog_Row, line.n, {}})
 		}
 	}
-	draw_more(app, end + 1, y, rows, v.top, len(lines))
+	draw_scroll(app, x + width - 1, y, rows, v.top, len(lines))
 }

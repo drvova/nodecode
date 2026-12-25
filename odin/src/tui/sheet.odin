@@ -3,10 +3,13 @@ package tui
 import "core:mem/virtual"
 import "core:strings"
 
-// A sheet is a dialog that stands over the whole screen, in a box of its own
-// with the rest dimmed behind it: /generations, /settings and /review. Typing
-// searches the first two. What it shows is its own, in one arena that goes with it.
+// What opens over the conversation or under it stands in one frame, oh-my-pi's:
+// as wide as the window, on its own ground, with the title in the edge and the
+// keys that act in the last row. A sheet has the whole screen; the other
+// dialogs stand at the bottom, as tall as they need.
 
+// Sheet is what a page has: /generations, /settings and /review. What it shows
+// is its own, in one arena that goes with it. Typing searches the first two.
 @(private)
 Sheet :: struct {
 	memory: virtual.Arena,
@@ -15,57 +18,117 @@ Sheet :: struct {
 }
 
 @(private)
-is_sheet :: proc(kind: Dialog_Kind) -> bool {
+is_page :: proc(kind: Dialog_Kind) -> bool {
 	return kind == .Generations || kind == .Settings || kind == .Review
 }
 
-// Box is the rows between a sheet's edges, and what of them words stand in.
+@(private)
+is_sheet :: proc(kind: Dialog_Kind) -> bool {
+	#partial switch kind {
+	case .Sessions, .Models, .Help, .Context, .Usage:
+		return true
+	}
+	return is_page(kind)
+}
+
+// The row stood on.
+@(private)
+CHOSEN :: "❯"
+
+// Box is what a frame has room for, over the row of its keys.
 @(private)
 Box :: struct {
 	x, y, width, height: int,
-	// The row of its title, and that of its keys.
-	title, keys:         int,
+	keys:                int,
 }
 
-// draw_sheet_ground dims what is drawn and lays a sheet of that size over it,
-// or all over the screen where there is no room for one. rail is how many
-// columns at its left have a ground of their own.
+// draw_box clears its rows and lays the frame. A rule parts the keys from what
+// is over them, where there is room.
 @(private)
-draw_sheet_ground :: proc(app: ^App, width, height: int, rail_of: proc(width: int) -> int = nil) -> (b: Box, rail: int) {
+draw_box :: proc(app: ^App, y, height: int, title: string, ruled: bool) -> (b: Box) {
 	s, p := &app.screen, &app.palette
-	bottom := s.height - 3 if s.height >= ROOMY else s.height
-	clear(&app.view.regions)
-	whole := s.width < 50 || bottom < 16 || app.dialog.full
-	if whole {
-		b = {width = s.width, height = s.height}
-	} else {
-		beside := 6 if s.width >= 100 else 4 if s.width >= 70 else 2
-		b.width = min(width, s.width - 2 * beside)
-		tall := min(height, bottom - 2)
-		b.x, b.y = (s.width - b.width) / 2, max((bottom - tall) / 2, 1) + 1
-		b.height = tall - 2
-		if s.profile == .Truecolor || s.profile == .Ansi256 {
-			for &cell in s.cells {
-				ground := cell.style.bg if cell.style.bg.set else p[.Canvas].bg
-				cell.style.fg = blend(cell.style.fg if cell.style.fg.set else p[.Foreground].fg, ground, 40)
-			}
-		}
+	rule := Style{fg = p[.Border].fg}
+	last := y + height - 1
+	fill(s, 0, y, s.width, height, p[.Background].bg)
+	context.allocator = context.temp_allocator
+	draw_line(app, frame_edge(.Top, s.width, rule), 0, y, s.width)
+	draw_line(app, frame_edge(.Bottom, s.width, rule), 0, last, s.width)
+	put(s, 2, y, strings.concatenate({" ", fitted(title, max(s.width - 6, 1)), " "}), {fg = p[.Accent].fg, bold = true}, s.width - 2)
+	for row in y + 1 ..< last {
+		put(s, 0, row, "│", rule)
+		put(s, s.width - 1, row, "│", rule)
 	}
-	if rail_of != nil {
-		rail = rail_of(b.width)
+	b = {2, y + 1, max(s.width - 4, 1), height - 3, last - 1}
+	if ruled {
+		b.height -= 1
+		draw_rule(app, b.y + b.height)
 	}
-	for part, i in ([2][2]int{{0, rail}, {rail, b.width - rail}}) {
-		ground := p[.Sheet_Rail if i == 0 else .Sheet].bg
-		fill(s, b.x + part[0], b.y, part[1], b.height, ground)
-		if !whole {
-			put(s, b.x + part[0], b.y - 1, strings.repeat("▄", part[1], context.temp_allocator), {fg = ground})
-			put(s, b.x + part[0], b.y + b.height, strings.repeat("▀", part[1], context.temp_allocator), {fg = ground})
-		}
-	}
-	tight := b.height < 20
-	b.title = b.y + (0 if tight else 1)
-	b.keys = b.y + b.height - (1 if tight else 2)
 	return
+}
+
+@(private)
+draw_rule :: proc(app: ^App, y: int) {
+	draw_line(app, frame_edge(.Divider, app.screen.width, {fg = app.palette[.Border].fg}), 0, y, app.screen.width)
+}
+
+// draw_split parts a rail from the rest, from one rule down to another.
+@(private)
+draw_split :: proc(app: ^App, x, from, to: int) {
+	s := &app.screen
+	rule := Style{fg = app.palette[.Border].fg}
+	for row in from ..= to {
+		cell := &s.cells[row * s.width + x]
+		if on_rule := string(cell.glyph[:cell.len]) == "─"; on_rule || row != from && row != to {
+			put(s, x, row, "┬" if on_rule && row == from else "┴" if on_rule else "│", rule)
+		}
+	}
+}
+
+// draw_scroll shows which part of a list is in view, where not all of it is.
+@(private)
+draw_scroll :: proc(app: ^App, x, y, rows, first, count: int) {
+	if count <= rows || rows < 1 {
+		return
+	}
+	size := max(rows * rows / count, 1)
+	at := (rows - size) * min(first, count - rows) / (count - rows)
+	for row in 0 ..< rows {
+		on := row >= at && row < at + size
+		put(&app.screen, x, y + row, "█" if on else "│", {fg = app.palette[.Accent if on else .Border].fg})
+	}
+}
+
+// draw_tabs draws names side by side, those around the chosen one where they
+// have no room together.
+@(private)
+draw_tabs :: proc(app: ^App, x, y, end: int, names: []string, chosen: int) {
+	s, p := &app.screen, &app.palette
+	GAP :: 2
+	first, wide := chosen, 0
+	for name, i in names[:chosen + 1] {
+		wide += width_of(name) + 2 + (GAP if i > 0 else 0)
+	}
+	for first = 0; first < chosen && wide > end - x; first += 1 {
+		wide -= width_of(names[first]) + 2 + GAP
+	}
+	at := x
+	for name, i in names[first:] {
+		if i > 0 && at + width_of(name) + 2 > end {
+			break
+		}
+		from, on := at, first + i == chosen
+		style := Style{fg = p[.Muted].fg}
+		if on {
+			style = {fg = p[.Selection].fg, bg = p[.Selection].bg, bold = true}
+		}
+		// Without colours only brackets tell it from the others.
+		bare := on && s.profile == .None
+		at = put(s, at, y, "[" if bare else " ", style, end)
+		at = put(s, at, y, name, style, end)
+		at = put(s, at, y, "]" if bare else " ", style, end)
+		append(&app.view.regions, Region{from, y, at - from, 1, .Tab, first + i, {}})
+		at += GAP
+	}
 }
 
 // tail_of is the end of a text that fits, with a mark where it was cut.
@@ -83,53 +146,98 @@ tail_of :: proc(text: string, width: int) -> string {
 	return "…"
 }
 
-// draw_search is the field that typing fills, with the cursor in it.
+// draw_typed is a line that is typed into, around its cursor.
 @(private)
-draw_search :: proc(app: ^App, x, y, width: int, asks: string) {
+draw_typed :: proc(app: ^App, x, y, end: int, field: ^Editor, secret := false) {
 	s, p := &app.screen, &app.palette
-	fill(s, x - 1, y, width + 2, 1, p[.Composer].bg)
-	look := said(&app.dialog.look)
-	if look == "" {
-		put(s, x, y, fitted(asks, width), {fg = p[.Muted].fg})
+	shown :: proc(text: string, secret: bool) -> string {
+		return strings.repeat("*", strings.rune_count(text), context.temp_allocator) if secret else text
 	}
-	s.cursor_x = put(s, x, y, tail_of(look, width), {fg = p[.Composer].fg}, x + width + 1)
-	s.cursor_y = y
+	text := said(field)
+	at := put(s, x, y, tail_of(shown(text[:field.at], secret), max(end - x - 1, 1)), {fg = p[.Foreground].fg}, end)
+	put(s, at, y, shown(text[field.at:], secret), {fg = p[.Foreground].fg}, end)
+	s.cursor_x, s.cursor_y = min(at, max(end - 1, x)), y
 }
 
-// draw_keys names the keys that act, as many as there is room for, and at the
+@(private)
+draw_search :: proc(app: ^App, x, y, end: int) {
+	at := put(&app.screen, x, y, "> ", {fg = app.palette[.Muted].fg})
+	draw_typed(app, at, y, end, &app.dialog.look)
+}
+
+// Hint is a key, or several by their signs, and what it does. A click presses
+// the one there is.
+@(private)
+Hint :: struct {
+	sign, does: string,
+	key:        Key,
+}
+
+@(private)
+hint :: proc(key: Key, does: string) -> Hint {
+	return {sign_of(key), does, key}
+}
+
+// sign_of is a key as oh-my-pi writes it: ⏎, Ctrl+X, ⇧⇥.
+@(private)
+sign_of :: proc(key: Key) -> string {
+	sign := ""
+	#partial switch key.code {
+	case .Enter:
+		sign = "⏎"
+	case .Escape:
+		sign = "⎋"
+	case .Tab:
+		sign = "⇥"
+	case .Backspace:
+		sign = "⌫"
+	case .Delete:
+		sign = "⌦"
+	case .Up:
+		sign = "↑"
+	case .Down:
+		sign = "↓"
+	case .Left:
+		sign = "←"
+	case .Right:
+		sign = "→"
+	case:
+		return titled(chord_of(key))
+	}
+	return strings.concatenate({"Ctrl+" if .Ctrl in key.mods else "", "Alt+" if .Alt in key.mods else "", "⇧" if .Shift in key.mods else "", sign}, context.temp_allocator)
+}
+
+// draw_hints names the keys that act, those there is room for, and at the
 // right what was just done.
 @(private)
-draw_keys :: proc(app: ^App, x, y, end: int, keys: [][2]string) {
+draw_hints :: proc(app: ^App, b: Box, hints: []Hint) {
 	s, p := &app.screen, &app.palette
-	end := end
+	muted := Style{fg = p[.Muted].fg}
+	at, end := b.x, b.x + b.width
 	if app.toast != "" {
 		line, _, _ := strings.partition(app.toast, "\n")
-		line = fitted(line, end - x)
+		line = fitted(line, end - at)
 		end -= width_of(line)
-		put(s, end, y, line, {fg = p[.Danger if app.toast_bad else .Success].fg})
+		put(s, end, b.keys, line, {fg = p[.Danger if app.toast_bad else .Success].fg})
 		end -= 2
 	}
-	at := x
-	for key in keys {
-		if at + width_of(key[0]) + width_of(key[1]) + 3 > end {
-			break
+	wide :: proc(h: Hint) -> int {
+		return width_of(h.sign) + 1 + width_of(h.does)
+	}
+	for h, i in hints {
+		apart := 3 if at > b.x else 0
+		// The last one, the way out, keeps its room.
+		if at + apart + wide(h) + (3 + wide(hints[len(hints) - 1]) if i < len(hints) - 1 else 0) > end {
+			continue
 		}
-		at = put(s, at, y, " ", p[.Sheet_Chip])
-		at = put(s, at, y, key[0], {fg = p[.Title].fg, bg = p[.Sheet_Chip].bg, bold = true})
-		at = put(s, at, y, " ", p[.Sheet_Chip])
-		at = put(s, at + 1, y, key[1], {fg = p[.Muted].fg}) + 2
-	}
-}
-
-// draw_more marks the ends of a list that goes on past them.
-@(private)
-draw_more :: proc(app: ^App, x, y, rows, first, count: int) {
-	muted := Style{fg = app.palette[.Muted].fg}
-	if first > 0 {
-		put(&app.screen, x, y, "▴", muted)
-	}
-	if first + rows < count {
-		put(&app.screen, x, y + rows - 1, "▾", muted)
+		if apart > 0 {
+			at = put(s, at, b.keys, " · ", muted)
+		}
+		from := at
+		at = put(s, put(s, at, b.keys, h.sign, muted) + 1, b.keys, h.does, muted)
+		if h.key != {} {
+			append(&app.view.regions, Region{from, b.keys, at - from, 1, .Press, 0, h.key})
+		}
 	}
 }
 
@@ -152,32 +260,35 @@ search_key :: proc(app: ^App, key: Key, space: bool) -> (took: bool) {
 }
 
 @(private)
-sheet_key :: proc(app: ^App, key: Key) {
-	if is(&app.keys, key, .Toggle_Dialog_Fullscreen) {
-		app.dialog.full = !app.dialog.full
-	} else if app.dialog.kind == .Review {
+page_key :: proc(app: ^App, key: Key) {
+	#partial switch app.dialog.kind {
+	case .Review:
 		review_key(app, key)
-	} else if app.dialog.kind == .Generations {
+	case .Generations:
 		selves_key(app, key)
-	} else {
+	case .Settings:
 		settings_key(app, key)
 	}
 }
 
 @(private)
 draw_sheet :: proc(app: ^App) {
-	if app.dialog.kind == .Review {
+	clear(&app.view.regions)
+	#partial switch app.dialog.kind {
+	case .Review:
 		draw_review(app)
-	} else if app.dialog.kind == .Generations {
+	case .Generations:
 		draw_selves(app)
-	} else {
+	case .Settings:
 		draw_settings(app)
+	case:
+		draw_dialog(app, 0, app.screen.height, app.screen.height >= ROOMY)
 	}
 }
 
-// sheet_type is a paste.
+// page_type is a paste.
 @(private)
-sheet_type :: proc(app: ^App, text: string) {
+page_type :: proc(app: ^App, text: string) {
 	if app.dialog.kind == .Settings && app.dialog.settings.editing {
 		insert(&app.dialog.settings.field, text)
 		return
@@ -189,12 +300,12 @@ sheet_type :: proc(app: ^App, text: string) {
 		return
 	}
 	insert(&app.dialog.look, text)
-	sheet_searched(app)
+	page_searched(app)
 }
 
-// sheet_searched is told that what is searched for is another.
+// page_searched is told that what is searched for is another.
 @(private)
-sheet_searched :: proc(app: ^App) {
+page_searched :: proc(app: ^App) {
 	if app.dialog.kind == .Generations {
 		stand_on_first(app)
 	} else {
@@ -205,11 +316,17 @@ sheet_searched :: proc(app: ^App) {
 
 @(private)
 sheet_wheel :: proc(app: ^App, by: int) {
-	if app.dialog.kind == .Review {
+	d := &app.dialog
+	#partial switch d.kind {
+	case .Review:
 		review_move(app, by)
-	} else if app.dialog.kind == .Generations {
+	case .Generations:
 		selves_move(app, by)
-	} else {
+	case .Settings:
 		settings_move(app, by)
+	case:
+		if to := d.at + by; to >= 0 && to < len(fitting(d)) {
+			dialog_move(app, by)
+		}
 	}
 }

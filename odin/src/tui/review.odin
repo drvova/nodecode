@@ -380,10 +380,12 @@ review_key :: proc(app: ^App, key: Key) {
 @(private)
 review_click :: proc(app: ^App, r: Region) {
 	v := app.dialog.review
-	if v.writing {
+	if v.writing && r.target != .Press {
 		return
 	}
 	#partial switch r.target {
+	case .Press:
+		on_key(app, r.key)
 	case .Tab:
 		review_scope(v, r.n == 1)
 	case .Option:
@@ -433,81 +435,73 @@ counted :: proc(p: ^Palette, added, removed: int) -> []Span {
 draw_review :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
 	context.allocator = context.temp_allocator
-	b: Box
-	rail: int
-	switch v.of {
-	case .Plan:
-		b, rail = draw_sheet_ground(app, 96, max(len(v.lines) + 15, 22))
-	case .Answer:
-		b, rail = draw_sheet_ground(app, 100, 70)
-	case .Changes:
-		b, rail = draw_sheet_ground(app, 180, 70, proc(width: int) -> int {return 32 if width >= 100 else 0})
+	title := "Changes" if v.of == .Changes else "Last answer"
+	if v.of == .Plan {
+		title = fmt.tprintf("Plan · %d of %d done", app.plan.done, len(app.plan.steps))
 	}
-	if rail > 0 {
-		draw_review_files(app, b, rail)
-	}
-	pad := 2
-	x := b.x + rail + pad
-	end := b.x + b.width - pad
-	at := x
-	#partial switch v.of {
-	case .Answer:
-		at = put(s, at, b.title, "Last answer", p[.Title])
-	case .Plan:
-		at = put(s, at, b.title, "Plan", p[.Title])
-		put(s, at, b.title, fmt.tprintf(" · %d of %d done", app.plan.done, len(app.plan.steps)), {fg = p[.Muted].fg}, end)
-	}
-	for name, i in ([2]string{"Last turn", "Whole session"}) {
-		if v.of != .Changes {
-			break
-		}
-		text := fmt.tprintf(" %s  %d ", name, tally(v, i == 1).files)
-		from := at
-		at = put(s, at, b.title, text, p[.Tab if v.whole == (i == 1) else .Key_Chip], end)
-		append(&app.view.regions, Region{from, b.title, at - from, 1, .Tab, i, {}})
-		at += 1
-	}
+	roomy := s.height >= ROOMY
+	b := draw_box(app, 0, s.height, title, roomy)
+	x, y, end := b.x, b.y, b.x + b.width
+	bottom := b.y + b.height
 	sum := tally(v, v.whole)
-	if spans := counted(p, sum.added, sum.removed); at + spans_width(spans) < end {
-		draw_spans(app, end - spans_width(spans), b.title, end, spans)
+	if v.of == .Changes {
+		names: [2]string
+		for name, i in ([2]string{"Last turn", "Whole session"}) {
+			names[i] = fmt.tprintf("%s %d", name, tally(v, i == 1).files)
+		}
+		counts := counted(p, sum.added, sum.removed)
+		draw_tabs(app, x, y, end - spans_width(counts) - 1, names[:], int(v.whole))
+		draw_spans(app, end - spans_width(counts), y, end, counts)
+		y += 1
+		if roomy {
+			draw_rule(app, y)
+			y += 1
+		}
 	}
-
-	y := b.title + 2
-	foot := 4 if v.writing else 1
-	rows := max(b.keys - foot - y, 1)
+	if v.writing {
+		// What it is on, and the comment.
+		line := v.lines[v.chosen]
+		place := fmt.tprintf("step %d", v.chosen + 1) if v.of == .Plan else quoted_line(line) if v.of == .Answer else v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
+		put(s, x, bottom - 2, fitted(fmt.tprintf("Comment on %s", place), end - x), {fg = p[.Accent].fg, bold = true})
+		draw_search(app, x, bottom - 1, end)
+		bottom -= 2
+		if roomy {
+			bottom -= 1
+			draw_rule(app, bottom)
+		}
+	}
+	RAIL_FILES :: 30
+	if v.of == .Changes && s.width >= WIDE {
+		draw_review_files(app, x, y, RAIL_FILES, bottom - y)
+		draw_split(app, x + RAIL_FILES + 1, y - 1, bottom)
+		x += RAIL_FILES + 3
+	}
+	rows := max(bottom - y, 1)
 	app.dialog.rows = rows
 	draw_review_lines(app, x, y, end - x, rows)
 
+	enter, escape := Key{code = .Enter}, Key{code = .Escape}
 	if v.writing {
-		line := v.lines[v.chosen]
-		place := fmt.tprintf("step %d", v.chosen + 1) if v.of == .Plan else quoted_line(line) if v.of == .Answer else v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
-		put(s, x, b.keys - 3, fitted(fmt.tprintf("Comment on %s", place), end - x), {fg = p[.Dialog_Accent].fg})
-		draw_search(app, x + 1, b.keys - 2, end - x - 2, "What should change here?" if v.of == .Changes else "What should be otherwise?")
-		draw_keys(app, x, b.keys, end, {{"enter", "keep it"}, {"esc", "back"}})
+		draw_hints(app, b, {hint(enter, "keep it"), hint(escape, "back")})
 		return
 	}
-	s.cursor_x, s.cursor_y = -1, -1
-	keys := make([dynamic][2]string)
-	append(&keys, [2]string{"enter", "comment" if v.lines[v.chosen].note == "" else "change comment"})
-	append(&keys, [2]string{"esc", "close" if sum.notes == 0 && tally(v, true).notes == 0 else "comments to the message"})
-	if v.lines[v.chosen].note != "" {
-		append(&keys, [2]string{"del", "drop it"})
+	noted := v.lines[v.chosen].note != ""
+	hints := make([dynamic]Hint)
+	append(&hints, hint(enter, "change comment" if noted else "comment"))
+	if noted {
+		append(&hints, hint({code = .Delete}, "drop it"))
 	}
-	if v.of != .Changes {
-		append(&keys, [2]string{"↑↓", "step" if v.of == .Plan else "line"})
-	} else {
-		append(&keys, [2]string{"↑↓", "line"}, [2]string{"←→", "file"}, [2]string{"tab", "last turn" if v.whole else "whole session"})
+	append(&hints, Hint{sign = "↑/↓", does = "step" if v.of == .Plan else "line"})
+	if v.of == .Changes {
+		append(&hints, Hint{sign = "←/→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"))
 	}
-	draw_keys(app, x, b.keys, end, keys[:])
+	append(&hints, hint(escape, "close" if tally(v, true).notes == 0 else "comments to the message"))
+	draw_hints(app, b, hints[:])
 }
 
 @(private)
-draw_review_files :: proc(app: ^App, b: Box, rail: int) {
+draw_review_files :: proc(app: ^App, x, y, width, rows: int) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
-	x, end := b.x + 2, b.x + rail - 1
-	put(s, x, b.title, "Changes", p[.Title])
-	y := b.title + 2
-	rows := b.keys - y
 	seen := make([dynamic]int, context.temp_allocator)
 	at := 0
 	for line, i in v.lines {
@@ -517,24 +511,24 @@ draw_review_files :: proc(app: ^App, b: Box, rail: int) {
 		}
 	}
 	top := clamp(at - rows / 2, 0, max(len(seen) - rows, 0))
+	end := x + width - 1
 	for n, i in seen[top:min(top + rows, len(seen))] {
 		line := v.lines[n]
 		here := line.file == v.lines[v.chosen].file
 		if here {
-			fill(s, b.x, y + i, rail, 1, p[.Sheet_Focus].bg)
-			put(s, b.x, y + i, "▌", {fg = p[.Dialog_Accent].fg})
+			put(s, x, y + i, CHOSEN, {fg = p[.Accent].fg})
 		}
 		sum := tally(v, v.whole, line.file)
 		spans := counted(p, sum.added, sum.removed)
 		if sum.notes > 0 {
-			spans = with(spans, {fmt.tprintf(" ✎%d", sum.notes), {fg = p[.Dialog_Accent].fg}})
+			spans = with(spans, {fmt.tprintf(" ✎%d", sum.notes), {fg = p[.Accent].fg}})
 		}
 		tail := end - spans_width(spans)
-		put(s, x, y + i, tail_of(line.text, tail - x), {fg = p[.Foreground if here else .Chrome].fg, bold = here}, tail)
+		put(s, x + 2, y + i, tail_of(line.text, tail - x - 2), {fg = p[.Accent if here else .Foreground].fg, bold = here}, tail)
 		draw_spans(app, tail, y + i, end, spans)
-		append(&app.view.regions, Region{b.x, y + i, rail, 1, .Option, n, {}})
+		append(&app.view.regions, Region{x, y + i, width, 1, .Option, n, {}})
 	}
-	draw_more(app, end, y, rows, top, len(seen))
+	draw_scroll(app, x + width, y, rows, top, len(seen))
 }
 
 // review_rows is a line as it is drawn. Only the one stood on is told whole:
@@ -552,7 +546,7 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 		if n > 0 {
 			append(&rows, Line{})
 		}
-		append(&rows, Line{spans = one(tail_of(line.text, width - 2), {fg = p[.Dialog_Accent if here else .Title].fg, bold = true})})
+		append(&rows, Line{spans = one(tail_of(line.text, width - 2), {fg = p[.Accent if here else .Foreground].fg, bold = true})})
 	case .Change:
 		spans := counted(p, line.added, line.removed)
 		append(&rows, Line{spans = with(spans, {fitted(fmt.tprintf("  %s", line.text), width - spans_width(spans) - 1), muted})})
@@ -576,7 +570,7 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 			break
 		}
 		for made in markdown(line.text, width, p) {
-			// The grounds are the transcript's, and stand out on a sheet.
+			// The grounds are the transcript's: here only a line's cursor stands out.
 			for &span in made.spans {
 				span.style.bg = {}
 			}
@@ -588,25 +582,24 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 			made[0].spans = with(made[0].spans, {"…", {fg = p[.Muted].fg, bg = made[0].bg}})
 			made = made[:1]
 		} else if here {
-			made[0].spans[0].style.fg, made[0].spans[0].style.bold = p[.Dialog_Accent].fg, true
+			made[0].spans[0].style.fg, made[0].spans[0].style.bold = p[.Accent].fg, true
 		}
 		append(&rows, ..made)
 	}
 	if line.note != "" {
-		style := Style{fg = p[.Foreground].fg, bg = p[.Sheet_Ask].bg}
-		head := one("     ✎  ", {fg = p[.Dialog_Accent].fg, bg = p[.Sheet_Ask].bg})
+		style := Style{fg = p[.Foreground].fg}
+		head := one("     ✎  ", {fg = p[.Accent].fg})
 		made := wrap(one(tabs(line.note), style), width - 1, head, one("        ", style))
-		for &row in made {
-			row.bg = p[.Sheet_Ask].bg
-		}
 		append(&rows, ..(made if here else made[:1]))
 	}
 	return rows[:]
 }
 
 @(private)
-draw_review_lines :: proc(app: ^App, x, y, width, rows: int) {
+draw_review_lines :: proc(app: ^App, edge, y, wide, rows: int) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
+	// Ahead of the lines is the cursor's column, and behind them the scroll bar's.
+	x, width := edge + 2, max(wide - 4, 1)
 	// The heading over the one stood on comes with it, where that is near.
 	v.top = min(v.top, max(v.chosen - 2, 0))
 	taken := 0
@@ -646,13 +639,20 @@ draw_review_lines :: proc(app: ^App, x, y, width, rows: int) {
 		}
 		if n == v.chosen {
 			for i in from ..< row {
-				put(s, x - 1, y + i, "▌", {fg = p[.Dialog_Accent].fg})
+				put(s, edge, y + i, CHOSEN if i == from else "┃", {fg = p[.Accent].fg})
 			}
 		}
 		if can_comment(v.lines[n].kind) {
-			append(&app.view.regions, Region{x - 1, y + from, width + 1, row - from, .Dialog_Row, n, {}})
+			append(&app.view.regions, Region{edge, y + from, width + 2, row - from, .Dialog_Row, n, {}})
 		}
 		shown = n
 	}
-	draw_more(app, x + width, y, rows, v.top, v.top + rows + int(shown < len(v.lines) - 1))
+	before, after := 0, 0
+	for line, n in v.lines {
+		before += int(n < v.top && in_review(v, line))
+		after += int(n > shown && in_review(v, line))
+	}
+	if before + after > 0 {
+		draw_scroll(app, x + width + 1, y, rows, before, max(before + row + after, rows + 1))
+	}
 }
