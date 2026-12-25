@@ -136,8 +136,8 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`list_commands`, `list_models`, `select_model`, `select_effort`, `list_cells`,
-`add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
+`preview_session`, `list_commands`, `list_models`, `select_model`,
+`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
 questions to a person says so with `"answers": true` in
@@ -260,6 +260,17 @@ written or edited, with its diff, and each command, with its exit and time. The
 steps are kept beside the call's result in the log, where a diff has 80 lines at
 most. The model is not sent them. The Standard viewport folds a turn's steps to
 one line and leaves the changed files standing.
+
+**Sessions.** `list_sessions` gives each session a `state`: `working`, `asking`
+while a question of its waits, else how its last turn ended: `done`, `stopped` or
+`failed`. A turn that was cut off is `stopped`, and a session nothing was asked in
+has none. `preview_session` tells of one: its last prompt, the reply or what went
+wrong, and the files its turns changed. It reads the log and wakes no session. The
+preview stands beside the list from 100 columns on. The list is read again every
+two seconds while something in it is at work.
+
+Ctrl+P opens one menu of commands, sessions, models and themes. A name that
+begins with what is typed comes first.
 
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when

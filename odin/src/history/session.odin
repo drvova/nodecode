@@ -581,6 +581,8 @@ Entry :: struct {
 	cell:                  string,
 	// Its last turn never ended: it is running somewhere, or a crash cut it off.
 	open:                  bool,
+	// How the last turn that ended did: the kind of its end, or nothing.
+	ended:                 string,
 }
 
 // list is the stored sessions, the most recently used first. An empty folder
@@ -597,11 +599,12 @@ select session, cwd, coalesce(
   (select at from events where seq = s.last),
   (select count(*) from events where session = s.session and kind = '` + STARTED + `'),
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
-    and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `)), cell
+    and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `)), cell,
+  coalesce((select kind from events where session = s.session and kind in ` + ENDS + ` order by seq desc limit 1), '')
 from s where (? = '' or cwd = ?) and (? = 0 or (cell = '' and session not like '` + FORK_PREFIX + `%')) order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
-		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0"}
+		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0", row[7]}
 	}
 	return
 }

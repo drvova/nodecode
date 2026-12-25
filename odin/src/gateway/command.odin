@@ -11,6 +11,7 @@ import "../wire"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -102,6 +103,8 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = create_session(peer.g, &session, wire.str(command, "cwd"))
 	case "list_sessions":
 		answer = list_sessions(peer.g, wire.str(command, "cwd"))
+	case "preview_session":
+		answer = preview_session(peer.g, session)
 	case "list_commands":
 		answer = list_commands(peer.g)
 	case "list_models":
@@ -585,6 +588,7 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 	if problem != "" {
 		return rejected("admission_failed", problem)
 	}
+	asking := asking_sessions(g)
 	sync.guard(&g.lock)
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"sessions":[`)
@@ -596,16 +600,63 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 		wire.str_member(&b, "title", entry.title)
 		wire.str_member(&b, "updated_at", entry.at)
 		wire.raw_member(&b, "turns", entry.turns)
+		running := false
 		if live := g.sessions[entry.id]; live != nil {
 			sync.guard(&live.lock)
-			if live.running != "" {
-				wire.raw_member(&b, "running", "true")
-			}
+			running = live.running != ""
 		}
+		if running {
+			wire.raw_member(&b, "running", "true")
+		}
+		state := ""
+		switch {
+		case slice.contains(asking, entry.id):
+			state = "asking"
+		case running:
+			state = "working"
+		case entry.open, entry.ended == history.CANCELLED:
+			state = "stopped"
+		case entry.ended == history.FAILED:
+			state = "failed"
+		case entry.ended == history.COMPLETED:
+			state = "done"
+		}
+		wire.str_member(&b, "state", state)
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')
 	return accepted("sessions", strings.to_string(b))
+}
+
+// preview_session is what a list of sessions says of the one it stands on. It
+// is read from the log, so a session that sleeps goes on sleeping.
+@(private)
+preview_session :: proc(g: ^Gateway, id: string) -> Answer {
+	LENGTH :: 2000
+	context.allocator = context.temp_allocator
+	seen, problem := history.preview(g.log, id)
+	if problem != "" {
+		return rejected("unknown_session", problem)
+	}
+	b := strings.builder_make()
+	wire.str_member(&b, "id", id)
+	wire.str_member(&b, "folder", seen.folder)
+	wire.raw_member(&b, "turns", fmt.tprint(seen.turns))
+	wire.str_member(&b, "prompt", strings.cut(seen.prompt, 0, LENGTH))
+	wire.str_member(&b, "answer", strings.cut(seen.answer, 0, LENGTH))
+	wire.str_member(&b, "problem", strings.cut(seen.problem, 0, LENGTH))
+	wire.member(&b, "files")
+	strings.write_byte(&b, '[')
+	for file in seen.files {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "path", file.path)
+		wire.raw_member(&b, "added", fmt.tprint(file.added))
+		wire.raw_member(&b, "removed", fmt.tprint(file.removed))
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("preview", strings.to_string(b))
 }
 
 // subscribe makes a client follow the sessions it names and no others.

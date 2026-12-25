@@ -240,6 +240,19 @@ rows_frame :: proc(g: ^Gateway) -> string {
 	return frame("", strings.to_string(b))
 }
 
+// asking_sessions is those that wait for an answer. The temp allocator's.
+@(private)
+asking_sessions :: proc(g: ^Gateway) -> []string {
+	ids := make([dynamic]string, context.temp_allocator)
+	sync.guard(&g.board.lock)
+	for q in g.board.questions {
+		if q.answer == "" && q.session != "" {
+			append(&ids, strings.clone(q.session, context.temp_allocator))
+		}
+	}
+	return ids[:]
+}
+
 @(private)
 questions_frame :: proc(g: ^Gateway) -> string {
 	at :: proc(t: time.Time) -> string {

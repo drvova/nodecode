@@ -420,10 +420,18 @@ def screen(run, env, root):
     term.gone("1 running")
     assert "three" not in json.dumps([m for m in Provider.asked[-1]["messages"] if m["role"] == "tool"])
 
-    # The palette's slash was never typed, so it goes with the palette.
+    # One menu has the commands, the sessions, the models and the themes.
     term.keys("\x10")
     term.until("/help")
-    term.keys("\x1b")
+    term.keys("thinker")
+    term.until("model  thinker")
+    term.keys(ESC)
+    term.until("/clear")
+    term.keys("sess")
+    term.until(lambda text: "▌command  /sessions" in text)
+    term.keys("\r")
+    term.until("Search names and folders")
+    term.keys(ESC)
     term.until("Reply, or / for commands")
 
     # What waits behind a turn is taken back, and what came to nothing returns.
@@ -483,7 +491,11 @@ def screen(run, env, root):
     term.keys("/new\r")
     term.gone("heard:")
     term.keys(LEFT)
-    term.until("just now  look at")
+    term.until(re.compile(r"✓ look at .* done +just now").search)
+    # Beside the list, where the one stood on is.
+    shown = term.until("Last reply")
+    assert "You asked" in shown and "3 turns" not in shown.split("You asked")[1], shown
+    assert re.search(r"made.txt \+3 −1|heard: !important", shown.split("Last reply")[1]), shown
     term.keys("\r")
     term.until("heard: !important")
 
@@ -4919,6 +4931,12 @@ def questions(run, env, root):
     term.until("high at nine")
     term.keys(ESC)
     term.until("a question waits")
+    term.until("? 1 needs you")
+    term.keys("\x13")
+    term.until(re.compile(r"▌\? .* needs you just now").search)
+    term.until("You asked")
+    term.keys(ESC)
+    term.gone("You asked")
     term.keys("/questions\r")
     term.until("2  not now")
     # An Enter that was typed before it could be read is not an answer.
@@ -4934,7 +4952,7 @@ def questions(run, env, root):
     term.keys("/cells\r")
     term.until("Search cells")
     term.keys("lamp")
-    term.until("Off ──")
+    term.until("Off\n")
     term.until("lamp  Lights up.")
     term.keys("\r")
     term.until("● lamp  Lights up.")

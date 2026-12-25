@@ -41,6 +41,7 @@ Asked :: enum {
 	Sessions,
 	// For the first screen.
 	Recent,
+	Preview,
 	Turns,
 	Models,
 	Cells,
@@ -84,7 +85,7 @@ Queued :: struct {
 @(private)
 Recent :: struct {
 	id, title, at: string,
-	running:       bool,
+	state:         State,
 }
 
 @(private)
@@ -147,8 +148,6 @@ App :: struct {
 	chosen:          int,
 	// The suggestions were closed for the draft as it is.
 	quiet:           bool,
-	// The draft began as the palette's key, not as a typed slash.
-	opened:          bool,
 	dialog:          Dialog,
 
 	// The first screen: since when it shows, and which tip.
@@ -268,6 +267,9 @@ loop :: proc(app: ^App) {
 			sooner(&wait, time.Second - since)
 		}
 		if left := pulse_execs(app, now); left >= 0 {
+			sooner(&wait, left)
+		}
+		if left := pulse_sessions(app, now); left >= 0 {
 			sooner(&wait, left)
 		}
 		if app.toast != "" && !app.toast_held {
@@ -515,6 +517,9 @@ give_drafts_back :: proc(app: ^App, event: client.Event) {
 			set_text(&app.editor, waited.text)
 			notice(app, "the organism stopped before it took this prompt", bad = true)
 		}
+		if waited.kind == .Preview {
+			forget_preview(&app.dialog.preview)
+		}
 		delete(waited.text)
 		delete(waited.request)
 		append(&gone, id)
@@ -603,6 +608,9 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 		message := wire.str(result, "message")
 		#partial switch waited.kind {
+		case .Preview:
+			refuse_preview(app, message)
+			return
 		case .Setting, .Reset:
 			setting_changed(app, waited.kind, waited.text, nil, message)
 			return
@@ -674,6 +682,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
+	case .Preview:
+		take_preview(app, response)
 	case .Recent:
 		take_recent(app, response)
 	case .Cell:
@@ -771,7 +781,7 @@ take_recent :: proc(app: ^App, response: wire.Value) {
 		if len(app.recent) == MOST_RECENT || id == app.session || title == "" {
 			continue
 		}
-		append(&app.recent, Recent{strings.clone(id), strings.clone(title), strings.clone(wire.str(entry, "updated_at")), wire.at(entry, "running").(bool) or_else false})
+		append(&app.recent, Recent{strings.clone(id), strings.clone(title), strings.clone(wire.str(entry, "updated_at")), state_of(wire.str(entry, "state"))})
 	}
 }
 
@@ -1167,7 +1177,7 @@ on_paste :: proc(app: ^App, text: string) {
 // changed is told that the draft is another.
 @(private)
 changed :: proc(app: ^App) {
-	app.quiet, app.opened, app.chosen, app.at_prompt = false, false, 0, 0
+	app.quiet, app.chosen, app.at_prompt = false, 0, 0
 }
 
 @(private)
@@ -1211,11 +1221,6 @@ on_key :: proc(app: ^App, key: Key) {
 		switch {
 		case key.code == .Escape:
 			app.quiet = true
-			if app.opened && said(e) == "/" {
-				// The person never typed it.
-				empty(e)
-				changed(app)
-			}
 			return
 		case key.code == .Up || key == {.Rune, 'p', {.Ctrl}}:
 			app.chosen = (app.chosen + len(suggested.list) - 1) % len(suggested.list)
@@ -1274,9 +1279,7 @@ on_key :: proc(app: ^App, key: Key) {
 	case bare && is(k, key, .Help):
 		open_dialog(app, .Help)
 	case bare && is(k, key, .Open_Command_Palette):
-		insert(e, "/")
-		changed(app)
-		app.opened = true
+		open_dialog(app, .Menu)
 	case is(k, key, .Quit) && (bare || key != {.Rune, 'd', {.Ctrl}}):
 		app.quit = true
 	case is(k, key, .History_Previous):

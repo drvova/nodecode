@@ -167,6 +167,63 @@ shown :: proc(s: ^Session, after: int) -> (found: []store.Event, problem: string
 	return found[from:], ""
 }
 
+Preview :: struct {
+	folder, prompt, answer, problem: string,
+	turns:                           int,
+	files:                           [dynamic]Changed_File,
+}
+
+Changed_File :: struct {
+	path:           string,
+	added, removed: int,
+}
+
+// preview is where a session stands: the last prompt a person gave, what came
+// of it, and the files its turns changed. All of it is the context allocator's.
+preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) {
+	s: ^Session
+	if s, problem = open(log, id); problem != "" {
+		return
+	}
+	p.folder = s.folder
+	found: []store.Event
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + RESULT + "', '" + FAILED + "'"); problem != "" {
+		return
+	}
+	for event in found {
+		about, _ := wire.parse(event.payload)
+		switch event.kind {
+		case STARTED:
+			p.turns += 1
+			p.answer, p.problem = "", ""
+			if wire.str(about, "wake") == "" {
+				p.prompt = event.text
+			}
+		case ANSWER:
+			p.answer = event.text if event.text != "" else p.answer
+		case FAILED:
+			p.problem = event.text
+		case RESULT:
+			steps: for step in wire.array(about, "steps") {
+				if kind := wire.str(step, "kind"); kind != "edited" && kind != "created" {
+					continue
+				}
+				path := wire.str(step, "what")
+				added, removed := wire.integer(step, "added"), wire.integer(step, "removed")
+				for &file in p.files {
+					if file.path == path {
+						file.added += added
+						file.removed += removed
+						continue steps
+					}
+				}
+				append(&p.files, Changed_File{path, added, removed})
+			}
+		}
+	}
+	return
+}
+
 // can_resume says whether a client that read up to `cursor` holds the start of
 // what the session shows: the log goes that far and the head has not moved since.
 can_resume :: proc(s: ^Session, cursor: int) -> bool {
