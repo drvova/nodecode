@@ -162,6 +162,10 @@ App :: struct {
 	editor:          Editor,
 	// What was being written in the sessions that were left, by their ids.
 	drafts:          map[string]Editor,
+	// The command that begins a session, until it is answered, and what was
+	// submitted meanwhile: it is meant for that one.
+	begins:          string,
+	held:            [dynamic]Editor,
 	files:           Files,
 	chosen:          int,
 	// The suggestions were closed for the draft as it is.
@@ -436,6 +440,8 @@ on_news :: proc(app: ^App, event: client.Event) {
 		return
 	case .Lost:
 		app.lost = true
+		// Its answer may never come.
+		release(app, begun = false)
 		beside_answered(app, app.dialog.id, "the organism went before it answered", bad = true)
 		clear_board(app)
 		notice(app, "the organism went; looking for it", bad = true)
@@ -683,6 +689,12 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 		return
 	}
 	app.waiting[id] = {kind, strings.clone(session), strings.clone(text), strings.clone(request)}
+	if kind == .Line {
+		name, _, _ := strings.partition(strings.trim_prefix(text, "/"), " ")
+		if name == "new" || name == "clear" || name == "fork" {
+			keep(&app.begins, id)
+		}
+	}
 }
 
 @(private)
@@ -697,6 +709,9 @@ on_reply :: proc(app: ^App, id, text: string) {
 	}
 	result, _ := wire.parse(text, false, context.temp_allocator)
 	response := wire.at(result, "response")
+	defer if key == app.begins {
+		release(app, begun = wire.str(response, "session_id") == app.session)
+	}
 	if wire.str(result, "status") == "rejected" {
 		if waited.kind == .State {
 			return
@@ -1365,6 +1380,14 @@ submit :: proc(app: ^App, queue := false) {
 	if text == "" && len(pictures) == 0 {
 		return
 	}
+	if app.begins != "" {
+		append(&app.held, app.editor)
+		app.editor = {}
+		changed(app)
+		forget_files(&app.files)
+		notice(app, "goes to the new session as soon as it is there")
+		return
+	}
 	text = strings.clone(text, context.temp_allocator)
 	request := client.prompt_member(text, pictures)
 	// A blank ahead of the mark makes it a prompt.
@@ -1401,6 +1424,32 @@ submit :: proc(app: ^App, queue := false) {
 		return
 	}
 	send(app, .Prompt, "start_turn", raw = request, text = draft)
+}
+
+// release submits what was held for a session that has begun, one of which may
+// begin the next. Where none has, nothing goes to the one that is still there.
+@(private)
+release :: proc(app: ^App, begun: bool) {
+	keep(&app.begins, "")
+	for len(app.held) > 0 && app.begins == "" {
+		first := app.held[0]
+		ordered_remove(&app.held, 0)
+		if begun {
+			draft := app.editor
+			app.editor = first
+			submit(app)
+			// What could not be sent is there again.
+			first, app.editor = app.editor, draft
+		}
+		if len(app.editor.text) == 0 {
+			close_editor(&app.editor)
+			app.editor = first
+			continue
+		}
+		text, _ := whole(&first)
+		remember(app, draft_of(text))
+		close_editor(&first)
+	}
 }
 
 // remember puts a draft first among those that Up goes back to.

@@ -325,7 +325,8 @@ images and all, of the model chosen now; what that turn did stays. Shift+Tab goe
 through the levels of thinking. A draft that Ctrl+C cleared is there again with Up,
 but for its images. A draft stays with its session for as long as the shell runs, and
 the list says `draft` of those that have one; only into a session that `/clear` or
-`/fork` makes does it go along.
+`/fork` makes does it go along. What is submitted before that session is there is held
+for it, and is the draft again if none is made.
 
 **Beside the turn.** `/btw QUESTION` asks something without a turn for it, also while
 one runs. The model gets what its next request would carry, so the provider reads it
