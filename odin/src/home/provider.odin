@@ -251,8 +251,7 @@ filled :: proc(home: Home, id, template: string) -> (address, problem: string) {
 credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: string) {
 	configured := first_set("" if stand_in else env("NODECODE_API_KEY"), wire.str(home.config, "providers", p.id, "api_key"))
 	if strings.has_prefix(configured, "!") {
-		// A login shell reads the person's profile first, which takes seconds on a busy Windows.
-		r := proc_run.run({argv = {"sh", "-lc", configured[1:]}, timeout = 30 * time.Second, stdout_only = true})
+		r := proc_run.run({argv = {"sh", "-lc", configured[1:]}, timeout = 10 * time.Second, stdout_only = true})
 		found := strings.trim_space(r.output)
 		if r.ending != .Exited || r.exit_code != 0 || found == "" {
 			// The command is not repeated: it may itself hold a secret.
