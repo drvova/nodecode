@@ -1,6 +1,5 @@
 package check
 
-import own "declared:check"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -18,7 +17,9 @@ import "nodecode:nc"
 FILES :: "{files}"
 
 Rule :: struct {
-	files, check, format: string,
+	files:  string `required:"yes" doc:"a pattern such as *.go, for the files whose change it is run for; with a / in it, for their path in the folder"`,
+	check:  string `required:"yes" doc:"a command that prints what is wrong and does not exit 0 then. {files} stands for the files written, each quoted; without it the command is for the whole folder"`,
+	format: string `doc:"a command that is run first, and may rewrite the files"`,
 }
 
 Folder :: struct {
@@ -83,9 +84,7 @@ Rules :: struct {
 rules_for :: proc(folder: string) -> (found: Rules) {
 	context.allocator = context.temp_allocator
 	all := make([dynamic]Rule)
-	for r in own.settings().rules {
-		append(&all, Rule{r.files, r.check, r.format})
-	}
+	append(&all, ..cell.settings(Settings).rules)
 	sync.guard(&lock)
 	f := folder_of(folder)
 	if f != nil {
