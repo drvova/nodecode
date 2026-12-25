@@ -125,17 +125,18 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	is :: proc(t: ^testing.T, p: ^Palette, text, wanted: string, width := 40, loc := #caller_location) {
 		testing.expect_value(t, shown(markdown(text, width, p)), wanted, loc)
 	}
-	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", " ▌ Top\n   words bold and co*de*\n   on\n")
-	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) ~~x~~", "   snake_case_name * 2 * 3 a x\n")
-	is(t, &p, "- one\n  - two\n- [x] done\n3. three", "   • one\n     ◦ two\n   ▣ done\n  3. three\n")
-	is(t, &p, "- one two three four", "   • one two\n     three\n     four\n", 14)
-	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", "   a\n\n   ▌ c\n   ▌ if (x) {\n   ▌\n   ▌     y\n   ▌ }\n   ▌\n\n   b\n")
+	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", " Top\n\n words bold and co*de*\n on\n")
+	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) [b_c](b_c) ~~x~~", " snake_case_name * 2 * 3 a (b_c) b_c x\n", 60)
+	is(t, &p, "- one\n    - two\n\n      its own\n\n- [x] done\nstill\n\n3. three\n3. four\n\nend", " - one\n   - two\n     its own\n - [x] done\n       still\n\n 3. three\n 4. four\n\n end\n")
+	is(t, &p, "- one two three four", " - one two\n   three four\n", 14)
+	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", " a\n\n```c\nif (x) {\n\n    y\n}\n```\n\n b\n")
 	// It is still being written.
-	is(t, &p, "```\nopen", "   ▌\n   ▌ open\n")
-	is(t, &p, "> quoted\n> on", "   ▌ quoted\n   ▌ on\n")
-	is(t, &p, "| a | b |\n|---|---|\n| long | `x|y` |", "   a    │ b\n   long │ x|y\n")
-	// Too wide for columns, a row is a record.
-	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", "    a    one\n    bee  two\n         three\n   ──────────────\n    a    x\n    bee  y\n", 18)
+	is(t, &p, "```\nopen", "```\nopen\n```\n")
+	is(t, &p, "> quoted\n>\n> - on\n> > in", " ▏ quoted\n ▏\n ▏ - on\n ▏\n ▏ ▏ in\n")
+	is(t, &p, "| a | b |\n|---|--:|\n| long | `x|y` |", " ┌──────┬─────┐\n │ a    │   b │\n ├──────┼─────┤\n │ long │ x|y │\n └──────┴─────┘\n")
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |", " ┌─────┬───────┐\n │ a   │ bee   │\n ├─────┼───────┤\n │ one │ two   │\n │     │ three │\n └─────┴───────┘\n", 17)
+	// Too narrow for the words, a row is a record.
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", " a    one\n bee  two\n      three\n ───────────\n a    x\n bee  y\n", 13)
 }
 
 @(test)
@@ -240,13 +241,13 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	hear(&tr, .Call, `{"run":"// First\none()"}`, "c1")
 	hear(&tr, .Result, "1", "c1")
 	hear(&tr, .Call, `{"run":"// Second\ntwo()"}`, "c1")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌  do\n▌|▸ 2 steps…|✓ First|● Second running|")
+	testing.expect_value(t, lines(&tr, true), "▌\n▌do\n▌|▸ 2 steps…|✓ First|● Second running|")
 	hear(&tr, .Result, "2", "c1")
 	hear(&tr, .Text, "half an ans")
 	hear(&tr, .Voided, "")
 	hear(&tr, .Text, "all of ")
 	hear(&tr, .Text, "it")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌  do\n▌|▸ 2 steps|✓ First|✓ Second|all of it|")
+	testing.expect_value(t, lines(&tr, true), "▌\n▌do\n▌|▸ 2 steps|✓ First|✓ Second|all of it|")
 	hear(&tr, .Answer, "all of it.")
 	hear(&tr, .Completed, "")
 	testing.expect_value(t, len(tr.rows), 4)
@@ -278,7 +279,7 @@ what_is_left_behind_is_plain :: proc(t: ^testing.T) {
 	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n")
 	// What a model writes tells the terminal nothing.
 	row(&tr, .Answer, "a\x1b]0;b\ac\u009bd and **bold**")
-	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n   acd and \x1b[0;1mbold\x1b[0m\n\n")
+	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n acd and \x1b[0;1mbold\x1b[0m\n\n")
 	row(&tr, .Answer, strings.repeat("line\n\n", 50))
 	testing.expect_value(t, strings.count(parting(&tr, 60, 30), "\n"), 7 + 1 + 20)
 }
@@ -468,7 +469,7 @@ every_colour_of_the_default_theme_can_be_read :: proc(t: ^testing.T) {
 		p, known := palette_named({}, DEFAULT_THEME, ground)
 		testing.expect(t, known)
 		under := p[.Background].bg if p[.Background].bg.set else ground
-		for tone in ([]Tone{.Foreground, .Muted, .Danger, .Success, .Tool, .Comment}) {
+		for tone in ([]Tone{.Foreground, .Muted, .Danger, .Success, .Tool, .Comment, .Link, .Inline_Strong, .Heading, .Subheading, .Inline_Code, .List_Mark, .Address}) {
 			if under.set {
 				testing.expectf(t, contrast(p[tone].fg, under) >= 3, "%v on %v", tone, under)
 			}
@@ -484,73 +485,65 @@ a_mermaid_block_is_drawn_or_left_as_it_is :: proc(t: ^testing.T) {
 		return shown(markdown(strings.concatenate({"```mermaid\n", source, end}), width, p))
 	}
 	flow := "flowchart TD\n  %% why\n  A[Start] --> B{Valid?}\n  B -->|yes| C(Save)\n  B -- no --> A; style A fill:#f00"
-	testing.expect_value(t, laid(&p, flow), `   ▌ mermaid
-   ▌   ┌───────┐
-   ▌   │ Start │
-   ▌   └─┬─────┘
-   ▌     │   ▲
-   ▌     │   │
-   ▌     │  no
-   ▌     │   │
-   ▌     ▼   │
-   ▌ ╱───────┴╲
-   ▌ │ Valid? │
-   ▌ ╲────┬───╱
-   ▌      │
-   ▌     yes
-   ▌      │
-   ▌      ▼
-   ▌  ╭──────╮
-   ▌  │ Save │
-   ▌  ╰──────╯
-   ▌
+	testing.expect_value(t, laid(&p, flow), `   ┌───────┐
+   │ Start │
+   └─┬─────┘
+     │   ▲
+     │   │
+     │  no
+     │   │
+     ▼   │
+ ╱───────┴╲
+ │ Valid? │
+ ╲────┬───╱
+      │
+     yes
+      │
+      ▼
+  ╭──────╮
+  │ Save │
+  ╰──────╯
 `)
 	chain := "graph LR\nA[One] --> B[日本] ==> C & D"
-	testing.expect_value(t, laid(&p, chain), `   ▌ mermaid
-   ▌                     ┌───┐
-   ▌          ┌──────┐┏━►│ C │
-   ▌ ┌─────┐  │ 日本 ├┛  └───┘
-   ▌ │ One ├─►│      ├━┓
-   ▌ └─────┘  └──────┘ ┃ ┌───┐
-   ▌                   ┗►│ D │
-   ▌                     └───┘
-   ▌
+	testing.expect_value(t, laid(&p, chain), `                     ┌───┐
+          ┌──────┐┏━►│ C │
+ ┌─────┐  │ 日本 ├┛  └───┘
+ │ One ├─►│      ├━┓
+ └─────┘  └──────┘ ┃ ┌───┐
+                   ┗►│ D │
+                     └───┘
 `)
-	testing.expect_value(t, laid(&p, chain, 24), `   ▌ mermaid
-   ▌    ┌─────┐
-   ▌    │ One │
-   ▌    └──┬──┘
-   ▌       │
-   ▌       ▼
-   ▌   ┌──────┐
-   ▌   │ 日本 │
-   ▌   └─┬──┬─┘
-   ▌   ┏━┛  ┗━┓
-   ▌   ▼      ▼
-   ▌ ┌───┐  ┌───┐
-   ▌ │ C │  │ D │
-   ▌ └───┘  └───┘
-   ▌
+	testing.expect_value(t, laid(&p, chain, 24), `    ┌─────┐
+    │ One │
+    └──┬──┘
+       │
+       ▼
+   ┌──────┐
+   │ 日本 │
+   └─┬──┬─┘
+   ┏━┛  ┗━┓
+   ▼      ▼
+ ┌───┐  ┌───┐
+ │ C │  │ D │
+ └───┘  └───┘
 `)
 	talk := "sequenceDiagram\nparticipant U as User\nU->>+S: Ask\nalt known\nS-->>-U: Answer\nelse\nS-xU: No\nend\nNote over U,S: Done"
-	testing.expect_value(t, laid(&p, talk), `   ▌ mermaid
-   ▌   ┌──────┐   ┌───┐
-   ▌   │ User │   │ S │
-   ▌   └───┬──┘   └─┬─┘
-   ▌       │  Ask   │
-   ▌       ├───────►│
-   ▌ ┌─ alt known ──┼───┐
-   ▌ │     │ Answer ┃   │
-   ▌ │     │◄┄┄┄┄┄┄┄┤   │
-   ▌ ├┄ else ┄┄┄┄┄┄┄┼┄┄┄┤
-   ▌ │     │   No   │   │
-   ▌ │     │x───────┤   │
-   ▌ └─────┼────────┼───┘
-   ▌     ┌────────────┐
-   ▌     │    Done    │
-   ▌     └────────────┘
-   ▌       │        │
-   ▌
+	testing.expect_value(t, laid(&p, talk), `   ┌──────┐   ┌───┐
+   │ User │   │ S │
+   └───┬──┘   └─┬─┘
+       │  Ask   │
+       ├───────►│
+ ┌─ alt known ──┼───┐
+ │     │ Answer ┃   │
+ │     │◄┄┄┄┄┄┄┄┤   │
+ ├┄ else ┄┄┄┄┄┄┄┼┄┄┄┤
+ │     │   No   │   │
+ │     │x───────┤   │
+ └─────┼────────┼───┘
+     ┌────────────┐
+     │    Done    │
+     └────────────┘
+       │        │
 `)
 
 	// What is not understood in full, has no room or goes on is the code it was.
@@ -574,7 +567,7 @@ a_mermaid_block_is_drawn_or_left_as_it_is :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(laid(&p, source), first), "%q was drawn", source)
 	}
 	testing.expect(t, strings.contains(laid(&p, flow, end = ""), "flowchart TD"))
-	testing.expect(t, strings.contains(laid(&p, flow, 14), "flowch"))
+	testing.expect(t, strings.contains(laid(&p, flow, 11), "flowch"))
 
 	// However it is cut or spoilt, and in any room, it ends and stays within it.
 	for source in ([]string{flow, chain, talk}) {

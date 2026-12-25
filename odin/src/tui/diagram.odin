@@ -29,22 +29,17 @@ MAX_ROWS :: 300
 @(private = "file")
 BOX_ROOM :: 28
 
-// diagram draws a finished mermaid block with the edge and the ground of a code
-// block. It says no, and adds nothing, where the source should be shown.
+// diagram draws a finished mermaid block, each line after `head`. It says no,
+// and adds nothing, where the source should be shown.
 @(private)
-diagram :: proc(lines: ^[dynamic]Line, source: []string, width: int, p: ^Palette) -> bool {
+diagram :: proc(lines: ^[dynamic]Line, source: []string, head: []Span, width: int, p: ^Palette) -> bool {
 	kept := context.allocator
 	context.allocator = context.temp_allocator
-	c := drawn(source, width - 1 - (INDENT + 2), p) or_return
+	c := drawn(source, width - 1 - spans_width(head), p) or_return
 	context.allocator = kept
 
-	head := with(one("   ", {}), {"▌ ", p[.Bar]})
-	row :: proc(lines: ^[dynamic]Line, spans: []Span, p: ^Palette) {
-		append(lines, Line{spans = spans, bg = p[.Slab].bg, from = INDENT, gutter = INDENT + 2})
-	}
-	row(lines, with(head, {"mermaid", p[.Muted]}), p)
+	first := len(lines)
 	pieces := make([dynamic]Piece, context.temp_allocator)
-	drawn_any := false
 	for y in 0 ..< c.height {
 		clear(&pieces)
 		used := 0
@@ -60,12 +55,16 @@ diagram :: proc(lines: ^[dynamic]Line, source: []string, width: int, p: ^Palette
 			}
 		}
 		// The way round an edge that needed none leaves rows empty at the top.
-		if used > 0 || drawn_any {
-			row(lines, joined(head, pieces[:used]), p)
-			drawn_any = true
+		if used == 0 && len(lines) == first {
+			continue
 		}
+		spans := joined(head, pieces[:used])
+		if len(lines) == first && spans_width(spans) + len(COPY) + 2 > width {
+			// What copies it has a row of its own.
+			append(lines, Line{})
+		}
+		append(lines, Line{spans = spans, gutter = spans_width(head)})
 	}
-	row(lines, head, p)
 	return true
 }
 
@@ -134,12 +133,14 @@ Cell :: struct {
 Canvas :: struct {
 	width, height: int,
 	cells:         []Cell,
+	// Of what runs, what is said, and the arrows' heads.
 	line, word:    Style,
+	tip:           Style,
 }
 
 @(private = "file")
 canvas :: proc(width, height: int, p: ^Palette) -> Canvas {
-	return {width, height, make([]Cell, width * height), {fg = p[.Muted].fg}, {fg = p[.Foreground].fg}}
+	return {width, height, make([]Cell, width * height), {fg = p[.Muted].fg}, {fg = p[.Foreground].fg}, {fg = p[.Accent].fg}}
 }
 
 @(private = "file")
@@ -1087,7 +1088,7 @@ draw_hop :: proc(c: ^Canvas, h: Hop, e: Edge, upper, lower: Spot, across: bool) 
 		if cell.glyph != "" || card(cell.sides) != 2 {
 			return false
 		}
-		cell.glyph = glyph
+		cell.glyph, cell.style = glyph, pen.c.tip
 		return true
 	}
 	port :: proc(pen: Pen, at, along: int, side: Side) {
@@ -1479,7 +1480,7 @@ draw_sequence :: proc(s: ^Sequence, room, limit: int, p: ^Palette) -> (c: Canvas
 				join(&c, x + 3, y, {.Left, .Down})
 				join(&c, x + 3, y + 1, {.Left, .Up})
 				if e.head != "" {
-					put(&c, x + 1, y + 1, "◄" if e.head == "►" else "<" if e.head == ">" else e.head, c.line)
+					put(&c, x + 1, y + 1, "◄" if e.head == "►" else "<" if e.head == ">" else e.head, c.tip)
 				}
 				y += 2
 				continue
@@ -1498,9 +1499,9 @@ draw_sequence :: proc(s: ^Sequence, room, limit: int, p: ^Palette) -> (c: Canvas
 			if e.head == "" {
 				join(&c, to, y, {.Left if to > from else .Right})
 			} else if to > from {
-				put(&c, to - 1, y, e.head, c.line)
+				put(&c, to - 1, y, e.head, c.tip)
 			} else {
-				put(&c, to + 1, y, "◄" if e.head == "►" else "<" if e.head == ">" else e.head, c.line)
+				put(&c, to + 1, y, "◄" if e.head == "►" else "<" if e.head == ">" else e.head, c.tip)
 			}
 			y += 1
 		}

@@ -70,7 +70,7 @@ frame_row :: proc(line: Line, width: int, rule: Style, bg := Color{}) -> Line {
 	}
 	append(&spans, Span{" │", rule})
 	line.spans, line.aside = spans[:], ""
-	line.bg, line.from = bg, 0
+	line.bg = bg
 	line.gutter, line.trailer = line.gutter + 2, 2 + (taken if taken > 0 else 0)
 	return line
 }

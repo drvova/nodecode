@@ -460,7 +460,7 @@ placed_all :: proc(app: ^App, width: int) -> (placed: []Placed, total: int) {
 draw_line :: proc(app: ^App, line: Line, x, y, width: int) {
 	s := &app.screen
 	if line.bg.set {
-		fill(s, x + line.from, y, width - line.from - (1 if line.from > 0 else 0), 1, line.bg)
+		fill(s, x, y, width, 1, line.bg)
 	}
 	at := x
 	for span in line.spans {
@@ -1445,9 +1445,10 @@ selection :: proc(app: ^App) -> string {
 				continue
 			}
 			start := from.column if at == from.line else 0
-			// What only moves the text in is not its own.
+			// What only moves the text in is not its own. An answer's code may begin
+			// with blanks that are.
 			start = max(start, text_line.gutter)
-			if start < INDENT && strings.trim_space(columns(plain_text(text_line), start, INDENT)) == "" {
+			if (part.row == nil || part.row.kind != .Answer) && start < INDENT && strings.trim_space(columns(plain_text(text_line), start, INDENT)) == "" {
 				start = INDENT
 			}
 			end := to.column if at == to.line else max(int)

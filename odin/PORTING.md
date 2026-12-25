@@ -285,9 +285,19 @@ line's number and text. `/annotate` opens the last answer in the same sheet, a l
 for each that was written but for fences and blank ones; a comment there quotes the
 beginning of its line.
 
+**How an answer looks.** As in oh-my-pi: one row between two blocks, lists close
+together with their numbers counted on, ranks of headings told by colour and by
+bold, italics and an underline, tables as a grid whose cells wrap, the address
+behind a link after its words, and code between its fences at the edge of the
+screen, so that the terminal's own selection takes it as it is. A table with no
+room for its words is told as records. A theme may name the colours
+(`answer-strong`, `-heading`, `-subheading`, `-code`, `-mark`, `-address`, `-rule`);
+those it does not are solved from its accent to stand as far off its background as
+in any other.
+
 **Reading an answer.** While one is scrolled its prompt stays at the top, and on the
 row under it the headings of what is read; a click on them goes to their beginning.
-A code block has the word `copy`, which copies all of it as it was written, tabs
+A code block has the word `copy` at the end of its first fence, which copies all of it as it was written, tabs
 too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
 Control characters are left out of what is copied. The terminal does the copying
 (OSC 52), so one that refuses it copies nothing, and does not tell.
