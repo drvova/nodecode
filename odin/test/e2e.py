@@ -571,6 +571,28 @@ def screen(run, env, root):
     term.until("heard: many lines and more")
     assert len(prompts()) == 2 and prompts()[-1].count("many lines") == 11, prompts()
 
+    # The path of an image is the image, a click goes beside it, and what was cut returns.
+    shot = posixpath.join(work, "a shot.png")
+    with open(shot, "wb") as out:
+        out.write(base64.b64decode(PNG))
+    term.keys("\x1b[200~" + shot.replace(" ", "\\ ") + "\x1b[201~")
+    term.until("attached a shot.png")
+    term.keys("tail")
+    shown = term.until("▌ [Image #1]tail")
+    row = ["[Image #1]tail" in line for line in shown.split("\n")].index(True)
+    column = shown.split("\n")[row].index("[Image") + 1
+    term.keys(f"\x1b[<0;{column + 4};{row + 1}M", f"\x1b[<0;{column + 4};{row + 1}m", "ahead ")
+    term.until("▌ ahead [Image #1]tail")
+    term.keys("\x15")
+    term.gone("▌ ahead")
+    term.keys("\x19")
+    term.until("▌ ahead [Image #1]tail")
+    term.keys("\x1a", "\x1a", "\x1a")
+    term.until("▌ [Image #1]tail")
+    term.keys("\r")
+    term.until("heard: [Image #1]tail")
+    assert Provider.asked[-1]["messages"][-1]["content"][-1]["image_url"]["url"].endswith(PNG)
+
     # A command here, and what it said with a question.
     term.keys("!echo from here; exit 3\r")
     term.until("· exit 3")

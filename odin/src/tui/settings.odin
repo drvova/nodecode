@@ -93,11 +93,7 @@ open_settings :: proc(app: ^App, at := "") {
 @(private)
 close_settings :: proc(v: ^Settings) {
 	virtual.arena_destroy(&v.memory)
-	empty(&v.field)
-	delete(v.field.text)
-	delete(v.field.pastes)
-	delete(v.field.pictures)
-	delete(v.field.files)
+	close_editor(&v.field)
 	delete(v.said)
 	delete(v.wanted)
 	free(v)

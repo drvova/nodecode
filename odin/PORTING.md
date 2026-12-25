@@ -297,7 +297,10 @@ of it; the turn's end says how often it was.
 
 **The prompt.** A long paste, an image and a file picked behind `@` are chips: the
 cursor passes one in one step, and Backspace or Ctrl+W takes it whole. A paste says how
-long it is. The list behind `/` says how what a command picks stands now, as the model.
+long it is. A paste that is the path of an image, as a terminal writes a file dropped on
+it, attaches the image; behind a command it stays a path. Ctrl+Z takes back the last
+change, and Ctrl+Y puts back what was cut last, chips and all. A click puts the cursor
+where it was, beside a chip and never in it. The list behind `/` says how what a command picks stands now, as the model.
 
 **Sessions.** `list_sessions` gives each session a `state`: `working`, `asking`
 while a question of its waits, else how its last turn ended: `done`, `stopped` or

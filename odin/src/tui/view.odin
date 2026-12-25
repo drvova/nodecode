@@ -32,6 +32,8 @@ Target :: enum {
 	Option,
 	// The end of the transcript, from further up.
 	End,
+	// A row of what is being typed.
+	Draft,
 }
 
 @(private)
@@ -592,6 +594,8 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	case .Scrollbar:
 		app.view.bar = true
 		drag_bar(app, m.y)
+	case .Draft:
+		point(&app.editor, app.view.draft_width, r.n + m.y - r.y, m.x - r.x)
 	case .Option, .None:
 	}
 }

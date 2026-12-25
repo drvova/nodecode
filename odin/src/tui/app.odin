@@ -1023,6 +1023,8 @@ GUIDE := []Guide_Part{
 		{key = "@", about = "Complete a file's path"},
 		{key = "!command", about = "Run a command here, beside the session"},
 		{action = .Paste_Image},
+		{key = "Ctrl+Z", about = "Take back the last change of the draft"},
+		{key = "Ctrl+Y", about = "Put back what Ctrl+W, Ctrl+U, Ctrl+K or Alt+D cut last"},
 		{action = .Accept_Suggestion},
 		{action = .History_Previous},
 		{action = .History_Next},
@@ -1401,6 +1403,19 @@ on_paste :: proc(app: ^App, text: string) {
 		dialog_type(app, line)
 		return
 	}
+	draft := said(&app.editor)
+	// A command wants the path itself.
+	if !strings.has_prefix(draft, "!") && !is_slash_line(draft) {
+		picture, name, problem := pasted_picture(text)
+		if picture.media != "" {
+			paste_picture(&app.editor, picture)
+			notice(app, fmt.tprintf("attached %s", name))
+			changed(app)
+			return
+		} else if problem != "" {
+			notice(app, fmt.tprintf("%s is not attached: %s", name, problem), bad = true)
+		}
+	}
 	paste(&app.editor, text)
 	changed(app)
 }
@@ -1597,19 +1612,18 @@ suggestions :: proc(app: ^App) -> Suggestions {
 accept :: proc(app: ^App, s: Suggestions, run: bool) {
 	taken := s.list[app.chosen]
 	e := &app.editor
-	remove_range(&e.text, s.from, e.at)
-	e.at = s.from
-	if s.command || taken.opens {
-		insert(e, taken.text)
-	} else {
-		add_file(e, taken.text)
-	}
-	if run {
+	over := e.at - s.from
+	switch {
+	case run:
+		insert(e, taken.text, over)
 		submit(app)
 		return
-	}
-	if !taken.opens {
-		insert(e, " ")
+	case taken.opens:
+		insert(e, taken.text, over)
+	case s.command:
+		insert(e, fmt.tprintf("%s ", taken.text), over)
+	case:
+		add_file(e, taken.text, over)
 	}
 	changed(app)
 }

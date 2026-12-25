@@ -1,8 +1,12 @@
 package tui
 
 import "../client"
+import "../organism"
+import "../sys"
+import "core:encoding/base64"
 import "core:fmt"
 import "core:mem/virtual"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -60,13 +64,7 @@ a_chord_reads_back_as_it_is_written :: proc(t: ^testing.T) {
 @(test)
 the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
 	e: Editor
-	defer {
-		empty(&e)
-		delete(e.text)
-		delete(e.pastes)
-		delete(e.pictures)
-		delete(e.files)
-	}
+	defer close_editor(&e)
 	press :: proc(e: ^Editor, code: Code, mods: bit_set[Mod] = {}, r: rune = 0) {
 		edit(e, {code, r, mods})
 	}
@@ -111,7 +109,7 @@ the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
 @(test)
 the_cursor_keeps_its_column_across_rows :: proc(t: ^testing.T) {
 	e: Editor
-	defer delete(e.text)
+	defer close_editor(&e)
 	set_text(&e, "alpha beta gamma\nxy")
 	rows := flow(said(&e), 11)
 	testing.expect_value(t, len(rows), 3)
@@ -121,6 +119,164 @@ the_cursor_keeps_its_column_across_rows :: proc(t: ^testing.T) {
 	testing.expect(t, up_or_down(&e, 11, -1))
 	testing.expect_value(t, e.at, 2)
 	testing.expect(t, !up_or_down(&e, 11, -1))
+}
+
+@(test)
+a_draft_takes_back_and_puts_back :: proc(t: ^testing.T) {
+	e: Editor
+	defer close_editor(&e)
+	press :: proc(e: ^Editor, keys: string, mods: bit_set[Mod] = {}) {
+		for r in keys {
+			edit(e, {.Rune, r, mods})
+		}
+	}
+	is :: proc(t: ^testing.T, e: ^Editor, text: string, at: int, loc := #caller_location) {
+		testing.expect_value(t, said(e), text, loc)
+		testing.expect_value(t, e.at, at, loc)
+	}
+	press(&e, "one two thrxx")
+	press(&e, "hh", {.Ctrl})
+	press(&e, "ee")
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "one two thr", 11)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "one two thrxx", 13)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "", 0)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "", 0)
+
+	// Erased on both sides of the cursor.
+	press(&e, "abcdef")
+	e.at = 3
+	press(&e, "hdhd", {.Ctrl})
+	is(t, &e, "af", 1)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "abcdef", 3)
+	// Typed elsewhere is another step.
+	press(&e, "x")
+	e.at = 0
+	press(&e, "y")
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "abcxdef", 0)
+	e.at = 3
+	press(&e, "tz", {.Ctrl})
+	is(t, &e, "abcxdef", 3)
+	e.at = 0
+	press(&e, "u", {.Alt})
+	is(t, &e, "ABCXDEF", 7)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "abcxdef", 0)
+
+	// A chip that comes back is one, each time.
+	set_text(&e, "")
+	long := strings.repeat("line\n", 20, context.temp_allocator)
+	paste(&e, long)
+	press(&e, "wyy", {.Ctrl})
+	testing.expect_value(t, len(chips(&e)), 2)
+	text, _ := whole(&e)
+	testing.expect_value(t, text, strings.trim_space(strings.concatenate({long, long}, context.temp_allocator)))
+	press(&e, "zzz", {.Ctrl})
+	testing.expect_value(t, len(chips(&e)), 1)
+	paste_picture(&e, {"image/png", strings.clone("AAAA")})
+	press(&e, "h", {.Ctrl})
+	_, pictures := whole(&e)
+	testing.expect_value(t, len(pictures), 0)
+	press(&e, "z", {.Ctrl})
+	_, pictures = whole(&e)
+	testing.expect_value(t, len(pictures), 1)
+	press(&e, "w", {.Ctrl})
+	empty(&e)
+	press(&e, "zy", {.Ctrl})
+	is(t, &e, "", 0)
+
+	for _ in 0 ..< MAX_CHANGES + 5 {
+		insert(&e, "a")
+	}
+	for _ in 0 ..< MAX_CHANGES + 5 {
+		press(&e, "z", {.Ctrl})
+	}
+	is(t, &e, "aaaaa", 5)
+}
+
+@(test)
+a_click_goes_beside_a_chip :: proc(t: ^testing.T) {
+	e: Editor
+	defer close_editor(&e)
+	insert(&e, "ab 世界 ")
+	paste_picture(&e, {"image/png", strings.clone("AAAA")})
+	insert(&e, " cd\nlast")
+	is :: proc(t: ^testing.T, e: ^Editor, width, row, column: int, before: string, loc := #caller_location) {
+		point(e, width, row, column)
+		testing.expect_value(t, said(e)[:e.at], before, loc)
+	}
+	is(t, &e, 40, 0, 1, "a")
+	is(t, &e, 40, 0, 4, "ab ")
+	is(t, &e, 40, 0, 12, "ab 世界 ")
+	is(t, &e, 40, 0, 13, "ab 世界 [Image #1]")
+	is(t, &e, 40, 0, 17, "ab 世界 [Image #1]")
+	is(t, &e, 40, 0, 39, "ab 世界 [Image #1] cd")
+	is(t, &e, 40, 1, 2, "ab 世界 [Image #1] cd\nla")
+	is(t, &e, 40, 9, 0, "ab 世界 [Image #1] cd\n")
+	// In every width, and up and down as well.
+	for width in 4 ..< 20 {
+		rows := flow(said(&e), width)
+		for row in 0 ..< len(rows) {
+			for column in 0 ..< width {
+				for by in -1 ..= 1 {
+					point(&e, width, row, column)
+					if by != 0 {
+						up_or_down(&e, width, by)
+					}
+					from, to := chip_around(&e, e.at)
+					testing.expectf(t, from == to, "%d of %d, %d is in a chip", column, width, row)
+				}
+			}
+		}
+		e.at = 0
+		for i := 0; up_or_down(&e, width, 1); i += 1 {
+			if !testing.expect(t, i < 20, "it stays where it is") {
+				break
+			}
+		}
+	}
+}
+
+@(test)
+a_pasted_path_is_the_image_there :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	folder, _ := os.make_directory_temp("", "nodecode-tui-*", context.temp_allocator)
+	defer os.remove_all(folder)
+	folder = sys.slashes(folder)
+	image := strings.concatenate({folder, "/a shot's.png"})
+	other := strings.concatenate({folder, "/b.png"})
+	big := strings.concatenate({folder, "/big.gif"})
+	PNG :: "\x89PNG\r\n\x1a\nrest"
+	testing.expect(t, os.write_entire_file(image, PNG) == nil)
+	testing.expect(t, os.write_entire_file(other, "words") == nil)
+	testing.expect(t, os.write_entire_file(big, strings.concatenate({"GIF8", strings.repeat("x", organism.MAX_IMAGE)})) == nil)
+
+	ways := make([dynamic]string)
+	append(&ways, image, fmt.tprintf("%s \r\n", image), fmt.tprintf(`"%s"`, image))
+	when ODIN_OS == .Windows {
+		append(&ways, fmt.tprintf("file:///%s/a%%20shot's.png", folder))
+	} else {
+		append(&ways, fmt.tprintf(`%s/a\ shot\'s.png`, folder), fmt.tprintf(`'%s/a shot'\''s.png'`, folder))
+		append(&ways, fmt.tprintf("file://%s/a%%20shot's.png", folder), fmt.tprintf("file://localhost%s/a%%20shot's.png", folder))
+	}
+	for way in ways {
+		picture, name, problem := pasted_picture(way)
+		testing.expect_value(t, picture, client.Picture{"image/png", base64.encode(transmute([]byte)string(PNG))})
+		testing.expect_value(t, name, "a shot's.png")
+		testing.expect_value(t, problem, "")
+	}
+	for way in ([]string{other, folder, "a shot's.png", "", "'", fmt.tprintf("see %s", image), fmt.tprintf("%s\n%s", image, image), fmt.tprintf(`"%s" "%s"`, image, image)}) {
+		picture, _, problem := pasted_picture(way)
+		testing.expect(t, picture.media == "" && problem == "", way)
+	}
+	_, name, problem := pasted_picture(big)
+	testing.expect_value(t, name, "big.gif")
+	testing.expect(t, strings.contains(problem, "at most"), problem)
 }
 
 @(private)
@@ -400,7 +556,7 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 		delete(app.rows)
 		delete(app.view.found)
 		empty(&app.dialog.look)
-		delete(app.dialog.look.text)
+		close_editor(&app.dialog.look)
 		free(app)
 	}
 	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
