@@ -11,7 +11,7 @@ START :: "2026-12-25 14:02:11"
 
 // afresh is the cell as it starts over a folder.
 afresh :: proc(data: string) {
-	folder, opened = "", false
+	folder = ""
 	boards, places = nil, nil
 	open(data)
 }

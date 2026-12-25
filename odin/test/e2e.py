@@ -845,9 +845,10 @@ def pages(run, env, root):
         json.dump({"name": "lamp", "description": "Lights the lamp.", "settings": {
             "key": {"type": "secret", "doc": "What opens it"},
             "mode": {"type": "string", "enum": ["warm", "cold"], "default": "warm", "doc": "Its light"},
-            "rooms": {"type": "array", "items": {"type": "string"}, "doc": "Those it lights"}}}, f)
+            "rooms": {"type": "array", "items": {"type": "string"}, "doc": "Those it lights"}},
+            "commands": {"lamp": "Lights it"}}, f)
     with open(folder + "/lamp.odin", "w") as f:
-        f.write('package lamp\ncommand_lamp :: proc(args: string) -> string { return "lit" }\n')
+        f.write('package lamp\nimport "nodecode:cell"\ncommand_lamp :: proc(args: string) -> cell.Answer { return "lit" }\n')
 
     def section(*path):
         with open(config) as f:
@@ -2343,10 +2344,10 @@ def discord(run, env, root):
 CREW = """package crew
 import "core:fmt"
 import "core:strings"
+import "nodecode:cell"
 import "nodecode:nc"
-import "nodecode:wire"
 
-command_crew :: proc(args: string) -> string {
+command_crew :: proc(args: string) -> cell.Answer {
 	verb, _, rest := strings.partition(args, " ")
 	switch verb {
 	case "ask":
@@ -2370,18 +2371,14 @@ command_crew :: proc(args: string) -> string {
 	return fmt.tprintf("%s; %s", lost, nowhere)
 }
 
-hook_news :: proc(at: string) -> string {
-	return fmt.tprintf("news at a %s", at)
+on_news :: proc(at: cell.Moment) -> string {
+	return fmt.tprintf("news at a %s", "start" if at == .Start else "round")
 }
 
-hook_turn :: proc(text: string) -> string {
-	turn, _ := wire.parse(text)
-	if wire.str(turn, "cell") != "crew" || strings.has_prefix(wire.str(turn, "prompt"), "It says") {
-		return ""
+on_turn :: proc(turn: cell.Turn) {
+	if turn.cell == "crew" && !strings.has_prefix(turn.prompt, "It says") {
+		nc.session_prompt(cell.session(turn.session).parent, fmt.tprintf("It says: %v/%s/%d", turn.stage, turn.answer, len(turn.calls)))
 	}
-	about, _ := wire.parse(nc.session_about(wire.str(turn, "session")))
-	nc.session_prompt(wire.str(about, "parent"), fmt.tprintf("It says: %s/%s/%d", wire.str(turn, "stage"), wire.str(turn, "answer"), len(wire.array(turn, "calls"))))
-	return ""
 }
 """
 
@@ -2391,7 +2388,7 @@ def crew(run, env, root):
     folder = posixpath.join(root, ".nodecode/odin/cells/crew")
     os.makedirs(folder)
     with open(folder + "/cell.json", "w") as f:
-        json.dump({"name": "crew", "description": "Works in sessions of its own."}, f)
+        json.dump({"name": "crew", "description": "Works in sessions of its own.", "commands": {"crew": "Asks a fork"}, "on": ["news", "turn"]}, f)
     with open(folder + "/crew.odin", "w") as f:
         f.write(CREW)
 
@@ -2410,7 +2407,7 @@ def crew(run, env, root):
     term.until("there is no session s-none; there is no folder /not/there")
     # What a fork defines is not kept, and it hears the news between its rounds.
     term.say("/crew ask " + evaluate("nc.print(1)", define="mine :: proc() -> int { return 1 }"))
-    asked = term.until("It says: completed/heard: 1")
+    asked = term.until("It says: Completed/heard: 1")
     judge = re.search(r"asked (s-\w+)", asked)[1]
     assert "news at a round" in json.dumps([body["messages"] for body in Provider.asked]), Provider.asked[-1]
     term.until("heard: </harness>/1")
@@ -5230,15 +5227,18 @@ def cells(run, env, root):
     term.until("› ")
     with open(folder + "/clock/cell.json", "w") as f:
         json.dump({"name": "clock", "description": "Tells the time.", "settings": {"zone": {"default": "UTC"}},
-                   "tools": {"clock": {"description": "The time in a place.", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}}}}}, f)
+                   "tools": {"clock": {"description": "The time in a place.", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}}}},
+                   "commands": {"clock": "Its zone"}, "on": ["start", "call"]}, f)
     with open(folder + "/clock/clock.odin", "w") as f:
         f.write("""package clock
+import own "declared:clock"
+import "nodecode:cell"
 import "nodecode:nc"
 import "core:strings"
-command_clock :: proc(args: string) -> string { return nc.setting("zone") }
-tool_clock :: proc(arguments: string) -> string { return arguments }
-hook_tool :: proc(call: string) -> string { return "no deleting here" if strings.contains(call, "rm -rf") else "" }
-run :: proc() {
+command_clock :: proc(args: string) -> cell.Answer { return own.settings().zone }
+tool_clock :: proc(call: own.Clock_Call) -> cell.Answer { return call.place.? or_else "here" }
+on_call :: proc(call: cell.Call) -> string { return "no deleting here" if strings.contains(call.arguments, "rm -rf") else "" }
+on_start :: proc() {
 	nc.row("clock", "it is noon")
 	nc.notice("the battery is low", .Warning, key = "battery")
 }
@@ -5248,7 +5248,7 @@ run :: proc() {
     term.until("heard: clock is on")
     term.until("› ")
     term.say('call clock: {"place":"Oslo"}')
-    term.until('heard: {"place":"Oslo"}')
+    term.until("heard: Oslo")
     asked = Provider.asked[-1]
     assert [t["function"]["name"] for t in asked["tools"]] == ["eval", "clock"], asked["tools"]
     prompt = [m for m in asked["messages"] if m["role"] == "user"][-1]["content"]
@@ -5320,9 +5320,9 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     far = posixpath.join(root, "far")
     os.makedirs(far)
     with open(far + "/cell.json", "w") as f:
-        json.dump({"name": "greeter", "description": "Greets."}, f)
+        json.dump({"name": "greeter", "description": "Greets.", "commands": {"hail": "Greets"}}, f)
     with open(far + "/greeter.odin", "w") as f:
-        f.write('package greeter\ncommand_hail :: proc(args: string) -> string { return "hail" }\n')
+        f.write('package greeter\nimport "nodecode:cell"\ncommand_hail :: proc(args: string) -> cell.Answer { return "hail" }\n')
     git = ["git", "-C", far, "-c", "user.name=x", "-c", "user.email=x@localhost"]
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"]):
         subprocess.run([*git, *args], check=True)

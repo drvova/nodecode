@@ -102,6 +102,7 @@ port :: proc(folder, name: string) -> (result: Result, problem: string) {
 	put(&manifest, "name", name)
 	put(&manifest, "description", about if about != "" else fmt.tprintf("%s, from the Lisp build.", name))
 	settings, tools, commands: Object
+	events := make([dynamic]Value)
 	summary, manual: string
 	starts := false
 	for clause in declaration.items[min(2, len(declaration.items)):] {
@@ -130,9 +131,12 @@ port :: proc(folder, name: string) -> (result: Result, problem: string) {
 		case ":start":
 			starts = true
 			target := lambda(&p, where_, clause.items[1], "start")
-			fmt.sbprintf(&p.entries, "\n// On a thread of its own from when the cell is turned on. nle:on-stop has no\n// counterpart: what start leaves running, stop :: proc() ends.\nrun :: proc() {{\n\t%s()\n}}\n", target)
+			append(&events, Value("start"))
+			fmt.sbprintf(&p.entries, "\n// Before anything else of the cell is called. What repeats is an `every` of\n// cell.json, and what else this leaves running, on_stop :: proc() ends.\non_start :: proc() {{\n\t%s()\n}}\n", target)
 		case ":hook":
-			hook(&p, where_, clause)
+			if hook(&p, where_, clause) {
+				append(&events, Value("call"))
+			}
 		case:
 			note(&p, "`%s` has no counterpart here: `%s`", head(clause), one_line(slice_of(where_, clause)))
 		}
@@ -141,6 +145,7 @@ port :: proc(folder, name: string) -> (result: Result, problem: string) {
 	put(&manifest, "settings", settings)
 	put(&manifest, "commands", commands)
 	put(&manifest, "tools", tools)
+	put(&manifest, "on", events[:])
 	p.result.settings, p.result.tools, p.result.commands = len(settings), len(tools), len(commands)
 
 	b := strings.builder_make()
@@ -698,12 +703,11 @@ tool :: proc(p: ^Port, source: Source, clause: Form, tools: ^Object) {
 	put(&said, "description", about)
 	target := lambda(p, source, clause.items[3], fmt.tprintf("%s_answer", name))
 	entry := fmt.tprintf("tool_%s", name)
+	fmt.sbprintf(&p.entries, "\n%s :: proc(call: own.%s_Call) -> cell.Answer {{\n\treturn %s(call)\n}}\n", entry, strings.to_ada_case(name), target)
 	if ok {
 		put(&said, "parameters", schema)
-		fmt.sbprintf(&p.entries, "\n%s :: proc(call: own.%s_Call) -> string {{\n\treturn %s(call)\n}}\n", entry, strings.to_ada_case(name), target)
 	} else {
 		note(p, "The parameters of the tool `%s` are worked out as it runs: `%s`. Write its \"parameters\" in cell.json; without them the cell is refused.", name, one_line(slice_of_any(p, form)))
-		fmt.sbprintf(&p.entries, "\n%s :: proc(arguments: string) -> string {{\n\treturn %s(arguments)\n}}\n", entry, target)
 	}
 	put(tools, name, said)
 }
@@ -723,28 +727,30 @@ command :: proc(p: ^Port, source: Source, clause: Form, commands: ^Object) {
 		note(p, "`/%s` is `/%s` here: a command is named by its procedure.", name, word)
 	}
 	about, _ := key(clause, ":description", 3)
-	put(commands, word, said_text(p, about))
+	said := said_text(p, about)
+	put(commands, word, said if said != "" else fmt.tprintf("the /%s of the Lisp build", name))
 	target := lambda(p, source, clause.items[2], fmt.tprintf("%s_answer", word))
-	fmt.sbprintf(&p.entries, "\ncommand_%s :: proc(args: string) -> string {{\n\treturn %s(args)\n}}\n", word, target)
+	fmt.sbprintf(&p.entries, "\ncommand_%s :: proc(args: string) -> cell.Answer {{\n\treturn %s(args)\n}}\n", word, target)
 }
 
 @(private)
-hook :: proc(p: ^Port, source: Source, clause: Form) {
+hook :: proc(p: ^Port, source: Source, clause: Form) -> (calls: bool) {
 	if len(clause.items) < 3 {
 		return
 	}
 	if clause.items[1].text != ":tool" {
-		note(p, "It hooks `%s`, which has no hook here: `%s`. There is hook_tool, before a call, hook_prompt, hook_news, before a request, and hook_turn, after a turn.", slice_of(source, clause.items[1]), one_line(slice_of(source, clause)))
+		note(p, "It hooks `%s`, which has no hook here: `%s`. There is on_call, before a call, on_prompt, on_news, before a request, and on_turn, after a turn; cell.json lists each under \"on\".", slice_of(source, clause.items[1]), one_line(slice_of(source, clause)))
 		return
 	}
-	if p.taken["hook_tool"] {
-		note(p, "It hooks the tools twice; call `%s` from hook_tool too.", one_line(slice_of(source, clause.items[2])))
+	if p.taken["on_call"] {
+		note(p, "It hooks the tools twice; call `%s` from on_call too.", one_line(slice_of(source, clause.items[2])))
 		return
 	}
-	p.taken["hook_tool"] = true
+	p.taken["on_call"] = true
 	target := lambda(p, source, clause.items[2], "tool_hook")
-	fmt.sbprintf(&p.entries, "\n// The Lisp hook ran the call itself with `next`. This one is asked before it: \"\"\n// lets it run, and anything else is why not.\nhook_tool :: proc(call: string) -> string {{\n\treturn %s(call)\n}}\n", target)
-	note(p, "The Lisp `:tool` hook could see and change a call's result. hook_tool only lets a call run or refuses it.")
+	fmt.sbprintf(&p.entries, "\n// The Lisp hook ran the call itself with `next`. This one is asked before it: \"\"\n// lets it run, and anything else is why not.\non_call :: proc(call: cell.Call) -> string {{\n\treturn %s(call)\n}}\n", target)
+	note(p, "The Lisp `:tool` hook could see and change a call's result. on_call only lets a call run or refuses it.")
+	return true
 }
 
 @(private)
@@ -834,8 +840,12 @@ source_text :: proc(p: ^Port, folder: string, starts: bool) -> string {
 	entries := strings.to_string(p.entries)
 	fmt.sbprintf(&b, "// Ported from %s, a cell of the Lisp build. PORT.md says what is left.\npackage %s\n", folder[strings.last_index_byte(strings.trim_right(folder, "/"), '/') + 1:], identifier(p.name))
 	if strings.contains(entries, "own.") || p.result.settings > 0 {
-		fmt.sbprintf(&b, "\nimport own \"declared:%s\"\n", p.name)
+		fmt.sbprintf(&b, "\nimport own \"declared:%s\"", p.name)
 	}
+	if strings.contains(entries, "cell.") {
+		strings.write_string(&b, "\nimport \"nodecode:cell\"")
+	}
+	strings.write_byte(&b, '\n')
 	strings.write_string(&b, strings.to_string(p.constants))
 	strings.write_string(&b, entries)
 	return strings.to_string(b)
@@ -846,9 +856,7 @@ KEYWORDS := []string {
 	"import", "foreign", "package", "typeid", "when", "where", "if", "else", "for", "switch", "in", "not_in", "do", "case",
 	"break", "continue", "fallthrough", "defer", "return", "proc", "struct", "union", "enum", "bit_set", "bit_field", "map",
 	"dynamic", "auto_cast", "cast", "transmute", "distinct", "using", "context", "or_else", "or_return", "or_break",
-	"or_continue", "asm", "matrix", "nil", "true", "false", "string", "int", "len", "make", "new", "delete", "append", "min", "max", "own", "nc",
-	// What nodecode looks for by name in a cell.
-	"run", "stop", "hook_tool", "hook_prompt", "hook_news", "hook_turn",
+	"or_continue", "asm", "matrix", "nil", "true", "false", "string", "int", "len", "make", "new", "delete", "append", "min", "max", "own", "nc", "cell",
 	// What the procedures written here call what they are given.
 	"call", "args", "arguments",
 }
@@ -869,7 +877,7 @@ identifier :: proc(symbol: string) -> string {
 		}
 	}
 	name := strings.to_string(b)
-	if name == "" || name[0] >= '0' && name[0] <= '9' || slice.contains(KEYWORDS, name) || strings.has_prefix(name, "tool_") || strings.has_prefix(name, "command_") {
+	if name == "" || name[0] >= '0' && name[0] <= '9' || slice.contains(KEYWORDS, name) || strings.has_prefix(name, "tool_") || strings.has_prefix(name, "command_") || strings.has_prefix(name, "on_") || strings.has_prefix(name, "every_") {
 		return fmt.aprintf("do_%s", name)
 	}
 	return name

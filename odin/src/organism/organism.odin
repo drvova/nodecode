@@ -28,6 +28,7 @@ import "core:time"
 SDK := [?][2]string {
 	{"nc", #load("../../sdk/nc/nc.odin", string)},
 	{"files", #load("../../sdk/files/files.odin", string)},
+	{"cell", #load("../../sdk/cell/cell.odin", string)},
 	{"wire", #load("../wire/wire.odin", string)},
 }
 
@@ -227,7 +228,11 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.compiler_version = strings.trim_space(version.output)
 
 	digest: [32]byte
-	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s%s", SDK[0][1], SDK[1][1], SDK[2][1]), digest[:])
+	whole := strings.builder_make(context.temp_allocator)
+	for each in SDK {
+		strings.write_string(&whole, each[1])
+	}
+	hash.hash_string_to_buffer(.SHA256, strings.to_string(whole), digest[:])
 	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
 	for each in SDK {
 		folder := fmt.tprintf("%s/%s", o.sdk, each[0])

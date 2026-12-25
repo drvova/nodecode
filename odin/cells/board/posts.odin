@@ -67,8 +67,6 @@ Place :: struct {
 // Guards the rest. Nothing of nc is called while it is held: a call that is
 // stopped never comes back from there.
 lock: sync.Mutex
-// Read atomically without the lock.
-opened: bool
 folder: string
 boards: [dynamic]^Board
 places: map[string]Place
@@ -76,9 +74,6 @@ places: map[string]Place
 // open reads every board of the folder.
 open :: proc(data: string) {
 	sync.guard(&lock)
-	if opened {
-		return
-	}
 	folder = strings.clone(data)
 	os.make_directory_all(fmt.tprintf("%s/boards", folder), PRIVATE_FOLDER)
 	entries, _ := os.read_all_directory_by_path(fmt.tprintf("%s/boards", folder), context.temp_allocator)
@@ -118,7 +113,6 @@ open :: proc(data: string) {
 			place.cursor = at
 		}
 	}
-	sync.atomic_store(&opened, true)
 }
 
 is_name :: proc(name: string) -> bool {

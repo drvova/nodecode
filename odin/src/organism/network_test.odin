@@ -105,17 +105,18 @@ a_cell_is_held_to_what_its_cell_json_declares :: proc(t: ^testing.T) {
   "key":{"type":"secret","required":true,"doc":"the shop's key"},"note":{"type":"string"},"map":{"default":{"x":1}}},
 "tools":{"sell":{"description":"Sells.","parameters":{"type":"object","required":["thing"],"additionalProperties":false,"properties":{
   "thing":{"type":"string","minLength":1},"count":{"type":"integer","default":2,"maximum":9},"price":{"type":"number"},"kind":{"type":"string","enum":["new","old"]},
-  "in":{"type":"array","items":{"type":"object","properties":{"box-size":{"type":"number"}}}},"rest":{"type":"object"}}}}}}`
+  "in":{"type":"array","items":{"type":"object","properties":{"box-size":{"type":"number"}}}},"rest":{"type":"object"}}}}},"commands":{"shop":"Its settings"}}`
 	SOURCE :: `package shop
 import own "declared:shop"
 import "core:fmt"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
-tool_sell :: proc(call: own.Sell_Call) -> string {
+tool_sell :: proc(call: own.Sell_Call) -> cell.Answer {
 	price, priced := call.price.?
 	return fmt.tprintf("%s %d %v %v %v %d %v", call.thing, call.count, priced, price, call.kind == nil, len(call.in_), wire.integer(call.rest, "a"))
 }
-command_shop :: proc(args: string) -> string {
+command_shop :: proc(args: string) -> cell.Answer {
 	s := own.settings()
 	_ = nc.data()
 	return fmt.tprintf("%d %v %s %v %d", s.most, s.kinds, s.key, s.note == nil, wire.integer(s.map_, "x"))
@@ -177,17 +178,78 @@ what_cell_json_cannot_mean_is_refused :: proc(t: ^testing.T) {
 		{`{"settings":{"a":{"type":"integer","default":"x"}}}`, "the default of settings.a must be an integer, not a string"},
 		{`{"settings":{"a":{"type":"secret","default":"x"}}}`, "a secret has no default"},
 		{`{"settings":{"a-b":{"default":1},"a_b":{"default":1}}}`, "would both be the field a_b"},
-		{`{"tools":{"t":{"parameters":{"properties":{"a":{"type":"secret"}}}}}}`, "only a setting can be a secret"},
-		{`{"tools":{"t":{"parameters":{"properties":{"a":{"type":["string","null"]}}}}}}`, "its type must be one word"},
-		{`{"tools":{"t":{"parameters":{"properties":{},"required":["a"]}}}}`, `requires "a", which it does not describe`},
+		{`{"tools":{"t":{"description":"d","parameters":{"properties":{"a":{"type":"secret"}}}}}}`, "only a setting can be a secret"},
+		{`{"tools":{"t":{"description":"d","parameters":{"properties":{"a":{"type":["string","null"]}}}}}}`, "its type must be one word"},
+		{`{"tools":{"t":{"description":"d","parameters":{"properties":{},"required":["a"]}}}}`, `requires "a", which it does not describe`},
+		{`{"tools":{"t":{"parameters":{}}}}`, "tools.t in cell.json has no description"},
+		{`{"tools":{"t":{"description":"d"}}}`, "needs parameters, a JSON schema, or actions"},
+		{`{"tools":{"t":{"description":"d","actions":{"go":{"to":{}}}}}}`, "tools.t.actions.go.to in cell.json needs a type"},
+		{`{"tools":{"t":{"description":"d","actions":{"a":{"x":{"type":"string"}},"b":{"x":{"type":"integer"}}}}}}`, "is not what another action's x is"},
+		{`{"tools":{"t":{"description":"d","fields":{"y":{"type":"string"}},"actions":{"a":{}}}}}`, "tools.t.fields.y in cell.json is taken by no action"},
+		{`{"tools":{"t":{"description":"d","actions":{"a.b":{},"a_b":{}}}}}`, "two parts that would both be t_a_b"},
+		{`{"on":["trun"]}`, `there is no "trun", but start, run, stop, call, prompt, news, turn`},
+		{`{"on":["run"],"every":{"x":"1s"}}`, "both every and on run"},
+		{`{"every":{"x":"soon"}}`, "every.x in cell.json must be a time"},
+		{`{"every":{"x":"0s"}}`, "every.x in cell.json must be a time"},
+		{`{"settings":{"wait":{"type":"integer"}},"every":{"x":"wait"}}`, "the setting wait must be an integer with a minimum of 1"},
 	}) {
 		c: Cell
 		ok: bool
 		c.manifest, ok = wire.parse(each[0])
 		testing.expect(t, ok, each[0])
-		_, problem := generated(&c)
+		problem: string
+		if _, problem = parts_of(c.manifest); problem == "" {
+			_, problem = generated(&c)
+		}
 		testing.expect(t, strings.contains(problem, each[1]), problem)
 	}
+}
+
+@(test)
+each_action_has_its_own_procedure_and_fields :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-actions-*", context.allocator)
+	defer os.remove_all(root)
+	MANIFEST :: `{"name":"door","description":"Opens.","settings":{"pause":{"type":"integer","default":3600,"minimum":1}},
+"tools":{"door":{"description":"A door.","fields":{"id":{"type":"string","description":"which"}},"actions":{
+  "open":{"id":{"required":true},"wide":{"type":"boolean","default":true}},"lock.all":{},"look":{"id":{}}}}},
+"every":{"swing":"pause"}}`
+	SOURCE :: `package door
+import own "declared:door"
+import "core:fmt"
+import "nodecode:cell"
+swings: int
+every_swing :: proc() { swings += 1 }
+door_open :: proc(call: own.Door_Open) -> cell.Answer { return fmt.tprintf("%s %v", call.id, call.wide) }
+door_lock_all :: proc() -> cell.Answer { return "locked" }
+`
+	o, seat, problem := launch(t, root, "door", MANIFEST, SOURCE, `{}`)
+	testing.expect(t, strings.contains(problem, "cell.json lists the action look of the tool door, and no Odin file here has it:\ndoor_look :: proc(call: own.Door_Look) -> cell.Answer"), problem)
+	path := fmt.tprintf("%s/door/door.odin", o.cells_folder)
+	_ = os.write_entire_file(path, SOURCE + "door_look :: proc(call: own.Door_Look) -> string { return \"\" }\n")
+	_, problem = cell_on(o, "door")
+	testing.expect(t, strings.contains(problem, "cell.json gives the parts these forms:") && strings.contains(problem, "\ndoor_look :: proc(call: own.Door_Look) -> cell.Answer"), problem)
+	_ = os.write_entire_file(path, SOURCE + "door_look :: proc(call: own.Door_Look) -> cell.Answer { return cell.wrong(\"%s is dark\", call.id.? or_else \"it\") }\nhook_turn :: proc(turn: string) -> string { return \"\" }\n")
+	_, problem = cell_on(o, "door")
+	testing.expect(t, strings.contains(problem, "nodecode calls no hook_turn in a cell"), problem)
+	_ = os.write_entire_file(path, SOURCE + "door_look :: proc(call: own.Door_Look) -> cell.Answer { return cell.wrong(\"%s is dark\", call.id.? or_else \"it\") }\n")
+	_, problem = cell_on(o, "door")
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, tools(o)[0].schema, `{"additionalProperties":false,"properties":{"action":{"enum":["lock.all","look","open"],"type":"string"},"id":{"description":"for look, open (needed): which","type":"string"},"wide":{"default":true,"description":"for open","type":"boolean"}},"required":["action"],"type":"object"}`)
+	for each in ([][2]string {
+		{`{"action":"open","id":"front"}`, "front true"},
+		{`{"action":"open","id":"front","wide":false}`, "front false"},
+		{`{"action":"lock.all","id":null}`, "locked"},
+		{`{"action":"look"}`, "ERROR: it is dark"},
+		{`{"action":"open"}`, "ERROR, not run: action open: id is missing"},
+		{`{"action":"look","wide":true}`, "ERROR, not run: action look: wide is not known here; there is id"},
+		{`{"action":"burn"}`, `ERROR, not run: action must be one of "lock.all", "look", "open"`},
+		{`{}`, "ERROR, not run: action is missing"},
+	}) {
+		answer, _ := use(seat, "door", each[0])
+		testing.expect_value(t, answer, each[1])
+	}
+	stop_cells(o)
 }
 
 @(test)
@@ -200,12 +262,13 @@ a_cell_uses_the_network :: proc(t: ^testing.T) {
 	SOURCE :: `package caller
 import "core:fmt"
 import "core:strings"
+import "nodecode:cell"
 import "nodecode:nc"
-command_get :: proc(args: string) -> string {
+command_get :: proc(args: string) -> cell.Answer {
 	r := nc.http(args, headers = {{"Authorization", "k"}, {"Accept", "x/y"}}, seconds = 2)
 	return fmt.tprintf("%d %s %q %s", r.status, nc.header(r, "x-kind"), r.body, r.failure)
 }
-command_socket :: proc(args: string) -> string {
+command_socket :: proc(args: string) -> cell.Answer {
 	s, problem := nc.socket_open(args)
 	if problem != "" { return problem }
 	b: strings.Builder
@@ -218,18 +281,18 @@ command_socket :: proc(args: string) -> string {
 	return strings.to_string(b)
 }
 listening: nc.Socket
-command_listen :: proc(args: string) -> string {
+command_listen :: proc(args: string) -> cell.Answer {
 	problem: string
 	listening, problem = nc.socket_open(args)
 	return problem
 }
-command_wait :: proc(args: string) -> string {
+command_wait :: proc(args: string) -> cell.Answer {
 	message, open := nc.socket_next(listening)
 	nc.write_file(args, fmt.tprint(open, message))
 	return ""
 }
 `
-	o, seat, problem := launch(t, root, "caller", `{"name":"caller","description":"Calls."}`, SOURCE, `{}`)
+	o, seat, problem := launch(t, root, "caller", `{"name":"caller","description":"Calls.","commands":{"get":"g","socket":"s","listen":"l","wait":"w"}}`, SOURCE, `{}`)
 	testing.expect_value(t, problem, "")
 	ask :: proc(seat: ^Seat, name: string, site: ^Site, path: string) -> string {
 		said, _ := call(seat, name, fmt.tprintf("http://127.0.0.1:%d%s", port_of(site), path))

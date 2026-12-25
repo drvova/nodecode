@@ -1,6 +1,6 @@
 package goal
 
-import "base:runtime"
+import own "declared:goal"
 import "core:encoding/json"
 import "core:fmt"
 import "core:mem/virtual"
@@ -10,14 +10,13 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:files"
-import "nodecode:nc"
 
 // A goal is a file of its own, ID.json in the cell's folder, written whole at
 // each step. Where it stands is read from it and from the session's log, so a
 // restart loses nothing.
 //
-// `run` takes every step, and alone frees a goal. The other threads only add
-// one, end one, and note what they heard, all under `lock`. So `run` reads
+// `every_step` alone takes the steps, and frees a goal. The other threads only add
+// one, end one, and note what they heard, all under `lock`. So it reads
 // without it what only it writes and what is set once.
 
 Goal :: struct {
@@ -100,25 +99,14 @@ KEPT :: 50
 
 lock: sync.Mutex
 goals: [dynamic]^Goal
-loaded: bool
 folder: string
-wake: sync.Sema
 // How many judges are at work, and how many ends no model has heard of: the
-// hooks look here first, since they run at every call and round.
+// on_call and on_news look here first, since they run at every call and round.
 judging, untold: int
 
-// open reads what is kept, once. Any thread may be the first.
-open :: proc() {
-	// Ahead of the lock: a call that is stopped never returns from nodecode.
-	at := nc.data()
-	sync.guard(&lock)
-	if loaded {
-		return
-	}
-	loaded = true
-	// `run` lets go of all else each round.
-	folder = strings.clone(at, runtime.heap_allocator())
-	goals.allocator = runtime.heap_allocator()
+// open reads what is kept.
+open :: proc(at: string) {
+	folder = strings.clone(at)
 	files, _ := os.read_all_directory_by_path(folder, context.temp_allocator)
 	for file in files {
 		if !strings.has_suffix(file.name, ".json") {
@@ -141,7 +129,7 @@ open :: proc() {
 }
 
 new_goal :: proc() -> ^Goal {
-	g := new(Goal, runtime.heap_allocator())
+	g := new(Goal)
 	_ = virtual.arena_init_growing(&g.memory, 64 * 1024)
 	allocator := virtual.arena_allocator(&g.memory)
 	g.checks.allocator, g.attempts.allocator = allocator, allocator
@@ -150,7 +138,7 @@ new_goal :: proc() -> ^Goal {
 
 free_goal :: proc(g: ^Goal) {
 	virtual.arena_destroy(&g.memory)
-	free(g, runtime.heap_allocator())
+	free(g)
 }
 
 // kept copies a text into the goal's own memory. The caller holds the lock.
@@ -229,7 +217,7 @@ end :: proc(g: ^Goal, how: End, detail: string) -> (ended_now: bool) {
 	}
 	g.end, g.detail = how, kept(g, detail)
 	save(g)
-	sync.sema_post(&wake)
+	own.again(.step)
 	return true
 }
 
