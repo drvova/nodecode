@@ -270,7 +270,7 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	take(&tr, {kind = .Result, turn = "t", call = "c2", text = "printed\nERROR: why", failed = true, steps = `[{"kind":"read","what":"a"},{"kind":"edited","what":"a","added":1,"removed":1,"diff":"@@ -7 +7 @@\n-is one\n+is two\n"},{"kind":"failed","what":""}]`})
 	shows := lines(&tr, false)
 	for part in ([]string{
-		"▸ 3 steps · 1 read · 1 edit · 1 failed|all of it.|✓ Read a\n",
+		"▸ 3 steps · 1 read · 1 edit · 1 failed: why|all of it.|✓ Read a\n",
 		"\n│ ✓ Edited a +1 −1\n│   7 − is one\n│   7 + is two\n",
 		"\n│ ✕ Code failed\n│\n│ printed\n│ ERROR: why",
 	}) {
@@ -419,6 +419,109 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 		testing.expect_value(t, places(app, "a fox ünï", width), 0)
 	}
 	testing.expect_value(t, places(app, "", 80), 0)
+	// Only the other viewport has what a call printed.
+	take(&app.transcript, {kind = .Call, turn = "t", name = "eval", call = "c", text = `{"run":"// Look\none()"}`})
+	take(&app.transcript, {kind = .Result, turn = "t", call = "c", text = "a zebra, a zebra"})
+	take(&app.transcript, {kind = .Completed, turn = "t"})
+	app.view.width = 60
+	for known in ([]struct {
+		look:          string,
+		found, folded: int,
+	}{{"zebra", 0, 2}, {"fox", 2, 0}, {"nowhere", 0, 0}}) {
+		set_text(&app.dialog.look, known.look)
+		find_anew(app)
+		testing.expect_value(t, app.view.folded, known.folded)
+		testing.expect_value(t, len(app.view.found), known.found)
+		testing.expect(t, !app.developer)
+	}
+	testing.expect_value(t, not_there("Find", 0, "Ctrl+O", 60), "Find · not there")
+	testing.expect_value(t, not_there("Find", 2, "Ctrl+O", 60), "Find · not there · 2 in outputs · Ctrl+O shows them")
+	testing.expect_value(t, not_there("Find", 2, "Ctrl+O", 45), "not there · 2 in outputs · Ctrl+O shows them")
+	testing.expect_value(t, not_there("Find", 2, "Ctrl+O", 36), "not there · 2 in outputs · Ctrl+O")
+	testing.expect_value(t, not_there("Find", 2, "", 60), "Find · not there · 2 in outputs")
+}
+
+@(test)
+a_failure_says_why_in_short :: proc(t: ^testing.T) {
+	for known in ([][2]string{
+		{"ERROR: run.odin(2:9) panic: on purpose", "panic: on purpose"},
+		{"ERROR of its own\nERROR, not run: thing is missing\nIts definitions were not kept.", "not run: thing is missing"},
+		{"ERROR, nothing ran and nothing was kept:\nrun.odin(1:10) Error: Undeclared name: nope\n\tnc.print(nope)\n\t         ^~~^", "Undeclared name: nope"},
+		{"ERROR: Traceback (most recent call last):\n  File \"a.py\", line 1\n    raise ValueError(\"Error: x\")\nValueError: x\nIts definitions were not kept.", "ValueError: x"},
+		{"ERROR: it gave:\n\tnothing", "it gave"},
+		{"[stopped]", ""},
+	}) {
+		testing.expect_value(t, why_of(known[0]), known[1])
+	}
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	work := Work{calls = 6, failed = 1, why = "5 is out of range 0..<1"}
+	work.did[.Read] = 5
+	for known in ([]struct {
+		width: int,
+		said:  string,
+	}{
+		{80, " ▸ 6 steps · 5 reads · 1 failed: 5 is out of range 0..<1…"},
+		{50, " ▸ 6 steps · 5 reads · 1 failed: 5 is out of ra…"},
+		{40, " ▸ 6 steps · 5 reads · 1 failed…"},
+		{25, " ▸ 6 steps · 1 failed…"},
+	}) {
+		said := plain_text(fold_line(&tr, work, false, true, known.width)[0])
+		testing.expect_value(t, said, known.said)
+		testing.expect(t, width_of(said) < known.width)
+	}
+	testing.expect_value(t, plain_text(fold_line(&tr, work, true, false, 80)[0]), " ▾ 6 steps · 5 reads · 1 failed")
+}
+
+@(test)
+what_came_below_is_counted_by_rows :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.keys.actions[.Scroll_End] = {{code = .End}}
+	last :: proc(app: ^App, width: int) -> string {
+		resize(&app.screen, width + 1, 6)
+		clear(&app.view.regions)
+		draw_transcript(app, 0, 0, width, 6)
+		b := strings.builder_make()
+		for column in 0 ..< width {
+			cell := &app.screen.cells[5 * app.screen.width + column]
+			strings.write_string(&b, string(cell.glyph[:cell.len]))
+		}
+		_, _, said := strings.partition(strings.to_string(b), " ↓ ")
+		return strings.trim_space(said)
+	}
+	hear :: proc(app: ^App, kind: type_of(client.Event{}.kind), text: string, turn := "u") {
+		take(&app.transcript, {kind = kind, turn = turn, text = text, call = "c", name = "eval"})
+	}
+	hear(app, .Asked, "do", "t")
+	hear(app, .Answer, strings.repeat("全角\n\n", 20), "t")
+	app.follow = true
+	testing.expect_value(t, last(app, 60), "")
+	scroll(app, -4)
+	testing.expect_value(t, last(app, 60), "below · End")
+	hear(app, .Text, "half")
+	testing.expect_value(t, last(app, 60), "1 new · End")
+	hear(app, .Text, strings.repeat("\n\nmore", 9))
+	testing.expect_value(t, last(app, 60), "1 new · End")
+	hear(app, .Answer, "all of it")
+	hear(app, .Call, `{"run":"one()"}`)
+	hear(app, .Result, "1")
+	add(&app.transcript, .Closed, "u", "")
+	testing.expect_value(t, last(app, 60), "2 new · End")
+	testing.expect_value(t, last(app, 30), "2 new")
+	insert(&app.editor, "x")
+	// The key is the draft's then.
+	testing.expect_value(t, last(app, 60), "2 new")
+	app.view.selected = true
+	testing.expect_value(t, last(app, 60), "")
+	app.view.selected = false
+	last(app, 60)
+	on_mouse(app, {kind = .Press, x = 58, y = 5})
+	testing.expect(t, app.follow)
+	testing.expect_value(t, last(app, 60), "")
+	scroll(app, -4)
+	testing.expect_value(t, last(app, 60), "below")
 }
 
 @(test)

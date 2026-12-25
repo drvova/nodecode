@@ -286,7 +286,8 @@ leaves the calls standing that changed files, and what goes on now, in the order
 came; it cuts what is long. Developer, which
 Ctrl+O switches to, shows every step whole, the code of each call and the time of each
 answer. A click turns one step the other way. On a card the output keeps the line that
-says why the call failed, whatever else is cut. A copy leaves the edges out.
+says why the call failed, whatever else is cut, and a folded line of steps has it in
+short: `▸ 6 steps · 1 failed: 5 is out of range`; a narrow one leaves it out. A copy leaves the edges out.
 
 What a turn took is under its answer: the time, and the tokens in and out but for those
 a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.
@@ -339,6 +340,15 @@ A code block has the word `copy` at the end of its first row, which copies all o
 written, tabs too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
 Control characters are left out of what is copied. The terminal does the copying
 (OSC 52), so one that refuses it copies nothing, and does not tell.
+
+Further up than the end, the last row says at its right that there is more below, or how
+much is new, and the key that goes there while the prompt is empty: `↓ 3 new · End`. A
+click there goes too. New are the rows that came since the end was last on the screen: an
+answer is one however long it grows, and what a turn took is none.
+
+`/find` looks through what the viewport shows. Words that Standard has nowhere are
+counted in what it leaves out, with the key that shows it: `not there · 3 in outputs ·
+Ctrl+O shows them`.
 
 **Tags.** Alt+O puts a letter, or two, at each thing in view that a click acts on:
 rows that open, the `copy` of code, changed files, the plan, links. Typing it does

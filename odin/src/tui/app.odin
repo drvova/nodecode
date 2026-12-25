@@ -412,6 +412,8 @@ on_news :: proc(app: ^App, event: client.Event) {
 	case .Ready, .Busy:
 		app.entered = true
 		if event.past {
+			// What is told again is not new.
+			app.view.seen = len(app.rows)
 			return_prompt(app)
 		}
 		app.busy = event.kind == .Busy
