@@ -75,7 +75,8 @@ In the shell:
   /resume ID           switch to one
   /rename [NAME]       name this one; with nothing, its first prompt names it
   /models [TEXT]       list the models there is a key for, or look among them;
-                       PROVIDER/MODEL chooses one, here and for new sessions
+                       PROVIDER/MODEL chooses one, here and for new sessions;
+                       with here behind it, for this session alone
   /effort [RUNG]       how hard the model is to think; also /think
   /btw QUESTION        ask beside the conversation, which keeps nothing of it
   /export [PATH]       write the session to a Markdown file

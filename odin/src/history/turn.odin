@@ -148,7 +148,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 			s.next = {}
 			started := store.Event{turn = turn, kind = STARTED, text = m.text, payload = payload}
 			if s.unwritten {
-				seq, problem = record(s, selected(s.pick), started)
+				seq, problem = record(s, selected(s.pick, s.earlier), started)
 				seq += 1
 			} else {
 				seq, problem = record(s, started)

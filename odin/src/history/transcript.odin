@@ -82,7 +82,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 	built := new(engine.Session)
 	messages := &built.messages
 	messages^ = make([dynamic]engine.Message)
-	pick: Target
+	pick, earlier: Target
 	s.asked = {}
 	for event in found {
 		about, _ := wire.parse(event.payload)
@@ -120,7 +120,14 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 			}
 			engine.apply(built, {seqs[:], event.text}, event.seq)
 		case SELECTED:
-			pick = target_of(about)
+			chosen := target_of(about)
+			if before := (Target{wire.str(about, "earlier-provider"), wire.str(about, "earlier-model"), wire.str(about, "earlier-effort")}); before.model != "" {
+				earlier = before
+			} else if pick.model != "" && !same_model(pick, chosen) {
+				// Written before a choice said what it followed.
+				earlier = pick
+			}
+			pick = chosen
 		case STATE:
 			state[wire.str(about, "key")] = event.text
 		}
@@ -137,6 +144,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 		sync.guard(&s.lock)
 		context.allocator = heap
 		s.pick = {strings.clone(pick.provider), strings.clone(pick.model), strings.clone(pick.effort)}
+		s.earlier = {strings.clone(earlier.provider), strings.clone(earlier.model), strings.clone(earlier.effort)}
 	}
 
 	if problem = learned_window(s.log, &c.provider); problem != "" {

@@ -150,7 +150,7 @@ its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
 `preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
-`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
+`previous_model`, `select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
 `stop_beside`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
@@ -288,7 +288,11 @@ without it.
 **The choice.** A turn runs on what its prompt named, else on the session's
 model, else on the default the session started with. A session's model is an
 event that belongs to no turn, so undo leaves it alone and a fork inherits it.
-`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not.
+`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not, nor
+does the word `here` behind the name, which is Ctrl+T in the list. The choice names the
+model it follows, so Alt+M (`previous_model`) goes back to that one with its effort, in
+this session alone and after a restart too. From 20,000 tokens on it says how much the
+next request reads anew, as a provider's cache is of no use to another model.
 
 **Failover.** When a model fails for good in a way `failover.on` lists, the
 turn goes on with the next of `failover.chain`. The next turn starts from the

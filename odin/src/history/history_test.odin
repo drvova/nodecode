@@ -424,8 +424,11 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	log, s := fresh(t)
 	defer store.close(log)
-	pick := Target{"p", "m", "low"}
-	testing.expect_value(t, select(s, pick), "")
+	pick, before := Target{"p", "m", "low"}, Target{"p", "first", "high"}
+	testing.expect_value(t, select(s, {"p", "m", ""}, before), "")
+	// An effort alone is no other model.
+	testing.expect_value(t, select(s, pick, {"p", "m", ""}), "")
+	testing.expect_value(t, earlier_model(s), before)
 	entries, _ := list(log, "", 9)
 	testing.expect_value(t, len(entries), 0)
 	// creation, choice, then prompt 3, call 4 and 5, result 6, answer 7.
@@ -442,6 +445,7 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 		_, problem = load(back, c)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, picked(back), pick)
+		testing.expect_value(t, earlier_model(back), before)
 		kept := make([dynamic]engine.Kept)
 		for m in c.messages {
 			append(&kept, m.kept)

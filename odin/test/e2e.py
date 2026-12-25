@@ -401,6 +401,10 @@ class Screen:
         self.clear()
         self.tty.resize(width, height)
 
+    def leave_with(self, *keys):
+        self.keys(*keys)
+        return self.leave()
+
     def leave(self):
         """What is written once the screen is given back."""
         data = self.rest
@@ -2031,6 +2035,74 @@ def models(run, env, root):
     assert " of 100000 tokens" in term.until("› ")
     term.say("/quit")
     term.tty.wait()
+    model_for_a_session(run, env, root)
+
+
+def model_for_a_session(run, env, root):
+    """/models X here, the key for it in the dialog, and the key back to the one before."""
+    settings_file = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(settings_file, "rb") as f:
+        config = f.read()
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("\x1bm")
+    term.until("this session has had no other model")
+    # The word counts only behind a whole name.
+    term.keys("/models thin here\r")
+    term.until('has "thin here" in its name')
+    term.keys("/effort high\r")
+    term.until("effort high from")
+    term.keys("/models fake/m here\r")
+    term.until("this session now uses fake/m; new ones still begin with fake/thinker")
+    term.keys("on the other\r")
+    term.until("heard: on the other")
+    term.gone("esc stops")
+    assert Provider.asked[-1]["model"] == "m"
+    term.keys("\x1bm")
+    term.until("now fake/thinker")
+    term.keys("back again\r")
+    term.until("heard: back again")
+    term.gone("esc stops")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high")
+    last = term.leave_with("/exit\r")
+    session = re.search(r"resume (s-\S+)", last)[1]
+    ended(root)
+
+    # The log has both, and a large conversation says what a change costs.
+    with open(posixpath.join(root, ".nodecode/keybinds.json"), "w") as f:
+        json.dump({"previous_model": "alt+j"}, f)
+    term = Screen(env, root, "resume", session)
+    term.until("heard: back again")
+    term.keys("\x1b[200~" + " ".join(map(str, range(18000))) + "\x1b[201~\r")
+    term.until("esc stops")
+    term.gone("esc stops")
+    term.keys("\x1bj")
+    term.until(re.compile(r"now fake/m · the next request reads \d\dk tokens anew").search)
+    term.keys("/models\r")
+    term.until("ctrl+t for this session")
+    term.keys("thinker")
+    term.until("1 found")
+    term.keys("\x14")
+    term.until("this session now uses fake/thinker; new ones still begin with fake/thinker")
+    with open(settings_file, "rb") as f:
+        assert f.read() == config
+    # One whose provider is gone.
+    with open(settings_file, "wb") as f:
+        f.write(config.replace(b'"fake": {"sdk"', b'"gone": {"sdk"').replace(b'"provider": "fake"', b'"provider": "gone"'))
+    with open(env["NODECODE_MODELS_CATALOG"]) as f:
+        catalog = f.read()
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        f.write("{}")
+    term.keys("\x1bj")
+    term.until("fake/m can no longer be used")
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        f.write(catalog)
+    with open(settings_file, "wb") as f:
+        f.write(config)
+    os.remove(posixpath.join(root, ".nodecode/keybinds.json"))
+    term.keys(ESC)
+    term.gone("can no longer")
+    term.leave_with("/exit\r")
 
 
 def login(run, env, root):

@@ -92,6 +92,8 @@ Session :: struct {
 	// by lock; written with the first prompt when there was none yet.
 	pick:           Target,
 	unwritten:      bool,
+	// The one the session had before that, with its effort; empty without any.
+	earlier:        Target,
 	// The model the last turn shown was asked of, where that turn named one.
 	asked:          Target,
 	// What the next prompt's turn is to be: its id, and the command it came by.
@@ -147,7 +149,7 @@ fork :: proc(from: ^Session) -> (s: ^Session, problem: string) {
 	}
 	s = begin(from.log, from.folder)
 	s.parent, s.anchor, s.head, s.files = from.id, from.head, from.head, from.files
-	s.pick = from.pick
+	s.pick, s.earlier = from.pick, from.earlier
 	last: int
 	if last, problem = store.number(from.log, "select max(seq) from events"); problem != "" {
 		return nil, problem
@@ -194,7 +196,7 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session,
 	s = begin(from.log, from.folder, id if id != "" else new_id(FORK_PREFIX, 8))
 	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
 	s.head, s.files = s.anchor, strings.clone(from.files)
-	s.pick = from.pick
+	s.pick, s.earlier = from.pick, from.earlier
 	s.lineage = inherited(s.id, from.lineage, last + 1)
 	return s, ""
 }
@@ -536,22 +538,38 @@ images_of :: proc(about: wire.Value) -> []engine.Image {
 	return images
 }
 
-// select keeps the model a person chose, from the next turn on.
-select :: proc(s: ^Session, target: Target) -> (problem: string) {
+// select keeps the model a person chose, from the next turn on. from is the one
+// that would have run otherwise: earlier_model goes back to it.
+select :: proc(s: ^Session, target: Target, from: Target = {}) -> (problem: string) {
 	sync.guard(&s.lock)
+	earlier := s.earlier
+	if from.model != "" && !same_model(from, target) {
+		earlier = {strings.clone(from.provider), strings.clone(from.model), strings.clone(from.effort)}
+	}
 	if s.created == 0 {
 		// A session nobody prompts leaves no trace, so this waits for the prompt.
 		s.unwritten = true
-	} else if _, problem = record(s, selected(target)); problem != "" {
+	} else if _, problem = record(s, selected(target, earlier)); problem != "" {
 		return
 	}
 	s.pick = {strings.clone(target.provider), strings.clone(target.model), strings.clone(target.effort)}
+	s.earlier = earlier
 	return
 }
 
 @(private)
-selected :: proc(target: Target) -> store.Event {
-	return {kind = SELECTED, payload = asked(target = target)}
+selected :: proc(target, earlier: Target) -> store.Event {
+	return {kind = SELECTED, payload = asked({"earlier-provider", earlier.provider}, {"earlier-model", earlier.model}, {"earlier-effort", earlier.effort}, target = target)}
+}
+
+same_model :: proc(a, b: Target) -> bool {
+	return a.provider == b.provider && a.model == b.model
+}
+
+// earlier_model is the one the session had before it was given another.
+earlier_model :: proc(s: ^Session) -> Target {
+	sync.guard(&s.lock)
+	return s.earlier
 }
 
 // picked is the session's model, empty for the default.

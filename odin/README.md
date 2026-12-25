@@ -149,7 +149,8 @@ the colours, from the shipped themes and `~/.nodecode/themes.json`. `!COMMAND` r
 command beside the session. A terminal with `TERM=dumb` gets the line shell.
 
 `/models` lists the models there is a key for, and `/models PROVIDER/MODEL`
-chooses one. `/effort` sets how hard it is to think. What is known of a provider
+chooses one, for new sessions too; `/models PROVIDER/MODEL here` is for this session
+alone, and Alt+M goes back to the one before. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 

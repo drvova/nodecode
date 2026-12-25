@@ -34,7 +34,7 @@ SLASHES := []Slash{
 	{"pin", "Have this session stand first in the list, or no longer", false},
 	{"retry", "Ask again what the last turn failed at, or was stopped in; what it did stays", false},
 	{"btw", "Ask something beside the conversation: /btw QUESTION", false},
-	{"models", "Pick the model: PROVIDER/MODEL", false},
+	{"models", "Pick the model: PROVIDER/MODEL, for new sessions too; with here behind it, for this one alone", false},
 	{"effort", "Set how hard the model reasons", false},
 	{"think", "Set how hard the model reasons", false},
 	{"context", "Show what fills the model's window", false},

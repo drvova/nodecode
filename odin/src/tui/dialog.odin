@@ -860,6 +860,12 @@ dialog_key :: proc(app: ^App, key: Key) {
 		dialog_move(app, -max(int) / 2)
 	case key.code == .End:
 		dialog_move(app, max(int) / 2)
+	case d.kind == .Models && d.back == "" && key == FOR_THIS_SESSION:
+		if shown := fitting(d); d.at < len(shown) {
+			value := strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
+			close_dialog(app)
+			line(app, fmt.tprintf("/models %s here", value))
+		}
 	case d.kind == .Local && ctrl && key.r == 'x':
 		sync.atomic_store(&d.local.stop, true)
 	case (d.kind == .Exec || d.kind == .Execs) && (ctrl && key.r == 'x' || key.code == .Delete):
@@ -895,6 +901,10 @@ dialog_key :: proc(app: ^App, key: Key) {
 		}
 	}
 }
+
+// In the models: takes one, but not for the sessions to come.
+@(private)
+FOR_THIS_SESSION :: Key{.Rune, 't', {.Ctrl}}
 
 // A question may come up as the person types, whose Enter was not for it.
 @(private)
@@ -1815,6 +1825,9 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 		of(&hints, k.actions[.Rename], "rename")
 		of(&hints, k.actions[.Pin], "pin")
 	case .Models:
+		if d.back == "" {
+			append(&hints, hint(FOR_THIS_SESSION, "for this session"))
+		}
 		if len(providers_of(d)) > 1 {
 			append(&hints, hint({code = .Tab}, "provider"))
 		}

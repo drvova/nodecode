@@ -1,5 +1,6 @@
 package gateway
 
+import "../engine"
 import "../history"
 import "../home"
 import "../wire"
@@ -159,7 +160,43 @@ choose :: proc(live: ^Live, target: history.Target) -> (p: home.Provider, proble
 		return
 	}
 	context.allocator = runtime.heap_allocator()
-	return p, history.select(live.past, target)
+	return p, history.select(live.past, target, wanted(live, {}))
+}
+
+// LARGE is how many tokens a request reads that a person is to know of when
+// another model has none of them in its cache.
+@(private)
+LARGE :: 20_000
+
+@(private)
+read_anew :: proc(live: ^Live) -> string {
+	c := &live.conversation
+	occupied: int
+	{
+		sync.guard(&c.lock)
+		occupied = engine.occupancy(c, c.system)
+	}
+	return fmt.tprintf(" · the next request reads %dk tokens anew", occupied / 1000) if occupied >= LARGE else ""
+}
+
+// previous_model goes back to the model the session had before, for this session
+// alone. Asked again it returns.
+@(private)
+previous_model :: proc(live: ^Live) -> Answer {
+	target := history.earlier_model(live.past)
+	if target.model == "" {
+		return answered("this session has had no other model")
+	}
+	p, problem := choose(live, target)
+	if problem != "" && target.effort != "" {
+		// It may only think in other steps by now.
+		target.effort = ""
+		p, problem = choose(live, target)
+	}
+	if problem != "" {
+		return rejected("not_done", fmt.tprintf("%s/%s can no longer be used", target.provider, target.model))
+	}
+	return answered(fmt.tprintf("now %s/%s%s", p.id, p.model, read_anew(live)))
 }
 
 @(private)
@@ -243,10 +280,17 @@ list_models :: proc(g: ^Gateway) -> Answer {
 }
 
 // models_text is /models: a model by its name chooses it, here and for new
-// sessions; anything else is looked for among those there is a key for.
+// sessions, or with "here" behind it for this session alone; anything else is
+// looked for among those there is a key for.
 @(private)
-models_text :: proc(live: ^Live, args: string) -> string {
+models_text :: proc(live: ^Live, asked: string) -> string {
 	LIMIT :: 60
+	args, here := asked, false
+	if whole := strings.trim_space(strings.trim_suffix(asked, " here")); whole != asked && !strings.contains(whole, " ") {
+		if of, slash, name := strings.partition(whole, "/"); of != "" && slash != "" && name != "" {
+			args, here = whole, true
+		}
+	}
 	found, problem := offers(live.g)
 	if problem != "" {
 		return problem
@@ -272,6 +316,14 @@ models_text :: proc(live: ^Live, args: string) -> string {
 			return why
 		}
 		h: home.Home
+		if here {
+			start: home.Provider
+			if h, why = home.open(live.g.root); why == "" {
+				start, why = home.described(h)
+			}
+			others := fmt.tprintf("still begin with %s/%s", start.id, start.model) if why == "" else "have no model to begin with"
+			return fmt.tprintf("this session now uses %s/%s; new ones %s%s", p.id, p.model, others, read_anew(live))
+		}
 		if h, why = home.open(live.g.root); why == "" {
 			why = home.choose_default(h, p.id, p.model)
 		}

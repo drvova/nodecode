@@ -1158,6 +1158,7 @@ GUIDE := []Guide_Part{
 	}},
 	{"Models and settings", {
 		{command = "/models"},
+		{action = .Previous_Model},
 		{command = "/think", action = .Next_Effort},
 		{command = "/context"},
 		{command = "/evict"},
@@ -1685,6 +1686,8 @@ on_key :: proc(app: ^App, key: Key) {
 		open_tags(app)
 	case is(k, key, .Next_Effort):
 		next_effort(app)
+	case is(k, key, .Previous_Model):
+		send(app, .Line, "previous_model")
 	case is(k, key, .Retry):
 		line(app, "/retry")
 	case is(k, key, .Previous_Prompt):
