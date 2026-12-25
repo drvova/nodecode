@@ -2377,7 +2377,9 @@ on_news :: proc(at: cell.Moment) -> string {
 
 on_turn :: proc(turn: cell.Turn) {
 	if turn.cell == "crew" && !strings.has_prefix(turn.prompt, "It says") {
-		nc.session_prompt(cell.session(turn.session).parent, fmt.tprintf("It says: %v/%s/%d", turn.stage, turn.answer, len(turn.calls)))
+		if _, problem := nc.session_prompt(cell.session(turn.session).parent, fmt.tprintf("It says: %v/%s/%d", turn.stage, turn.answer, len(turn.calls))); problem != "" {
+			nc.notice(problem, .Warning)
+		}
 	}
 }
 """
@@ -5174,7 +5176,7 @@ def telegram(run, env, root):
     settings(root, telegram={"owner": 6})
     BotApi.write("still there")
     BotApi.said("I do not know you yet")
-    out = run(stdin=evaluate("nc.hear({room = \"5\", user = \"6\", id = \"1\", text = \"hi\"})"))
+    out = run(stdin=evaluate("_ = nc.hear({room = \"5\", user = \"6\", id = \"1\", text = \"hi\"})"))
     assert "speaks for a chat" in out.stdout, out
     settings(root, telegram={"pairing": "yes"})
     assert "pairing must be true or false" in run("cells", "telegram", "on").stdout

@@ -41,7 +41,7 @@ turn reads the number back from `nc.turn_about`, so the count outlasts a restart
 
 The cell in `cells/chrome` lets the model drive the operator's own, signed-in Chrome.
 The work is done by pi-chrome's MV3 extension, which is vendored unchanged from the Lisp
-cell in `browser-extension/`. `run` copies it to `~/.nodecode/chrome-extension/` when
+cell in `browser-extension/`. `on_start` copies it to `~/.nodecode/chrome-extension/` when
 the version there is another, and puts the secret beside it, readable by this account
 only. Both builds share that folder, so an extension that was loaded for the Lisp build
 goes on working.
@@ -109,7 +109,7 @@ holds, and forks and resumed sessions have it too.
 
 Prompts on a schedule. `cells/cron` keeps its jobs in `jobs.json` in its data folder,
 which is written whole to a file beside it and renamed before anything is done on the
-strength of it. One job, `every`, sleeps until the next job is due, 20 seconds at most,
+strength of it. One job, `every_tick`, sleeps until the next job is due, 20 seconds at most,
 and is woken by a change, a check that ended or a turn that did. `schedule.odin` and
 `zone.odin` are pure: the moment and the zone are passed in, and the tests go by that.
 
