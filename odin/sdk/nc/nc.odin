@@ -512,7 +512,7 @@ socket_close :: proc(s: Socket) {
 	request(.Socket_Close, fmt.tprint(int(s)))
 }
 
-// A cell whose cell.json says "channel": true joins nodecode to a chat. It
+// A cell with @(channel = "its secrets") joins nodecode to a chat. It
 // carries messages: who may talk, which session a room is and what is answered
 // are nodecode's, by the access settings that every channel has.
 
@@ -694,7 +694,7 @@ cells :: proc() -> string {
 	return request(.Cells)
 }
 
-// cell_make begins a cell: a folder with its cell.json and first file.
+// cell_make begins a cell: a folder with its first file.
 cell_make :: proc(name, sentence: string) -> string {
 	return request(.Cell_Make, name, sentence)
 }
@@ -707,7 +707,7 @@ cell_port :: proc(folder: string, name := "") -> string {
 }
 
 // cell_agree shows the operator what a cell is to do, in plain words that come
-// from its cell.json, and waits for their yes. After it cell_on holds the cell to
+// from its declarations, and waits for their yes. After it cell_on holds the cell to
 // what they read.
 @(require_results)
 cell_agree :: proc(name: string) -> string {
