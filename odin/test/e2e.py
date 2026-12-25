@@ -554,11 +554,11 @@ def screen(run, env, root):
     term.keys("thinker\r")
     term.until("> thinker >")
     # A level harder with each press, then the default again.
-    for shown in ("off · thinker fake", "low · thinker fake", "high · thinker fake"):
+    for shown in ("○ off > thinker", "◑ low > thinker", "◉ high > thinker"):
         term.keys("\x1b[Z")
         term.until(shown)
     term.keys("\x1b[Z")
-    term.gone("high · thinker fake")
+    term.gone("high > thinker")
     # A draft that was cleared comes back.
     term.keys("half a thought")
     term.until("half a thought")
