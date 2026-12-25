@@ -13,37 +13,27 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
-
-ended: bool
 
 // A command is answered within 30 seconds, and a tool within 10 minutes.
 COMMAND_TIME :: 24 * time.Second
 TOOL_TIME :: 5 * time.Minute
 
-run :: proc() {
+// every_refresh reads the feed once its hours are over. The setting is
+// looked at each minute, so that a change of it counts before they are.
+every_refresh :: proc() {
+	@(static) read: time.Tick
 	context.allocator = context.temp_allocator
-	for !sync.atomic_load(&ended) {
-		refresh()
-		read := time.tick_now()
-		wait := hours()
-		for tenths := 1; !sync.atomic_load(&ended) && time.tick_since(read) < wait; tenths += 1 {
-			time.sleep(100 * time.Millisecond)
-			if tenths % 600 == 0 {
-				free_all(context.temp_allocator)
-				wait = hours()
-			}
-		}
-		free_all(context.temp_allocator)
+	if read != {} && time.tick_since(read) < time.Duration(own.settings().refresh_hours) * time.Hour {
+		return
 	}
+	refresh()
+	read = time.tick_now()
 }
 
-hours :: proc() -> time.Duration {
-	return time.Duration(own.settings().refresh_hours) * time.Hour
-}
-
-stop :: proc() {
-	sync.atomic_store(&ended, true)
+// on_stop waits for the programs of the checks, which end by themselves then.
+on_stop :: proc() {
 	for sync.atomic_load(&in_flight) > 0 {
 		time.sleep(5 * time.Millisecond)
 	}
@@ -55,19 +45,22 @@ refresh :: proc() {
 	take(&latest, url, r.status, r.body, r.failure, time.now())
 }
 
-tool_security :: proc(call: own.Security_Call) -> string {
+security_report :: proc(call: own.Security_Report) -> cell.Answer {
 	context.allocator = context.temp_allocator
-	dir, host := call.dir.? or_else "", call.host.? or_else ""
-	switch call.action {
-	case "report":
-		return checked(dir, host, TOOL_TIME)
-	case "show":
-		return show(current(&latest), call.id.? or_else "", here(dir, host, 0))
-	}
+	return checked(call.dir.? or_else "", call.host.? or_else "", TOOL_TIME)
+}
+
+security_show :: proc(call: own.Security_Show) -> cell.Answer {
+	context.allocator = context.temp_allocator
+	return show(current(&latest), call.id, here(call.dir.? or_else "", call.host.? or_else "", 0))
+}
+
+security_list :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
 	return list(current(&latest))
 }
 
-command_security :: proc(args: string) -> string {
+command_security :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	words := strings.fields(args)
 	if len(words) == 0 {
@@ -153,7 +146,7 @@ run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
 	job.directory = strings.clone(nc.data(), heap)
 	job.limit = min(limit, PROGRAM_TIME)
 	sync.atomic_add(&in_flight, 1)
-	if sync.atomic_load(&ended) || thread.create_and_start_with_poly_data(job, proc(job: ^Job) {
+	if cell.ending() || thread.create_and_start_with_poly_data(job, proc(job: ^Job) {
 			perform(job)
 			sync.atomic_store(&job.done, true)
 			sync.atomic_sub(&in_flight, 1)

@@ -11,5 +11,6 @@
     "budget_calls": {"type": "integer", "minimum": 0, "doc": "how many calls a reflection may make; without it, any"},
     "budget_tokens": {"type": "integer", "minimum": 1, "doc": "tokens a reflection may spend, input and output, reads of the cache free; without it, any"}
   },
-  "commands": {"experience": "What reflections there were; on, off or auto for this session, and reflect for its last turn now"}
+  "commands": {"experience": "What reflections there were; on, off or auto for this session, and reflect for its last turn now"},
+  "on": ["start", "run", "stop", "call", "news", "turn"]
 }

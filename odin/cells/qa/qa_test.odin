@@ -2,16 +2,23 @@ package qa
 
 import "core:strings"
 import "core:testing"
+import "nodecode:cell"
 import "nodecode:wire"
 
 @(test)
 test_a_page_has_counts_and_no_text :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	SECRET :: "SECRET"
-	turn, _ := wire.parse(`{"id":"t-SECRET","session":"s-SECRET","stage":"completed","cell":"","prompt":"SECRET","answer":"SECRET","reason":"","began":"2026-01-02T00:00:00.000Z","ended":"2026-01-02T00:01:00.000Z",
-		"rounds":[{"provider":"p","model":"a/b","milliseconds":5,"input":1400,"output":499,"cache_read":1500,"cache_write":7},{"provider":"p","model":"a/b","milliseconds":5,"input":200,"output":0,"cache_read":0,"cache_write":0},{"provider":"p","model":"/home/SECRET/m.gguf","milliseconds":5,"input":0,"output":0,"cache_read":0,"cache_write":0}],
-		"calls":[{"tool":"eval","milliseconds":30,"failed":true},{"tool":"eval","milliseconds":10,"failed":false},{"tool":"eval","milliseconds":20,"failed":false},{"tool":"cat /SECRET","milliseconds":1,"failed":true}]}`)
-	failed, _ := wire.parse(`{"stage":"failed","reason":"SECRET","ended":"2026-01-01T00:01:00.000Z"}`)
+	turn := cell.Turn {
+		id = "t-SECRET", session = "s-SECRET", stage = .Completed, prompt = SECRET, answer = SECRET, began = "2026-01-02T00:00:00.000Z", ended = "2026-01-02T00:01:00.000Z",
+		rounds = {
+			{provider = "p", model = "a/b", milliseconds = 5, input = 1400, output = 499, cache_read = 1500, cache_write = 7},
+			{provider = "p", model = "a/b", milliseconds = 5, input = 200},
+			{provider = "p", model = "/home/SECRET/m.gguf", milliseconds = 5},
+		},
+		calls = {{"eval", 30, true}, {"eval", 10, false}, {"eval", 20, false}, {"cat /SECRET", 1, true}},
+	}
+	failed := cell.Turn{stage = .Failed, reason = SECRET, ended = "2026-01-01T00:01:00.000Z"}
 	version = "nodecode-odin 1"
 	notes := []Note{{at = "2026-01-03T00:00:00.000Z", tool = "eval", symptom = "timeout", note = SECRET, session = SECRET, id = SECRET}, {at = "2026-01-01T00:00:00.000Z", tool = "eval", symptom = "timeout"}, {tool = "read ~/SECRET", symptom = "other"}}
 	window := Window{since = "2026-01-01T00:00:00.000Z", nonce = "n"}

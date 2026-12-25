@@ -19,5 +19,7 @@
         "required": ["tool", "symptom"]
       }
     }
-  }
+  },
+  "on": ["start", "turn"],
+  "every": {"look": "5s"}
 }

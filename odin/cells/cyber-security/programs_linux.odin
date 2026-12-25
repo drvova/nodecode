@@ -4,9 +4,9 @@ import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sync"
 import "core:sys/posix"
 import "core:time"
+import "nodecode:cell"
 
 Lookup :: enum {
 	Missing,
@@ -102,7 +102,7 @@ perform :: proc(job: ^Job) {
 			exited, exited_at = true, time.tick_now()
 		}
 		switch {
-		case sync.atomic_load(&ended):
+		case cell.ending():
 			job.problem = "the cell was turned off"
 		case time.tick_since(began) > job.limit:
 			job.problem = "it took too long"

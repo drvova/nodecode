@@ -3,8 +3,8 @@ package cyber_security
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sync"
 import "core:time"
+import "nodecode:cell"
 
 Lookup :: enum {
 	Missing,
@@ -92,7 +92,7 @@ perform :: proc(job: ^Job) {
 		case waited != .Timeout:
 			job.problem = "it was lost"
 			return
-		case sync.atomic_load(&ended):
+		case cell.ending():
 			job.problem = "the cell was turned off"
 		case time.tick_since(began) > job.limit:
 			job.problem = "it took too long"

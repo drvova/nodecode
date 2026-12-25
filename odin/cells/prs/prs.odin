@@ -12,6 +12,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -21,33 +22,35 @@ import "nodecode:wire"
 // Guards what is kept: the listings, what is known of heads, the admissions and
 // the preparation. It is held to copy, never across a call of nc or a program.
 lock: sync.Mutex
-ended: bool
-// Somebody wants GitHub asked now.
-poked: bool
+// Whether the admissions could be read. Without them a head could be given a
+// second turn, so nothing is watched. It is for the cell's own thread.
+watching: bool
 
-run :: proc() {
+on_start :: proc() {
 	context.allocator = context.temp_allocator
-	if problem := load_admissions(); problem != nil {
-		// Without them a head could be given a second turn.
+	problem := load_admissions()
+	if watching = problem == nil; !watching {
 		nc.notice(fmt.tprintf("nothing is watched: %s", problem), .Error, key = "watch")
-		return
-	}
-	next: time.Tick
-	for !sync.atomic_load(&ended) {
-		free_all(context.temp_allocator)
-		if sync.atomic_exchange(&poked, false) || time.tick_diff(next, time.tick_now()) >= 0 {
-			poll()
-			next = time.tick_add(time.tick_now(), time.Duration(own.settings().poll_seconds) * time.Second)
-		}
-		end_overdue()
-		time.sleep(200 * time.Millisecond)
 	}
 }
 
-// stop ends the turns that rank too: without the cell nothing holds their
+every_poll :: proc() {
+	context.allocator = context.temp_allocator
+	if watching {
+		poll()
+	}
+}
+
+every_end_overdue :: proc() {
+	context.allocator = context.temp_allocator
+	if watching {
+		end_overdue()
+	}
+}
+
+// on_stop ends the turns that rank too: without the cell nothing holds their
 // sessions to judging.
-stop :: proc() {
-	sync.atomic_store(&ended, true)
+on_stop :: proc() {
 	@(static) halted: bool
 	thread.create_and_start(proc() {
 		context.allocator = context.temp_allocator
@@ -75,30 +78,25 @@ drop :: proc(text: string) {
 // begun_by is the cell that began a session, or the one its fork is of; empty for
 // an operator's.
 begun_by :: proc(session: string) -> string {
-	at := session
-	for at != "" {
-		about, _ := wire.parse(nc.session_about(at))
-		if cell := wire.str(about, "cell"); cell != "" {
-			return cell
+	for at := session; at != ""; {
+		about := cell.session(at)
+		if about.cell != "" || !about.apart {
+			return about.cell
 		}
-		if apart, _ := wire.at(about, "apart").(bool); !apart {
-			return ""
-		}
-		at = wire.str(about, "parent")
+		at = about.parent
 	}
 	return ""
 }
 
-// hook_tool keeps a pull request's own session to judging: its text may talk the
+// on_call keeps a pull request's own session to judging: its text may talk the
 // model into anything, and this is where that ends.
-hook_tool :: proc(call: string) -> string {
+on_call :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
 	if begun_by(nc.session()) != "prs" {
 		return ""
 	}
-	said, _ := wire.parse(call)
-	arguments, _ := wire.parse(wire.str(said, "arguments"))
-	return unjudging(wire.str(said, "tool"), wire.str(arguments, "action"))
+	arguments, _ := wire.parse(call.arguments)
+	return unjudging(call.tool, wire.str(arguments, "action"))
 }
 
 // unjudging is why a call has no place in a pull request's session.
@@ -112,68 +110,101 @@ unjudging :: proc(tool, action: string) -> string {
 	return "a pull request's session only judges: it may call prs with show, queue or rank, and nothing else"
 }
 
-// hook_turn hears that a rank turn ended, so that another may begin.
-hook_turn :: proc(turn: string) -> string {
+// on_turn hears that a rank turn ended, so that another may begin.
+on_turn :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
-	about, _ := wire.parse(turn)
-	if wire.str(about, "cell") == "prs" {
-		settle(wire.str(about, "session"))
+	if turn.cell == "prs" {
+		settle(turn.session)
 	}
-	return ""
 }
 
-tool_prs :: proc(call: own.Prs_Call) -> string {
+prs_queue :: proc(call: own.Prs_Queue) -> cell.Answer {
 	context.allocator = context.temp_allocator
-	said, problem := answered(call)
-	return hidden(fmt.tprintf("ERROR: %s", problem) if problem != nil else said)
+	repo, _, _, problem := placed(call.repo.? or_else "", 0)
+	if repo != "" {
+		repo, problem = named(repo)
+	}
+	said: string
+	if problem == nil {
+		said, problem = queue({repo} if repo != "" else own.settings().repos)
+	}
+	return told(said, problem)
 }
 
-answered :: proc(call: own.Prs_Call) -> (said: string, problem: Problem) {
+prs_show :: proc(call: own.Prs_Show) -> cell.Answer {
+	context.allocator = context.temp_allocator
+	repo, n, _, problem := meant(call.repo.? or_else "", call.number.? or_else 0)
+	said: string
+	if problem == nil {
+		said, problem = show(repo, n, TOOL_DIFF)
+	}
+	return told(fenced(said), problem)
+}
+
+prs_rank :: proc(call: own.Prs_Rank) -> cell.Answer {
+	context.allocator = context.temp_allocator
+	repo, n, head, problem := meant(call.repo.? or_else "", call.number.? or_else 0)
+	said: string
+	if problem == nil {
+		said, problem = rank(repo, n, call, head)
+	}
+	return told(said, problem)
+}
+
+prs_prep :: proc(call: own.Prs_Prep) -> cell.Answer {
+	context.allocator = context.temp_allocator
+	if by := begun_by(nc.session()); by != "" {
+		return cell.wrong("prep runs a stranger's code, so it is the operator's: this session was begun by the cell %s, and nobody looks on", by)
+	}
+	repo, problem := named(call.repo.? or_else "")
+	said: string
+	if problem == nil {
+		said, problem = prepared(repo, call.number)
+	}
+	return told(said, problem)
+}
+
+told :: proc(said: string, problem: Problem) -> cell.Answer {
+	return cell.answer(hidden(said), hidden(problem.? or_else ""))
+}
+
+// placed is what a call names, or in a pull request's own session that one, and
+// the head it was given there. Such a session judges the one it is for: what a
+// stranger wrote there must not reach what the token reads or writes elsewhere.
+placed :: proc(repo: string, n: int) -> (its_repo: string, its_n: int, head: string, problem: Problem) {
 	session := nc.session()
-	by := begun_by(session)
-	repo := call.repo.? or_else ""
-	n := call.number.? or_else 0
-	if by == "prs" {
-		// It judges the one it is for: what a stranger wrote there must not reach
-		// what the token reads or writes elsewhere.
-		mine, found := admission_of(session)
-		if !found {
-			return "", "this session is no pull request's any more"
-		}
-		if repo != "" && repo != mine.repo || n != 0 && n != mine.n {
-			return "", fmt.tprintf("this session is for %s alone", mine.key)
-		}
-		repo, n = mine.repo, mine.n
-		if call.action == "rank" {
-			return rank(repo, n, call, mine.sha)
-		}
+	if begun_by(session) != "prs" {
+		return repo, n, "", nil
 	}
-	if repo == "" && call.action == "queue" {
-		return queue(own.settings().repos)
+	mine, found := admission_of(session)
+	if !found {
+		return "", 0, "", "this session is no pull request's any more"
 	}
-	if repo == "" {
+	if repo != "" && repo != mine.repo || n != 0 && n != mine.n {
+		return "", 0, "", fmt.tprintf("this session is for %s alone", mine.key)
+	}
+	return mine.repo, mine.n, mine.sha, nil
+}
+
+// meant is the pull request that a call is about.
+meant :: proc(given: string, number: int) -> (repo: string, n: int, head: string, problem: Problem) {
+	repo, n, head = placed(given, number) or_return
+	repo = named(repo) or_return
+	if n == 0 {
+		problem = "it needs the number of a pull request"
+	}
+	return
+}
+
+// named is a repository as it was given, or the one that is watched.
+named :: proc(given: string) -> (repo: string, problem: Problem) {
+	if repo = given; repo == "" {
 		repo = only_repo() or_return
 	}
 	if !is_repo(repo) {
 		return "", fmt.tprintf("a repository is owner/name, not %q", repo)
 	}
-	if call.action == "queue" {
-		return queue({repo})
-	}
-	if n == 0 {
-		return "", fmt.tprintf("%s needs the number of a pull request", call.action)
-	}
-	switch call.action {
-	case "show":
-		dossier := show(repo, n, TOOL_DIFF) or_return
-		return fenced(dossier), nil
-	case "rank":
-		return rank(repo, n, call)
-	}
-	if by != "" {
-		return "", fmt.tprintf("prep runs a stranger's code, so it is the operator's: this session was begun by the cell %s, and nobody looks on", by)
-	}
-	return prepared(repo, n)
+	return
 }
 
 // only_repo is the one that is watched, for who names none.
@@ -216,7 +247,7 @@ hidden :: proc(text: string) -> string {
 	return clean
 }
 
-command_prs :: proc(args: string) -> string {
+command_prs :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	words := strings.fields(args)
 	verb := words[0] if len(words) > 0 else ""
@@ -227,28 +258,22 @@ command_prs :: proc(args: string) -> string {
 		if len(own.settings().repos) == 0 {
 			return UNWATCHED
 		}
-		sync.atomic_store(&poked, true)
+		own.again(.poll)
 		return "GitHub is being asked; /prs then shows what there is"
 	case "prep":
 		if len(words) == 1 {
 			return hidden(last_preparation())
 		}
 		n, is_number := strconv.parse_int(strings.trim_prefix(words[1], "#"), 10)
-		repo := words[2] if len(words) > 2 else ""
-		problem: Problem
-		if repo == "" {
-			repo, problem = only_repo()
-		}
-		switch {
-		case !is_number || n < 1 || len(words) > 3:
+		if !is_number || n < 1 || len(words) > 3 {
 			return "/prs prep N [owner/name]"
-		case problem != nil:
-			return problem.?
-		case !is_repo(repo):
-			return fmt.tprintf("a repository is owner/name, not %q", repo)
 		}
-		if problem = prepare(repo, n, tell = true); problem != nil {
-			return problem.?
+		repo, problem := named(words[2] if len(words) > 2 else "")
+		if problem == nil {
+			problem = prepare(repo, n, tell = true)
+		}
+		if problem != nil {
+			return cell.Problem{problem.?}
 		}
 		return fmt.tprintf("%s is being rebased and checked; a notice says when, and /prs prep how it went", key_of(repo, n))
 	}
@@ -295,18 +320,5 @@ state :: proc() -> string {
 
 // line_of is a text as one line of at most so many bytes.
 line_of :: proc(text: string, most: int) -> string {
-	line := strings.join(strings.fields(text), " ")
-	return line if len(line) <= most else fmt.tprintf("%s…", cut(line, most))
-}
-
-// cut is the head of a text, whole characters.
-cut :: proc(text: string, most: int) -> string {
-	if len(text) <= most {
-		return text
-	}
-	at := most
-	for at > 0 && text[at] & 0xc0 == 0x80 {
-		at -= 1
-	}
-	return text[:at]
+	return cell.clip(cell.one_line(text), most, "…")
 }

@@ -398,6 +398,8 @@ started :: proc() {
 // halt ends the thread. stop is called at once: it may be what lets a round end.
 halt :: proc(stop: proc(), served: bool) {
 	sync.atomic_store(&leaving, true)
+	// stop's own time counts too.
+	until := time.tick_add(time.tick_now(), END_LIMIT)
 	{
 		sync.guard(&lock)
 		sync.cond_broadcast(&moved)
@@ -406,7 +408,7 @@ halt :: proc(stop: proc(), served: bool) {
 		stop()
 	}
 	if served {
-		await(&over, time.tick_add(time.tick_now(), END_LIMIT))
+		await(&over, until)
 	}
 }
 

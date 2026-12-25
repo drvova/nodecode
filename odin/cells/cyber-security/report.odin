@@ -3,6 +3,7 @@ package cyber_security
 import "core:fmt"
 import "core:slice"
 import "core:strings"
+import "nodecode:cell"
 import "nodecode:wire"
 
 Row :: struct {
@@ -219,7 +220,6 @@ command :: proc(b: ^strings.Builder, words: []string, m: ^Machine) {
 			strings.write_string(b, word)
 			continue
 		}
-		quoted, _ := strings.replace_all(word, "'", `'\''`)
-		fmt.sbprintf(b, "'%s'", quoted)
+		strings.write_string(b, cell.shell_word(word))
 	}
 }

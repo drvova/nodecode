@@ -9,6 +9,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 
 // A pull request is prepared on a thread of its own, one at a time: its checks
@@ -38,7 +39,7 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 		}
 		return fmt.tprintf("%s is being prepared; one at a time", key_of(p.repo, p.n))
 	}
-	if sync.atomic_load(&ended) {
+	if cell.ending() {
 		return "the cell is being turned off"
 	}
 	drop(p.repo)
@@ -59,7 +60,7 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 		{
 			sync.guard(&lock)
 			p.report = kept(report)
-			tell = p.tell && !sync.atomic_load(&ended)
+			tell = p.tell && !cell.ending()
 		}
 		if tell {
 			nc.notice(fmt.tprintf("%s\n/prs prep shows the whole of it", line_of(report, 300)))
@@ -187,7 +188,7 @@ git :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) 
 	perform(&job)
 	output = string(job.output[:])
 	if job.problem != "" || job.code != 0 {
-		return output, fmt.tprintf("git %s: %s: %s", strings.join(words, " "), job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), strings.trim_space(cut(output, 2000)))
+		return output, fmt.tprintf("git %s: %s: %s", strings.join(words, " "), job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), strings.trim_space(cell.clip(output, 2000, "")))
 	}
 	return
 }
@@ -210,7 +211,7 @@ checked :: proc(dir, command: string, limit: time.Duration) -> string {
 	fmt.sbprintf(&b, "FAIL  %s (%s, %s)", command, job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), took)
 	lines := strings.split_lines(strings.trim_space(string(job.output[:])))
 	for line in lines[max(0, len(lines) - 20):] {
-		fmt.sbprintf(&b, "\n      %s", cut(strings.trim_right(line, "\r"), 500))
+		fmt.sbprintf(&b, "\n      %s", cell.clip(strings.trim_right(line, "\r"), 500, ""))
 	}
 	return strings.to_string(b)
 }
@@ -242,7 +243,7 @@ environment :: proc(for_git := false) -> []string {
 // overdue is why a job must end now, if it must.
 overdue :: proc(job: ^Job, began: time.Tick) -> string {
 	switch {
-	case sync.atomic_load(&ended):
+	case cell.ending():
 		return "the cell was turned off"
 	case time.tick_since(began) > job.limit:
 		return "timed out"
