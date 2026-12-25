@@ -168,9 +168,9 @@ learned_window :: proc(log: ^store.Store, p: ^home.Provider) -> (problem: string
 }
 
 // shown is the events the session shows past a seq: what its messages, calls
-// and turns' ends were, in order.
+// and turns' ends were, and what else those turns changed, in order.
 shown :: proc(s: ^Session, after: int) -> (found: []store.Event, problem: string) {
-	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "'"); problem != "" {
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "', '" + CHANGED + "'"); problem != "" {
 		return
 	}
 	from := 0
@@ -200,7 +200,7 @@ preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) 
 	}
 	p.folder = s.folder
 	found: []store.Event
-	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + RESULT + "', '" + FAILED + "'"); problem != "" {
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + RESULT + "', '" + CHANGED + "', '" + FAILED + "'"); problem != "" {
 		return
 	}
 	for event in found {
@@ -216,9 +216,9 @@ preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) 
 			p.answer = event.text if event.text != "" else p.answer
 		case FAILED:
 			p.problem = event.text
-		case RESULT:
+		case RESULT, CHANGED:
 			steps: for step in wire.array(about, "steps") {
-				if kind := wire.str(step, "kind"); kind != "edited" && kind != "created" {
+				if kind := wire.str(step, "kind"); kind != "edited" && kind != "created" && kind != "deleted" {
 					continue
 				}
 				path := wire.str(step, "what")

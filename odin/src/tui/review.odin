@@ -18,6 +18,8 @@ Review_Kind :: enum {
 	Code,
 	// Lines left out, or not kept.
 	Gap,
+	// What is said of files that are not listed.
+	Told,
 	// One of a plan's; its text is that step's.
 	Step,
 	// A line of an answer, as it was written.
@@ -162,10 +164,11 @@ quoted_line :: proc(line: Review_Line) -> string {
 read_review :: proc(v: ^Review, rows: []^Row) {
 	context.allocator = virtual.arena_allocator(&v.memory)
 	Edit :: struct {
-		step: Step,
-		turn: int,
+		step:  Step,
+		turn:  int,
 		asked: string,
 	}
+	unlisted := make([dynamic]Review_Line, context.temp_allocator)
 	files := make([dynamic]string)
 	edits := make([dynamic][dynamic]Edit, context.temp_allocator)
 	turn, asked := 0, ""
@@ -174,11 +177,17 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 			turn += 1
 			asked = strings.clone(one_line(strings.to_string(row.text)))
 		}
-		if row.kind != .Call {
+		why := asked
+		if row.kind == .Beside {
+			why = CHANGED_BESIDE
+			if row.unlisted > 0 {
+				append(&unlisted, Review_Line{kind = .Told, file = -1, turn = turn, text = fmt.aprintf("%d more file%s %s", row.unlisted, "" if row.unlisted == 1 else "s", CHANGED_BESIDE)})
+			}
+		} else if row.kind != .Call {
 			continue
 		}
 		for step in row.steps {
-			if step.kind != .Edited && step.kind != .Created {
+			if step.kind != .Edited && step.kind != .Created && step.kind != .Deleted {
 				continue
 			}
 			at := -1
@@ -190,7 +199,7 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 				append(&files, strings.clone(step.what))
 				append(&edits, make([dynamic]Edit, context.temp_allocator))
 			}
-			append(&edits[at], Edit{step, turn, asked})
+			append(&edits[at], Edit{step, turn, why})
 			v.last_turn = turn
 		}
 	}
@@ -200,7 +209,11 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 		append(&lines, Review_Line{kind = .File, file = i, turn = edits[i][len(edits[i]) - 1].turn, text = file})
 		for edit in edits[i] {
 			about := Review_Line{kind = .Change, file = i, turn = edit.turn, added = edit.step.added, removed = edit.step.removed}
-			about.text = edit.asked if edit.step.kind == .Edited else fmt.aprintf("new file · %s", edit.asked) if edit.asked != "" else "new file"
+			about.text = edit.asked
+			if edit.step.kind != .Edited {
+				became := "new file" if edit.step.kind == .Created else "deleted"
+				about.text = fmt.aprintf("%s · %s", became, edit.asked) if edit.asked != "" else became
+			}
 			append(&lines, about)
 			kept, first := 0, len(lines)
 			diff := diff_lines(strings.clone(edit.step.diff))
@@ -227,6 +240,7 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 			}
 		}
 	}
+	append(&lines, ..unlisted[:])
 	for &line, i in lines {
 		line.places[0] = i
 		if line.kind != .Code && line.kind != .Gap || line.text != "" {
@@ -651,6 +665,11 @@ line_rows :: proc(app: ^App, n: int, line: Review_Line, width: int) -> []Line {
 		} else {
 			append(&rows, Line{spans = one(fitted(fmt.tprintf("       … %s", line.text), width - 1), muted)})
 		}
+	case .Told:
+		if n > 0 {
+			append(&rows, Line{})
+		}
+		append(&rows, ..wrap(one(tabs(line.text), muted), width - 1))
 	case .Step:
 		mark, tone, text := plan_mark(n, app.plan.done, app.busy)
 		head := with(one(fmt.tprintf("  %s ", mark), {fg = p[tone].fg}), {fmt.tprintf("%2d  ", n + 1), muted})

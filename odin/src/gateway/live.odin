@@ -368,6 +368,8 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		if _, _, undo_problem := history.undo(live.past); undo_problem == "" {
 			remember(live)
 		}
+	} else {
+		history.find_changes(live.past, &live.g.stopping)
 	}
 	sync.guard(&live.lock)
 	if !live.told && !sync.atomic_load(&live.g.stopping) {

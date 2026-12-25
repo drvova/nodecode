@@ -78,6 +78,9 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 			wire.member(&b, "steps")
 			wire.encode(&b, wire.at(about, "steps"))
 		}
+	case history.CHANGED:
+		wire.member(&b, "steps")
+		wire.encode(&b, wire.at(about, "steps"))
 	case history.FAILED:
 		wire.str_member(&b, "detail", event.text)
 	case history.COMPLETED, history.CANCELLED:

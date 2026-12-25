@@ -2,6 +2,8 @@ package organism
 
 import "../wire"
 import "base:runtime"
+import "core:crypto/legacy/sha1"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
@@ -34,6 +36,8 @@ Step :: struct {
 	added, removed: int,
 	// Edited, Created: hunks as diff -u writes them, cut to DIFF_LINES.
 	diff:           string,
+	// Likewise: what the file held before and after, as git names contents.
+	was, left:      string,
 	exit_code:      int,
 	done:           int,
 	took:           time.Duration,
@@ -61,6 +65,9 @@ did :: proc(e: ^Eval, step: Step) {
 	if len(seat.steps) >= MOST_STEPS && step.kind != .Failed {
 		seat.unlisted += 1
 		delete(step.diff)
+		if step.left != "" {
+			append(&seat.wrote, [3]string{strings.clone(step.what), step.was, step.left})
+		}
 		return
 	}
 	step := step
@@ -77,7 +84,29 @@ did_run :: proc(e: ^Eval, command: string, exit_code: int, took: time.Duration) 
 @(private)
 did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 	diff, added, removed := line_diff(old, new)
-	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff})
+	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else blob_id(old), left = blob_id(new)})
+}
+
+// blob_id is the name git has for a file with these bytes.
+@(private)
+blob_id :: proc(text: string) -> string {
+	c: sha1.Context
+	sha1.init(&c)
+	sha1.update(&c, transmute([]byte)fmt.tprintf("blob %d\x00", len(text)))
+	sha1.update(&c, transmute([]byte)text)
+	digest: [sha1.DIGEST_SIZE]byte
+	sha1.final(&c, digest[:])
+	return string(hex.encode(digest[:]))
+}
+
+@(private)
+write_ids :: proc(b: ^strings.Builder, was, left: string) {
+	if was != "" {
+		wire.str_member(b, "was", was)
+	}
+	wire.str_member(b, "left", left)
+	delete(was)
+	delete(left)
 }
 
 @(private)
@@ -154,6 +183,7 @@ stepped :: proc(seat: ^Seat) -> string {
 			wire.raw_member(&b, "added", fmt.tprint(step.added))
 			wire.raw_member(&b, "removed", fmt.tprint(step.removed))
 			wire.str_member(&b, "diff", step.diff)
+			write_ids(&b, step.was, step.left)
 		case .Ran:
 			wire.raw_member(&b, "exit", fmt.tprint(step.exit_code))
 			fallthrough
@@ -166,10 +196,21 @@ stepped :: proc(seat: ^Seat) -> string {
 	}
 	if seat.unlisted > 0 {
 		wire.comma(&b)
-		fmt.sbprintf(&b, `{{"kind":"more","count":%d}}`, seat.unlisted)
+		// The files among them are named, for whoever asks what was edited.
+		fmt.sbprintf(&b, `{{"kind":"more","count":%d,"wrote":[`, seat.unlisted)
+		for file in seat.wrote {
+			wire.comma(&b)
+			strings.write_byte(&b, '{')
+			wire.str_member(&b, "what", file[0])
+			write_ids(&b, file[1], file[2])
+			strings.write_byte(&b, '}')
+			delete(file[0])
+		}
+		strings.write_string(&b, "]}")
 	}
 	strings.write_byte(&b, ']')
 	clear(&seat.steps)
+	clear(&seat.wrote)
 	seat.unlisted = 0
 	return strings.to_string(b)
 }

@@ -189,7 +189,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 			row.regions = make([]Region, 1)
 			row.regions[0] = {spans_width(spans[:]) - wide, 0, wide, 1, .Press, 0, {code = .Escape}}
 		}
-	} else if again := app.keys.actions[.Retry]; len(again) > 0 && len(app.rows) > 0 && app.rows[len(app.rows) - 1].kind == .Ended {
+	} else if again := app.keys.actions[.Retry]; len(again) > 0 && ended_early(&app.transcript) {
 		append(&spans, Span{fmt.tprintf("  %s", titled(chord_of(again[0]))), {fg = p[.Accent].fg}}, Span{" to retry", muted})
 		row.regions = make([]Region, 1)
 		row.regions[0] = {1, 0, spans_width(spans[:]), 1, .Press, 0, again[0]}

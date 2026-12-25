@@ -895,6 +895,28 @@ def plan(run, env, root):
     assert "- sides.txt:2 (removed) `old`: keep it" in shown and "- sides.txt:3 `more`: why more" in shown, shown
     term.keys("\x03")
     term.gone("why more")
+
+    # What a command changed is a line behind the turn's end, in a session that is
+    # opened again too, and no request has it.
+    term.keys(evaluate('nc.sh("sed -i s/new/newer/ sides.txt; printf 1 > by\\\\ hand")') + "\r")
+    folded = "▸ 2 files changed during this turn"
+    term.until(folded)
+    term.keys("\x04")
+    session = term.leave().split("nodecode-odin resume ")[1].split()[0]
+    term = Screen(env, work, "resume", session, width=120)
+    term.click(*term.find(folded))
+    term.until("▾ 2 files")
+    term.keys("\x1b[6~")
+    shown = term.until(lambda text: "Created by hand +1" in text and "Edited sides.txt +1 −1" in text)
+    assert "changed during this turn, not by an edit" in shown and "+ newer" in shown, shown
+    term.keys("go on\r")
+    term.until("heard: go on")
+    assert "during this turn" not in json.dumps(Provider.asked[-1]) and "newer\\n" not in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    term.keys("/review\r")
+    term.until("by hand")
+    term.until("new file · changed during this turn, not by an edit")
+    term.keys(ESC)
+    term.gone("esc close")
     term.keys("\x04")
     term.leave()
 

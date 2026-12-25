@@ -513,7 +513,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.activity, "answering")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
-	case .Plan:
+	case .Plan, .Changed:
 	case .Rows:
 		keep(&app.status, event.text)
 		return

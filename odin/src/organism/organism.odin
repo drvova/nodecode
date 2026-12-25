@@ -128,6 +128,9 @@ Seat :: struct {
 	// What they did, likewise, and how much of it is only counted.
 	steps:    [dynamic]Step,
 	unlisted: int,
+	// Of what is only counted, the files that were written: which, and what they
+	// held before and after.
+	wrote:    [dynamic][3]string,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called

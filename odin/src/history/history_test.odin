@@ -3,6 +3,9 @@ package history
 import "../engine"
 import "../snapshot"
 import "../store"
+import "../wire"
+import "core:crypto/legacy/sha1"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -248,6 +251,103 @@ files_stay_where_the_conversation_left_them :: proc(t: ^testing.T) {
 	move, _, problem = undo(s)
 	testing.expect_value(t, move.note, "files were not touched: off")
 	stands(t, s, "one two ", "three", "one two three ")
+}
+
+@(test)
+what_no_step_tells_of_is_found_after_the_turn :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-history-*", context.allocator)
+	defer os.remove_all(root)
+	put :: proc(s: ^Session, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", s.folder, name), text) == nil)
+	}
+	id :: proc(text: string) -> string {
+		digest: [20]byte
+		c: sha1.Context
+		sha1.init(&c)
+		sha1.update(&c, transmute([]byte)fmt.tprintf("blob %d\x00%s", len(text), text))
+		sha1.final(&c, digest[:])
+		return string(hex.encode(digest[:]))
+	}
+	log, s := fresh(t)
+	defer store.close(log)
+	s.folder = fmt.tprintf("%s/work", root)
+	os.make_directory(s.folder)
+	use_copies(s, root, nil)
+	put(s, ".gitignore", "*.log\n")
+	put(s, "a name.txt", "one\r\ntwo\r\nthree\r\n")
+	put(s, "gone", "it was\n")
+	put(s, "formatted", "x\n")
+	turn :: proc(t: ^testing.T, s: ^Session, steps: string, change: proc(s: ^Session), ending := engine.Ending.Completed) -> (told: []wire.Value) {
+		record_all(t, s, {role = .User, text = "go"})
+		change(s)
+		call := engine.Message{role = .Assistant}
+		append(&call.calls, engine.Tool_Call{id = "c", name = "eval", arguments = "{}"})
+		record_all(t, s, call, {role = .Tool, call_id = "c", text = "done", steps = steps})
+		finish(s, ending, "")
+		before, _ := shown(s, 0)
+		find_changes(s, nil)
+		after, _ := shown(s, 0)
+		if len(after) == len(before) {
+			return nil
+		}
+		// It comes behind the end.
+		testing.expect(t, before[len(before) - 1].kind == COMPLETED || before[len(before) - 1].kind == CANCELLED)
+		last := after[len(after) - 1]
+		testing.expect_value(t, last.kind, CHANGED)
+		about, _ := wire.parse(last.payload)
+		return wire.array(about, "steps")
+	}
+
+	steps := fmt.tprintf(`[{{"kind":"edited","what":"./edited","left":"%s"}},{{"kind":"edited","what":"%s/formatted","left":"%s"}},{{"kind":"more","count":1,"wrote":[{{"what":"beyond","left":"%s"}}]}}]`, id("mine\n"), s.folder, id("y\n"), id("far\n"))
+	told := turn(t, s, steps, proc(s: ^Session) {
+		put(s, "edited", "mine\n")
+		put(s, "beyond", "far\n")
+		put(s, "formatted", "  y\n")
+		put(s, "a name.txt", "one\r\n2\r\nthree\r\n")
+		put(s, "made", "\x00\x01")
+		put(s, "seen.log", "ignored")
+		put(s, "large", strings.repeat("0123456789abcde\n", 1 << 16 + 1))
+		os.remove(fmt.tprintf("%s/gone", s.folder))
+	}, .Cancelled)
+	said := strings.builder_make()
+	for step in told {
+		fmt.sbprintf(&said, "%s %s +%d -%d %s|", wire.str(step, "kind"), wire.str(step, "what"), wire.integer(step, "added"), wire.integer(step, "removed"), wire.str(step, "diff"))
+	}
+	testing.expect_value(t, strings.to_string(said), "edited a name.txt +1 -1 @@ -1 +1 @@\n one\n-two\n+2\n three\n|edited formatted +1 -1 @@ -1 +1 @@\n-x\n+  y\n|deleted gone +0 -1 @@ -1 +0 @@\n-it was\n|created large +0 -0 |created made +0 -0 |")
+	testing.expect_value(t, line(t, s), "go k=")
+	p, _ := preview(log, s.id)
+	testing.expect_value(t, len(p.files), 7)
+
+	// What only the steps did has no event.
+	none := turn(t, s, fmt.tprintf(`[{{"kind":"edited","what":"edited","left":"%s"}}]`, id("more\n")), proc(s: ^Session) {
+		put(s, "edited", "more\n")
+	})
+	testing.expect_value(t, len(none), 0)
+
+	// Many are counted, and named for who asks which were written.
+	told = turn(t, s, "", proc(s: ^Session) {
+		for i in 0 ..< 40 {
+			put(s, fmt.tprintf("n%02d", i), strings.repeat("line\n", 90))
+		}
+	})
+	testing.expect_value(t, len(told), LISTED_FILES + 1)
+	testing.expect_value(t, wire.integer(told[0], "added"), 90)
+	testing.expect_value(t, strings.count(wire.str(told[0], "diff"), "\n"), LISTED_LINES + 1)
+	testing.expect_value(t, wire.integer(told[LISTED_FILES], "count"), 8)
+	testing.expect_value(t, len(written(wire.parse(fmt.tprintf(`{{"steps":%s}}`, `[{"kind":"more","wrote":[{"what":"a"}]}]`)) or_else nil)), 1)
+
+	// No copies, and no event. Nor is one waited for longer than it may take.
+	s.has_copies = false
+	testing.expect_value(t, len(turn(t, s, "", proc(s: ^Session) {put(s, "edited", "anew")})), 0)
+	stop := true
+	s.has_copies = true
+	record_all(t, s, {role = .User, text = "go"})
+	put(s, "edited", "again")
+	finish(s, .Completed, "")
+	last := last_seq(s)
+	find_changes(s, &stop)
+	testing.expect_value(t, last_seq(s), last)
 }
 
 @(test)

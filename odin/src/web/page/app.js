@@ -91,6 +91,15 @@ function call({ "call-id": id, "tool-name": name, arguments: said }) {
   calls.set(id, put(node));
 }
 
+// The files a turn changed by no edit that would tell of it.
+function beside(steps) {
+  const listed = steps.filter((step) => step.what);
+  const more = steps.find((step) => step.kind === "more")?.count ?? 0;
+  const count = listed.length + more;
+  return el("details", { class: "call" }, el("summary", {}, `${count} file${count === 1 ? "" : "s"} changed during this turn, not by an edit`),
+    ...listed.map((step) => el("pre", { tabindex: "0" }, `${step.kind} ${step.what}\n${step.diff}`)), ...(more ? [el("div", {}, `and ${more} more`)] : []));
+}
+
 function fact({ turn_id: turn, event: { type, payload } }) {
   switch (type) {
     case "turn.started":
@@ -114,6 +123,9 @@ function fact({ turn_id: turn, event: { type, payload } }) {
       if (payload.failed) node?.classList.add("failed");
       break;
     }
+    case "turn.files_changed":
+      put(beside(payload.steps));
+      break;
     case "turn.completed":
     case "turn.failed":
     case "turn.cancelled":

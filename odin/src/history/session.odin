@@ -41,6 +41,9 @@ RESULT :: "turn.tool_result"
 COMPLETED :: "turn.completed"
 FAILED :: "turn.failed"
 CANCELLED :: "turn.cancelled"
+// Files the turn changed by no step of its own that says so. It comes after the
+// turn's end, which waits for nothing.
+CHANGED :: "turn.files_changed"
 // The process that ran the turn stopped in good order, so taking it up again is no retry.
 RELEASED :: "turn.released"
 // A prompt that waits its turn. Its turn's id is settled when it is admitted.
@@ -83,6 +86,8 @@ Session :: struct {
 	has_copies:     bool,
 	why_not:        string,
 	before:         string,
+	// The last turn that ended, until its changes were looked for.
+	last:           Span,
 	conversation:   ^engine.Session,
 	observer:       engine.Observer,
 	// What load read, for as long as the conversation is the one it built.

@@ -89,7 +89,7 @@ finish :: proc(s: ^Session, ending: engine.Ending, reason: string) -> (engine.En
 		// are the ones most wanted back. The start's copy left little to do.
 		copies := s.copies
 		copies.cancel = nil
-		capture(s, copies, "end")
+		s.last = {s.turn, s.before, capture(s, copies, "end")}
 		s.before = ""
 	}
 	{

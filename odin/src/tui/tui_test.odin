@@ -595,6 +595,35 @@ comments_on_changes_name_their_lines :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_a_turn_changed_besides_is_one_line_until_it_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&tr, {kind = .Asked, turn = "t", text = "go", at = "2026-01-01T00:00:00Z"})
+	take(&tr, {kind = .Call, turn = "t", call = "c", name = "eval", text = "{}", at = "2026-01-01T00:00:00Z"})
+	take(&tr, {kind = .Result, turn = "t", call = "c", past = true, at = "2026-01-01T00:00:01Z", steps = `[{"kind":"edited","what":"a","added":1,"diff":"@@ -1 +1 @@\n+x\n"}]`})
+	take(&tr, {kind = .Cancelled, turn = "t", at = "2026-01-01T00:00:02Z"})
+	testing.expect(t, ended_early(&tr))
+	take(&tr, {kind = .Changed, turn = "t", steps = `[{"kind":"edited","what":"b c","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-old\n+new\n"},{"kind":"deleted","what":"d","removed":1,"diff":"@@ -1 +0 @@\n-x\n"},{"kind":"more","count":8}]`})
+	testing.expect(t, ended_early(&tr))
+	placed, _ := lay_out(&tr, 60, false)
+	last := placed[len(placed) - 1]
+	testing.expect_value(t, shown(last.lines), " ▸ 10 more files changed during this turn\n")
+	last.row.turned = true
+	placed, _ = lay_out(&tr, 60, false)
+	said := shown(placed[len(placed) - 1].lines)
+	for part in ([]string{" ▾ 10 more files", "   changed during this turn, not by an edit\n", "Edited b c +1 −1", "− old", "+ new", "Deleted d −1", "… and 8 more"}) {
+		testing.expect(t, strings.contains(said, part), said)
+	}
+	v: Review
+	defer virtual.arena_destroy(&v.memory)
+	read_review(&v, tr.rows[:])
+	testing.expect_value(t, len(v.files), 3)
+	testing.expect_value(t, v.lines[len(v.lines) - 1].text, "8 more files changed during this turn, not by an edit")
+	testing.expect(t, slice.any_of_proc(v.lines, proc(line: Review_Line) -> bool {return line.text == "deleted · changed during this turn, not by an edit"}))
+}
+
+@(test)
 words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 	app := new(App)
 	defer {

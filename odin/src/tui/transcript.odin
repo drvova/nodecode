@@ -21,6 +21,8 @@ Row_Kind :: enum {
 	Ended,
 	// What a turn that got there took.
 	Closed,
+	// The files a turn changed by no step that tells of it.
+	Beside,
 }
 
 Row :: struct {
@@ -50,7 +52,7 @@ Row :: struct {
 	// When the log has it begun.
 	at:           time.Time,
 	took:         time.Duration,
-	// Closed: how many files the turn changed. Closed and Ended: how long it had
+	// Closed, Beside: how many files the turn's edits changed. Closed and Ended: how long it had
 	// the person think, which took leaves out.
 	changed:      int,
 	waited:       time.Duration,
@@ -247,6 +249,10 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			row.tries = t.tries
 			row.dollars = 0 if t.unpriced else t.cost
 		}
+	case .Changed:
+		row := add(t, .Beside, event.turn, "")
+		read_steps(t, row, event.steps)
+		row.changed = len(files_of(t, event.turn))
 	case .Plan:
 		list, _ := wire.parse(event.steps, false, context.temp_allocator)
 		for entry in wire.array(list) {
@@ -260,6 +266,16 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 		add(t, .Note, event.turn, event.text)
 	}
+}
+
+// ended_early is whether the last turn did not get to its end, and nothing came since.
+@(private)
+ended_early :: proc(t: ^Transcript) -> bool {
+	last := len(t.rows) - 1
+	if last >= 0 && t.rows[last].kind == .Beside {
+		last -= 1
+	}
+	return last >= 0 && t.rows[last].kind == .Ended
 }
 
 // tried is what a turn's end says of the requests that were made again.
@@ -388,8 +404,13 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 	for i := 0; i < len(t.rows); {
 		first := t.rows[i]
 		if t.developer || !of_turn(first) {
-			// What a turn took stands right under what it said.
-			under := first.kind == .Closed && len(list) > 0 && list[len(list) - 1].row != nil && list[len(list) - 1].row.kind == .Answer
+			// What a turn took stands right under what it said, and what else it changed
+			// under that.
+			under := false
+			if len(list) > 0 && list[len(list) - 1].row != nil {
+				over := list[len(list) - 1].row.kind
+				under = first.kind == .Closed && over == .Answer || first.kind == .Beside && (over == .Closed || over == .Ended)
+			}
 			put_row(t, &list, &height, first, width, !under)
 			i += 1
 			continue
@@ -510,6 +531,8 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		lay_thought(t, row, &lines, width)
 	case .Call:
 		lay_call(t, row, &lines, width)
+	case .Beside:
+		lay_beside(t, row, &lines, width)
 	case .Note:
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, one(" ■ ", p[.Muted]), one("   ", {})))
 	case .Problem:

@@ -342,6 +342,18 @@ answer. A click turns one step the other way. On a card the output keeps the lin
 says why the call failed, whatever else is cut, and a folded line of steps has it in
 short: `▸ 6 steps · 1 failed: 5 is out of range`; a narrow one leaves it out. A copy leaves the edges out.
 
+**What commands changed.** A formatter, a generator or `sed -i` makes no step. Once a
+turn's end is told, the copies from before and after it are compared, and the files that
+are not as a step left them stand in one line under the end: `3 more files changed during
+this turn`. A click opens them, each with its difference as a step has it, under the words
+"changed during this turn, not by an edit": the person or another session may have done
+it. A step keeps for that what its file held before and after, as git names contents
+(`was`, `left`). The log has them as `turn.files_changed`, and a client gets that behind
+`turn.completed`, `turn.failed` or `turn.cancelled`, with `steps` like a call's; the model
+is not sent it. 32 files are listed with 80 lines each, the rest counted; one that is no
+text or over 1 MB has only its name. It may take 5 seconds, then there is no line. Without
+copies there is none either.
+
 A diff keeps the code's own colours, in the conversation and in `/review`. A line that
 came or went has a faint ground from edge to edge, green or red, and the words that
 changed in it a stronger one. The sign tells it too, so nothing hangs on colour. A new file has
@@ -401,8 +413,8 @@ input that begins with `/btw ` is answered so too, and a chat has no such comman
 
 **Review.** `/review`, Alt+R or a click on what a turn says it changed opens a
 sheet of the changes the host recorded, by file and in the order they were made:
-those of the last turn that made any, or of the whole session. It is not the
-files as they are now: what a shell command or an editor changed is not in it. A
+those of the last turn that made any, or of the whole session, and what else changed
+during those turns. It is not the files as they are now. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text. `/annotate` opens the last answer in the same sheet, a line
 for each that was written but for fences and blank ones; a comment there quotes the
