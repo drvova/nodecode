@@ -153,6 +153,19 @@ an_answer_cut_at_the_output_limit_goes_on :: proc(t: ^testing.T) {
 		testing.expect_value(t, strings.join(said[:], "\n"), "user: go\nassistant: one \nuser: " + GO_ON + "\nuser: " + THINK_LESS + "\nassistant: two\nuser: next")
 	}
 	{
+		// Blanks are nothing written, and an answer of blanks is refused.
+		f: Fake
+		fake_start(&f, saying("\\n\\n", "length"), saying("two"))
+		s := session(.Openai_Completions, f.url)
+		run_turn(&s, "go", "", {})
+		fake_stop(&f)
+		sent, _ := wire.parse(f.asked[1])
+		said := wire.array(sent, "messages")
+		testing.expect_value(t, len(said), 3)
+		testing.expect_value(t, wire.str(said[2], "content"), THINK_LESS)
+		testing.expect_value(t, wire.str(said[1], "role"), "user")
+	}
+	{
 		// Twice in a row is the most.
 		f: Fake
 		fake_start(&f, saying("a", "length"), saying("b", "length"), saying("c", "length"))

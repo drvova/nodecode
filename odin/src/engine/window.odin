@@ -84,8 +84,8 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 				m.text = joined({m.ahead, m.text, note})
 			}
 		case .Assistant:
-			if m.text == "" && len(m.calls) == 0 {
-				// It only thought, and an answer of nothing is refused.
+			if strings.trim_space(m.text) == "" && len(m.calls) == 0 {
+				// It only thought, and an answer of nothing or of blanks is refused.
 				if m.onward != "" {
 					append(&kept, Message{role = .User, text = m.onward})
 				}
