@@ -378,6 +378,14 @@ class Screen:
 ESC, UP, DOWN, LEFT = "\x1b", "\x1b[A", "\x1b[B", "\x1b[D"
 
 
+def tag_beside(row, words):
+    """The name Alt+O gave what has these words: ahead of them or behind."""
+    ahead, behind = row.split(words)
+    name = ahead.strip() or behind.strip()
+    assert len(name) == 1 and name.isalpha(), row
+    return name
+
+
 def screen(run, env, root):
     """The full screen: a turn, its queue, the dialogs, a local command, a restart."""
     work = posixpath.join(root, "work")
@@ -390,17 +398,17 @@ def screen(run, env, root):
         return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
 
     term = Screen(env, work)
-    term.until("sessions")
+    term.until("╰─")
     # A file by a part of its name; a folder of others' code is not looked in.
     term.keys("look at @pars")
     assert "parser.js" not in term.until("@src/parser.odin")
     term.keys("\t", "please\r")
     term.until("heard: look at @src/parser.odin please")
-    term.gone("1 running")
+    term.gone("⎋")
 
     # What a turn ran is one line once it is over, which a click opens.
     term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
-    shown = term.until(lambda text: "▸ 1 step\n" in text and "heard: 1" in text and "1 running" not in text)
+    shown = term.until(lambda text: "▸ 1 step\n" in text and "heard: 1" in text and "⎋" not in text)
     assert "Say one\n" not in shown.split("▸ 1 step")[1], shown
     row = [line.strip().startswith("▸ 1 step") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
@@ -415,9 +423,7 @@ def screen(run, env, root):
     # The same by its name, and any other key does nothing but end the names.
     term.keys("\x1bo")
     row = next(line for line in term.until("Type a letter").split("\n") if "▾ 1 step" in line)
-    name = row.split("▾")[0].strip()
-    assert len(name) == 1 and name.isalpha(), row
-    term.keys(name)
+    term.keys(tag_beside(row, "▾ 1 step"))
     term.until("▸ 1 step")
     term.gone("✓ Say one")
     term.keys("\x1bo")
@@ -426,14 +432,15 @@ def screen(run, env, root):
     term.gone("Type a letter")
     term.keys("\x1bo")
     row = next(line for line in term.until("Type a letter").split("\n") if "▸ 1 step" in line)
-    term.keys(row.split("▸")[0].strip())
+    term.keys(tag_beside(row, "▸ 1 step"))
     term.until("✓ Say one")
 
     # A drag copies, without what moves the text in.
     before = len(term.raw)
     shown = term.until("heard: 1")
     row = [line.strip().startswith("heard: 1") for line in shown.split("\n")].index(True) + 1
-    term.keys(f"\x1b[<0;6;{row}M", f"\x1b[<32;15;{row}M", f"\x1b[<0;15;{row}m")
+    column = shown.split("\n")[row - 1].index("heard") + 1
+    term.keys(f"\x1b[<0;{column};{row}M", f"\x1b[<32;{column + 9};{row}M", f"\x1b[<0;{column + 9};{row}m")
     term.until("copied")
     copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
     assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
@@ -448,7 +455,7 @@ def screen(run, env, root):
     # What it changed stays in sight, as the host saw it, and the model is not sent it.
     term.keys(evaluate('nc.write_file("made.txt", "one\\ntwo\\n")\nnc.edit("made.txt", "two", "three")\nnc.sh("exit 3")') + "\r")
     term.until(lambda text: "✓ Created made.txt +2\n" in text and "Edited made.txt +1 −1\n" in text and "2 + three" in text and "Ran exit 3 exit 3" in text)
-    term.gone("1 running")
+    term.gone("⎋")
     assert "three" not in json.dumps([m for m in Provider.asked[-1]["messages"] if m["role"] == "tool"])
 
     # The changes are read in a sheet, and a comment on a line goes to the composer.
@@ -478,7 +485,7 @@ def screen(run, env, root):
     term.keys("\r")
     term.until("Search names and folders")
     term.keys(ESC)
-    term.until("Reply, or / for commands")
+    term.until("/ for commands")
 
     # The help has a command and its key in one row, and Enter gives the command.
     term.keys("?")
@@ -496,12 +503,12 @@ def screen(run, env, root):
     term.keys("a slow one\r")
     term.until("thinking it over")
     term.keys("behind it\t")
-    term.until("behind it  — esc dispatches now")
+    term.until("1. behind it")
     term.keys(UP)
-    term.gone("esc dispatches now")
-    term.until("▌  behind it")
+    term.gone("1. behind it")
+    term.until("╰─ behind it")
     term.keys("\x03")
-    term.gone("▌  behind it")
+    term.gone("╰─ behind it")
     term.keys(ESC)
     term.gone("thinking it over")
     term.until(lambda text: text.count("a slow one") == 1)
@@ -545,7 +552,7 @@ def screen(run, env, root):
     term.until("Search models")
     term.until("thinker")
     term.keys("thinker\r")
-    term.until("thinker fake")
+    term.until("> thinker >")
     # A level harder with each press, then the default again.
     for shown in ("off · thinker fake", "low · thinker fake", "high · thinker fake"):
         term.keys("\x1b[Z")
@@ -580,7 +587,7 @@ def screen(run, env, root):
     term.resize(40, 10)
     term.until("heard: !important")
     term.resize(100, 30)
-    term.until("thinker fake")
+    term.until("> thinker >")
 
     # The organism killed, the turn goes on in the next one.
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
@@ -608,7 +615,7 @@ def plan(run, env, root):
     work = posixpath.join(root, "work")
     os.makedirs(work)
     term = Screen(env, work)
-    term.until("sessions")
+    term.until("╰─")
     term.keys("/plan\r")
     term.until("there is no plan")
     term.keys("/annotate\r")
@@ -713,7 +720,7 @@ def pages(run, env, root):
 
     Provider.title = "Lighting it"
     term = Screen(env, root, width=110, height=34)
-    term.until("sessions")
+    term.until("╰─")
     term.keys("please light the lamp in the hall for us\r")
     term.until("heard: please light")
     term.until("Lighting it")
@@ -858,7 +865,7 @@ def aside(run, env, root):
         term.until(lambda _: os.path.exists(notices) and wanted in open(notices, encoding="utf-8").read())
 
     term = Screen(dict(env, VISUAL=f"sh '{script}' ok"), work)
-    term.until("sessions")
+    term.until("╰─")
     term.keys("/execs\r")
     term.until("no exec has run here yet")
 
@@ -888,7 +895,7 @@ def aside(run, env, root):
     term.until("heard: [stopped]")
     term.keys(evaluate('// Fall over\nnc.print("so far"); panic("on purpose")') + "\r")
     term.until("ERROR: run.odin")
-    term.gone("1 running")
+    term.gone("⎋")
     term.keys("/execs\r")
     shown = term.until("Execs (2)")
     assert "Fall over" in shown.split("Execs (2)")[1].split("Count up")[0], shown
@@ -903,7 +910,7 @@ def aside(run, env, root):
     for i in range(12):
         term.keys(f"prompt {i} of the Needle{i % 6}\r")
         term.until(f"heard: prompt {i} of")
-        term.gone("1 running")
+        term.gone("⎋")
     term.keys("\x1b/")
     term.until("Type to find")
     term.keys("needle1")
@@ -922,8 +929,8 @@ def aside(run, env, root):
     term.until("heard: prompt 11")
 
     def top(prompt):
-        """The first line under the title is the prompt's."""
-        return lambda text: f"prompt {prompt} of" in next((line for line in text.split("\n")[3:] if line.strip(" ▌")), "")
+        """The first line is the prompt's."""
+        return lambda text: f"prompt {prompt} of" in next((line for line in text.split("\n") if line.strip(" ▌▐›")), "")
     jumps = 0
     while not top(3)(term.text()):
         jumps += 1
@@ -954,13 +961,13 @@ def aside(run, env, root):
         f.write(text)
     before = os.path.getsize(notices)
     term = Screen(dict(env, VISUAL="", EDITOR=f"sh '{script}' fail"), work)
-    term.until("sessions")
+    term.until("╰─")
     term.keys("a draft", "\x07")
     term.until("ended with 3; the draft is as it was")
-    term.until("▌  a draft")
+    term.until("╰─ a draft")
     term.keys("\r")
     term.until("heard: a draft")
-    term.gone("1 running")
+    term.gone("⎋")
     assert os.path.getsize(notices) == before
     term.keys("\x04")
     term.leave()
@@ -1641,6 +1648,7 @@ def login(run, env, root):
     term.keys("2")
     term.until("No key found")
     term.keys(ESC)
+    term.gone("No key found")
     term.until("No model yet")
     allowed, Account.grant["base_url"] = Account.grant["base_url"], "http://api.test/v1"
     term.keys("1")
@@ -1653,7 +1661,7 @@ def login(run, env, root):
     Account.grant["base_url"] = allowed
     term.keys("1")
     # Nothing was asked in this home yet; what is worth knowing goes with the first prompt.
-    shown = term.until("free-model nodecode")
+    shown = term.until("> free-model")
     assert "No model yet" not in shown and "/undo  rewinds" in shown, shown
     term.keys("\x04")
     term.leave()
@@ -5140,9 +5148,9 @@ def questions(run, env, root):
     term.say("/quit")
     term.tty.wait()
 
-    # The full screen puts it up by itself; the row stands over the footer.
+    # The full screen puts it up by itself; the row stands over the band.
     term = Screen(env, root)
-    term.until("sessions")
+    term.until("╰─")
     term.keys(evaluate('nc.row("tide", "high at nine"); nc.print(nc.ask("Send it?", "yes", "not now", detail = "to everyone"))') + "\r")
     term.until("1  yes")
     term.until("to everyone")
@@ -5166,7 +5174,7 @@ def questions(run, env, root):
     # A cell is turned on from its list.
     term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
     term.until("lamp")
-    term.gone("1 running")
+    term.gone("⎋")
     term.keys("/cells\r")
     term.until("Search cells")
     term.keys("lamp")
@@ -5311,7 +5319,7 @@ def gateway(run, env, root):
 
         # A shell goes on with the one that comes back, and starts none of its own.
         term = Screen(env, root)
-        term.until("sessions")
+        term.until("╰─")
         before = kept()
         assert run("gateway", "restart").returncode == 0
         assert kept() != before
@@ -6151,11 +6159,11 @@ def imports(run, env, root):
     term.until("A semicolon is missing.")
     assert "42 failures" not in term.text() and "caveat" not in term.text()
     term.keys("/models fake/m\r")
-    term.until("▌  m fake")
+    term.until("> m >")
     term.keys("go on\r")
     term.until("heard: go on")
     # Ctrl-C ends a turn that still runs before it leaves.
-    term.gone("1 running")
+    term.gone("⎋")
     asked = json.dumps(Provider.asked[-1])
     assert "why is it red" in asked and "A semicolon is missing." in asked and "Small diffs." in asked, asked
     # The skill and the memories are in the index the model is given.

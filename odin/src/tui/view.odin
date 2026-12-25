@@ -1,9 +1,7 @@
 package tui
 
 import "../gateway"
-import "../home"
 import "core:fmt"
-import "core:math"
 import "core:slice"
 import "core:strings"
 import "core:sync"
@@ -20,7 +18,6 @@ Target :: enum {
 	Effort,
 	Sessions,
 	Scrollbar,
-	Gateway,
 	Pinned,
 	// The word on a code block that copies it.
 	Copy,
@@ -32,9 +29,7 @@ Target :: enum {
 	Fact,
 	// A way to a model.
 	Way,
-	// The panel's: a step of the plan, and a file that was changed.
 	Plan,
-	Changed,
 	Tab,
 	// One of a setting's.
 	Option,
@@ -60,8 +55,6 @@ View :: struct {
 	x, y, width, height, total: int,
 	first:                      int,
 	draft_width:                int,
-	// The column of the turn's key to stop it, or -1.
-	stop:                       int,
 	regions:                    [dynamic]Region,
 
 	// The mouse went down at `from`, and is or was at `to`.
@@ -75,28 +68,7 @@ View :: struct {
 	at_found, sought:           int,
 }
 
-// The signs a running turn moves through, a step each SPIN, and what it is at.
-@(private)
-Mark :: struct {
-	verb:   string,
-	frames: []string,
-}
-
-@(private)
-MARKS := []Mark {
-	{"waiting on the model", {"⠐⠂", "⠐⠂", "⠐⠂", "⠐⠂", "⠂⠐", "⠂⠐", "⠂⠐", "⠂⠐"}},
-	{"thinking", {"⠜⠀", "⠘⠠", "⠊⠠", "⠂⠨", "⠢⠈", "⠠⠊", "⠡⠂", "⠁⠆", "⠁⠔", "⠀⠕", "⠄⠑", "⠔⠁"}},
-	{"streaming", {"⠑⠔", "⠊⠢", "⠔⠑", "⠢⠊"}},
-	{"evaluating", {"⠇⠸", "⠇⠸", "⠸⠇", "⠐⠂", "⠐⠂", "⠐⠂"}},
-	// What else is said of it, a retry for one.
-	{"", {"⠸⠇", "⠺⠗", "⠿⠿", "⠺⠗"}},
-}
-
-// A turn that waits for the person stands still.
-@(private)
-WAITS := Mark{"", {"? "}}
-
-// Below this many rows there is no footer, and the composer is one line.
+// Below this many rows there is no welcome, and the prompt is one line.
 @(private)
 ROOMY :: 12
 // From this many on there is room to spare.
@@ -117,114 +89,20 @@ draw :: proc(app: ^App) {
 	defer if len(app.tags) > 0 {
 		draw_tags(app)
 	}
-	width, height := s.width, s.height
-	roomy := height >= ROOMY
-	margin := 2 if width >= 24 else 0
-	panel := has_panel(app)
-	x, inner := margin, width - 2 * margin - (PANEL if panel else 0)
-
-	header, top := 1 if roomy else 0, 3 if roomy else 1
-	draw_header(app, x + 1, header, inner - 1)
-
-	bottom := height - 3 if roomy else max(height - 2, 1)
-	if roomy {
-		draw_footer(app, x + 1, height - 2, inner - 1)
-		if app.status != "" {
-			put(s, x + 1, height - 3, fitted(app.status, inner - 2), p[.Muted])
-		}
-	}
-	end: int
-	if at_home(app) && app.dialog.kind == .None {
-		draw_home(app)
-		return
-	}
-	if is_sheet(app.dialog.kind) {
-		end = bottom
-	} else if app.dialog.kind == .Find {
-		seek(app, inner)
-		end = draw_find(app, bottom, roomy)
-	} else if app.dialog.kind != .None {
-		end = draw_dialog(app, top, bottom, roomy)
-	} else {
-		if roomy {
-			bottom = draw_suggestions(app, x, top, inner, bottom)
-		}
-		end = draw_composer(app, x, top, inner, bottom, roomy)
-	}
-	if at_home(app) && !is_sheet(app.dialog.kind) {
-		if end > 8 {
-			draw_logo(app, (end - 3) / 2)
-		}
-		return
-	}
-	if panel {
-		draw_panel(app, width - PANEL, end if app.dialog.kind != .None && !is_sheet(app.dialog.kind) else height - 3)
-	} else if app.plan.shown && end - top > ROOMY {
-		end -= 1
-		draw_plan_line(app, x + 1, end, inner - 2)
-	}
-	draw_transcript(app, x, top, inner, max(end - top - (1 if roomy else 0), 1))
-	if is_sheet(app.dialog.kind) {
-		draw_sheet(app)
-	}
-}
-
-@(private)
-draw_header :: proc(app: ^App, x, y, width: int) {
-	s, p := &app.screen, &app.palette
-	if len(app.rows) == 0 {
-		return
-	}
-	parts := make([dynamic]Span, context.temp_allocator)
-	muted := p[.Muted]
-	if has_panel(app) {
-		// It says how full the context is.
-	} else if app.window > 0 {
-		full := muted
-		near, past := app.tokens * 100 >= app.window * 75, app.tokens * 100 >= app.window * 85
-		if past {
-			full = p[.Danger]
-		} else if near {
-			full = p[.Warn]
-		}
-		tenths := min((app.tokens * 1000 + app.window / 2) / app.window, 9999)
-		append(&parts, Span{fmt.tprintf("%d.%d%%/%s", tenths / 10, tenths % 10, short_count(app.window)), full})
-		if near {
-			append(&parts, Span{"evicts next request" if past else fmt.tprintf("evicts at %s", short_count(app.window * 85 / 100)), full})
-		}
-	} else if app.tokens > 0 {
-		append(&parts, Span{fmt.tprintf("ctx %s", short_count(app.tokens)), muted})
-	}
-	u := app.usage
-	input := u.input + u.cache_read + u.cache_write
+	// The last column is the scroll bar's.
+	width, roomy := max(s.width - 1, 1), s.height >= ROOMY
 	switch {
-	case input == 0 || has_panel(app) && !app.developer:
-	case app.developer:
-		append(&parts, Span{fmt.tprintf("↑ %s%s", short_count(input - u.cache_read), fmt.tprintf(" (cache %s)", hit_rate(u)) if u.cache_read > 0 else ""), muted}, Span{fmt.tprintf("↓ %s", short_count(u.output)), muted})
-	case u.cache_read > 0:
-		append(&parts, Span{fmt.tprintf("cache %s", hit_rate(u)), muted})
+	case is_sheet(app.dialog.kind):
+		draw_transcript(app, 0, 0, width, s.height)
+		draw_sheet(app)
+	case app.dialog.kind == .Find:
+		seek(app, width)
+		draw_transcript(app, 0, 0, width, draw_find(app, s.height, roomy))
+	case app.dialog.kind != .None:
+		draw_transcript(app, 0, 0, width, draw_dialog(app, 0, s.height, roomy))
+	case:
+		draw_shell(app, width)
 	}
-	wide := 0
-	for part, i in parts {
-		wide += width_of(part.text) + (3 if i > 0 else 0)
-	}
-	if width - wide - 2 < 8 {
-		clear(&parts)
-		wide = 0
-	}
-	at := x + width - wide
-	for part, i in parts {
-		if i > 0 {
-			at = put(s, at, y, " · ", muted)
-		}
-		at = put(s, at, y, part.text, part.style)
-	}
-	room := width - wide - 2
-	title := app.title
-	if app.developer {
-		title = fmt.tprintf("%s · %s", title, app.session) if title != "" else app.session
-	}
-	put(s, x, y, fitted(title, room), p[.Session_Title])
 }
 
 // hit_rate is the share of what was sent that the provider had kept, finer
@@ -252,184 +130,6 @@ short_count :: proc(n: int) -> string {
 	return fmt.tprintf("%d.%d%s", tenths / 10, tenths % 10, sign) if tenths % 10 > 0 else fmt.tprintf("%d%s", tenths / 10, sign)
 }
 
-@(private)
-draw_footer :: proc(app: ^App, x, y, width: int) {
-	s, p := &app.screen, &app.palette
-	muted := p[.Muted]
-	if app.lost {
-		put(s, x, y, "disconnected", p[.Danger])
-		return
-	}
-	at := x
-	region :: proc(app: ^App, from, to, y: int, target: Target) {
-		append(&app.view.regions, Region{x = from, y = y, width = to - from, height = 1, target = target})
-	}
-	at = put(s, x, y, "← sessions", muted, x + width)
-	region(app, x, at, y, .Sessions)
-	at = put(s, at, y, " · ", muted, x + width)
-	from := at
-	if menu := app.keys.actions[.Open_Command_Palette]; len(menu) > 0 {
-		at = put(s, at, y, fmt.tprintf("%s menu", chord_of(menu[0])), muted, x + width)
-	} else {
-		at = put(s, at, y, "/ commands", muted, x + width)
-	}
-	region(app, from, at, y, .Menu)
-	if running := app.elsewhere + (1 if app.busy else 0); running > 0 {
-		at = put(s, at, y, fmt.tprintf(" · %d running", running), muted, x + width)
-	}
-	if waits := len(app.questions); waits > 0 {
-		at = put(s, at, y, " · ", muted, x + width)
-		from = at
-		at = put(s, at, y, fmt.tprintf("? %d need%s you", waits, "s" if waits == 1 else ""), p[.User], x + width)
-		region(app, from, at, y, .Question)
-	}
-
-	GATEWAY :: "Gateway"
-	linked := muted
-	linked.link = link_to(fmt.tprintf("file://%s", app.where_))
-	profile := fmt.tprintf("%s · ", profile_of(app))
-	folder := short_path(app.where_)
-	branch := fmt.tprintf(":%s", fitted(app.branch, 24)) if app.branch != "" else ""
-	right := x + width - len(GATEWAY)
-	if right < at + 2 {
-		return
-	}
-	put(s, right, y, GATEWAY, p[.Success])
-	region(app, right, x + width, y, .Gateway)
-	place := width_of(folder) + width_of(branch)
-	if right - 3 - width_of(profile) - place < at + 2 {
-		profile = ""
-	}
-	if right - 3 - place < at + 2 {
-		folder = folder[strings.last_index_byte(folder, '/') + 1:]
-		place = width_of(folder) + width_of(branch)
-	}
-	if start := right - 3 - width_of(profile) - place; start >= at + 2 {
-		start = put(s, start, y, profile, muted)
-		start = put(s, start, y, folder, linked)
-		start = put(s, start, y, branch, muted)
-		put(s, start, y, " · ", muted)
-	}
-}
-
-@(private)
-profile_of :: proc(app: ^App) -> string {
-	name := home.name_of(app.home.root)
-	return name if name != "" else short_path(app.home.root)
-}
-
-// turn_lines are what stands under the transcript: the turn that runs, or how
-// the last one ended badly, and the prompts that wait for it.
-@(private)
-turn_lines :: proc(app: ^App, width: int) -> []Line {
-	context.allocator = context.temp_allocator
-	p := &app.palette
-	muted := p[.Muted]
-	lines := make([dynamic]Line)
-	now := time.tick_now()
-	app.view.stop = -1
-	bar := make([dynamic]Span)
-	if !app.busy {
-		return nil
-	}
-	{
-		mark := &MARKS[0]
-		verb := app.activity
-		for &known in MARKS {
-			if known.verb == verb || known.verb == "" {
-				mark = &known
-				break
-			}
-		}
-		if app.stopping {
-			verb = "stopping…"
-		} else if verb == "" {
-			mark, verb = &MARKS[0], MARKS[0].verb
-		}
-		spent := worked(app, now)
-		waits := app.waits_since != {} && !app.stopping
-		if waits {
-			mark, verb = &WAITS, "waiting for you"
-		}
-		tail := make([dynamic]string)
-		append(&tail, fmt.tprintf(" · %s%s", "paused at " if waits else "", span_of(spent)))
-		if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && verb != "evaluating" && !app.stopping && !waits {
-			append(&tail, fmt.tprintf(" · quiet %ds", int(time.duration_seconds(quiet))))
-		}
-		if app.developer {
-			u := Usage{app.usage.input - app.before.input, app.usage.output - app.before.output, app.usage.cache_read - app.before.cache_read, app.usage.cache_write - app.before.cache_write}
-			if input := u.input + u.cache_read + u.cache_write; input > 0 {
-				append(&tail, fmt.tprintf(" · ↑%s c%s ↓%s", short_count(input), hit_rate(u), short_count(u.output)))
-			}
-		}
-		said := strings.concatenate(tail[:])
-		full := ""
-		if app.window > 0 && app.tokens * 100 >= app.window * 75 {
-			full = fmt.tprintf(" · ctx %d%%", app.tokens * 100 / app.window)
-		}
-		STOP :: 13
-		stop := !app.stopping && app.dialog.kind == .None && app.running != ""
-		append(&bar, Span{mark.frames[max(int(spent / SPIN), 0) % len(mark.frames)], p[.Foreground]}, Span{" ", {}})
-		append(&bar, Span{fitted(verb, max(width - 4 - width_of(said) - width_of(full) - (STOP if stop else 0), 8)), p[.Foreground]}, Span{said, muted})
-		append(&bar, Span{full, p[.Danger if app.tokens * 100 >= app.window * 90 else .Warn]})
-		if at := spans_width(bar[:]); stop && at + STOP <= width {
-			append(&bar, Span{"   ", {}}, Span{" esc ", p[.Key_Chip]}, Span{" stop", muted})
-			app.view.stop = at + 3
-		}
-	}
-	append(&lines, Line{spans = bar[:]})
-	if !app.developer {
-		// What it thought last, once that is whole.
-		#reverse for row in app.rows {
-			if row.kind == .User {
-				break
-			}
-			if row.kind != .Thought {
-				continue
-			}
-			thought := strings.trim_space(strings.to_string(row.text))
-			if row.live && row.took == 0 {
-				cut := strings.last_index(thought, "\n\n")
-				if cut < 0 {
-					continue
-				}
-				thought = thought[:cut]
-			}
-			if at := strings.last_index(thought, "\n\n"); at >= 0 {
-				thought = thought[at + 2:]
-			}
-			style := muted
-			style.italic = true
-			append(&lines, ..wrap(inline(thought, style, p), width - 1, one("   ", {}), one("   ", {})))
-			break
-		}
-	}
-	MOST :: 5
-	next := true
-	for queued in app.queue {
-		first, rest := with(one("   ", {}), {"⌎ ", muted}), one("     ", {})
-		made := wrap(one(tabs(strings.trim_space(queued.text)), muted), width - 1, first, rest)
-		if len(made) > MOST {
-			cut := fmt.tprintf("[%d lines omitted]", len(made) - MOST + 1)
-			made = made[:MOST]
-			made[MOST - 1] = {spans = with(rest, {cut, muted})}
-		}
-		if next {
-			last := &made[len(made) - 1]
-			tail := "  — steers when the call is over" if queued.steer else "  — esc dispatches now"
-			if spans_width(last.spans) + width_of(tail) < width {
-				last.spans = with(last.spans, {tail, muted})
-			}
-		}
-		next = false
-		append(&lines, ..made)
-	}
-	if len(app.queue) > 0 {
-		append(&lines, Line{spans = one("     up edits the last queued prompt", muted)})
-	}
-	return lines[:]
-}
-
 // chip is a key that can be clicked, and what it does.
 @(private)
 chip :: proc(app: ^App, x, y: int, key: Key, does: string) -> int {
@@ -440,20 +140,22 @@ chip :: proc(app: ^App, x, y: int, key: Key, does: string) -> int {
 	return at + 2
 }
 
+// placed_all is what scrolls: the welcome, and under it what was said.
 @(private)
 placed_all :: proc(app: ^App, width: int) -> (placed: []Placed, total: int) {
 	placed, total = lay_out(&app.transcript, width, app.busy)
-	if lines := turn_lines(app, width); len(lines) > 0 {
-		with_turn := make([]Placed, len(placed) + 1, context.temp_allocator)
-		copy(with_turn, placed)
-		total += 1 if total > 0 else 0
-		with_turn[len(placed)] = {lines = lines, y = total}
-		return with_turn, total + len(lines)
-	} else if total > 0 {
-		// A row of rest, so that the end moves less when a turn begins.
-		total += 1
+	begun := welcome(app, width)
+	above := len(begun.lines)
+	if above == 0 {
+		return
 	}
-	return
+	all := make([]Placed, len(placed) + 1, context.temp_allocator)
+	all[0].lines = begun.lines[:]
+	for part, i in placed {
+		all[i + 1] = part
+		all[i + 1].y += above + 1
+	}
+	return all, above + (total + 1 if len(placed) > 0 else 0)
 }
 
 @(private)
@@ -472,9 +174,10 @@ draw_line :: proc(app: ^App, line: Line, x, y, width: int) {
 }
 
 @(private)
-draw_transcript :: proc(app: ^App, x, y, width, height: int) {
+draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 	s, p, v := &app.screen, &app.palette, &app.view
 	placed, total := placed_all(app, width)
+	height := clamp(total, 0, max(most, 1))
 	v.total = total
 	v.x, v.y, v.width, v.height = x, y, width, height
 	last := max(total - height, 0)
@@ -482,8 +185,14 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 		app.top = last
 	}
 	v.first = app.top
-	if len(app.rows) == 0 && app.entered && !app.busy {
-		return
+	if app.dialog.kind == .None {
+		for r in welcome(app, width).regions {
+			r := r
+			r.x, r.y = r.x + x, r.y + y - app.top
+			if r.y >= y && r.y < y + height {
+				append(&v.regions, r)
+			}
+		}
 	}
 	for part in placed {
 		if part.y + len(part.lines) <= app.top || part.y >= app.top + height {
@@ -498,9 +207,6 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 			if text_line.source != "" {
 				wide := width_of(text_line.aside)
 				append(&v.regions, Region{x + width - 1 - wide, y + row, wide, 1, .Copy, part.y + i, {}})
-			}
-			if part.row == nil && i == 0 && v.stop >= 0 {
-				append(&v.regions, Region{x + v.stop, y + row, 10, 1, .Press, 0, {code = .Escape}})
 			}
 		}
 	}
@@ -524,7 +230,7 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 		draw_pinned(app, placed, x, y, width, height)
 	}
 	if total > height {
-		bar := min(x + width + 1, s.width - 1)
+		bar := min(x + width, s.width - 1)
 		size := max(height * height / total, 1)
 		at := (height - size) * app.top / max(last, 1)
 		for row in at ..< at + size {
@@ -533,6 +239,7 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 		append(&v.regions, Region{bar, y, 1, height, .Scrollbar, 0, {}})
 		draw_landmarks(app, placed, bar, y, height, total, at, size)
 	}
+	return y + height
 }
 
 // draw_landmarks puts on the scroll bar where the prompts, the changes and the
@@ -653,377 +360,9 @@ headings_at :: proc(placed: []Placed, at: int) -> []Heading {
 	return path[:]
 }
 
-@(private)
-LOGO := [3]string{"▄  ▄  ▄▄▄", "█▀▄█ █   ", "▀  ▀  ▀▀▀"}
-// The light that runs once over it.
-@(private)
-GLINT_BEGINS :: 150 * time.Millisecond
-@(private)
-GLINT_TAKES :: 550 * time.Millisecond
-
-@(private)
-glinting :: proc(app: ^App) -> bool {
-	return app.entered && len(app.rows) == 0 && app.dialog.kind == .None && time.tick_since(app.home_since) < GLINT_BEGINS + GLINT_TAKES + 2 * FRAME
-}
-
-@(private)
-at_home :: proc(app: ^App) -> bool {
-	return app.entered && len(app.rows) == 0 && !app.busy && app.screen.height >= ROOMY && app.screen.width >= 48
-}
-
-// draw_home is the screen of a session nothing was said in: the composer in the
-// middle, and under it what there is to go on with.
-@(private)
-draw_home :: proc(app: ^App) {
-	WIDEST :: 76
-	s := &app.screen
-	airy := s.height >= AIRY
-	width := min(WIDEST, s.width - 8)
-	x := (s.width - width) / 2
-
-	// The suggestions take the place of what is under the composer.
-	bottom := s.height / 2 + (1 if airy else 2)
-	end := bottom
-	if found := suggestions(app); len(found.list) > 0 {
-		end = draw_suggestions(app, x, 0, width, min(bottom + min(len(found.list), SUGGESTED) + 1, s.height - 2))
-	} else {
-		draw_under(app, x, bottom + 1, width, s.height - 3)
-	}
-	top := draw_composer(app, x, 0, width, end, true)
-	if y := top - (5 if airy else 4); y >= 0 {
-		draw_logo(app, y)
-	}
-}
-
-@(private)
-draw_logo :: proc(app: ^App, y: int) {
-	RAMP := [4]Color{{242, 87, 15, true}, {250, 139, 62, true}, {255, 171, 104, true}, {255, 210, 171, true}}
-	s, p := &app.screen, &app.palette
-	left := max((s.width - 9) / 2, 0)
-	along := f64(time.tick_since(app.home_since) - GLINT_BEGINS) / f64(GLINT_TAKES)
-	SPAN, HALF :: 10.0, 3.5
-	centre := -HALF + (1 - math.cos(math.PI * clamp(along, 0, 1))) / 2 * (SPAN + 2 * HALF)
-	for row, r in LOGO {
-		column := 0
-		for sign in row {
-			style := p[.Title]
-			if off := math.abs(f64(column) + f64(2 - r) - centre) / HALF; along > 0 && along < 1 && off < 1 && s.profile != .None {
-				style.fg = RAMP[min(int((1 - off) * len(RAMP)), len(RAMP) - 1)]
-			}
-			put(s, left + column, y + r, fmt.tprint(sign), style)
-			column += 1
-		}
-	}
-	append(&app.view.regions, Region{left, y, 9, 3, .Glint, 0, {}})
-}
-
-Way :: struct {
-	command, about: string,
-}
-
-@(private)
-WAYS := [?]Way {
-	{"/login", "Sign in to nodecode.ai in a browser"},
-	{"/models", "Pick one, with an API key in the environment"},
-	{"/import", "Bring over another agent's keys and settings"},
-}
-
-// ways_to_model is what the first screen offers while there is no model.
-@(private)
-ways_to_model :: proc(app: ^App) -> []Way {
-	return WAYS[:] if at_home(app) && app.model == "" else nil
-}
-
-// draw_first is the first screen's guide: the ways to a model, or what is worth
-// knowing before the first prompt of this home. It answers the row under it.
-@(private)
-draw_first :: proc(app: ^App, x, y, width, last: int) -> int {
-	s, p := &app.screen, &app.palette
-	y, muted := y, p[.Muted]
-	end := x + width
-	if ways := ways_to_model(app); len(ways) > 0 {
-		if y + len(ways) + 1 > last {
-			return y
-		}
-		put(s, x + 3, y, "No model yet. Press a number:", p[.Title], end)
-		for way, i in ways {
-			y += 1
-			at := put(s, x + 3, y, fmt.tprintf(" %d ", i + 1), p[.Key_Chip])
-			put(s, at + 2, y, way.command, p[.Chrome])
-			put(s, at + 11, y, fitted(way.about, end - at - 11), muted)
-			append(&app.view.regions, Region{x, y, width, 1, .Way, i, {}})
-		}
-		return y + 2
-	}
-	menu := "/help"
-	if keys := app.keys.actions[.Open_Command_Palette]; len(keys) > 0 {
-		menu = chord_of(keys[0])
-	}
-	told := [?][2]string {
-		{"Ask", "in your own words; @ names a file"},
-		{"/", fmt.tprintf("lists the commands; %s has them with the rest", menu)},
-		{"/undo", "rewinds a turn, files too; Nodecode acts without asking"},
-	}
-	if y + len(told) > last {
-		return y
-	}
-	for row in told {
-		put(s, x + 3, y, row[0], p[.Chrome])
-		put(s, x + 10, y, fitted(row[1], end - x - 10), muted)
-		y += 1
-	}
-	return y + 1
-}
-
-// draw_under lists the sessions to go on with, a tip, and what this home has.
-@(private)
-draw_under :: proc(app: ^App, x, y, width, last: int) {
-	s, p := &app.screen, &app.palette
-	y, muted := y, p[.Muted]
-	first := app.model == "" || app.prompts_known && len(app.prompts) == 0
-	if first {
-		y = draw_first(app, x, y, width, last)
-	}
-	if len(app.recent) > 0 && y + len(app.recent) < last {
-		put(s, x + 3, y, "Continue", muted)
-		for past, i in app.recent {
-			y += 1
-			said, style := age_of(past.at), muted
-			if past.state != .Done {
-				about := STATES[past.state]
-				said, style = fmt.tprintf("%s %s", about.mark, about.word), p[about.tone]
-			}
-			right := x + width - 3 - width_of(said)
-			put(s, x + 3, y, fitted(past.title, right - x - 5), p[.Chrome])
-			put(s, right, y, said, style)
-			append(&app.view.regions, Region{x, y, width, 1, .Recent, i, {}})
-		}
-		y += 2
-	}
-
-	// What is typed of a tip stands out.
-	TIPS := [][3]string {
-		{"Try \"", "you can't read PDFs. teach yourself.", "\""},
-		{"Type ", "/", " to browse commands; /help shows shortcuts."},
-		{"", "/generations", " restores any earlier self."},
-		{"", "/tree", " rewinds to any turn, or continues from it."},
-		{"", "/think", " sets how hard the model reasons."},
-	}
-	if y > last {
-		return
-	}
-	at := 0
-	if !first {
-		tip := TIPS[0 if app.generations == 0 else 1 + app.tip % (len(TIPS) - 1)]
-		at = put(s, x + 3, y, "Tip ", p[.Tool])
-		at = put(s, at, y, tip[0], muted)
-		at = put(s, at, y, tip[1], p[.Chrome])
-		put(s, at, y, tip[2], muted)
-		y += 1
-	}
-
-	if y > last {
-		return
-	}
-	at = x + 3
-	facts := [3]string{fmt.tprintf("%d cells", app.cells), fmt.tprintf("%d generations", app.generations), app.version if app.version == "" || app.version[0] > '9' else fmt.tprintf("v%s", app.version)}
-	for fact, i in facts {
-		if fact == "" {
-			continue
-		}
-		if i > 0 {
-			at = put(s, at, y, " · ", muted)
-		}
-		from := at
-		at = put(s, at, y, fact, muted)
-		if i < 2 {
-			append(&app.view.regions, Region{from, y, at - from, 1, .Fact, i, {}})
-		}
-	}
-}
-
 // NO_KEYS is /models where no provider has a key.
 @(private)
 NO_KEYS :: "No key found. Set ANTHROPIC_API_KEY or another's, then start again"
-
-@(private)
-SUGGESTED :: 8
-
-// composer_most is how many rows the composer grows to.
-@(private)
-composer_most :: proc(s: ^Screen) -> int {
-	return clamp(s.height * 3 / 10, 5, max(s.height - 10, 5))
-}
-
-// said_now is what the empty composer says: the last thing done, what waits, or
-// what it is there for.
-@(private)
-said_now :: proc(app: ^App) -> (text: string, bad: bool) {
-	switch {
-	case len(app.tags) > 0:
-		return "Type a letter; any other key goes back", false
-	case app.toast != "":
-		return app.toast, app.toast_bad
-	case len(app.questions) > 0:
-		return "a question waits: /questions", false
-	case len(app.queue) > 0:
-		return fmt.tprintf("Queued (%d waiting)", len(app.queue)), false
-	case len(ways_to_model(app)) > 0:
-		return "It needs a model first", false
-	case app.busy:
-		return "Steer it, or / for commands", false
-	case len(app.rows) > 0:
-		if again := chord_for(&app.keys, .Retry); again != "" && app.rows[len(app.rows) - 1].kind == .Ended {
-			return fmt.tprintf("Reply, or / for commands; %s asks again", titled(again)), false
-		}
-		return "Reply, or / for commands", false
-	}
-	return "Ask anything, or / for commands", false
-}
-
-// draw_composer draws up from the bottom, and answers its first row.
-@(private)
-draw_composer :: proc(app: ^App, x, top, width, bottom: int, roomy: bool) -> int {
-	s, p := &app.screen, &app.palette
-	e := &app.editor
-	text := said(e)
-	steers := app.running != "" && len(text) > 0
-	box := p[.Composer_Steer if steers else .Composer]
-	pad := 1 if roomy else 0
-	// Under the text: a row of rest where there is room, then who answers.
-	under := 0 if !roomy else 2 if s.height >= AIRY else 1
-	inner := max(width - 6, 4)
-	app.view.draft_width = inner
-	rows := flow(text, inner)
-	at := row_of(rows, e.at)
-	most := composer_most(s) if roomy else 1
-	shown := min(len(rows), most)
-	first := clamp(at - shown + 1, 0, len(rows) - shown)
-	// What is said stands in the empty box's place; under a draft only what
-	// is not to be missed does.
-	now, bad := said_now(app)
-	says: []Line
-	if len(text) == 0 {
-		shown = 0
-	}
-	if len(text) == 0 || roomy && app.toast != "" && app.toast_held {
-		context.allocator = context.temp_allocator
-		says = wrap(one(tabs(now), p[.Danger if bad else .Muted]), inner)
-		says = says[:min(len(says), max(most - shown, 1))]
-	}
-	y := bottom - shown - len(says) - pad - under
-	fill(s, x, y, width, bottom - y, box.bg)
-	for row, i in rows[first:first + shown] {
-		put(s, x + 3, y + pad + i, text[row.from:row.to], box, x + width)
-	}
-	for said_line, i in says {
-		put(s, x + 3, y + pad + shown + i, plain_text(said_line), p[.Danger if bad else .Muted], x + width)
-	}
-	if roomy {
-		draw_model(app, x + 3, bottom - 1, inner, len(rows) - first - shown if len(text) > 0 else 0)
-	}
-	if len(text) > 0 && roomy {
-		if steers {
-			submit, queue := app.keys.actions[.Submit], app.keys.actions[.Submit_Turn_Queue]
-			wide :: proc(key: []Key, does: string) -> int {
-				return width_of(chord_of(key[0])) + 3 + len(does) if len(key) > 0 else 0
-			}
-			keys := x + width - 2 - wide(submit, "steer") - 2 - wide(queue, "queue")
-			if len(submit) > 0 {
-				keys = chip(app, keys, bottom - 1, submit[0], "steer")
-			}
-			if len(queue) > 0 {
-				chip(app, keys, bottom - 1, queue[0], "queue")
-			}
-		}
-		if first > 0 {
-			put(s, x + 3, y, fmt.tprintf("+%d lines above", first), p[.Muted])
-		}
-	}
-	for row in y ..< bottom {
-		put(s, x, row, "▌", {fg = p[.Tool if steers else .User].fg, bg = box.bg})
-	}
-	s.cursor_x = min(x + 3 + width_of(text[rows[at].from:e.at]), s.width - 1)
-	s.cursor_y = y + pad + at - first
-	if found := suggestions(app); found.command && len(found.list) > 0 && e.at == len(text) {
-		if whole := found.list[clamp(app.chosen, 0, len(found.list) - 1)].text; strings.has_prefix(whole, text) {
-			put(s, s.cursor_x, s.cursor_y, whole[len(text):], {fg = p[.Muted].fg}, x + width)
-		}
-	}
-	return y
-}
-
-// draw_model says who answers and how hard it thinks, or how much of the draft
-// is out of sight.
-@(private)
-draw_model :: proc(app: ^App, x, y, width, hidden: int) {
-	s, p := &app.screen, &app.palette
-	if hidden > 0 {
-		put(s, x, y, fmt.tprintf("+%d lines below", hidden), p[.Muted])
-		return
-	}
-	end := x + width
-	if app.model == "" {
-		at := put(s, x, y, "no model; /models", p[.Warn], end)
-		append(&app.view.regions, Region{x, y, at - x, 1, .Models, 0, {}})
-		return
-	}
-	at := x
-	if app.effort != "" {
-		at = put(s, at, y, app.effort, {fg = p[.User].fg}, end)
-		append(&app.view.regions, Region{x, y, at - x, 1, .Effort, 0, {}})
-		at = put(s, at, y, " · ", {fg = p[.Muted].fg}, end)
-	}
-	from := at
-	at = put(s, at, y, app.model, {fg = p[.Foreground].fg, bold = true}, end)
-	if !strings.has_prefix(app.model, app.provider) {
-		at = put(s, at, y, fmt.tprintf(" %s", app.provider), {fg = p[.Muted].fg}, end)
-	}
-	append(&app.view.regions, Region{from, y, at - from, 1, .Models, 0, {}})
-}
-
-// draw_suggestions stands under the composer, which gives it the rows. It
-// answers where the composer ends.
-@(private)
-draw_suggestions :: proc(app: ^App, x, top, width, bottom: int) -> int {
-	s, p := &app.screen, &app.palette
-	found := suggestions(app)
-	shown := min(len(found.list), SUGGESTED, bottom - top - 6)
-	if shown <= 0 {
-		return bottom
-	}
-	app.chosen = clamp(app.chosen, 0, len(found.list) - 1)
-	first := clamp(app.chosen - shown + 1, 0, len(found.list) - shown)
-	y := bottom - shown - 1
-	fill(s, x, y, width, shown + 1, p[.User_Block].bg)
-	alias :: proc(item: Suggestion) -> string {
-		return fmt.tprintf(" (%s)", item.alias) if item.alias != "" else ""
-	}
-	names, keys := 0, 0
-	for item in found.list[first:][:shown] {
-		names = max(names, width_of(item.text) + width_of(alias(item)))
-		keys = max(keys, width_of(key_of(app, item.text)))
-	}
-	names = min(names, width - 8)
-	bar := len(found.list) > shown
-	right := x + width - 5
-	about_end := right - keys - 2
-	for item, i in found.list[first:][:shown] {
-		chosen := first + i == app.chosen
-		if chosen {
-			fill(s, x, y + i, width, 1, p[.Selection].bg)
-		}
-		at := put(s, x + 3, y + i, fitted(item.text, names), {fg = p[.Type].fg})
-		put(s, at, y + i, alias(item), {fg = p[.Muted].fg}, x + 3 + names)
-		put(s, x + 5 + names, y + i, fitted(item.about, max(about_end - x - 5 - names, 0)), {fg = p[.Foreground if chosen else .Muted].fg})
-		put(s, right - keys, y + i, key_of(app, item.text), {fg = p[.Muted].fg})
-		append(&app.view.regions, Region{x, y + i, width, 1, .Suggestion, first + i, {}})
-	}
-	if bar {
-		draw_bar(app, x + width - 3, y, shown, len(found.list), first)
-	}
-	return y
-}
 
 // draw_bar is a panel's scrollbar.
 @(private)
@@ -1219,8 +558,8 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		if count > d.rows {
 			draw_bar(app, right - 1, row, d.rows, count, from)
 		}
-		if text, bad := said_now(app); d.kind == .Exec && app.toast != "" {
-			put(s, x, hint_row, fitted(text, width), p[.Danger if bad else .Muted])
+		if d.kind == .Exec && app.toast != "" {
+			put(s, x, hint_row, fitted(app.toast, width), p[.Danger if app.toast_bad else .Muted])
 			return y - gap + 1 if gap > 0 else y
 		}
 		if d.kind == .Exec {
@@ -1322,9 +661,9 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		s.cursor_x, s.cursor_y = x - 1, row + chosen - d.top
 	}
 
-	if text, bad := said_now(app); app.toast != "" {
-		line, _, _ := strings.partition(text, "\n")
-		put(s, x, hint_row, fitted(line, width), p[.Danger if bad else .Muted])
+	if app.toast != "" {
+		line, _, _ := strings.partition(app.toast, "\n")
+		put(s, x, hint_row, fitted(line, width), p[.Danger if app.toast_bad else .Muted])
 		return y - gap + 1 if gap > 0 else y
 	}
 	if about.enter != "" {
@@ -1580,8 +919,6 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		open_dialog(app, .Menu)
 	case .Question:
 		open_dialog(app, .Question)
-	case .Gateway:
-		line(app, "/web")
 	case .Pinned:
 		app.follow, app.top = false, r.n
 	case .Copy:
@@ -1605,10 +942,6 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		line(app, FACTS[r.n])
 	case .Plan:
 		open_plan(app, r.n)
-	case .Changed:
-		if files := files_of(&app.transcript); r.n < len(files) {
-			open_review(app, files[r.n].path)
-		}
 	case .Tab:
 		dialog_tab(app, r.n)
 	case .Scrollbar:
