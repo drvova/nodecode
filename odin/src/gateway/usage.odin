@@ -180,7 +180,7 @@ wait_text :: proc(ms: int) -> string {
 	case ms < 1000:
 		return fmt.tprintf("%d ms", ms)
 	case ms < 10_000:
-		return fmt.tprintf("%.1f s", f64(ms) / 1000)
+		return fmt.tprintf("%.1fs", f64(ms) / 1000)
 	}
 	return duration_text(ms / 1000)
 }
@@ -294,7 +294,7 @@ usage_text :: proc(t: Tally) -> string {
 	since := since_text(t)
 	fmt.sbprintf(&b, "Usage · %s%s · API-equivalent prices\n%s\n%s\n", RANGES[t.range].phrase, fmt.tprintf(" (since %s)", since) if since != "" else "", headline(t), strings.join(sentences(t), " ", context.temp_allocator))
 	if t.typical >= 0 {
-		fmt.sbprintfln(&b, "First word %s typical (TTFT p50), %s at p90.", wait_text(t.typical), wait_text(t.slow))
+		fmt.sbprintfln(&b, "First word after %s typically, %s or more one time in ten.", wait_text(t.typical), wait_text(t.slow))
 	}
 	if len(t.models) > 0 {
 		fmt.sbprintf(&b, "\n%-32s %8s %6s %9s\n", "model", "calls", "cache", "spend")
@@ -355,6 +355,52 @@ facts_answer :: proc(facts: []Fact, of: string) -> Answer {
 	return accepted("facts", strings.to_string(b))
 }
 
+// share_cells sets an amount against the most there is, as a row of cells. What is
+// there at all has one.
+@(private)
+share_cells :: proc(part, whole: f64) -> string {
+	CELLS :: 10
+	full := 0
+	if whole > 0 && part > 0 {
+		full = clamp(int(part / whole * CELLS + 0.5), 1, CELLS)
+	}
+	return strings.concatenate({strings.repeat("■", full, context.temp_allocator), strings.repeat("□", CELLS - full, context.temp_allocator)}, context.temp_allocator)
+}
+
+// columns sets rows under their heads, all but the first of a row to the right.
+@(private)
+columns :: proc(heads: []string, rows: [][]string) -> []string {
+	context.allocator = context.temp_allocator
+	widths := make([]int, len(heads))
+	for head, i in heads {
+		widths[i] = strings.rune_count(head)
+		for row in rows {
+			widths[i] = max(widths[i], strings.rune_count(row[i]))
+		}
+	}
+	lines := make([]string, len(rows) + 1)
+	for &line, r in lines {
+		b := strings.builder_make()
+		for text, i in heads if r == 0 else rows[r - 1] {
+			pad := strings.repeat(" ", widths[i] - strings.rune_count(text))
+			if i == 0 {
+				strings.write_string(&b, text)
+				strings.write_string(&b, pad)
+			} else {
+				fmt.sbprintf(&b, "  %s%s", pad, text)
+			}
+		}
+		line = strings.to_string(b)
+	}
+	return lines
+}
+
+// first_word is how long an answer takes to begin.
+@(private)
+first_word :: proc(t: Tally) -> string {
+	return "-" if t.typical < 0 else fmt.tprintf("%s, slowest tenth %s up", wait_text(t.typical), wait_text(t.slow))
+}
+
 @(private)
 usage_facts :: proc(t: Tally) -> []Fact {
 	MOST :: 8
@@ -366,34 +412,57 @@ usage_facts :: proc(t: Tally) -> []Fact {
 		append(facts, Fact{label, about, does, kind})
 	}
 	since := since_text(t)
-	fact(&facts, headline(t), fmt.tprintf("%sAPI-equivalent prices", fmt.tprintf("since %s · ", since) if since != "" else ""), kind = .lead)
+	fact(&facts, headline(t), "", kind = .lead)
 	for said in sentences(t) {
 		fact(&facts, said, "")
 	}
-	fact(&facts, "Spend", fmt.tprintf("%s  sum cost_usd%s", spend_text(t.all), fmt.tprintf(" · %s unpriced", grouped(t.all.unpriced)) if t.all.unpriced > 0 else ""))
-	fact(&facts, "Model calls", fmt.tprintf("%s  provider requests", grouped(t.all.calls)))
-	fact(&facts, "Sessions", fmt.tprintf("%s  %s", grouped(t.all.sessions), counted(t.all.turns, "turn")))
-	fact(&facts, "From cache", fmt.tprintf("%s  cache hit", share_text(t.all.usage)))
-	fact(&facts, "First word, typical", fmt.tprintf("%s  TTFT p50 · p90 %s", wait_text(t.typical), wait_text(t.slow)))
-	fact(&facts, "Failed turns", fmt.tprintf("%s  turn.failed", grouped(t.all.failed)))
-	if len(t.models) > 0 {
-		fact(&facts, "Models", "calls · from cache · spend", kind = .heading)
-		for m in t.models[:min(len(t.models), MOST)] {
-			fact(&facts, m.name, fmt.tprintf("%s · %s · %s", grouped(m.calls), share_text(m.usage), spend_text(m)))
+	fact(&facts, "Figures", fmt.tprintf("since %s", since) if since != "" else "", kind = .heading)
+	fact(&facts, "Spend", fmt.tprintf("%s at API prices", spend_text(t.all)) if is_priced(t.all) else "no call has a price")
+	fact(&facts, "Turns", grouped(t.all.turns))
+	fact(&facts, "From cache", share_text(t.all.usage))
+	fact(&facts, "First word", first_word(t))
+	context.allocator = context.temp_allocator
+	// A row is told by what the range was spent on: money, or calls where none has a price.
+	priced := is_priced(t.all)
+	table :: proc(facts: ^[dynamic]Fact, title: string, sums: []Sum, last: string, priced: bool, lasts, names, does: []string) {
+		if len(sums) == 0 {
+			return
+		}
+		weight :: proc(sum: Sum, priced: bool) -> f64 {
+			return sum.cost if priced else f64(sum.calls)
+		}
+		most: f64
+		for sum in sums {
+			most = max(most, weight(sum, priced))
+		}
+		rows := make([][]string, len(sums))
+		for sum, i in sums {
+			cells := share_cells(weight(sum, priced), most)
+			rows[i] = slice.clone([]string{cells, spend_text(sum), grouped(sum.calls), lasts[i]} if priced else []string{cells, grouped(sum.calls), lasts[i]})
+		}
+		lines := columns({"", "spend", "calls", last} if priced else {"", "calls", last}, rows)
+		append(facts, Fact{title, lines[0], "", .heading})
+		for name, i in names {
+			append(facts, Fact{name, lines[i + 1], does[i], .plain})
 		}
 	}
-	if len(t.sessions) > 0 {
-		fact(&facts, "Costliest sessions" if is_priced(t.all) else "Busiest sessions", "enter opens one", kind = .heading)
-		for s in t.sessions[:min(len(t.sessions), MOST)] {
-			fact(&facts, session_title(t, s.name), fmt.tprintf("%s · %s · %s", folder_tail(t.told[s.name].folder), wait_text(s.ms) if s.ms > 0 else "-", spend_text(s) if is_priced(s) else counted(s.calls, "call")), fmt.tprintf("session %s", s.name))
-		}
+	names, does, lasts: [MOST]string
+	models := t.models[:min(len(t.models), MOST)]
+	for m, i in models {
+		names[i], lasts[i] = m.name, share_text(m.usage)
 	}
-	if len(t.folders) > 0 {
-		fact(&facts, "Folders", "sessions · time · spend", kind = .heading)
-		for f in t.folders[:min(len(t.folders), MOST)] {
-			fact(&facts, folder_tail(f.name), fmt.tprintf("%d · %s · %s", f.sessions, wait_text(f.ms) if f.ms > 0 else "-", spend_text(f)))
-		}
+	table(&facts, "Models", models, "from cache", priced, lasts[:], names[:len(models)], does[:])
+	sessions := t.sessions[:min(len(t.sessions), MOST)]
+	for s, i in sessions {
+		names[i], does[i], lasts[i] = session_title(t, s.name), fmt.tprintf("session %s", s.name), wait_text(s.ms) if s.ms > 0 else "-"
 	}
+	table(&facts, "Costliest sessions" if priced else "Busiest sessions", sessions, "time", priced, lasts[:], names[:len(sessions)], does[:])
+	folders := t.folders[:min(len(t.folders), MOST)]
+	does = {}
+	for f, i in folders {
+		names[i], lasts[i] = folder_tail(f.name), wait_text(f.ms) if f.ms > 0 else "-"
+	}
+	table(&facts, "Folders", folders, "time", priced, lasts[:], names[:len(folders)], does[:])
 	return facts[:]
 }
 

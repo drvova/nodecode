@@ -67,6 +67,8 @@ Item :: struct {
 	elsewhere:           bool,
 	// It is there to be read: Enter does nothing on it.
 	still:               bool,
+	// It heads those after it, and is not stood on.
+	heading:             bool,
 	// Sessions: how it stands.
 	state:               State,
 }
@@ -118,7 +120,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.Help     = {"Shortcuts (%d)", "Type to search shortcuts…", "to composer", false, ""},
 	.History  = {"History (%d)", "Type to search prompts…", "to composer", false, ""},
 	.Sessions = {"Sessions", "Search names and folders", "open", false, ""},
-	.Tree     = {"Session tree", "Search checkpoints", "navigate", false, ""},
+	.Tree     = {"Session tree", "Search checkpoints", "go there", false, ""},
 	.Models   = {"Models", "Search models", "select", true, ""},
 	.Effort   = {"Reasoning effort", "", "select", true, ""},
 	.Themes   = {"Themes", "Search themes", "select", true, ""},
@@ -494,14 +496,11 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		clear_items(d)
 		for entry in wire.array(response, "facts") {
 			does, over := wire.str(entry, "does"), wire.str(entry, "kind") == "heading"
-			if over && d.kind == .Status && len(d.items) > 0 {
-				offer(d, "", "", "").still = true
-			}
 			item := offer(d, does, wire.str(entry, "label"), wire.str(entry, "about"))
-			item.still = does == "" if d.kind == .Status else over
+			item.still, item.heading = over || does == "" && d.kind == .Status, over
 			item.bad = wire.str(entry, "kind") == "bad"
 		}
-		if d.at < len(d.items) && d.kind == .Status && d.items[d.at].still {
+		if d.at < len(d.items) && d.items[d.at].still {
 			dialog_move(app, 1)
 		}
 	case .Cells:
@@ -624,7 +623,7 @@ dialog_move :: proc(app: ^App, by: int) {
 	} else {
 		d.at = clamp(d.at + by, 0, max(count - 1, 0))
 	}
-	if d.kind == .Status {
+	if d.kind == .Status || d.kind == .Usage {
 		// On to what can be chosen, and from an end that a page reached, back.
 		step := 1 if by > 0 else -1
 		for _ in 0 ..< 2 * count {
@@ -1051,7 +1050,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	end := right - (2 if count > rows else 0)
 	names := 0
 	for entry in list {
-		if entry.n >= 0 && entry.spans == nil {
+		if entry.n >= 0 && entry.spans == nil && d.items[shown[entry.n]].about != "" {
 			names = max(names, spans_width(item_name(app, d.items[shown[entry.n]], false)))
 		}
 	}
@@ -1148,7 +1147,8 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 	return told
 }
 
-// dialog_rows has a heading over the items of each group.
+// dialog_rows has a heading over the items of each group, and a row of rest
+// between two groups.
 @(private)
 dialog_rows :: proc(app: ^App, shown: []int) -> []Shown {
 	d, p := &app.dialog, &app.palette
@@ -1159,7 +1159,13 @@ dialog_rows :: proc(app: ^App, shown: []int) -> []Shown {
 		// A model has its provider's name.
 		if over := d.items[item].group; over != group && d.kind != .Models {
 			group = over
+			if len(list) > 0 {
+				append(&list, Shown{-1, nil})
+			}
 			append(&list, Shown{-1, one(over, {fg = p[.Muted].fg, bold = true})})
+		}
+		if d.items[item].heading && len(list) > 0 {
+			append(&list, Shown{-1, nil})
 		}
 		append(&list, Shown{i, nil})
 	}
@@ -1172,7 +1178,7 @@ item_name :: proc(app: ^App, item: Item, here: bool) -> []Span {
 	d, p := &app.dialog, &app.palette
 	context.allocator = context.temp_allocator
 	spans := make([dynamic]Span)
-	name := Style{fg = p[.Accent if here else .Muted if item.still else .Foreground].fg, bold = here}
+	name := Style{fg = p[.Accent if here else .Muted if item.still && !item.heading else .Foreground].fg, bold = here || item.heading}
 	#partial switch d.kind {
 	case .Models:
 		append(&spans, Span{fmt.tprintf("%s/", item.group), {fg = p[.Muted].fg}})
@@ -1194,7 +1200,7 @@ draw_item :: proc(app: ^App, item: Item, n: int, here: bool, x, y, end, names: i
 	}
 	if item.bad && (d.kind == .Status || d.kind == .Usage) {
 		put(s, x, y, "!", {fg = p[.Danger].fg})
-	} else if here && !(item.still && d.kind != .Usage) {
+	} else if here && !item.still {
 		put(s, x, y, CHOSEN, accent)
 	}
 	at := x + 2
@@ -1229,7 +1235,7 @@ draw_item :: proc(app: ^App, item: Item, n: int, here: bool, x, y, end, names: i
 	stop := min(at + names, tail) if item.about != "" else tail
 	draw_name(app, at, y, stop, item_name(app, item, here))
 	if from := at + names + 2; item.about != "" && from < tail {
-		put(s, from, y, cut_to(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
+		put(s, from, y, fitted(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
 	}
 }
 
@@ -1241,7 +1247,7 @@ draw_name :: proc(app: ^App, x, y, end: int, spans: []Span) {
 	for span in spans {
 		text := span.text
 		if over > 0 && width_of(text) > over + 6 {
-			text = cut_to(text, width_of(text) - over)
+			text = fitted(text, width_of(text) - over)
 			over = 0
 		}
 		at = put(&app.screen, at, y, text, span.style, end)
@@ -1364,43 +1370,43 @@ context_lines :: proc(app: ^App, width: int) -> []Line {
 		tools, past = tools * app.tokens / over, past * app.tokens / over
 	}
 	Part :: struct {
-		name:   string,
-		tokens: int,
-		color:  Color,
+		cell, name: string,
+		tokens:     int,
+		color:      Color,
 	}
+	kept := app.window * EVICTS / 100
 	parts := [?]Part {
-		{"standing prompt", app.tokens - tools - past, p[.Link].fg},
-		{fmt.tprintf("tools · %d", app.tool_count), tools, p[.Tool].fg},
-		{"history", past, p[.Success].fg},
-		{"free", max(whole - app.tokens, 0), p[.Track].bg},
+		{"■", "standing prompt", app.tokens - tools - past, p[.Link].fg},
+		{"▣", fmt.tprintf("tools · %d", app.tool_count), tools, p[.Tool].fg},
+		{"▤", "history", past, p[.Success].fg},
+		{"□", "free", max(kept - app.tokens, 0), p[.Border].fg},
+		{"·", "never filled", max(whole - max(kept, app.tokens), 0), p[.Border].fg},
 	}
 	lines := make([dynamic]Line)
 	about := fmt.tprintf("%s/%s · window %s", app.provider, app.model, short_count(app.window)) if app.window > 0 else fmt.tprintf("%s/%s · window unknown · set context_window for it in config.jsonc", app.provider, app.model)
 	if app.window > 0 {
-		about = fmt.tprintf("%s · the oldest turns leave past %s", about, short_count(app.window * 85 / 100))
+		about = fmt.tprintf("%s · oldest turns leave at %s", about, short_count(kept))
 	}
 	append(&lines, Line{spans = one(fitted(about, width), muted)}, Line{})
-	// Without colours the cells say nothing.
-	columns := COLUMNS if width >= COLUMNS + 38 && app.screen.profile != .None else 0
+	columns := COLUMNS if width >= COLUMNS + 38 else 0
 	for row in 0 ..< ROWS {
 		spans := make([dynamic]Span)
 		for column in 0 ..< columns {
 			at := (row * COLUMNS + column) * whole / (ROWS * COLUMNS)
-			color := parts[3].color
-			upto := 0
+			of, upto := parts[len(parts) - 1], 0
 			for part in parts {
 				upto += part.tokens
 				if at < upto {
-					color = part.color
+					of = part
 					break
 				}
 			}
-			append(&spans, Span{"▀", {fg = color}})
+			append(&spans, Span{of.cell, {fg = of.color}})
 		}
-		if row < len(parts) && (row < 3 || app.window > 0) {
+		if row < 3 || app.window > 0 {
 			part := parts[row]
 			tenths := part.tokens * 1000 / whole
-			append(&spans, Span{"     " if columns > 0 else "", {}}, Span{"██", {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), p[.Foreground]}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
+			append(&spans, Span{"     " if columns > 0 else "", {}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), p[.Foreground]}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
 		}
 		append(&lines, Line{spans = spans[:]})
 	}

@@ -164,8 +164,13 @@ draw_line :: proc(app: ^App, line: Line, x, y, width: int) {
 @(private)
 draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 	s, p, v := &app.screen, &app.palette, &app.view
+	if most <= 0 {
+		// What opened over it has every row.
+		v.height = 0
+		return 0
+	}
 	placed, total := placed_all(app, width)
-	height := clamp(total, 0, max(most, 1))
+	height := clamp(total, 0, most)
 	v.total = total
 	v.x, v.y, v.width, v.height = x, y, width, height
 	last := max(total - height, 0)
@@ -352,16 +357,6 @@ headings_at :: proc(placed: []Placed, at: int) -> []Heading {
 @(private)
 NO_KEYS :: "No key found. Set ANTHROPIC_API_KEY or another's, then start again"
 
-// cut_to is a text cut to a width that says it goes on.
-@(private)
-cut_to :: proc(text: string, width: int) -> string {
-	if width_of(text) <= width || width < 6 {
-		return fitted(text, width)
-	}
-	cut := fitted(text, width - 2)
-	return strings.concatenate({strings.trim_right_space(strings.trim_suffix(cut, "…")), " … "}, context.temp_allocator)
-}
-
 @(private)
 ordered :: proc(a, b: Spot) -> (Spot, Spot) {
 	if b.line < a.line || b.line == a.line && b.column < a.column {
@@ -424,7 +419,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 	if len(app.tags) > 0 {
 		close_tags(app)
 	}
-	spot := Spot{v.first + clamp(m.y - v.y, 0, v.height - 1), clamp(m.x - v.x, 0, v.width)}
+	spot := Spot{v.first + clamp(m.y - v.y, 0, max(v.height - 1, 0)), clamp(m.x - v.x, 0, v.width)}
 	inside := m.x >= v.x && m.x < v.x + v.width && m.y >= v.y && m.y < v.y + v.height
 	switch m.kind {
 	case .Wheel_Up, .Wheel_Down:

@@ -404,11 +404,11 @@ def screen(run, env, root):
     assert "parser.js" not in term.until("@src/parser.odin")
     term.keys("\t", "please\r")
     term.until("heard: look at @src/parser.odin please")
-    term.gone("⎋")
+    term.gone("esc stops")
 
     # What a turn ran is one line once it is over, which a click opens.
     term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
-    shown = term.until(lambda text: "▸ 1 step\n" in text and "heard: 1" in text and "⎋" not in text)
+    shown = term.until(lambda text: "▸ 1 step\n" in text and "heard: 1" in text and "esc stops" not in text)
     assert "Say one\n" not in shown.split("▸ 1 step")[1], shown
     row = [line.strip().startswith("▸ 1 step") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
@@ -461,7 +461,7 @@ def screen(run, env, root):
     term.keys("\x1b[5~")
     term.until("✓ Created made.txt +2")
     term.keys("\x1b[6~")
-    term.gone("⎋")
+    term.gone("esc stops")
     assert "three" not in json.dumps([m for m in Provider.asked[-1]["messages"] if m["role"] == "tool"])
 
     # The changes are read in a sheet, and a comment on a line goes to the composer.
@@ -906,7 +906,7 @@ def aside(run, env, root):
     term.until("heard: [stopped]")
     term.keys(evaluate('// Fall over\nnc.print("so far"); panic("on purpose")') + "\r")
     term.until("ERROR: run.odin")
-    term.gone("⎋")
+    term.gone("esc stops")
     term.keys("/execs\r")
     shown = term.until("Execs (2)")
     assert "Fall over" in shown.split("Execs (2)")[1].split("Count up")[0], shown
@@ -921,7 +921,7 @@ def aside(run, env, root):
     for i in range(12):
         term.keys(f"prompt {i} of the Needle{i % 6}\r")
         term.until(f"heard: prompt {i} of")
-        term.gone("⎋")
+        term.gone("esc stops")
     term.keys("\x1b/")
     term.until("Type to find")
     term.keys("needle1")
@@ -978,7 +978,7 @@ def aside(run, env, root):
     term.until("▌ a draft")
     term.keys("\r")
     term.until("heard: a draft")
-    term.gone("⎋")
+    term.gone("esc stops")
     assert os.path.getsize(notices) == before
     term.keys("\x04")
     term.leave()
@@ -5170,7 +5170,7 @@ def questions(run, env, root):
     term.until("a question waits")
     term.until("? 1 needs you")
     term.keys("\x13")
-    term.until(re.compile(r"▌\? .* needs you just now").search)
+    term.until(re.compile(r"▌ \? .* needs you").search)
     term.until("You asked")
     term.keys(ESC)
     term.gone("You asked")
@@ -5185,7 +5185,7 @@ def questions(run, env, root):
     # A cell is turned on from its list.
     term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
     term.until("lamp")
-    term.gone("⎋")
+    term.gone("esc stops")
     term.keys("/cells\r")
     term.until("Search cells")
     term.keys("lamp")
@@ -5246,7 +5246,7 @@ def profiles(run, env, root):
 
     # From a shell into another, in its place.
     term = Screen(env, root)
-    term.until("default ·")
+    term.until("m · ~")
     term.keys("/profile switch gone\r")
     term.until("there is no profile gone")
     term.keys("/profile\r")
@@ -6174,7 +6174,7 @@ def imports(run, env, root):
     term.keys("go on\r")
     term.until("heard: go on")
     # Ctrl-C ends a turn that still runs before it leaves.
-    term.gone("⎋")
+    term.gone("esc stops")
     asked = json.dumps(Provider.asked[-1])
     assert "why is it red" in asked and "A semicolon is missing." in asked and "Small diffs." in asked, asked
     # The skill and the memories are in the index the model is given.

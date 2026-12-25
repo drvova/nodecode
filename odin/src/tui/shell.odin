@@ -107,7 +107,7 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 		}
 	}
 	if len(app.queue) > 0 {
-		append(&dock, Docked{line = {spans = one(fitted("     ↑ takes the last back · ⎋ sends the first at once", width - 1), muted)}})
+		append(&dock, Docked{line = {spans = one(fitted("     ↑ takes the last back · esc sends the first at once", width - 1), muted)}})
 	}
 	if app.toast != "" {
 		append(&dock, Docked{})
@@ -156,7 +156,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != "evaluating" && !app.stopping {
 			tail = fmt.tprintf("%s · quiet %ds", tail, int(time.duration_seconds(quiet)))
 		}
-		STOPS :: " · ⎋ stops"
+		STOPS :: " · esc stops"
 		if stops {
 			tail = strings.concatenate({tail, STOPS})
 		}
@@ -466,14 +466,14 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 		keys = max(keys, width_of(key_of(app, item.text)))
 	}
 	names = min(names, width - 8)
-	right := width - 2
+	right := width - 1
 	about_end := right - keys - 2
 	for item, i in found.list[first:][:shown] {
 		chosen := first + i == app.chosen
 		name, muted := Style{fg = p[.Foreground].fg}, Style{fg = p[.Muted].fg}
 		if chosen {
-			put(s, 0, y + i, "▸", {fg = p[.Accent].fg})
-			name.fg, muted.fg = p[.Accent].fg, p[.Accent].fg
+			name = {fg = p[.Accent].fg, bold = true}
+			put(s, 0, y + i, CHOSEN, name)
 		}
 		at := put(s, 2, y + i, fitted(item.text, names), name)
 		put(s, at, y + i, alias(item), muted, 2 + names)

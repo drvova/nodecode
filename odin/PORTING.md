@@ -258,7 +258,8 @@ generations. Other terminals were studied for ideas, none for its looks.
   While there is work a cell divides there.
 - Under the prompt one line says who answers, where, and how full the context is, as
   a row of cells: full (`■`), with room (`□`), and dots for those that never fill,
-  as from 85% on the oldest part is put away. What has no room there goes, the least
+  as from 85% on the oldest part is put away. `/context` draws the same row larger,
+  with a sign for each part, and `/usage` sets amounts side by side so. What has no room there goes, the least
   needed first. Each part does on a click what it is about.
 - `▌` stands before what the person says, typed or sent. Code stands along a rail
   that names its language.
