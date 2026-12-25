@@ -17,6 +17,8 @@ import "core:time"
 
 Dialog_Kind :: enum {
 	None,
+	// Commands, sessions, models and themes in one list.
+	Menu,
 	Help,
 	History,
 	Sessions,
@@ -64,6 +66,8 @@ Item :: struct {
 	elsewhere:           bool,
 	// It is there to be read: Enter does nothing on it.
 	still:               bool,
+	// Sessions: how it stands.
+	state:               State,
 }
 
 Dialog :: struct {
@@ -79,8 +83,9 @@ Dialog :: struct {
 	naming:  string,
 	local:   ^Local,
 	exec:    ^Exec_View,
-	// Execs, Exec: when it was last asked how things stand.
+	// Execs, Exec, Sessions: when it was last asked how things stand.
 	asked:   time.Tick,
+	preview: Preview,
 	selves:  ^Selves,
 	settings: ^Settings,
 	// Models, Themes: the setting it picks for, and goes back to. Without one
@@ -106,6 +111,7 @@ DIALOGS := [Dialog_Kind]struct {
 	about:              string,
 } {
 	.None     = {},
+	.Menu     = {"Menu", "Search commands, sessions, models and themes", "go", false, ""},
 	.Help     = {"Shortcuts (%d)", "Type to search shortcuts…", "to composer", false, ""},
 	.History  = {"History (%d)", "Type to search prompts…", "to composer", false, ""},
 	.Sessions = {"Sessions", "Search names and folders", "open", false, ""},
@@ -146,6 +152,17 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 	d := &app.dialog
 	d.kind = kind
 	#partial switch kind {
+	case .Menu:
+		for command in app.commands {
+			item := offer(d, command.text, command.text, command.about)
+			item.lead, item.aside = strings.clone("command"), strings.clone(key_of(app, command.text))
+		}
+		d.loading = true
+		send(app, .Sessions, "list_sessions")
+		send(app, .Models, "list_models")
+		for name in theme_names(app.home) {
+			offer(d, name, name, "in use" if name == app.theme else "").lead = strings.clone("  theme")
+		}
 	case .Help:
 		for command in app.commands {
 			offer(d, command.text, command.text, command.about)
@@ -202,7 +219,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		d.naming = strings.clone(app.session)
 		set_text(&d.look, app.title)
 	case .Sessions:
-		d.loading = true
+		d.loading, d.asked = true, time.tick_now()
 		send(app, .Sessions, "list_sessions")
 	case .Tree:
 		d.loading = true
@@ -356,6 +373,7 @@ close_dialog :: proc(app: ^App) {
 	delete(d.detail)
 	delete(d.beside)
 	delete(d.back)
+	forget_preview(&d.preview)
 	d^ = {items = d.items, look = d.look, full = d.full}
 }
 
@@ -364,31 +382,13 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 	d := &app.dialog
 	#partial switch kind {
 	case .Sessions:
-		if d.kind != .Sessions {
+		if d.kind == .Menu {
+			fill_menu(app, response, "sessions")
+			return
+		} else if d.kind != .Sessions {
 			return
 		}
-		first := d.loading
-		clear_items(d)
-		for entry in wire.array(response, "sessions") {
-			id, folder := wire.str(entry, "id"), wire.str(entry, "working_directory")
-			running := wire.at(entry, "running").(bool) or_else false
-			title := wire.str(entry, "title")
-			turns := wire.integer(entry, "turns")
-			item := offer(d, id, title if title != "" else id, "running" if running else "", here = id == app.session)
-			item.elsewhere = folder != app.where_
-			item.lead = fmt.aprintf("%8s", age_of(wire.str(entry, "updated_at")))
-			item.aside = fmt.aprintf("%s%d turn%s", fmt.tprintf("%s · ", short_path(folder)) if item.elsewhere else "", turns, "" if turns == 1 else "s")
-			item.group = strings.clone(day_of(wire.str(entry, "updated_at")))
-		}
-		if first {
-			d.tab = 0
-			for i in fitting(d) {
-				if d.items[i].here {
-					d.at = i
-				}
-			}
-			stand_on_here(d)
-		}
+		fill_sessions(app, response)
 	case .Turns:
 		if d.kind != .Tree {
 			return
@@ -439,7 +439,10 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		d.items[0].here = at_start
 		stand_on_here(d)
 	case .Models:
-		if d.kind != .Models {
+		if d.kind == .Menu {
+			fill_menu(app, response, "models")
+			return
+		} else if d.kind != .Models {
 			return
 		}
 		clear_items(d)
@@ -507,13 +510,16 @@ fitting :: proc(d: ^Dialog) -> []int {
 		if d.kind == .Sessions && d.tab == 0 && item.elsewhere {
 			continue
 		}
-		text := strings.to_lower(strings.join({item.label, item.about, item.aside, item.group}, " ", context.temp_allocator), context.temp_allocator)
+		text := strings.to_lower(strings.join({item.lead, item.label, item.about, item.aside, item.group}, " ", context.temp_allocator), context.temp_allocator)
 		for word in words {
 			if !strings.contains(text, word) {
 				continue next
 			}
 		}
 		append(&found, i)
+	}
+	if d.kind == .Menu && len(words) > 0 {
+		rank_menu(d, found[:], words[0])
 	}
 	return found[:]
 }
@@ -747,8 +753,20 @@ dialog_choose :: proc(app: ^App) {
 		}
 		return
 	}
+	lead := strings.clone(strings.trim_space(d.items[shown[d.at]].lead), context.temp_allocator)
 	close_dialog(app)
 	#partial switch kind {
+	case .Menu:
+		switch lead {
+		case "command":
+			line(app, value)
+		case "session":
+			switch_to(app, value)
+		case "model":
+			line(app, fmt.tprintf("/models %s", value))
+		case "theme":
+			choose_theme(app, value)
+		}
 	case .Execs:
 		id, _ := strconv.parse_int(value, 10)
 		open_exec(app, id)

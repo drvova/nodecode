@@ -46,18 +46,20 @@ Editor_Session :: struct {
 }
 
 acp :: proc(options: Options) -> int {
-	a := Acp{options = options}
+	// Not this frame's: the links' threads read it until the process is gone.
+	a := new(Acp)
+	a.options = options
 	problem: string
 	if a.link, problem = open(options); problem != "" {
 		fmt.eprintfln("nodecode: %s", problem)
 		return 1
 	}
-	listen(a.link, &a, proc(data: rawptr, event: Event) {
+	listen(a.link, a, proc(data: rawptr, event: Event) {
 		if event.kind == .Gone {
 			give_up((^Acp)(data), event.text)
 		}
 	})
-	read_messages(&a, message_in)
+	read_messages(a, message_in)
 	sync.guard(&a.lock)
 	for _, s in a.sessions {
 		close(s.link)
@@ -452,7 +454,7 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 	if slash {
 		line := new(Slash_Line)
 		line^ = {s, strings.clone(text)}
-		in_background(line, run_slash)
+		sys.apart(line, run_slash)
 		return
 	}
 	if _, refused := ask(s.link, "start_turn", s.id, id = command, raw = prompt_member(text, pictures)); refused != "" && refused != WENT {
@@ -483,8 +485,7 @@ Slash_Line :: struct {
 }
 
 @(private = "file")
-run_slash :: proc(data: rawptr) {
-	line := (^Slash_Line)(data)
+run_slash :: proc(line: ^Slash_Line) {
 	s := line.s
 	response, refused := ask(s.link, "slash", s.id, {"line", line.text})
 	said := refused if refused != "" else wire.str(response, "text")

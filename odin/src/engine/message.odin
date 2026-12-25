@@ -46,6 +46,8 @@ Message :: struct {
 	call_id:  string,
 	// User and Tool: shown while the turn runs.
 	images:   []Image,
+	// Tool: what the call did, as a JSON list for the log. See organism.stepped.
+	steps:    string,
 	kept:     Kept,
 	// What stands for the dropped messages that were ahead of this one.
 	ahead:    string,

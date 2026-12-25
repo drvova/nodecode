@@ -7,13 +7,13 @@ import "../home"
 import "../http"
 import "../organism"
 import "../store"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 // A session nobody follows and nothing runs in is let out of memory after this.
@@ -179,7 +179,7 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 	live.working = past.turn != ""
 	past.watch, past.watcher = on_events, live
 	g.sessions[past.id] = live
-	thread.create_and_start_with_poly_data(live, run_session, runtime.default_context(), .Normal, true)
+	sys.apart(live, run_session)
 	return
 }
 

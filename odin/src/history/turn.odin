@@ -162,7 +162,11 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 		return record(s, ..events[:])
 	case .Tool:
 		sync.guard(&s.lock)
-		return record(s, {turn = s.turn, kind = RESULT, text = m.text, payload = asked({"id", m.call_id}, images = m.images)})
+		payload := asked({"id", m.call_id}, images = m.images)
+		if m.steps != "" {
+			payload = fmt.tprintf(`%s,"steps":%s}`, payload[:len(payload) - 1], m.steps)
+		}
+		return record(s, {turn = s.turn, kind = RESULT, text = m.text, payload = payload})
 	}
 	return
 }

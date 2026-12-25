@@ -142,7 +142,7 @@ on_reset :: proc(l: ^Link, id: u32) {
 start :: proc(flow: ^Flow) {
 	flow.started = true
 	flow.l.holders += 1
-	thread.create_and_start_with_poly_data(flow, run, runtime.default_context(), .Normal, true)
+	sys.apart(flow, run)
 }
 
 // end_flow has a flow's thread come to its end. One that has none is gone at

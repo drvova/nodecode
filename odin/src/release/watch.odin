@@ -1,11 +1,11 @@
 package release
 
 import "../home"
+import "../sys"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 // How long after its start an organism first looks for a release.
@@ -35,7 +35,7 @@ start :: proc(w: ^Watch) {
 		return
 	}
 	context.allocator = runtime.heap_allocator()
-	thread.create_and_start_with_poly_data(w, proc(w: ^Watch) {
+	sys.apart(w, proc(w: ^Watch) {
 		seen: string
 		due := time.tick_add(time.tick_now(), FIRST_LOOK)
 		time.sleep(FIRST_LOOK)
@@ -49,7 +49,7 @@ start :: proc(w: ^Watch) {
 			free_all(context.temp_allocator)
 			time.sleep(GLANCE)
 		}
-	}, runtime.default_context(), .Normal, true)
+	})
 }
 
 // glance looks at the channel when it is time to, or when the settings are not

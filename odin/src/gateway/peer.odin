@@ -39,7 +39,7 @@ peer_start :: proc(g: ^Gateway, fd: sys.FD) {
 		g.used = true
 	}
 	send(peer, hello(g))
-	thread.create_and_start_with_poly_data(peer, peer_read, runtime.default_context(), .Normal, true)
+	sys.apart(peer, peer_read)
 }
 
 @(private)

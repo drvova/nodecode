@@ -393,12 +393,12 @@ def screen(run, env, root):
 
     # What a turn ran is one line once it is over, which a click opens.
     term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
-    shown = term.until(lambda text: "▸ Ran 1 command\n" in text and "heard: 1" in text and "1 running" not in text)
-    assert "Say one\n" not in shown.split("▸ Ran 1 command")[1], shown
-    row = [line.strip().startswith("▸ Ran 1 command") for line in shown.split("\n")].index(True) + 1
+    shown = term.until(lambda text: "▸ 1 step\n" in text and "heard: 1" in text and "1 running" not in text)
+    assert "Say one\n" not in shown.split("▸ 1 step")[1], shown
+    row = [line.strip().startswith("▸ 1 step") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
-    term.until("▾ Ran 1 command")
-    term.until("     Say one\n")
+    term.until("▾ 1 step")
+    term.until("✓ Say one")
     # The other viewport shows the code and what it printed.
     term.keys("\x0f")
     term.until(lambda text: "nc.print(1)" in text.split("⎿ 1")[0].split("Say one")[-1] if "⎿ 1" in text else False)
@@ -414,6 +414,26 @@ def screen(run, env, root):
     copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
     assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
 
+    # What it changed stays in sight, as the host saw it, and the model is not sent it.
+    term.keys(evaluate('nc.write_file("made.txt", "one\\ntwo\\n")\nnc.edit("made.txt", "two", "three")\nnc.sh("exit 3")') + "\r")
+    term.until(lambda text: "✓ Created made.txt +2\n" in text and "Edited made.txt +1 −1\n" in text and "2 + three" in text and "Ran exit 3 exit 3" in text)
+    term.gone("1 running")
+    assert "three" not in json.dumps([m for m in Provider.asked[-1]["messages"] if m["role"] == "tool"])
+
+    # One menu has the commands, the sessions, the models and the themes.
+    term.keys("\x10")
+    term.until("/help")
+    term.keys("thinker")
+    term.until("model  thinker")
+    term.keys(ESC)
+    term.until("/clear")
+    term.keys("sess")
+    term.until(lambda text: "▌command  /sessions" in text)
+    term.keys("\r")
+    term.until("Search names and folders")
+    term.keys(ESC)
+    term.until("Reply, or / for commands")
+
     # What waits behind a turn is taken back, and what came to nothing returns.
     term.keys("a slow one\r")
     term.until("thinking it over")
@@ -421,9 +441,9 @@ def screen(run, env, root):
     term.until("behind it  — esc dispatches now")
     term.keys(UP)
     term.gone("esc dispatches now")
-    term.until("   behind it")
+    term.until("▌  behind it")
     term.keys("\x03")
-    term.gone("   behind it")
+    term.gone("▌  behind it")
     term.keys(ESC)
     term.gone("thinking it over")
     term.until(lambda text: text.count("a slow one") == 1)
@@ -467,11 +487,15 @@ def screen(run, env, root):
     term.until("Search models")
     term.until("thinker")
     term.keys("thinker\r")
-    term.until("fake thinker")
+    term.until("thinker fake")
     term.keys("/new\r")
     term.gone("heard:")
     term.keys(LEFT)
-    term.until("just now  look at")
+    term.until(re.compile(r"✓ look at .* done +just now").search)
+    # Beside the list, where the one stood on is.
+    shown = term.until("Last reply")
+    assert "You asked" in shown and "3 turns" not in shown.split("You asked")[1], shown
+    assert re.search(r"made.txt \+3 −1|heard: !important", shown.split("Last reply")[1]), shown
     term.keys("\r")
     term.until("heard: !important")
 
@@ -479,7 +503,7 @@ def screen(run, env, root):
     term.resize(40, 10)
     term.until("heard: !important")
     term.resize(100, 30)
-    term.until("fake thinker")
+    term.until("thinker fake")
 
     # The organism killed, the turn goes on in the next one.
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
@@ -723,7 +747,7 @@ def aside(run, env, root):
 
     def top(prompt):
         """The first line under the title is the prompt's."""
-        return lambda text: f"prompt {prompt} of" in next((line for line in text.split("\n")[3:] if line.strip()), "")
+        return lambda text: f"prompt {prompt} of" in next((line for line in text.split("\n")[3:] if line.strip(" ▌")), "")
     jumps = 0
     while not top(3)(term.text()):
         jumps += 1
@@ -744,6 +768,8 @@ def aside(run, env, root):
     time.sleep(1.1)
     term.keys("2")
     term.until("heard: No")
+    # That turn's notice too, which a program of its own writes down.
+    term.until(lambda _: "Ready for input" in open(notices, encoding="utf-8").read().split("Shall it rain?")[1])
 
     # An editor that fails leaves the draft, and without the section nothing pops up.
     term.keys("\x04")
@@ -755,7 +781,7 @@ def aside(run, env, root):
     term.until("sessions")
     term.keys("a draft", "\x07")
     term.until("ended with 3; the draft is as it was")
-    term.until("   a draft")
+    term.until("▌  a draft")
     term.keys("\r")
     term.until("heard: a draft")
     term.gone("1 running")
@@ -4907,6 +4933,12 @@ def questions(run, env, root):
     term.until("high at nine")
     term.keys(ESC)
     term.until("a question waits")
+    term.until("? 1 needs you")
+    term.keys("\x13")
+    term.until(re.compile(r"▌\? .* needs you just now").search)
+    term.until("You asked")
+    term.keys(ESC)
+    term.gone("You asked")
     term.keys("/questions\r")
     term.until("2  not now")
     # An Enter that was typed before it could be read is not an answer.
@@ -4922,7 +4954,7 @@ def questions(run, env, root):
     term.keys("/cells\r")
     term.until("Search cells")
     term.keys("lamp")
-    term.until("Off ──")
+    term.until("Off\n")
     term.until("lamp  Lights up.")
     term.keys("\r")
     term.until("● lamp  Lights up.")
@@ -5903,7 +5935,7 @@ def imports(run, env, root):
     term.until("A semicolon is missing.")
     assert "42 failures" not in term.text() and "caveat" not in term.text()
     term.keys("/models fake/m\r")
-    term.gone("claude-opus-5")
+    term.until("▌  m fake")
     term.keys("go on\r")
     term.until("heard: go on")
     # Ctrl-C ends a turn that still runs before it leaves.

@@ -94,6 +94,9 @@ add :: proc(s: ^Session, m: Message) -> (problem: string) {
 	} else {
 		m.seq = len(s.messages) + 1
 	}
+	// They are the log's alone.
+	delete(m.steps)
+	m.steps = ""
 	sync.guard(&s.lock)
 	append(&s.messages, m)
 	return ""
@@ -262,6 +265,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			last := i == len(answer.message.calls) - 1
 			text: string
 			images: []Image
+			steps: string
 			switch {
 			case http.is_stopped(s.cancel):
 				text = "[not run: the operator stopped the turn]"
@@ -273,6 +277,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			}
 			if s.seat != nil {
 				images = organism.looked(s.seat)
+				steps = organism.stepped(s.seat)
 				if ended := organism.finished(s.seat) if last else ""; ended != "" {
 					text = fmt.aprintf("%s\n\n%s", text, ended)
 				}
@@ -282,7 +287,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 					}
 				}
 			}
-			result := Message{role = .Tool, call_id = call.id, text = text, images = images}
+			result := Message{role = .Tool, call_id = call.id, text = text, images = images, steps = steps}
 			if last && p.window > 0 && !told {
 				if occupied := occupancy(s, system) + weight(result); f64(occupied) > EVICT_AT * f64(p.window) {
 					warned = true

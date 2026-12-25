@@ -127,6 +127,43 @@ undo_redo_and_forks_follow_the_head :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_preview_tells_where_a_session_stands :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	edit := proc(t: ^testing.T, s: ^Session, prompt, steps: string) {
+		record_all(t, s, {role = .User, text = prompt})
+		call := engine.Message{role = .Assistant}
+		append(&call.calls, engine.Tool_Call{id = "c", name = "eval", arguments = "{}"})
+		record_all(t, s, call, {role = .Tool, call_id = "c", text = "done", steps = steps})
+	}
+	edit(t, s, "one", `[{"kind":"created","what":"a.odin","added":3},{"kind":"read","what":"b.odin"}]`)
+	record_all(t, s, {role = .Assistant, text = "made it"})
+	finish(s, .Completed, "")
+	edit(t, s, "two", `[{"kind":"edited","what":"a.odin","added":1,"removed":2}]`)
+	entries, _ := list(log, "", 9)
+	testing.expect(t, entries[0].open)
+
+	finish(s, .Failed, "the line was cut")
+	entries, _ = list(log, "", 9)
+	testing.expect_value(t, entries[0].ended, FAILED)
+	p, problem := preview(log, s.id)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, p.turns, 2)
+	testing.expect_value(t, p.prompt, "two")
+	testing.expect_value(t, p.answer, "")
+	testing.expect_value(t, p.problem, "the line was cut")
+	testing.expect_value(t, len(p.files), 1)
+	testing.expect_value(t, p.files[0], Changed_File{"a.odin", 4, 2})
+
+	// What was undone is not told of.
+	undo(s)
+	p, _ = preview(log, s.id)
+	testing.expect_value(t, p.answer, "made it")
+	testing.expect_value(t, p.files[0].added, 3)
+}
+
+@(test)
 a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	folder, _ := os.make_directory_temp("", "nodecode-history-*", context.allocator)

@@ -15,7 +15,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 // Shell is the line shell, or a piped prompt's one turn. The link's thread
@@ -459,7 +458,7 @@ on_interrupt :: proc(shell: ^Shell) {
 	sys.on_signal({.Interrupt}, proc "c" () {
 		sys.ring(interrupts)
 	})
-	thread.create_and_start_with_poly_data(shell, proc(shell: ^Shell) {
+	sys.apart(shell, proc(shell: ^Shell) {
 		asked := ""
 		for {
 			free_all(context.temp_allocator)
@@ -477,7 +476,7 @@ on_interrupt :: proc(shell: ^Shell) {
 			farewell(shell)
 			os.exit(130)
 		}
-	}, runtime.default_context(), .Normal, true)
+	})
 }
 
 @(private)

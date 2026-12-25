@@ -42,3 +42,25 @@ a_folder_many_make_at_once_is_there_for_each :: proc(t: ^testing.T) {
 	testing.expect(t, make_folders(file) != nil)
 	testing.expect(t, make_folders(fmt.tprintf("%s/below", file)) != nil)
 }
+
+@(test)
+threads_set_apart_each_have_their_data :: proc(t: ^testing.T) {
+	Sum :: struct {
+		total: int,
+		left:  sync.Wait_Group,
+	}
+	Part :: struct {
+		sum: ^Sum,
+		n:   int,
+	}
+	sum: Sum
+	sync.wait_group_add(&sum.left, 500)
+	for n in 1 ..= 500 {
+		apart(Part{&sum, n}, proc(part: Part) {
+			sync.atomic_add(&part.sum.total, part.n)
+			sync.wait_group_done(&part.sum.left)
+		})
+	}
+	sync.wait_group_wait(&sum.left)
+	testing.expect_value(t, sum.total, 500 * 501 / 2)
+}

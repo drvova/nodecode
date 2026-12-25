@@ -117,6 +117,9 @@ Seat :: struct {
 	next_id:  int,
 	// Images the running evaluations showed, for the turn to take.
 	looked:   [dynamic]Image,
+	// What they did, likewise, and how much of it is only counted.
+	steps:    [dynamic]Step,
+	unlisted: int,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -461,7 +464,12 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 			break
 		}
 	}
-	return report(e)
+	text := report(e)
+	#partial switch State(sync.atomic_load(&e.state)) {
+	case .Failed, .Faulted:
+		did(e, {kind = .Failed})
+	}
+	return text
 }
 
 @(private)

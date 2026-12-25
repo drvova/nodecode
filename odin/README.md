@@ -130,6 +130,9 @@ conversation, and Alt+PgUp and Alt+PgDn go from prompt to prompt. With
 `"notify": {}` in `config.jsonc`, or *Desktop notices* in `/settings notify`, a
 desktop notice tells when a turn ends or a question waits.
 
+A turn's steps fold to one line, which a click opens, and the files it changed
+stay in sight with what changed in them. Ctrl+O shows all the code it ran.
+
 The full screen has the keys of the Lisp shell, which
 [docs/shell.mdx](../docs/shell.mdx) lists, and `?` shows the ones in use.
 `~/.nodecode/keybinds.json` changes them for both builds. `/themes` picks
