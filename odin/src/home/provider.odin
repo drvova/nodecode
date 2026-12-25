@@ -599,7 +599,7 @@ offers :: proc(home: Home) -> []Offer {
 			}
 			continue
 		}
-		next: for m in sold_by.models {
+		next: for m in models_of(sold_by) {
 			for l in listed {
 				if wire.str(l, "id") == m.id {
 					continue next

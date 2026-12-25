@@ -243,17 +243,32 @@ CATALOG :: `{
   "cloud": {"npm": "@ai-sdk/strange", "models": {"huge": {}}}
 }`
 
+// A file that is cut off or no catalog is none, so the reading before stands.
+@(test)
+a_broken_catalog_is_none :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	whole := CATALOG
+	_, ok := read_vendors(whole)
+	testing.expect(t, ok)
+	for cut in 1 ..< len(whole) {
+		_, ok = read_vendors(whole[:cut])
+		testing.expectf(t, !ok, "%q is taken", whole[:cut])
+	}
+	for wrong in ([]string{"", "[]", "nope", CATALOG + "}", `{"a": {"models": ]}}`}) {
+		_, ok = read_vendors(wrong)
+		testing.expectf(t, !ok, "%q is taken", wrong)
+	}
+}
+
 @(test)
 the_catalog_fills_what_the_config_leaves_out :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	sync.guard(&catalog_borrowed)
 	{
 		sync.guard(&catalog_lock)
-		root, _ := wire.parse(CATALOG)
-		vendors := make([dynamic]Vendor)
-		for id in ([]string{"cloud", "maker", "relay"}) {
-			append(&vendors, vendor_of(id, wire.at(root, id)))
-		}
+		vendors, ok := read_vendors(CATALOG)
+		assert(ok)
+		in_order(vendors[:])
 		catalog_read.vendors = vendors[:]
 	}
 	defer {

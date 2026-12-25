@@ -99,7 +99,7 @@ logins :: proc(home: Home, only := "") -> []Login {
 				l.name = strings.clone(sold_by.name)
 			}
 			l.page = strings.clone(sold_by.doc)
-			for m in sold_by.models {
+			for m in models_of(sold_by) {
 				l.models += int(m.works)
 			}
 			if wire.str(entry, "base_url") == "" {

@@ -48,13 +48,10 @@ each_model_is_reached_its_own_way :: proc(t: ^testing.T) {
 	sync.guard(&catalog_borrowed)
 	{
 		sync.guard(&catalog_lock)
-		root, ok := wire.parse(ROWS)
+		vendors, ok := read_vendors(ROWS)
 		assert(ok)
-		vendors := make([dynamic]Vendor)
-		for id in ([]string{"amazon-bedrock", "azure", "cloudflare-ai-gateway", "gitlab", "google-vertex", "mall"}) {
-			append(&vendors, vendor_of(id, wire.at(root, id)))
-		}
-		append(&vendors, listed_vendor(known_vendor("snowflake")^), vendor_of("watsonx", wire.at(root, "watsonx")))
+		append(&vendors, listed_vendor(known_vendor("snowflake")^))
+		in_order(vendors[:])
 		catalog_read.vendors = vendors[:]
 	}
 	defer {

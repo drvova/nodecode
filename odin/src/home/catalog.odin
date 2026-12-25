@@ -14,7 +14,9 @@ import "core:time"
 
 // The models.dev catalog: what is known of a model that the config does not
 // say. It is one file in the cache, shared with the Lisp build. Reading never
-// dials; keep_catalog and fetch_catalog do.
+// dials; keep_catalog and fetch_catalog do. A home uses a few of its several
+// hundred sellers, and their models are nearly all of its megabytes: a seller's
+// are read when they are first asked for.
 
 CATALOG_URL :: "https://models.dev/api.json"
 CATALOG_AGE :: time.Hour
@@ -60,10 +62,14 @@ Price :: struct {
 Vendor :: struct {
 	id, npm, api: string,
 	name, doc:    string,
+	// The npm that its own list has, where known.odin puts another in its place.
+	own_npm:      string,
 	// The variables its key and the blanks of its address are read from.
 	env:          []string,
-	models:       []Model,
 	way:          Way,
+	// Its models as the file has them until models_of reads them, and then they.
+	unread:       string,
+	models:       []Model,
 }
 
 @(private)
@@ -121,56 +127,144 @@ catalog :: proc() -> ^Catalog {
 	if info.size == catalog_read.size && info.modification_time == catalog_read.at && listed == catalog_read.listed {
 		return &catalog_read
 	}
-	reading: virtual.Arena
-	defer virtual.arena_destroy(&reading)
-	scratch := virtual.arena_allocator(&reading)
-	data, read_err := os.read_entire_file(path, scratch)
-	root, ok := wire.parse(string(data), false, scratch)
-	if read_err != nil || !ok || !wire.is_object(root) {
+	arena: virtual.Arena
+	context.allocator = virtual.arena_allocator(&arena)
+	data, read_err := os.read_entire_file(path, context.allocator)
+	vendors, ok := read_vendors(string(data))
+	if read_err != nil || !ok {
 		// The last good reading stands.
+		virtual.arena_destroy(&arena)
 		return &catalog_read
 	}
-	virtual.arena_destroy(&catalog_read.arena)
-	catalog_read = {size = info.size, at = info.modification_time, listed = listed}
-	context.allocator = virtual.arena_allocator(&catalog_read.arena)
-	vendors := make([dynamic]Vendor, 0, len(wire.object(root)))
-	for id, entry in wire.object(root) {
-		append(&vendors, vendor_of(id, entry))
+	in_file :: proc(vendors: []Vendor, id: string) -> bool {
+		for v in vendors {
+			if v.id == id {
+				return true
+			}
+		}
+		return false
 	}
+	of_file := len(vendors)
 	for k in KNOWN {
-		if k.name != "" && k.id not_in wire.object(root) {
+		if k.name != "" && !in_file(vendors[:of_file], k.id) {
 			append(&vendors, listed_vendor(k))
 		}
 	}
 	for a in AGENTS {
-		if a.id not_in wire.object(root) {
+		if !in_file(vendors[:of_file], a.id) {
 			append(&vendors, agent_vendor(a))
 		}
 	}
-	slice.sort_by(vendors[:], proc(a, b: Vendor) -> bool {return a.id < b.id})
-	catalog_read.vendors = vendors[:]
+	in_order(vendors[:])
+	virtual.arena_destroy(&catalog_read.arena)
+	catalog_read = {arena, info.size, info.modification_time, listed, vendors[:]}
 	return &catalog_read
 }
 
 @(private)
-vendor_of :: proc(id: string, entry: wire.Value) -> (v: Vendor) {
-	v.id = strings.clone(id)
-	v.npm = strings.clone(wire.str(entry, "npm"))
-	v.api = strings.clone(wire.str(entry, "api"))
-	v.name, v.doc = strings.clone(wire.str(entry, "name")), strings.clone(wire.str(entry, "doc"))
-	names := wire.array(entry, "env")
-	v.env = make([]string, len(names))
-	for name, i in names {
-		v.env[i] = strings.clone(wire.str(name))
+in_order :: proc(vendors: []Vendor) {
+	slice.sort_by(vendors, proc(a, b: Vendor) -> bool {return a.id < b.id})
+}
+
+// read_vendors is what a catalog's text says of each seller but its models, for
+// which it keeps the piece of the text that has them.
+@(private)
+read_vendors :: proc(text: string) -> (vendors: [dynamic]Vendor, ok: bool) {
+	next_member :: proc(p: ^json.Parser) -> (name: string, ok: bool) {
+		key, err := json.parse_object_key(p, p.allocator)
+		return key, err == nil && json.parse_colon(p) == nil
 	}
-	rows := make([dynamic]Model, 0, len(wire.object(entry, "models")))
-	for model, row in wire.object(entry, "models") {
-		append(&rows, model_of(model, row))
+	p := json.make_parser_from_string(text, .JSON, true, context.allocator)
+	if !json.allow_token(&p, .Open_Brace) {
+		return
+	}
+	for p.curr_token.kind != .Close_Brace {
+		v := Vendor{id = next_member(&p) or_return}
+		if !json.allow_token(&p, .Open_Brace) {
+			return
+		}
+		for p.curr_token.kind != .Close_Brace {
+			name := next_member(&p) or_return
+			if name == "models" {
+				v.unread = skipped(&p) or_return
+			} else {
+				value, err := json.parse_value(&p)
+				if err != nil {
+					return
+				}
+				switch name {
+				case "npm":
+					v.npm = wire.str(value)
+				case "api":
+					v.api = wire.str(value)
+				case "name":
+					v.name = wire.str(value)
+				case "doc":
+					v.doc = wire.str(value)
+				case "env":
+					names := wire.array(value)
+					v.env = make([]string, len(names))
+					for name, i in names {
+						v.env[i] = wire.str(name)
+					}
+				}
+			}
+			if json.parse_comma(&p) {
+				break
+			}
+		}
+		if !json.allow_token(&p, .Close_Brace) {
+			return
+		}
+		complete(&v)
+		append(&vendors, v)
+		if json.parse_comma(&p) {
+			break
+		}
+	}
+	return vendors, json.allow_token(&p, .Close_Brace) && p.curr_token.kind == .EOF
+}
+
+// skipped goes past a value and gives its text. What is wrong inside it, and not a
+// bracket too few or too many, is left for who reads that text.
+@(private)
+skipped :: proc(p: ^json.Parser) -> (text: string, ok: bool) {
+	start, depth := p.curr_token.offset, 0
+	for {
+		#partial switch p.curr_token.kind {
+		case .Open_Brace, .Open_Bracket:
+			depth += 1
+		case .Close_Brace, .Close_Bracket:
+			depth -= 1
+		case .Invalid, .EOF:
+			return
+		}
+		end := p.curr_token.offset + len(p.curr_token.text)
+		json.advance_token(p)
+		if depth <= 0 {
+			return p.tok.data[start:end], depth == 0
+		}
+	}
+}
+
+// models_of is a seller's models, by id. The caller holds the lock.
+@(private)
+models_of :: proc(v: ^Vendor) -> []Model {
+	if v.unread == "" {
+		return v.models
+	}
+	reading: virtual.Arena
+	defer virtual.arena_destroy(&reading)
+	root, _ := wire.parse(v.unread, false, virtual.arena_allocator(&reading))
+	context.allocator = virtual.arena_allocator(&catalog_read.arena)
+	rows := make([dynamic]Model, 0, len(wire.object(root)))
+	for id, row in wire.object(root) {
+		append(&rows, model_of(id, row))
 	}
 	slice.sort_by(rows[:], proc(a, b: Model) -> bool {return a.id < b.id})
-	v.models = rows[:]
-	complete(&v)
-	return
+	v.unread, v.models = "", rows[:]
+	complete_models(v)
+	return v.models
 }
 
 @(private)
@@ -257,10 +351,11 @@ model_row :: proc(v: ^Vendor, id: string) -> ^Model {
 	if v == nil {
 		return nil
 	}
-	at, found := slice.binary_search_by(v.models, id, proc(m: Model, id: string) -> slice.Ordering {
+	models := models_of(v)
+	at, found := slice.binary_search_by(models, id, proc(m: Model, id: string) -> slice.Ordering {
 		return slice.Ordering(strings.compare(m.id, id))
 	})
-	return &v.models[at] if found else nil
+	return &models[at] if found else nil
 }
 
 // about is what the catalog says of a provider's model: the provider's own

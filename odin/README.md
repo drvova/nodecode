@@ -128,9 +128,9 @@ and `/review BRANCH` or `/review COMMIT` what git has of those; a comment on a l
 into your next message. `/annotate` does the same for the answers, and `/annotate PATH`
 for a text file. `/commit` has what the session changed committed, and says to
 the model what else to take if you add it; `/undo` does not take back a commit.
-`/export` writes the session to a Markdown file.
-What can follow a command, such as a model or a cell, is listed as you type: Tab takes the
-first, the arrows go to another. `/help` lists the rest.
+`/export` writes the session to a Markdown file. What can follow a command, such as
+a model or a cell, is listed as you type: Tab takes the first, the arrows go to
+another. `/help` lists the rest.
 
 `/status` says how the organism stands and `/usage` what was spent, today or
 over 7 or 30 days. `/settings limits` caps what a session or a day may spend.
