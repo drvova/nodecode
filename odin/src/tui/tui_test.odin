@@ -133,10 +133,10 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	// It is still being written.
 	is(t, &p, "```\nopen", "┌\n│ open\n└\n")
 	is(t, &p, "> quoted\n>\n> - on\n> > in", " ▏ quoted\n ▏\n ▏ • on\n ▏\n ▏ ▏ in\n")
-	is(t, &p, "| a | b |\n|---|--:|\n| long | `x|y` |", " ┌──────┬─────┐\n │ a    │   b │\n ├──────┼─────┤\n │ long │ x|y │\n └──────┴─────┘\n")
-	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |", " ┌─────┬───────┐\n │ a   │ bee   │\n ├─────┼───────┤\n │ one │ two   │\n │     │ three │\n └─────┴───────┘\n", 17)
+	is(t, &p, "| a | b |\n|---|--:|\n| long | `x|y` |", " a    │   b\n ─────┼────\n long │ x|y\n")
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |", " a   │ bee\n ────┼───────\n one │ two\n     │ three\n", 14)
 	// Too narrow for the words, a row is a record.
-	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", " a    one\n bee  two\n      three\n ───────────\n a    x\n bee  y\n", 13)
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", " a    one\n bee  two\n      three\n ──────────\n a    x\n bee  y\n", 12)
 }
 
 @(test)

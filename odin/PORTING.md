@@ -313,10 +313,10 @@ beginning of its line.
 
 **How an answer looks.** One row stands between two blocks, lists close together with
 their numbers counted on, ranks of headings are told by colour and by bold, italics
-and an underline, tables are a faint grid whose cells wrap, and the address follows a
-link's words. Code stands along a rail with its language at the top; the rail is not
-copied with it, but the terminal's own selection takes it. A table with no room for
-its words is told as records. The colours are solved from the theme's accent, to
+and an underline, and the address follows a link's words. A table is open, with a
+faint rule under its heads, and one between its rows where a cell wraps; with no room
+for its words it is told as records. Code stands along a rail with its language at the
+top; the rail is not copied with it, but the terminal's own selection takes it. The colours are solved from the theme's accent, to
 stand as far off its background as in any other.
 
 **Reading an answer.** While one is scrolled its prompt stays at the top, and on the

@@ -561,7 +561,7 @@ table :: proc(lines: ^[dynamic]Line, source: []string, head: []Span, width: int,
 		append(&rows, cells)
 	}
 	room := width - 1 - spans_width(head)
-	free := room - 1 - 3 * columns
+	free := room - 3 * (columns - 1)
 	names, wanted := 0, 0
 	for w, i in widths {
 		least[i] = min(w, max(least[i], SHORTEST))
@@ -602,30 +602,37 @@ table :: proc(lines: ^[dynamic]Line, source: []string, head: []Span, width: int,
 	}
 
 	grid := Style{fg = p[.Rule].fg}
-	edge :: proc(lines: ^[dynamic]Line, head: []Span, widths: []int, signs: [3]string, grid: Style) {
-		b := strings.builder_make()
-		for w, i in widths {
-			strings.write_string(&b, signs[0 if i == 0 else 1])
-			for _ in 0 ..< w + 2 {
-				strings.write_string(&b, "─")
-			}
+	b := strings.builder_make()
+	for w, i in widths {
+		if i > 0 {
+			strings.write_string(&b, "┼─")
 		}
-		strings.write_string(&b, signs[2])
-		append(lines, Line{spans = with(head, {strings.to_string(b), grid})})
+		for _ in 0 ..= w {
+			strings.write_string(&b, "─")
+		}
 	}
-	sides := cells_of(source[1])
-	edge(lines, head, widths, {"┌", "┬", "┐"}, grid)
-	for row, r in rows {
-		if r > 0 {
-			edge(lines, head, widths, {"├", "┼", "┤"}, grid)
-		}
+	rule := with(head, {strings.to_string(b)[:strings.builder_len(b) - len("─")], grid})
+	// Rows of more than one line are told apart by a rule, as the heads always are.
+	laid := make([dynamic][][]Line, context.temp_allocator)
+	tall := false
+	for row in rows {
 		cells := make([][]Line, columns, context.temp_allocator)
-		tall := 0
 		for w, i in widths {
 			cells[i] = wrap(row[i], max(w, SHORTEST))
-			tall = max(tall, len(cells[i]))
+			tall ||= len(cells[i]) > 1
 		}
-		for n in 0 ..< tall {
+		append(&laid, cells)
+	}
+	sides := cells_of(source[1])
+	for cells, r in laid {
+		if r == 1 || r > 1 && tall {
+			append(lines, Line{spans = rule})
+		}
+		most := 0
+		for cell in cells {
+			most = max(most, len(cell))
+		}
+		for n in 0 ..< most {
 			spans := make([dynamic]Span)
 			append(&spans, ..head)
 			for w, i in widths {
@@ -636,15 +643,18 @@ table :: proc(lines: ^[dynamic]Line, source: []string, head: []Span, width: int,
 				if strings.has_suffix(side, ":") {
 					before = pad / 2 if strings.has_prefix(side, ":") else pad
 				}
-				append(&spans, Span{"│", grid}, Span{strings.repeat(" ", before + 1), {}})
+				if i > 0 {
+					append(&spans, Span{" │ ", grid})
+				}
+				append(&spans, Span{strings.repeat(" ", before), {}})
 				append(&spans, ..said)
-				append(&spans, Span{strings.repeat(" ", pad - before + 1), {}})
+				if i < columns - 1 {
+					append(&spans, Span{strings.repeat(" ", pad - before), {}})
+				}
 			}
-			append(&spans, Span{"│", grid})
 			append(lines, Line{spans = spans[:]})
 		}
 	}
-	edge(lines, head, widths, {"└", "┴", "┘"}, grid)
 }
 
 @(private)
