@@ -195,6 +195,11 @@ ranked :: proc(rank: Rank, review: string, repo := "", number: Maybe(int) = nil,
 	if strings.trim_space(review) == "" {
 		return cell.wrong("review must not be empty")
 	}
+	for c in comments {
+		if c.path == "" || c.body == "" {
+			return cell.wrong("a comment needs its path and its body")
+		}
+	}
 	of, n, head, problem := meant(repo, number.? or_else 0, certain)
 	said: string
 	if problem == nil {
