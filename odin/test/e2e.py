@@ -1536,6 +1536,204 @@ def discord(run, env, root):
     checked(env, root, "discord")
 
 
+class Extension:
+    """Chrome's side of the bridge, as the extension polls it: `does` answers each action."""
+
+    def __init__(self, port, secret, origin, instance, does):
+        self.port, self.does = port, does
+        self.headers = {"Authorization": f"Bearer {secret}", "Origin": origin}
+        self.query = f"?name=Nodecode%20Chrome%20Connector%20{instance}&instance={instance}"
+        self.asked = queue.Queue()
+        self.gone = False
+        threading.Thread(target=self.poll, daemon=True).start()
+
+    def poll(self):
+        while not self.gone:
+            try:
+                status, said, _ = bridge(self.port, "GET", "/next" + self.query, **self.headers)
+            except OSError:
+                time.sleep(0.05)
+                continue
+            assert status == 200, said
+            if said["type"] != "command":
+                continue
+            command = said["command"]
+            self.asked.put((command["action"], command["params"]))
+            try:
+                outcome = {"ok": True, "result": self.does(command["action"], command["params"])}
+            except ValueError as error:
+                outcome = {"ok": False, "error": str(error)}
+            bridge(self.port, "POST", "/result" + self.query, {"id": command["id"], **outcome}, **self.headers)
+
+    def last(self):
+        return self.asked.get(timeout=10)
+
+
+def bridge(port, method, path, body=None, **headers):
+    """The status, the JSON and the headers of one answer of the Chrome bridge."""
+    line = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
+    try:
+        line.request(method, path, None if body is None else json.dumps(body), headers)
+        answer = line.getresponse()
+        return answer.status, json.loads(answer.read()), answer.headers
+    finally:
+        line.close()
+
+
+def chrome(run, env, root):
+    """The operator's Chrome, which Python plays: who may move a command, what the model reads, and one port for two processes."""
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    settings(root, chrome={"port": port})
+    ours = posixpath.join(HERE, "../cells/chrome")
+    shutil.copytree(ours, posixpath.join(root, ".nodecode/odin/cells/chrome"))
+    shown = posixpath.join(root, "shown")
+    if not WINDOWS:
+        os.makedirs(root + "/bin")
+        with open(root + "/bin/google-chrome-stable", "w") as f:
+            f.write(f'#!/bin/sh\necho "$@" > {shown}\n')
+        os.chmod(root + "/bin/google-chrome-stable", 0o700)
+        env["PATH"] = root + "/bin:" + env["PATH"]
+    term = Terminal(env, root)
+    term.until("› ")
+    on = run("cells", "chrome", "on")
+    assert "chrome is on" in on.stdout, on
+
+    # The folder that Chrome loads the extension from, with a secret of this home's.
+    folder = posixpath.join(root, ".nodecode/chrome-extension")
+    for name in os.listdir(ours + "/browser-extension"):
+        with open(f"{ours}/browser-extension/{name}", "rb") as mine, open(f"{folder}/{name}", "rb") as theirs:
+            assert mine.read() == theirs.read(), name
+    assert is_private(folder + "/bridge-secret.txt")
+    with open(folder + "/bridge-secret.txt") as f:
+        secret = f.read().strip()
+    digest = hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()
+    origin = "chrome-extension://" + "".join(chr(ord("a") + int(c, 16)) for c in digest[:32])
+
+    term.say("/chrome")
+    term.until("extension: never polled")
+    term.until("background on")
+    term.until("/chrome doctor")
+
+    # Neither a site, nor another account, nor another extension moves a command.
+    good = {"Authorization": f"Bearer {secret}", "Origin": origin}
+    wrong = {"Authorization": "Bearer " + "0" * 64, "Origin": origin}
+    status, said, headers = bridge(port, "GET", "/next?name=x", **wrong)
+    assert status == 200 and said["reason"] == "unauthorized" and headers["X-Pi-Chrome-Version"] == said["expectedExtensionVersion"], said
+    assert bridge(port, "GET", "/next", **dict(good, Origin="https://evil.example"))[0] == 403
+    assert bridge(port, "GET", "/status", Host="evil.example")[0] == 403
+    assert bridge(port, "POST", "/result", {"id": "1", "ok": True}, **wrong)[0] == 401
+    assert bridge(port, "POST", "/command", {"action": "tab.list"})[0] == 401
+    assert bridge(port, "POST", "/command", {"action": "tab.list"}, **good)[0] == 403
+    term.say("/chrome status")
+    term.until("without this bridge's secret")
+    term.until("› ")
+
+    page = {"title": "Example", "url": "https://example.com/", "mode": "auto", "elements": [{"uid": "el-1", "role": "button", "label": "Go on", "rect": {"x": 1, "y": 2, "width": 30, "height": 40}}]}
+
+    def does(action, params):
+        if action == "page.snapshot":
+            return page
+        if action == "page.click":
+            if params.get("uid") == "el-9":
+                raise ValueError("snapshot uid el-9 is stale; refresh (chrome:snapshot)")
+            return {"result": {"input": "dom", "reason": "hidden page"}, "snapshot": page}
+        if action == "page.screenshot":
+            picture = "data:image/png;base64," + PNG
+            return {"tiles": [{"y": 0, "dataUrl": picture}, {"y": 900, "dataUrl": picture}]} if params.get("fullPage") else {"dataUrl": picture}
+        return {
+            "tab.list": [{"id": 7, "active": True, "title": "Example", "url": "https://example.com/"}],
+            "tab.version": {"extensionVersion": "0.0.1"},
+            "page.evaluate": 19.99 if "price" in params.get("expression", "") else 2,
+            "page.navigate": {"id": 7, "title": "Example"},
+            "page.probe": {"arithmetic": 2},
+        }.get(action, {})
+
+    first = Extension(port, secret, origin, "one", does)
+
+    def call(**arguments):
+        term.say("call chrome: " + json.dumps(arguments))
+        term.until("heard: ")
+        said = term.until("› ")
+        return said.replace("\r", ""), first.last()
+
+    said, (action, params) = call(action="snapshot", query="go")
+    assert "# Chrome snapshot (auto)" in said and "- el-1 button Go on @ 1,2 30x40" in said, said
+    assert action == "page.snapshot" and params["query"] == "go" and params["maxElements"] == 40, params
+    session = params["sessionKey"]
+    assert session.startswith("session:s-") and params["foreground"] is False and params["joinSessionGroup"] is True, params
+    # What the pin is on Windows, it is by now.
+    assert bridge(port, "GET", "/next", **dict(good, Origin="chrome-extension://" + "a" * 32))[0] == 403
+
+    said, (_, params) = call(action="click", uid="el-1", snapshot=True, args={"urlIncludes": "example"})
+    assert "Clicked el-1 - page-level events, not trusted input (hidden page)" in said and "Go on" in said, said
+    assert params["includeSnapshot"] is True and params["urlIncludes"] == "example" and "snapshot" not in params, params
+    said, _ = call(action="click", uid="el-9")
+    assert "ERROR: click: snapshot uid el-9 is stale; refresh with action snapshot" in said, said
+    said, (_, params) = call(action="key", key="a", args={"ctrl": True})
+    assert "Pressed a" in said and params["modifiers"] == {"shiftKey": False, "ctrlKey": True, "altKey": False, "metaKey": False}, params
+    assert "19.99" in call(action="evaluate", expression="price")[0]
+    said, (action, params) = call(action="page.scroll", args={"deltaY": 800})
+    assert action == "page.scroll" and params["deltaY"] == 800, params
+    said, _ = call(action="screenshot")
+    shot = re.search(r"Saved Chrome screenshot to (\S+\.png)", said)[1]
+    with open(shot, "rb") as f:
+        assert f.read() == base64.b64decode(PNG)
+    assert is_private(shot) and shot.startswith(root + "/.nodecode/chrome-screenshots/"), shot
+    said, _ = call(action="screenshot", args={"fullPage": True})
+    assert "Saved 2 full-page tiles" in said and len(os.listdir(os.path.dirname(shot))) == 3, said
+    term.say('call chrome: {"action":"navigate"}')
+    term.until("heard: ERROR: navigate: it needs a url")
+    term.until("› ")
+
+    term.say("/chrome background off")
+    term.until("background is off for this session")
+    term.until("› ")
+    assert call(action="tabs")[1][1]["foreground"] is True
+    assert call(action="tabs", args={"background": True})[1][1]["foreground"] is False
+    term.say("/chrome doctor")
+    term.until("Chrome doctor: extension 0.0.1 ok, evaluate ok, page ok")
+    term.until("reload it at chrome://extensions")
+    probes = [first.last() for _ in range(5)]
+    assert [action for action, _ in probes] == ["tab.version", "page.navigate", "page.evaluate", "page.probe", "automation.cleanup"], probes
+    assert {params["sessionKey"] for _, params in probes} == {"doctor"} and probes[1][1]["url"] == f"http://127.0.0.1:{port}/status"
+    term.say("/chrome install")
+    term.until("Load unpacked, and choose " + folder)
+    if not WINDOWS:
+        deadline = time.time() + 10
+        while not os.path.exists(shown) or open(shown).read() != "chrome://extensions\n":
+            assert time.time() < deadline, "Chrome was not asked for the page"
+            time.sleep(0.02)
+    term.until("› ")
+
+    # Another process of this home has the same Chrome, through the one with the port.
+    other = run("--ephemeral", stdin='call chrome: {"action":"tabs"}')
+    assert "- 7* Example  https://example.com/" in other.stdout, other
+    assert first.last()[1]["sessionKey"] != session
+    other = run("--ephemeral", stdin='call chrome: {"action":"status"}')
+    assert "served by another process" in other.stdout and "extension: connected (Nodecode Chrome Connector one" in other.stdout, other
+    assert secret not in other.stdout + json.dumps(Provider.asked)
+
+    # Two profiles share the name and the secret, so neither gets a command.
+    second = Extension(port, secret, origin, "two", does)
+    deadline = time.time() + 10
+    while bridge(port, "GET", "/status")[1]["chromeProfiles"] != 2:
+        assert time.time() < deadline, "the second profile was not seen"
+        time.sleep(0.02)
+    term.say('call chrome: {"action":"tabs"}')
+    term.until("heard: ERROR: tabs: 2 Chrome profiles run")
+    term.until("› ")
+    assert first.asked.empty() and second.asked.empty()
+    first.gone = second.gone = True
+
+    # Off, it lets go of the port with two polls held.
+    began = time.time()
+    assert "chrome is off" in run("cells", "chrome", "off").stdout
+    assert time.time() - began < 6
+    socket.create_server(("127.0.0.1", port)).close()
+    checked(env, root, "chrome")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3110,7 +3308,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, chrome)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
