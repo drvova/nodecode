@@ -1536,6 +1536,200 @@ def discord(run, env, root):
     checked(env, root, "discord")
 
 
+class Web(http.server.BaseHTTPRequestHandler):
+    """The pages, the search services and the readers, all on one address."""
+
+    came = []
+    # Paths that are refused, each with its status.
+    refused = {}
+    LONG = "<title>Long &amp; wide</title><main>" + "".join(f"<p>line {i} é</p>" for i in range(200)) + "<a href='https://far.test/x?a=1&amp;b=2'>on</a></main>"
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body, kind="application/json", status=200, **headers):
+        data = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(status)
+        if kind:
+            self.send_header("Content-Type", kind)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        path, _, query = self.path.partition("?")
+        Web.came.append((path, query, body, dict(self.headers)))
+        if path in Web.refused:
+            self.reply("no, my-search-key is not taken", "text/plain", Web.refused[path])
+        elif path == "/html/":
+            self.reply('<div class="result results_links"><a class="result__a" href="//d.test/l/?uddg=https%3A%2F%2Fboth.test%2Fpage">Both</a>'
+                       '<a class="result__snippet">short</a></div>'
+                       '<div class="result results_links"><a class="result__a" href="https://duck.test/">Duck</a></div>', "text/html")
+        elif path == "/v2/search":
+            self.reply({"success": True, "data": {"web": [{"title": "Fire", "url": "https://fire.test/", "description": "f"}]}})
+        elif path == "/v2/scrape":
+            url = json.loads(body)["url"]
+            if url.endswith("/gate"):
+                self.reply({"success": True, "data": {"markdown": "# rendered", "metadata": {"title": "Gate", "statusCode": 200}}})
+            else:
+                self.reply({"success": False, "error": "cannot scrape it"})
+        elif path == "/mcp" and query == "tools=web_search_exa":
+            text = "Title: Both\nURL: https://BOTH.test/page/?utm_source=x\nPublished: 2026-02-24T00:00:00Z\nHighlights:\nthe longer snippet\n"
+            self.reply("event: message\ndata: " + json.dumps({"result": {"content": [{"type": "text", "text": text}]}}) + "\n\n", "text/event-stream")
+        elif path == "/mcp":
+            self.reply("data: " + json.dumps({"result": {"content": [{"type": "text", "text": "# By Exa\nURL: x\n\nwhat Exa read"}]}}) + "\n\n", "text/event-stream")
+        elif path == "/search":
+            self.reply({"answer": "It is so.", "results": [{"title": "Tav", "url": "https://tav.test/", "content": "t", "published_date": "2026-01-02"}]})
+        elif path == "/anthropic/v1/messages":
+            found = [{"type": "web_search_result", "title": "One", "url": "https://one.test/"}, {"type": "web_search_result", "title": "Two", "url": "https://two.test/"}]
+            closing = 'ANSWER: Two says so.\n{"url": "https://two.test/", "summary": "says so", "date": "2026-03-04"}\n{"url": "https://made.up/", "summary": "no", "date": ""}'
+            self.reply({"content": [{"type": "text", "text": "I will search."}, {"type": "web_search_tool_result", "content": found}, {"type": "text", "text": closing}]})
+        else:
+            self.reply("nothing", "text/plain", 404)
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        Web.came.append((path, query, "", dict(self.headers)))
+        if path == "/api/query":
+            self.reply("<feed><entry><id>http://arxiv.org/abs/7</id><title>Clocks</title><summary>On time.</summary><published>2024-01-02T00:00:00Z</published></entry></feed>", "application/atom+xml")
+        elif path == "/moved":
+            self.reply("", None, 302, Location="/long")
+        elif path == "/long":
+            self.reply(self.LONG, "text/html; charset=utf-8")
+        elif path == "/gate":
+            self.reply("humans only", "text/plain", 403)
+        elif path == "/app":
+            self.reply("<body>loading" + "<script>x</script>" * 5, "text/html")
+        elif path == "/paper":
+            self.reply(b"%PDF-1.4 words of the paper\n\xff", "application/pdf")
+        elif path == "/leads-out":
+            self.reply("", None, 302, Location="file:///etc/passwd")
+        elif path == "/plain":
+            self.reply("a <b>& c", "text/plain")
+        elif path.startswith("/http://"):
+            self.reply("Title: By Jina\n\nMarkdown Content:\nwhat Jina read", "text/plain")
+        else:
+            self.reply("nothing", "text/plain", 404)
+
+
+def websearch(run, env, root):
+    """A search with and without keys, a page in parts, and who reads what cannot be read here."""
+    for name in ("BRAVE", "EXA", "TAVILY", "FIRECRAWL"):
+        env.pop(name + "_API_KEY", None)
+    # A converter that gives what it is given, or nothing.
+    tools = posixpath.join(root, "bin")
+    os.makedirs(tools)
+    with open(tools + "/pdftotext", "w", newline="\n") as f:
+        f.write('#!/bin/sh\n[ "$4" = in.pdf ] && grep -a words "$4" >"$5"\n')
+    os.chmod(tools + "/pdftotext", 0o755)
+    env["PATH"] = tools + os.pathsep + env["PATH"]
+    shutil.copytree(posixpath.join(HERE, "../cells/websearch"), posixpath.join(root, ".nodecode/odin/cells/websearch"))
+    server = Server(("127.0.0.1", 0), Web)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = f"http://127.0.0.1:{server.server_port}"
+    settings(root, websearch={name: here for name in ("brave_api", "exa_api", "exa_mcp", "tavily_api", "deepseek_api", "duckduckgo_api", "firecrawl_api", "arxiv_api", "jina_api")})
+    process = serving(env)
+    process.stdout.readline()
+    on = run("cells", "websearch", "on")
+    assert "websearch is on" in on.stdout, on
+
+    def ask(tool, **arguments):
+        Web.came.clear()
+        said = run(stdin=f"call {tool}: {json.dumps(arguments)}")
+        assert said.returncode == 0 and "heard: " in said.stdout, said
+        return said.stdout.partition("heard: ")[2].strip()
+
+    # Without a key three are asked, and what two of them name goes first.
+    said = ask("web_search", query="a b&c", count=2)
+    assert said == "1. Both — the longer snippet (2026-02-24)\n   https://both.test/page\n\n2. Fire — f\n   https://fire.test/", said
+    assert [path for path, *_ in Web.came] == ["/html/", "/v2/search", "/mcp"], Web.came
+    form, headers = Web.came[0][2:]
+    assert form == "q=a%20b%26c&kl=us-en" and headers["sec-fetch-mode"] == "navigate" and "authorization" not in Web.came[1][3], Web.came
+    Web.refused.update({"/html/": 202})
+    said = ask("web_search", query="q")
+    assert said.startswith("[duckduckgo: HTTP 202, its challenge to bots]\n\n1. "), said
+    Web.refused.update({"/v2/search": 429, "/mcp": 500})
+    said = ask("web_search", query="q")
+    assert said.startswith('ERROR: nobody answered "q": duckduckgo: HTTP 202') and "exa: HTTP 500: no, " in said, said
+    Web.refused.clear()
+    said = ask("web_search", query="time clocks", provider="arxiv")
+    assert said == "1. Clocks — On time. (2024-01-02)\n   https://arxiv.org/abs/7", said
+    assert [came[1] for came in Web.came] == ["search_query=all%3Atime%20AND%20all%3Aclocks&start=0&max_results=5"], Web.came
+    assert "provider must be one of" in ask("web_search", query="q", provider="bing") and not Web.came
+    said = ask("web_search", query="q", provider="brave")
+    assert said.startswith("[brave has no key") and "1. Both" in said, said
+
+    # With one its owner answers alone, and the next when it fails. The key shows nowhere.
+    with open(root + "/key", "w") as f:
+        f.write("my-search-key\n")
+    settings(root, websearch={"tavily_key_file": root + "/key"})
+    said = ask("web_search", query="q")
+    assert said == "It is so.\n\n1. Tav — t (2026-01-02)\n   https://tav.test/", said
+    assert len(Web.came) == 1 and Web.came[0][3]["authorization"] == "Bearer my-search-key", Web.came
+    settings(root, websearch={"deepseek_key_file": root + "/key", "provider": "deepseek"})
+    said = ask("web_search", query="q")
+    assert said == "Two says so.\n\n1. Two — says so (2026-03-04)\n   https://two.test/\n\n2. One\n   https://one.test/", said
+    Web.refused.update({"/anthropic/v1/messages": 401})
+    said = ask("web_search", query="q")
+    assert said.startswith("[deepseek: HTTP 401: no, [redacted] is not taken]\n\nIt is so."), said
+    Web.refused.clear()
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/websearch")
+    term.until("deepseek with its key, then tavily with its key, then DuckDuckGo")
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+
+    # A page comes in parts, by characters, and is asked for once.
+    said = ask("web_fetch", url=here + "/moved", limit=200)
+    assert said.startswith(f"Long & wide\n{here}/moved\n\nline 0 é\nline 1 é\n"), said
+    whole = "\n".join(f"line {i} é" for i in range(200)) + "\non (https://far.test/x?a=1&b=2)"
+    call = re.search(r"Showing 0-200 of (\d+) characters; to read on: web_fetch (\{.*\})$", said)
+    assert int(call[1]) == len(whole) and said.split("\n\n", 1)[1].startswith(whole[:200] + "\n\nShowing"), said
+    said = ask("web_fetch", **json.loads(call[2]))
+    assert said.split("\n\n", 1)[1] == whole[200:] and not Web.came, (said, Web.came)
+    assert "past the end" in ask("web_fetch", url=here + "/moved", offset=len(whole))
+    assert ask("web_fetch", url=here + "/plain").endswith("\n\na <b>& c")
+
+    # What cannot be read here goes on to Firecrawl, then Exa. What is missing goes nowhere.
+    said = ask("web_fetch", url=here + "/gate")
+    assert said == f"Gate\n{here}/gate\n[http: HTTP 403; read by firecrawl]\n\n# rendered", said
+    said = ask("web_fetch", url=here + "/app")
+    assert "\n[http: JavaScript builds the page" in said and "[firecrawl: cannot scrape it; read by exa]\n\nwhat Exa read" in said, said
+    Web.refused.update({"/mcp": 500})
+    said = ask("web_fetch", url=here + "/app#again")
+    assert said.endswith("[the little text that came is what there is]\n\nloading"), said
+    said = ask("web_fetch", url=here + "/gate", reader="exa")
+    assert said.startswith("ERROR: no reader could read") and [path for path, *_ in Web.came] == ["/mcp"], (said, Web.came)
+    Web.refused.clear()
+    said = ask("web_fetch", url=here + "/gate", reader="jina")
+    assert said == f"By Jina\n{here}/gate\n\nwhat Jina read", said
+    said = ask("web_fetch", url=here + "/gone")
+    assert said.startswith("ERROR: HTTP 404") and len(Web.came) == 1, (said, Web.came)
+
+    said = ask("web_fetch", url=here + "/paper")
+    assert said == f"(pdf)\n{here}/paper\n\n%PDF-1.4 words of the paper", said
+    with open(tools + "/pdftotext", "w", newline="\n") as f:
+        f.write("#!/bin/sh\n")
+    said = ask("web_fetch", url=here + "/paper?again")
+    assert "[http: a PDF, and its conversion gave no text]" in said and said.endswith("what Exa read"), said
+    assert os.listdir(posixpath.join(root, ".nodecode/odin/data/websearch/pdf")) == []
+
+    # No other scheme, neither asked for nor led to.
+    for url in ("file:///etc/passwd", "ftp://127.0.0.1/x", "/etc/passwd"):
+        assert ask("web_fetch", url=url).startswith("ERROR: only http and https") and not Web.came
+    Web.refused.update({"/mcp": 500})
+    said = ask("web_fetch", url=here + "/leads-out")
+    assert "redirects to file:///etc/passwd, which is not followed" in said and "root:" not in said, said
+    stop(process)
+    assert process.wait(10) == 0
+    checked(env, root, "websearch")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3110,7 +3304,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, websearch)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
