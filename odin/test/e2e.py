@@ -3127,6 +3127,270 @@ def qa(run, env, root):
     checked(env, root, "qa")
 
 
+def board(run, env, root):
+    """Posts reach the others with their next request, and one that names an idle session starts its turn."""
+    shutil.copytree(posixpath.join(HERE, "../cells/board"), posixpath.join(root, ".nodecode/odin/cells/board"))
+    turned = run("cells", "board", "on")
+    assert "board is on" in turned.stdout, turned
+    kept = posixpath.join(root, ".nodecode/odin/data/board/boards/dev.txt")
+
+    def asks(**arguments):
+        return "call board: " + json.dumps(arguments)
+
+    def said(term, line, end):
+        term.say(line)
+        text = term.until(end) + end
+        term.until("› ")
+        return text
+
+    one, two = Terminal(env, root), Terminal(env, root)
+    for term in one, two:
+        term.until("› ")
+        said(term, "good morning", "heard: good morning")
+    said(one, asks(action="post", text="hello"), "ERROR: this session is on no board; join one first")
+    said(one, asks(action="join", name="no/name"), "is no name for a board")
+    said(one, asks(action="join", name="Dev"), "board dev: " + kept)
+    said(one, asks(action="post", text="before two came"), "posted to dev: 0 others")
+    said(two, "/board dev", "board dev: " + kept)
+    with open(kept) as f:
+        first, second = re.findall(r"(s-\w+) joined", f.read())
+
+    # A working session is told in the middle of its turn, and gets no second one.
+    gate = posixpath.join(root, "gate")
+    two.say(evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done"); nc.print("through")'))
+    while not os.path.exists(posixpath.join(root, "began")):
+        time.sleep(0.02)
+    said(one, asks(action="post", text=f"@{second} the build is green"), f"{second} is working")
+    with open(gate, "w"):
+        pass
+    two.until("heard: ")
+    two.until("› ")
+    told = Provider.asked[-1]["messages"][-1]
+    assert told["role"] == "tool" and "through" in told["content"] and "1 new post;" in told["content"] and f"{first}: @{second} the build is green" in told["content"], told
+    assert "before two came" not in json.dumps(Provider.asked[-1]), "history is not played again"
+
+    # An idle one is woken by its name, and posts in that turn: no wake follows on
+    # it, as one in a row is the most. The stand-in does what "Your one task:" says.
+    settings(root, board={"hops": 1, "post_chars": 200})
+    said(one, asks(action="post", text="x" * 201), "ERROR: a post has at most 200 characters")
+    one.say(f"/board post @{second} Your one task: " + asks(action="post", text=f"@{first} it is done"))
+    one.until(f"woke {second}")
+    two.until(f"{first} is not woken: 1 in a row is the most")
+    two.until("› ")
+    one.until("› ")
+    said(one, "what is new?", "heard: ")
+    assert f"{second}: @{first} it is done" in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+
+    # The operator's own, whom nobody can pass for, and the way out.
+    said(one, "/board post rebase first", "posted to dev: 2 others read it")
+    assert "operator: rebase first" in said(two, "/board", "operator: rebase first")
+    said(one, asks(action="leave"), "left the board dev")
+    said(one, "/board", "this session is on no board")
+
+    # Who is on a board, and what each was told, outlast the process.
+    for term in one, two:
+        term.say("/quit")
+        term.tty.wait()
+    ended(root)
+    two = Terminal(env, root, "resume", second)
+    two.until("› ")
+    said(two, "anything?", "heard: anything?")
+    told = json.dumps(Provider.asked[-1]["messages"][-1])
+    assert "operator: rebase first" in told and "the build is green" not in told, told
+    checked(env, root, "board")
+
+
+def team(run, env, root):
+    """Sessions work on one task from one folder, within a budget, and who opened them hears the best."""
+    shutil.copytree(posixpath.join(HERE, "../cells/team"), posixpath.join(root, ".nodecode/odin/cells/team"))
+    settings(root, team={"nodes": 2, "budget_tokens": 1300})
+    turned = run("cells", "team", "on")
+    assert "team is on" in turned.stdout, turned
+    if WINDOWS:
+        term = Terminal(env, root)
+        for line in "/team a task", 'call team: {"action":"open","task":"a task"}':
+            term.until("› ")
+            term.say(line)
+            term.until("teams do not work on Windows")
+        assert not os.path.exists(posixpath.join(root, ".nodecode/odin/data/team/teams.json"))
+        checked(env, root, "team")
+        return
+    data = posixpath.join(root, ".nodecode/odin/data/team")
+
+    # Every answer costs 600 tokens.
+    plain = Provider.event
+
+    def counted(self, **chunk):
+        if any(choice.get("finish_reason") for choice in chunk.get("choices", [])):
+            chunk["usage"] = {"prompt_tokens": 1000, "completion_tokens": 200, "prompt_tokens_details": {"cached_tokens": 600}}
+        plain(self, **chunk)
+
+    Provider.event = counted
+
+    def asks(**arguments):
+        # The stand-in does what "Your one task:" says, here only where it is given on.
+        return "call team: " + json.dumps(arguments).replace("Your one task:", "Your one task\\u003a")
+
+    def said(line, end):
+        term.say(line)
+        text = term.until(end) + end
+        term.until("› ")
+        return text
+
+    def nodes(folder):
+        with open(folder + "/team.json") as f:
+            return json.load(f)["nodes"]
+
+    def rest(folder, count):
+        """Until the first `count` of a team have come to rest, each after a turn."""
+        deadline = time.time() + 20
+        while not all(n["turns"] and not n["open"] and not n["turn"] for n in nodes(folder)[:count]):
+            assert time.time() < deadline, nodes(folder)
+            time.sleep(0.02)
+
+    def prompts(name):
+        """What a node was given last, by its mark."""
+        texts = [json.dumps(m["content"]) for body in Provider.asked for m in body["messages"] if m["role"] == "user"]
+        return [text for text in texts if f"[{name}] " in text]
+
+    term = Terminal(env, root)
+    term.until("› ")
+    said("hello", "heard: hello")
+    assert "no standing team yet" in said("/team", "gives it one")
+
+    # Two compete for the highest score.
+    with open(root + "/scorer", "w") as f:
+        f.write('#!/bin/sh\ncat "$1"\n[ "$(cat "$1")" -ge 9 ]\n')
+    said(asks(action="open", task="x", score="nowhere"), "there is no " + root + "/nowhere")
+    said(asks(action="best", dir="nowhere"), 'there is no team in "nowhere"')
+    claim = "K=$(for i in 0 1; do mkdir slots/slot-$i 2>/dev/null && echo $i && break; done)"
+    work = evaluate("nc.print(nc.sh(nc.text(`c`)))", strings={"c": claim + "; mkdir work-$K; printf $((K + 6)) > work-$K/a; ./verify $K work-$K/a; ./log $K note tried"})
+    term.say(asks(action="open", task="Make it big. Your one task: " + work, score="scorer"))
+    opened = term.until("a team works in ") and term.until(": team-")
+    told = term.until("best: score 7 by slot 1, work-1/a, confirmed by ./verify", 40)
+    term.until("› ")
+    folder = opened.strip()
+    assert folder.startswith(data + "/s-") and "[a team of yours is done]" in told and "not solved" in told, (folder, told)
+    for name in "TASK.md", "LOG", "SCORES", "DISCONFIRMED", "ADOPTED", "best.lock", "verify", "log", "score", "slots", "best":
+        assert os.path.exists(f"{folder}/{name}"), name
+    with open(folder + "/SCORES") as f:
+        scores = f.read()
+    assert scores.count("[slot parent ") == 1 and "[slot 0 " in scores and "[slot 1 " in scores, scores
+    one, two = nodes(folder)
+    first, second = prompts(one["name"])[0], prompts(two["name"])[0]
+    assert first.split(f"[{one['name']}] ")[1] == second.split(f"[{two['name']}] ")[1] and "You are one of 2 identical agents" in first, first
+    assert "Your budget: 1300 of 1300 tokens" in first, first
+    # Each rested with 100 tokens left and was prompted to go on, once: then they were gone.
+    assert (one["input"], one["output"], one["turns"], one["again"]) == (1200, 600, 2, 1), one
+    assert "Your budget is not spent and the task is not met" in prompts(one["name"])[-1], prompts(one["name"])
+    asked = [body for body in Provider.asked if any(f"[{one['name']}] " in json.dumps(m) for m in body["messages"])]
+    assert "It is nearly spent" in json.dumps(asked[-1]["messages"][-1]), asked[-1]
+
+    # The operator's own, without a scorer: the same sessions take the next task,
+    # until their tokens are gone. Nothing else that is typed reaches them.
+    settings(root, team={"budget_tokens": 3500})
+    names = re.findall(r"team-s-\w+-node-\d", said("/team first things", "/team says where they stand"))
+    session = names[0].split("-node-")[0][len("team-"):]
+    standing = f"{data}/{session}/standing"
+    assert [n["name"] for n in nodes(standing)] == names and names[0].endswith("-node-2"), names
+    rest(standing, 2)
+    said("hello again", "heard: hello again")
+    assert not os.path.exists(standing + "/verify") and not os.path.exists(standing + "/slots")
+    assert names == re.findall(r"team-s-\w+-node-\d", said("/team second things", "/team says where they stand"))
+    deadline = time.time() + 20
+    while not all(n["turns"] == 2 for n in nodes(standing)):
+        assert time.time() < deadline, nodes(standing)
+        time.sleep(0.02)
+    assert prompts(names[0])[-1].endswith(f'[{names[0]}] second things"'), prompts(names[0])[-1]
+    stands = said("/team", "opened by the agent: " + folder)
+    assert "best: none, as the team has no scorer" in stands and "left 2300 tokens" in stands and "TASK.md  12 bytes" in stands, stands
+
+    # A node is a session like any other, but for its budget and what it may do.
+    node = Terminal(env, root, "resume", nodes(standing)[0]["session"])
+    node.until("› ")
+    node.say("/team mine")
+    node.until("a node of a team has none of its own")
+    node.say(asks(action="open", task="x"))
+    node.until("heard: ERROR: a node of a team cannot open, watch or stop one")
+    node.until("› ")
+    # It has spent 3000 when this call comes, and 3600 before the next.
+    node.say(asks(action="best", dir="."))
+    node.until("heard: team " + standing)
+    node.until("› ")
+    node.say(evaluate('nc.sh("touch ran")'))
+    node.until("heard: ERROR, not run: the token budget of this node is spent, all 3500 of it")
+    node.until("› ")
+    assert not os.path.exists(standing + "/ran")
+    names = re.findall(r"team-s-\w+-node-\d", said("/team third things", "/team says where they stand"))
+    assert [name[-1] for name in names] == ["3", "4"], names
+
+    # A working node is steered, and stopped.
+    gate = evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done")')
+    settings(root, team={"nodes": 1})
+    said("/team Your one task: " + gate, "/team says where they stand")
+    while not os.path.exists(standing + "/began"):
+        time.sleep(0.02)
+    assert "working" in said("/team", "opened by the agent")
+    stopped = said("/team stop", "the folder stays")
+    assert "1 stopped" in stopped, stopped
+
+    # A task that is met: whoever opened the team hears it at once.
+    work = evaluate("nc.print(nc.sh(nc.text(`c`)))", strings={"c": "printf 9 > nine; ./verify 0 nine && echo met > SOLVED"})
+    term.say(asks(action="open", task="Your one task: " + work, score="scorer", dir="solved"))
+    told = term.until("best: score 9 (task met) by slot 0, nine, confirmed by ./verify")
+    term.until("› ")
+    assert root + "/solved: SOLVED" in told and nodes(root + "/solved")[0]["again"] == 0, told
+    said(asks(action="open", task="again", dir="solved"), root + "/solved is not empty")
+
+    # Turned off in the middle of a scorer's run, the cell takes that along, and
+    # still tells the best once it is on again.
+    with open(root + "/scorer", "w") as f:
+        f.write('#!/bin/sh\n[ -e hold ] && { echo $$ > held; sleep 100; }\ncat "$1"; exit 1\n')
+    work = evaluate("nc.print(nc.sh(nc.text(`c`)))", strings={"c": "printf 5 > five; ./verify 0 five; touch hold SOLVED"})
+    said(asks(action="open", task="Your one task: " + work, score="scorer", dir="held"), "a team works in")
+    deadline = time.time() + 20
+    while not os.path.exists(root + "/held/held") or not os.path.getsize(root + "/held/held"):
+        assert time.time() < deadline
+        time.sleep(0.02)
+    began = time.time()
+    said("/cells team off", "team is off")
+    assert time.time() - began < 15
+    with open(root + "/held/held") as f:
+        scorer = "/proc/" + f.read().strip()
+    while os.path.exists(scorer):
+        assert time.time() - began < 15, "the scorer runs on"
+        time.sleep(0.02)
+    os.remove(root + "/held/hold")
+    term.say("/cells team on")
+    term.until("best: score 5 by slot 0, five, confirmed by ./verify")
+    term.until("› ")
+
+    # What each has spent outlasts the process, and a turn that its end cut off is
+    # taken up and counted.
+    os.remove(standing + "/began")
+    said("/team Your one task: " + gate, "/team says where they stand")
+    while not os.path.exists(standing + "/began"):
+        time.sleep(0.02)
+    before = [(n["name"], n["input"], n["turns"]) for n in nodes(standing)]
+    for each in node, term:
+        each.say("/quit")
+        each.tty.wait()
+    ended(root)
+    term = Terminal(env, root, "resume", session)
+    term.until("› ")
+    with open(standing + "/gate", "w"):
+        pass
+    deadline = time.time() + 20
+    while any(n["open"] or n["turn"] for n in nodes(standing)):
+        assert time.time() < deadline, nodes(standing)
+        time.sleep(0.02)
+    after = nodes(standing)
+    assert [n["turns"] for n in after] == [turns + (name[-1] == "3") for name, _, turns in before], (before, after)
+    assert [n["input"] for n in after][:2] == [spent + 800 * (name[-1] == "3") for name, spent, _ in before][:2], (before, after)
+    assert "working" not in said("/team", "opened by the agent")
+    checked(env, root, "team")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -4706,7 +4970,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

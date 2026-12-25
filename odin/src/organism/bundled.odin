@@ -32,6 +32,7 @@ Inside :: struct {
 
 @(private)
 BUNDLED := [?]Bundled {
+	{name = "board", files = #load_directory("../../cells/board")},
 	{
 		name = "chrome",
 		files = #load_directory("../../cells/chrome"),
@@ -46,6 +47,7 @@ BUNDLED := [?]Bundled {
 	{name = "prs", files = #load_directory("../../cells/prs")},
 	{name = "qa", files = #load_directory("../../cells/qa")},
 	{name = "slack", files = #load_directory("../../cells/slack"), channel = true},
+	{name = "team", files = #load_directory("../../cells/team"), inside = {{"team-work", #load_directory("../../cells/team/team-work")}}},
 	{name = "telegram", files = #load_directory("../../cells/telegram"), channel = true},
 	{name = "websearch", files = #load_directory("../../cells/websearch")},
 }
