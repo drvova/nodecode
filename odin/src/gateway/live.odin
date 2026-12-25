@@ -393,6 +393,7 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 // hide_secrets has the results of the coming turn hidden as the settings say now.
 @(private)
 hide_secrets :: proc(g: ^Gateway) {
+	context.allocator = context.temp_allocator
 	h, problem := home.open(g.root)
 	organism.hide_secrets(problem != "" || home.is_on(h, true, "general", "hide_secrets"))
 	home.note_secrets(h)

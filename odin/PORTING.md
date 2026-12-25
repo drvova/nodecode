@@ -317,7 +317,8 @@ the keys and tokens nodecode holds; and what has the form of one, such as `ghp_â
 block or the password in an address. It is done before the text is cut to length, logged or
 shown, and nothing puts the value back. `nc.write_file` and `nc.edit` refuse a text with a
 mark that was made, so that no mark replaces a real key. The person is told once in a
-session. A variable that holds a path, a number or fewer than 8 bytes is left alone.
+session. A value that is a path, a number, shorter than 8 bytes or a word such as `postgres`,
+which stands in every other text, is left alone.
 `general.hide_secrets` turns it off. It is no wall: pictures, encoded text, a value split
 over lines, and the coding agents that do turns themselves get past it.
 

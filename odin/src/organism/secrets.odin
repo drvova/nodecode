@@ -358,10 +358,26 @@ named_secret :: proc(name: string) -> bool {
 	return false
 }
 
+// What stands in for a secret where none is needed. To hide such a word would
+// take it out of every text that only speaks of it.
+@(private, rodata)
+STAND_INS := [?]string{"password", "postgres", "changeme", "minioadmin", "lm-studio", "not-needed", "undefined"}
+
 @(private)
-may_be_secret :: proc(value: string) -> bool {
+may_be_secret :: proc(name, value: string) -> bool {
 	if len(value) < LEAST_SECRET || strings.trim(value, "0123456789.,+-") == "" {
 		return false
+	}
+	for word in STAND_INS {
+		if strings.equal_fold(value, word) {
+			return false
+		}
+	}
+	// So does a word of its own name, as in POSTGRES_PASSWORD=postgres.
+	for word in strings.split(name, "_", context.temp_allocator) {
+		if strings.equal_fold(value, word) {
+			return false
+		}
 	}
 	switch {
 	case strings.has_prefix(value, "~/"), strings.has_prefix(value, "./"), strings.has_prefix(value, "../"):
@@ -382,7 +398,7 @@ gather :: proc(environment, held: []home.Secret) {
 	all := make([dynamic]home.Secret, context.temp_allocator)
 	for each in ([][]home.Secret{environment, held}) {
 		next: for s in each {
-			if !may_be_secret(s.value) {
+			if !may_be_secret(s.name, s.value) {
 				continue
 			}
 			for had in all {
