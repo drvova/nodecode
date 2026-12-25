@@ -93,8 +93,8 @@ leave :: proc() -> cell.Reply {
 
 // Counts texts.
 @(tool = "count_all")
-count_all :: proc(texts: []string, rules: []Rule = nil, any_json: wire.Value = nil) -> cell.Answer {
-	return fmt.tprintf("%d %v", len(texts), rules)
+count_all :: proc(texts: []string, rules: []Rule = nil, any_json: wire.Value = nil, often: Maybe(Often) = nil) -> cell.Answer {
+	return fmt.tprintf("%d %v", len(texts), rules) if often == nil else fmt.tprint(often)
 }
 
 @(every = "pause")
@@ -150,7 +150,7 @@ a_cell_is_its_procedures :: proc(t: ^testing.T) {
 			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"action":{"enum":["add","list","stop"],"type":"string"},"count":{"default":7,"description":"for stop","type":"integer"},"days":{"description":"for add: how long it stays, from now","maximum":30,"minimum":1,"type":"integer"},"id":{"description":"for stop (needed): which job","type":"string"},"name":{"description":"for add (needed): what it is called","minLength":1,"type":"string"},"often":{"default":"hourly","description":"for add","enum":["hourly","twice_a_day"],"type":"string"},"prompt":{"description":"for add: what is done","type":"string"},"wait":{"default":"5m","description":"for add","pattern":"^([0-9]+(ms|s|m|h|d))+$","type":"string"}},"required":["action"],"type":"object"}`)
 		case "count_all":
 			testing.expect_value(t, tool.about, "Counts texts.")
-			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"any_json":{},"rules":{"items":{"additionalProperties":false,"properties":{"gated":{"type":"boolean"},"id":{"type":"string"}},"type":"object"},"type":"array"},"texts":{"items":{"type":"string"},"type":"array"}},"required":["texts"],"type":"object"}`)
+			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"any_json":{},"often":{"enum":["hourly","twice_a_day"],"type":"string"},"rules":{"items":{"additionalProperties":false,"properties":{"gated":{"type":"boolean"},"id":{"type":"string"}},"type":"object"},"type":"array"},"texts":{"items":{"type":"string"},"type":"array"}},"required":["texts"],"type":"object"}`)
 		}
 	}
 	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), `{"cells": {"jobs": {"often": "hourly", "folders": ["a", "b"], "rules": [{"id": "x"}]}}}`)
@@ -181,6 +181,7 @@ a_cell_is_its_procedures :: proc(t: ^testing.T) {
 		{"jobs", `{"action":"add","name":"a","wait":"soon"}`, "ERROR, not run: action add: wait must be a time such as 30s, 5m or 1h"},
 		{"jobs", `{"action":"add","name":"a","days":31}`, "ERROR, not run: action add: days must be at most 30"},
 		{"count_all", `{"texts":["a","b"],"rules":[{"id":"r","gated":true}]}`, "2 [Rule{id = \"r\", gated = true}]"},
+		{"count_all", `{"texts":[],"often":"twice_a_day"}`, "Twice_A_Day"},
 		{"count_all", `{"texts":[],"rules":[{"name":"r"}]}`, "ERROR, not run: rules[0].name is not known here; there is gated, id"},
 	}) {
 		answer, _ := use(seat, each[0], each[1])
@@ -203,7 +204,7 @@ You can type
   /leave: Leads there
 
 I can use
-  count_all (any_json, rules, texts)
+  count_all (any_json, often, rules, texts)
   jobs add (days, name, often, prompt, wait)
   jobs list
   jobs stop (count, id)

@@ -677,7 +677,7 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 		}
 		usual := doc.from_string(r.h, p.init_string)
 		it.needed = usual == "" && !is_maybe(r, p.type)
-		if usual == "" {
+		if usual == "" || usual == "nil" {
 			continue
 		}
 		if _, is_enum := it.schema["enum"]; is_enum {
