@@ -43,6 +43,7 @@ BUNDLED := [?]Bundled {
 	{name = "cyber-security", files = #load_directory("../../cells/cyber-security"), inside = {{"check-and-patch-a-site", #load_directory("../../cells/cyber-security/check-and-patch-a-site")}}},
 	{name = "discord", files = #load_directory("../../cells/discord"), channel = true},
 	{name = "experience", files = #load_directory("../../cells/experience")},
+	{name = "goal", files = #load_directory("../../cells/goal")},
 	{name = "guard", files = #load_directory("../../cells/guard")},
 	{name = "mcp", files = #load_directory("../../cells/mcp")},
 	{name = "prs", files = #load_directory("../../cells/prs")},

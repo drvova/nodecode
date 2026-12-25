@@ -9,6 +9,7 @@ import faulthandler
 import hashlib
 import http.client
 import http.server
+import io
 import json
 import os
 import posixpath
@@ -3821,6 +3822,313 @@ def mcp(run, env, root):
         assert "crashed" not in (log := f.read()), log
 
 
+class Worker(Provider):
+    """Works on goals: does what `works` has for the words of one, and judges as `verdicts` say."""
+
+    works = {}
+    verdicts = []
+    # What a judge, a picker and a turn that is to hang wait for.
+    go = threading.Event()
+    hung = threading.Event()
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        self.rfile = io.BytesIO(raw)
+        messages = json.loads(raw)["messages"]
+        # What the cell tells of a goal that ended stands ahead of it.
+        prompt = [m["content"] for m in messages if m["role"] == "user"][-1].rsplit("</harness>", 1)[-1]
+        calls = len(messages) - 1 - max(i for i, m in enumerate(messages) if m["role"] == "user")
+        if "[goal" not in prompt or "You name conversations." in raw.decode():
+            super().do_POST()
+            return
+        Provider.asked.append(json.loads(raw))
+        if "[goal check]" in prompt and calls < 4:
+            # Twice, and it may make one.
+            say = evaluate("nc.print(6 * 7)")
+        elif "[goal check]" in prompt:
+            Worker.go.wait(20)
+            say = Worker.verdicts.pop(0)
+        elif "[goal pick]" in prompt:
+            Worker.go.wait(20)
+            say = "PICK " + re.search(r"=== Attempt (\w) ===(?:(?!===).)*\+better", prompt, re.S)[1] + "\nit is better"
+        elif calls:
+            say = "done: " + messages[-1]["content"]
+        else:
+            work = next(work for words, work in Worker.works.items() if words in prompt)
+            say = work(prompt) or "nothing yet"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        call = re.match(r"(?:call )?(\w+): (\{.*)", say, re.S)
+        if say == "hang":
+            Worker.hung.set()
+            Worker.go.wait(20)
+            return
+        if call:
+            self.event(choices=[{"delta": {"tool_calls": [{"index": 0, "id": f"c{calls}", "function": {"name": call[1], "arguments": call[2]}}]}}])
+        else:
+            self.event(choices=[{"delta": {"content": say}}])
+        self.event(choices=[{"delta": {}, "finish_reason": "tool_calls" if call else "stop"}])
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def goal(run, env, root):
+    """Goals that a command and a judge check, their cap and stops, a restart, and one tried two ways."""
+    server = Server(("127.0.0.1", 0), Worker)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(re.sub(r"127\.0\.0\.1:\d+/v1\"", f'127.0.0.1:{server.server_port}/v1"', text))
+    settings(root, goal={"judge_calls": 1})
+    shutil.copytree(posixpath.join(HERE, "../cells/goal"), posixpath.join(root, ".nodecode/odin/cells/goal"))
+    on = run("cells", "goal", "on")
+    assert "goal is on" in on.stdout, on
+    checked(env, root, "goal")
+    data = posixpath.join(root, ".nodecode/odin/data/goal")
+
+    def about(words):
+        """The goal set with these words, as the cell keeps it."""
+        for name in os.listdir(data):
+            if name.endswith(".json"):
+                try:
+                    with open(posixpath.join(data, name)) as f:
+                        kept = json.load(f)
+                except (FileNotFoundError, PermissionError):
+                    continue
+                if kept["condition"] == words and not kept["parent"]:
+                    return kept
+        return {}
+
+    def until(words, holds):
+        deadline = time.time() + 40
+        while not holds(about(words)):
+            assert time.time() < deadline, (run("cells").stdout, about(words), [str(body["messages"][-1])[-1200:] for body in Provider.asked[-8:]])
+            time.sleep(0.02)
+        return about(words)
+
+    def ended(words, how):
+        kept = until(words, lambda kept: kept.get("end", "None") != "None")
+        assert kept["end"] == how, kept
+        return kept
+
+    def prompts(words):
+        """The turns that a goal gave: what each began with."""
+        found = []
+        for body in Provider.asked:
+            last = body["messages"][-1]
+            text = last["content"].rsplit("</harness>", 1)[-1]
+            if last["role"] == "user" and "[goal]" in text and words in text:
+                found.append(text)
+        return found
+
+    def opened(folder, *session):
+        program = Program(env, folder, "rpc", *session)
+        return program, program.until(lambda m: True)[0]["session_id"]
+
+    def last_pid():
+        """The process that the last check wrote down."""
+        with open(posixpath.join(root, "pid")) as f:
+            return f.read().strip()
+
+    def gone(pid):
+        deadline = time.time() + 5
+        while not WINDOWS and os.path.exists(f"/proc/{pid}"):
+            assert time.time() < deadline, "the check goes on"
+            time.sleep(0.02)
+
+    def slash(line):
+        """What a command answers."""
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def told(text):
+        client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 40)
+
+    def completed(turn):
+        client.until(lambda m: fact("turn.completed")(m) and m["payload"]["frame"]["turn_id"] == turn)
+
+    def turn(prompt):
+        turn.count += 1
+        client.say(type="start_turn", command_id=f"turn{turn.count}", request={"prompt": prompt})
+        completed(client.until(result(f"turn{turn.count}"))[0]["payload"]["result"]["response"]["turn_id"])
+
+    turn.count = 0
+
+    # A command that fails, and passes once the second turn did its work.
+    client, session = opened(root)
+    assert "no goal on this session" in slash("goal")
+    assert "options have no dashes here" in slash("goal --check true")
+    assert "is in no git repository" in slash("goal ways 2 anything")
+    assert "no goal running" in slash("goal stop")
+    turn("a first prompt")
+    Worker.works["write it"] = lambda prompt: evaluate('nc.write_file("done", "it is")') if "turn 2 of 10" in prompt else ""
+    assert "checked 0 of 10 turns" in slash('goal check "cat done" write it')
+    told("Goal met after 2 turns. The check (`cat done`): exited 0")
+    kept = ended("write it", "Met")
+    assert [c["met"] for c in kept["checks"]] == [False, True] and kept["checks"][0]["detail"].startswith("exited 1\ncat: "), kept
+    first, second = prompts("write it")
+    assert "It counts as done when `cat done` exits 0 in this session's folder" in first and "at most 10 in all" in first, first
+    assert "Not done yet: turn 2 of 10" in second and "No such file" in second, second
+    assert "ended met: exited 0" in slash("goal")
+    # The model hears of it, once.
+    for wanted in (True, False):
+        turn("go on")
+        assert ("Goal met after 2 turns" in str(Provider.asked[-1]["messages"][-1])) == wanted, Provider.asked[-1]["messages"][-1]
+
+    # A judge that says no, then yes. It is a fork, and is held to its calls.
+    Worker.works["it rhymes"] = lambda prompt: ""
+    Worker.verdicts = ["NOT MET\nline 2 does not", "**MET**\nboth lines do"]
+    Worker.go.set()
+    slash("goal it rhymes")
+    told("Goal met after 2 turns. The check (the judge): both lines do")
+    assert "The check (the judge) said:\nline 2 does not" in prompts("it rhymes")[1], prompts("it rhymes")
+    judge = [body["messages"] for body in Provider.asked if "[goal check]" in str(body["messages"]) and body["messages"][-1]["role"] == "tool"][-1]
+    assert "a first prompt" in str(judge) and "The goal: it rhymes" in str(judge) and "42" in judge[-3]["content"], judge
+    assert "the 1 calls a goal's check may make are spent" in judge[-1]["content"], judge[-1]
+
+    # The turns run out, and a command that does not end is killed with all it started.
+    Worker.works["pigs fly"] = lambda prompt: ""
+    settings(root, goal={"check_seconds": 1})
+    slash('goal turns 1 check "sh -c \'echo $$ >pid; sleep 300; true\'; true" pigs fly')
+    told("Goal not met: all 1 turn spent. The last check")
+    settings(root, goal={"check_seconds": 600})
+    kept = ended("pigs fly", "Spent")
+    assert kept["checks"][0]["detail"] == "ran past 1 s and was killed" and len(prompts("pigs fly")) == 1, kept
+    pid = last_pid()
+    gone(pid)
+
+    # Turned off, the cell takes the check that runs along. Turned on, it checks again.
+    Worker.works["it is slow"] = lambda prompt: ""
+    slash('goal turns 1 check "echo $$ >pid; test -e quick || sleep 300" it is slow')
+    until("it is slow", lambda kept: kept.get("turn"))
+    deadline = time.time() + 20
+    while last_pid() in (pid, ""):
+        assert time.time() < deadline, "the check does not run"
+        time.sleep(0.02)
+    pid = last_pid()
+    assert "goal is off" in run("cells", "goal", "off").stdout
+    gone(pid)
+    with open(posixpath.join(root, "quick"), "w"):
+        pass
+    run("cells", "goal", "on")
+    ended("it is slow", "Met")
+
+    # The model sets one, and stops it where only the operator can help.
+    Worker.works["a key is there"] = lambda prompt: 'goal: {"action": "stop", "reason": "I have no key"}'
+    turn('call goal: {"action": "start", "condition": "a key is there", "check": "false"}')
+    kept = ended("a key is there", "Stopped")
+    assert kept["detail"] == "I have no key" and len(kept["checks"]) == 1 and "turn 2 of 10" in prompts("a key is there")[0], kept
+    completed(until("a key is there", lambda kept: kept["turn"] != kept["checks"][0]["turn"])["turn"])
+
+    # The operator stops one while its judge is at work, whose answer then counts for nothing.
+    Worker.works["it is quiet"] = lambda prompt: ""
+    Worker.verdicts = ["NOT MET\nno"]
+    Worker.go.clear()
+    slash("goal it is quiet")
+    judge = until("it is quiet", lambda kept: kept.get("judge", {}).get("turn"))["judge"]["session"]
+    assert "the judge is checking" in slash("goal")
+    assert slash("goal stop").startswith("goal stopped: it is quiet")
+    Worker.go.set()
+    watcher = Program(env, root, "rpc", judge)
+    if "turn.completed" not in json.dumps(watcher.until(lambda m: True)[0]):
+        watcher.until(fact("turn.completed"))
+    turn("still here")
+    assert len(prompts("it is quiet")) == 1 and about("it is quiet")["checks"] == [], prompts("it is quiet")
+
+    # A turn that is cancelled ends it, though nothing of the turn is left to see.
+    Worker.works["it hangs"] = lambda prompt: "hang"
+    Worker.go.clear()
+    slash("goal it hangs")
+    assert Worker.hung.wait(20)
+    given = until("it hangs", lambda kept: kept.get("turn"))["turn"]
+    client.say(type="cancel_turn", command_id="cancel", turn_id=given, retract=True)
+    told("Goal stopped after 0 checked turns: its turn was cancelled")
+    Worker.go.set()
+    ended("it hangs", "Cancelled")
+
+    # It outlasts the process: the judge that was at work answers the next one.
+    Worker.works["it lasts"] = lambda prompt: ""
+    Worker.verdicts = ["MET\nit did", "MET\nit did"]
+    Worker.go.clear()
+    slash("goal it lasts")
+    until("it lasts", lambda kept: kept.get("judge", {}).get("turn"))
+    kill(organism(root))
+    Worker.go.set()
+    repository = posixpath.join(root, "repository")
+    os.makedirs(repository + "/part")
+
+    # Two ways, from a folder that is not as it was committed.
+    def git(*words):
+        done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.invalid", *words], cwd=repository, env=env, text=True, capture_output=True)
+        assert done.returncode == 0, done
+        return done.stdout
+
+    def write(name, text):
+        with open(posixpath.join(repository, name), "w", newline="") as f:
+            f.write(text)
+
+    def stands():
+        return git("status", "--porcelain", "--ignored"), git("diff", "--cached"), git("log", "--branches", "--format=%H"), git("branch", "-a"), git("worktree", "list")
+
+    git("init", "-q")
+    write("part/code", "one\n")
+    write(".gitignore", "secret\n")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+    write("part/code", "two\n")
+    write("staged", "s\n")
+    git("add", "staged")
+    write("part/notes", "n\n")
+    write("secret", "x\n")
+    before = stands()
+    client, session = opened(repository + "/part")
+    ended("it lasts", "Met")
+
+    def attempt(prompt):
+        name = re.search(r"This is attempt (\w) of 2", prompt)[1]
+        return evaluate(f"""nc.write_file("answer", "{'plain' if name == 'A' else 'better'}\\n")
+			nc.write_file("code", "three\\n")
+			nc.print(nc.read_file("notes"), nc.sh("ls ..; git show HEAD:part/code"))""")
+
+    Worker.works["it is answered"] = attempt
+    Worker.go.clear()
+    assert "2 attempts of up to 10 turns each" in slash('goal ways 2 check "test -f answer" it is answered')
+    kept = until("it is answered", lambda kept: kept.get("judge", {}).get("turn"))
+    assert "A met after 1 turn; B met after 1 turn\nthe picker is choosing" in slash("goal")
+    assert stands()[:4] == before[:4] and len(stands()[4].splitlines()) == 3, stands()
+    Worker.go.set()
+    told("Goal met: the picker kept attempt B of A, B: it is better")
+    done = [body["messages"][-1]["content"] for body in Provider.asked if body["messages"][-1]["role"] == "tool" and "staged" in body["messages"][-1]["content"]]
+    # Each had what was not committed, and nothing that git ignores.
+    assert len(done) == 2 and all("n" in text.split() and "two" in text and "secret" not in text for text in done), done
+    until("it is answered", lambda kept: kept["swept"])
+    with open(repository + "/part/answer") as answer, open(repository + "/part/code") as code:
+        assert (answer.read(), code.read()) == ("better\n", "three\n")
+    after = stands()
+    assert after[0] == before[0].replace("?? part/notes", "?? part/answer\n?? part/notes") and after[1:] == before[1:], (before, after)
+    assert not os.path.exists(posixpath.join(data, kept["id"]))
+
+    # The folder moved on meanwhile, so that the kept one's changes do not fit: they stay where they are.
+    os.remove(repository + "/part/answer")
+    Worker.works["it is answered again"] = Worker.works.pop("it is answered")
+    Worker.go.clear()
+    slash('goal ways 2 check "test -f answer" it is answered again')
+    until("it is answered again", lambda kept: kept.get("judge", {}).get("turn"))
+    write("part/answer", "the person's\n")
+    write("part/code", "four\n")
+    Worker.go.set()
+    told("do not apply to the folder as it now stands")
+    kept = until("it is answered again", lambda kept: kept["swept"])
+    with open(repository + "/part/answer") as answer, open(posixpath.join(data, kept["id"], "b/part/answer")) as copy:
+        assert (answer.read(), copy.read()) == ("the person's\n", "better\n")
+    assert kept["end"] == "Failed" and os.path.exists(posixpath.join(data, kept["id"], "b.patch")), kept
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -5405,7 +5713,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
