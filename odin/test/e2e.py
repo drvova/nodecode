@@ -1625,6 +1625,79 @@ def crew(run, env, root):
     assert told("/crew about " + judge, '"model":"m"}')["apart"]
 
 
+def board(run, env, root):
+    """Posts reach the others with their next request, and one that names an idle session starts its turn."""
+    shutil.copytree(posixpath.join(HERE, "../cells/board"), posixpath.join(root, ".nodecode/odin/cells/board"))
+    turned = run("cells", "board", "on")
+    assert "board is on" in turned.stdout, turned
+    kept = posixpath.join(root, ".nodecode/odin/data/board/boards/dev.txt")
+
+    def asks(**arguments):
+        return "call board: " + json.dumps(arguments)
+
+    def said(term, line, end):
+        term.say(line)
+        text = term.until(end) + end
+        term.until("› ")
+        return text
+
+    one, two = Terminal(env, root), Terminal(env, root)
+    for term in one, two:
+        term.until("› ")
+        said(term, "good morning", "heard: good morning")
+    said(one, asks(action="post", text="hello"), "ERROR: this session is on no board; join one first")
+    said(one, asks(action="join", name="no/name"), "is no name for a board")
+    said(one, asks(action="join", name="Dev"), "board dev: " + kept)
+    said(one, asks(action="post", text="before two came"), "posted to dev: 0 others")
+    said(two, "/board dev", "board dev: " + kept)
+    with open(kept) as f:
+        first, second = re.findall(r"(s-\w+) joined", f.read())
+
+    # A working session is told in the middle of its turn, and gets no second one.
+    gate = posixpath.join(root, "gate")
+    two.say(evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done"); nc.print("through")'))
+    while not os.path.exists(posixpath.join(root, "began")):
+        time.sleep(0.02)
+    said(one, asks(action="post", text=f"@{second} the build is green"), f"{second} is working")
+    with open(gate, "w"):
+        pass
+    two.until("heard: ")
+    two.until("› ")
+    told = Provider.asked[-1]["messages"][-1]
+    assert told["role"] == "tool" and "through" in told["content"] and "1 new post;" in told["content"] and f"{first}: @{second} the build is green" in told["content"], told
+    assert "before two came" not in json.dumps(Provider.asked[-1]), "history is not played again"
+
+    # An idle one is woken by its name, and posts in that turn: no wake follows on
+    # it, as one in a row is the most. The stand-in does what "Your one task:" says.
+    settings(root, board={"hops": 1, "post_chars": 200})
+    said(one, asks(action="post", text="x" * 201), "ERROR: a post has at most 200 characters")
+    one.say(f"/board post @{second} Your one task: " + asks(action="post", text=f"@{first} it is done"))
+    one.until(f"woke {second}")
+    two.until(f"{first} is not woken: 1 in a row is the most")
+    two.until("› ")
+    one.until("› ")
+    said(one, "what is new?", "heard: ")
+    assert f"{second}: @{first} it is done" in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+
+    # The operator's own, whom nobody can pass for, and the way out.
+    said(one, "/board post rebase first", "posted to dev: 2 others read it")
+    assert "operator: rebase first" in said(two, "/board", "operator: rebase first")
+    said(one, asks(action="leave"), "left the board dev")
+    said(one, "/board", "this session is on no board")
+
+    # Who is on a board, and what each was told, outlast the process.
+    for term in one, two:
+        term.say("/quit")
+        term.tty.wait()
+    ended(root)
+    two = Terminal(env, root, "resume", second)
+    two.until("› ")
+    said(two, "anything?", "heard: anything?")
+    told = json.dumps(Provider.asked[-1]["messages"][-1])
+    assert "operator: rebase first" in told and "the build is green" not in told, told
+    checked(env, root, "board")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3199,7 +3272,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, board)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
