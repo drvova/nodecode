@@ -25,7 +25,7 @@ is_page :: proc(kind: Dialog_Kind) -> bool {
 @(private)
 is_sheet :: proc(kind: Dialog_Kind) -> bool {
 	#partial switch kind {
-	case .Sessions, .Models, .Help, .Context, .Held, .Usage:
+	case .Sessions, .Models, .Help, .Context, .Held, .Login, .Accounts, .Key, .Usage:
 		return true
 	}
 	return is_page(kind)
@@ -162,7 +162,7 @@ draw_search :: proc(app: ^App, x, y, end: int, asks: string) {
 	if len(app.dialog.look.text) == 0 {
 		put(&app.screen, x, y, fitted(asks, end - x), {fg = app.palette[.Muted].fg})
 	}
-	draw_typed(app, x, y, end, &app.dialog.look)
+	draw_typed(app, x, y, end, &app.dialog.look, secret = asking(&app.dialog) == ASK_KEY)
 }
 
 // Hint is a key, or several by their signs, and what it does. A click presses

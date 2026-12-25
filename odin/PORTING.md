@@ -422,11 +422,26 @@ has what was added in blue and what was removed in orange in every theme, for ey
 that do not tell green from red. Nothing else changes colour with it.
 
 **First run.** The full screen opens without a model too, and in the welcome
-stand the ways to one: `/login`, which gives the sign-in the terminal until it is
-over, `/models`, and `/import`. Their numbers choose them while the composer is
+stand the ways to one: `/login`, `/models`, and `/import`. Their numbers choose them while the composer is
 empty. A home that has a model and no prompt yet has what is worth knowing there
 instead; both go by themselves, as the settings and the log say. Whatever else is
 wrong with the settings is said before the screen opens, as without the screen.
+
+**Signing in.** `/login` lists nodecode.ai, whose sign-in gets the terminal until it is
+over, and every provider of models.dev that speaks one of the four dialects. Before
+anything is typed there are only those with a key and those most know. A key is asked
+for with what the provider's address needs beside it, shown as stars, and saved unless
+the provider answers 401 to it: other refusals say nothing certain. A provider can have
+several accounts, each by a name. `auth.json` has the one in use under `api_keys.ID`,
+where the Lisp build reads it, and the others under `other_keys.ID.NAME`; a switch
+counts from each session's next turn, and Ctrl+X, twice, forgets one. Profiles share
+that file, and so the accounts. No key comes out of the gateway again, only names
+(`list_logins`, `save_login`, `use_login`, `drop_login`). A key is also read from the
+variables the catalog names, `HF_TOKEN` for `huggingface`, unless the config gives the
+provider an address of its own. For ten providers without an address in the catalog
+there is a table, `PLAIN_ADDRESSES`. Not there: subscriptions that sign in with a
+browser or a device code, and what has a protocol of its own (Bedrock, Vertex, Azure,
+Cursor, Devin and others).
 
 **Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
 how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at

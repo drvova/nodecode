@@ -1944,6 +1944,9 @@ def login(run, env, root):
     term.until("No model yet")
     allowed, Account.grant["base_url"] = Account.grant["base_url"], "http://api.test/v1"
     term.keys("1")
+    term.until("▌ ")
+    term.until("your account, in a browser")
+    term.keys("\r")
     # Why it failed stays until it is read.
     while b"Enter goes back" not in term.rest:
         assert term.tty and time.time() < started + 60, term.rest
@@ -1952,6 +1955,8 @@ def login(run, env, root):
     term.until("not signed in")
     Account.grant["base_url"] = allowed
     term.keys("1")
+    term.until("your account, in a browser")
+    term.keys("\r")
     # Nothing was asked in this home yet; what is worth knowing goes with the first prompt.
     shown = term.until("free-model · ")
     assert "No model yet" not in shown and "/undo  rewinds" in shown, shown
@@ -5441,6 +5446,139 @@ def cell_asked_for(run, env, root):
     term.tty.wait()
 
 
+class Keyed(Provider):
+    """A provider that knows some keys, and that lists its models to those alone."""
+
+    known = {"key-work", "key-home"}
+    keys = []
+
+    def do_GET(self):
+        good = self.headers["Authorization"].removeprefix("Bearer ") in Keyed.known
+        self.refuse(200 if good else 401, "{}")
+
+    def do_POST(self):
+        Keyed.keys.append((self.path, self.headers["Authorization"].removeprefix("Bearer ")))
+        super().do_POST()
+
+
+def accounts(run, env, root):
+    """Signing in to any provider: a key that is checked, a second account, a switch between them, and one forgotten."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Keyed)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    path = env["NODECODE_MODELS_CATALOG"]
+    with open(path) as f:
+        catalog = json.load(f)
+    models = {"m": {"tool_call": True, "modalities": {"input": ["text"], "output": ["text"]}}}
+    compatible = {"npm": "@ai-sdk/openai-compatible", "models": models}
+    catalog |= {f"seller-{n}": {**compatible, "name": f"Seller {n}", "api": address} for n in range(200)}
+    catalog["acme"] = {**compatible, "name": "Acme Models", "api": address + "/${ACME_REGION}/v1", "env": ["ACME_REGION", "ACME_TOKEN"], "doc": "https://acme.test/models"}
+    catalog["groq"] = {"npm": "@ai-sdk/groq", "name": "Groq", "models": models, "env": ["GROQ_API_KEY"]}
+    catalog["odd"] = {"npm": "odd-provider", "name": "Odd", "models": models}
+    catalog["tokens"] = {**compatible, "name": "Tokens", "api": address, "env": ["TOK_SECRET"]}
+    with open(path, "w") as f:
+        json.dump(catalog, f)
+    saved = posixpath.join(root, ".nodecode/auth.json")
+
+    def auth():
+        with open(saved) as f:
+            return json.load(f)
+
+    term = Screen(dict(env, TOK_SECRET="key-work"), root)
+    term.until("▌ ")
+    term.keys("/login\r")
+    shown = term.until("your account, in a browser")
+    # Those there is a key for, and those most know; the rest when asked for.
+    assert "Groq" in shown and "Seller" not in shown and "Acme" not in shown, shown
+    assert re.search(r"Tokens .*\$TOK_SECRET", shown), shown
+    term.keys("odd")
+    term.until("Nothing matches")
+    term.keys("\x15", "acme")
+    term.until("Acme Models  acme · 1 model")
+    term.keys("\r")
+    term.until("Add a key · Acme Models")
+    term.until("Type ACME_REGION")
+    term.keys("north\r")
+    shown = term.until("Paste the API key")
+    assert "2 of 2" in shown and "https://acme.test/models" in shown, shown
+    term.keys("wrong")
+    term.until("*****")
+    assert "wrong" not in term.text(), term.text()
+    term.keys("\r")
+    term.until("does not know that key; nothing was saved")
+    assert not os.path.exists(saved) or "acme" not in auth().get("api_keys", {}), auth()
+    term.until("Type ACME_REGION")
+    term.keys("north\r")
+    term.until("Paste the API key")
+    term.keys("\x1b[200~key-work\n\x1b[201~")
+    term.until("********")
+    term.keys("\r")
+    term.until("Acme Models is ready")
+    assert auth()["api_keys"]["acme"] == {"key": "key-work", "vars": {"ACME_REGION": "north"}, "account": "default"}, auth()
+
+    # A second one, with a name.
+    term.keys("acme")
+    term.until("1 found")
+    term.keys("\r")
+    term.until("Accounts · Acme Models")
+    term.keys("\x1b[B", "\r")
+    term.until("1 of 3")
+    term.keys("south\r")
+    term.until("Paste the API key")
+    term.keys("key-home\r")
+    term.until("Name this account")
+    term.keys("home\r")
+    term.until(lambda text: "Sign in" in text and "home · 2 accounts" in text)
+    kept = auth()
+    assert kept["api_keys"]["acme"]["account"] == "home" and kept["other_keys"]["acme"]["default"]["key"] == "key-work", kept
+    term.keys(ESC)
+    term.gone("Sign in ·")
+
+    def asked():
+        term.keys("hello\r")
+        count = len(Keyed.keys)
+        term.until(lambda _: len(Keyed.keys) > count)
+        term.gone("esc stops")
+        return Keyed.keys[count]
+
+    term.keys("/models acme/m\r")
+    term.until("acme/m from the next turn on")
+    assert asked() == ("/south/v1/chat/completions", "key-home")
+    # The session that runs goes over to the other with its next turn.
+    term.keys("/login\r")
+    term.until("home · 2 accounts")
+    term.keys("acme")
+    term.until("1 found")
+    term.keys("\r")
+    term.until("Accounts · Acme Models")
+    term.keys("\x1b[B")
+    term.until(re.compile(r"▌ +default").search)
+    term.keys("\r")
+    term.until("default from the next turn on")
+    term.keys(ESC)
+    term.until("default · 2 accounts")
+    term.keys(ESC)
+    term.gone("Sign in ·")
+    assert asked() == ("/north/v1/chat/completions", "key-work")
+
+    # Forgotten at the second press; the other one takes its place.
+    term.keys("/login\r")
+    term.until("default · 2 accounts")
+    term.keys("acme\r")
+    term.until("Accounts · Acme Models")
+    term.until("Add an account")
+    term.keys("\x18")
+    term.until("Press Ctrl+X again")
+    assert "default" in json.dumps(auth()["api_keys"]["acme"])
+    term.keys("\x18")
+    term.until("home is in use")
+    assert auth()["api_keys"]["acme"]["key"] == "key-home" and "default" not in json.dumps(auth()), auth()
+    assert "key-home" not in term.raw and "key-work" not in term.raw
+    os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
+    server.shutdown()
+
+
 def context_looked_into(run, env, root):
     """The line that says how full the context is opens what fills it, down to one entry."""
     term = Screen(dict(env, NODECODE_CONTEXT_TOKENS="20000"), root)
@@ -6640,7 +6778,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

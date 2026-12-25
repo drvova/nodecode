@@ -118,7 +118,13 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 	says(b, {run = "nc.print(nc.eval_stop(2))"}, "[stopped]")
 	// What it had started goes with it.
 	says(b, {run = `nc.sh("(sleep 1; touch late) & sleep 27")`, yield_ms = 50}, "eval 4")
-	testing.expect(t, strings.has_prefix(execs(b.seat, 4)[0].output, "$ (sleep 1"))
+	// On a busy machine the window may end before the command has begun.
+	begun := false
+	for began := time.tick_now(); !begun && time.tick_since(began) < 30 * time.Second; {
+		begun = strings.has_prefix(execs(b.seat, 4)[0].output, "$ (sleep 1")
+		time.sleep(5 * time.Millisecond)
+	}
+	testing.expect(t, begun)
 	testing.expect(t, interrupt(b.seat, 4))
 	time.sleep(1500 * time.Millisecond)
 	testing.expect(t, !os.exists(fmt.tprintf("%s/late", b.root)))

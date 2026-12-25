@@ -20,6 +20,7 @@ import "core:time"
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
 // select_model, select_effort, organism, usage, overview, list_generations,
 // way_back, go_back, list_settings, change_setting, reset_settings, list_cells, list_context,
+// list_logins, save_login, use_login, drop_login,
 // add_cell, web, link, channels, channel_form, channel_setup, slash and
 // stop_beside are this port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
 
@@ -121,6 +122,10 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = list_commands(peer.g)
 	case "list_models":
 		answer = list_models(peer.g)
+	case "list_logins":
+		answer = list_logins(peer.g, wire.str(command, "provider"))
+	case "save_login", "use_login", "drop_login":
+		answer = change_login(peer.g, kind, command)
 	case "list_prompts":
 		answer = list_prompts(peer.g.log)
 	case "organism":

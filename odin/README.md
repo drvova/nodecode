@@ -83,7 +83,9 @@ broken download, not a host that means harm. Install only from one you trust.
 ## Run
 
 It reads the same `~/.nodecode/config.jsonc` and `auth.json` as the Lisp build.
-Sign in to nodecode.ai with `odin/build/nodecode-odin login`, or name a model
+Type `/login` to add an API key for any of some 320 providers, or several for
+one, and switch between them. Or sign in to nodecode.ai with
+`odin/build/nodecode-odin login`, or name a model
 and give its provider's key as before:
 
 ```jsonc

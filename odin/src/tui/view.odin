@@ -409,7 +409,7 @@ headings_at :: proc(placed: []Placed, at: int) -> []Heading {
 
 // NO_KEYS is /models where no provider has a key.
 @(private)
-NO_KEYS :: "No key found. Set ANTHROPIC_API_KEY or another's, then start again"
+NO_KEYS :: "No key found. /login takes one for any provider"
 
 @(private)
 ordered :: proc(a, b: Spot) -> (Spot, Spot) {

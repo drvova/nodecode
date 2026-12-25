@@ -162,6 +162,47 @@ the_catalog_fills_what_the_config_leaves_out :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(warning, "typo") && strings.contains(warning, "chain[2]") && strings.contains(warning, "rain"), warning)
 }
 
+// Each key is in one place, and what is put away comes back whole.
+@(test)
+accounts_change_places :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, err := os.make_directory_temp("", "accounts-*", context.temp_allocator)
+	testing.expect(t, err == nil)
+	defer os.remove_all(root)
+	h := Home{root = root}
+	read :: proc(h: ^Home) -> string {
+		data, _ := os.read_entire_file(path(h^, AUTH), context.temp_allocator)
+		h.auth, _ = wire.parse(string(data))
+		return string(data)
+	}
+	names :: proc(h: Home) -> string {
+		list, _ := accounts_of(h, "x")
+		return strings.join(list, " ")
+	}
+	// As the Lisp build writes one.
+	testing.expect_value(t, save(h, AUTH, {{"api_keys", "x"}, `{"key":"a","vars":{"HOST":"one"}}`}), "")
+	read(&h)
+	testing.expect_value(t, save_account(h, "x", "work", "b", nil), "")
+	read(&h)
+	testing.expect_value(t, names(h), "work default")
+	testing.expect_value(t, wire.str(h.auth, "api_keys", "x", "key"), "b")
+	testing.expect_value(t, use_account(h, "x", "default"), "")
+	text := read(&h)
+	testing.expect_value(t, names(h), "default work")
+	testing.expect(t, wire.str(h.auth, "api_keys", "x", "vars", "HOST") == "one" && strings.count(text, `"a"`) == 1, text)
+	// A name that is taken has its key replaced.
+	testing.expect_value(t, save_account(h, "x", "work", "c", nil), "")
+	text = read(&h)
+	testing.expect(t, names(h) == "work default" && !strings.contains(text, `"b"`), text)
+	testing.expect_value(t, drop_account(h, "x", "work"), "")
+	read(&h)
+	testing.expect_value(t, names(h), "default")
+	testing.expect(t, drop_account(h, "x", "work") != "" && use_account(h, "x", "work") != "")
+	testing.expect_value(t, drop_account(h, "x", "default"), "")
+	read(&h)
+	testing.expect_value(t, names(h), "")
+}
+
 @(test)
 settings_are_saved_in_their_owners_words :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
