@@ -1008,18 +1008,32 @@ def pages(run, env, root):
     term.until(re.compile(r"Diff colours +Standard").search)
     amiss = []
     keylog = posixpath.join(root, "keylog")
-    for n in range(200):
-        start = os.path.getsize(keylog) if os.path.exists(keylog) else 0
+    log_size = lambda: os.path.getsize(keylog) if os.path.exists(keylog) else 0
+    for n in range(150):
+        term.keys("\x03")
+        term.gone("Diff colours")
+        term.keys("/themes\r")
+        term.until("✓ Edited src/lexer.odin +1 −1")
+        term.keys(ESC)
+        term.gone("Search themes")
+        term.keys("/settings general\r")
+        term.until(re.compile(r"Diff colours +Standard").search)
+        start = log_size()
         term.keys(DOWN, DOWN, "\x1b[C")
         shown = term.until(re.compile(r"Reset to defaults +1 changed").search)
-        if "Blue and orange" not in shown:
-            time.sleep(0.2)
-            amiss.append((n, re.findall(r"(?:Transcript view|Diff colours).*", shown), open(keylog).read()[start:] if os.path.exists(keylog) else ""))
-        term.keys("\x1b[3~")
+        saved = section("general")
+        if "diff_colors" not in saved:
+            time.sleep(0.3)
+            term.feed(0.1)
+            amiss.append((n, shown, term.text(), saved, section("general"), open(keylog).read()[start:] if log_size() else ""))
+            term.keys(UP, UP, UP, UP, "\x1b[3~", DOWN, "\x1b[3~", DOWN, "\x1b[3~")
+        else:
+            term.keys("\x1b[3~")
         term.until(re.compile(r"Reset to defaults +Nothing changed").search)
-        term.keys(UP, UP, UP, UP)
-        time.sleep(0.02)
-    print("e2e: KEYS LOST", len(amiss), amiss[:4])
+    term.keys(UP, UP, UP, UP)
+    for one in amiss[:2]:
+        print("e2e: MISS", repr(one)[:9000])
+    print("e2e: KEYS LOST", len(amiss))
     print("e2e: REPEATS", sorted(set(re.findall(r"\S+x[2-9]\S*", open(keylog).read()))) if os.path.exists(keylog) else "")
     term.keys(DOWN, DOWN, "\x1b[C")
     term.until(re.compile(r"Reset to defaults +1 changed").search)
