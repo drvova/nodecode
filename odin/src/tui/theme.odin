@@ -391,7 +391,7 @@ detect_profile :: proc(env := proc(name: string) -> string {return os.get_env(na
 // which is the screen's own by then.
 @(private)
 draw_sample :: proc(app: ^App, left, y, width, height: int) {
-	t := Transcript{palette = app.palette, look = app.look}
+	t := Transcript{palette = app.palette, look = app.look, diffs = app.diffs}
 	defer {
 		for row in t.rows {
 			discard(row)

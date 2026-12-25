@@ -348,6 +348,13 @@ changed in it a stronger one. The sign tells it too, so nothing hangs on colour.
 no such ground, as every line of it would. Where unchanged lines are left out, their
 number stands.
 
+It is stacked, or has two sides: what went at the left, what came for it at the right,
+each with its own numbers. `general.diff_layout` is `auto` (two sides where each has 55
+columns), `stacked` or `side_by_side` (from 30 columns each; under that it is stacked
+all the same). `s` in `/review` switches and keeps the choice. The keys go from line to
+line there as they are read, left before right, so either can be commented on. A
+new file has one side only.
+
 What a turn took is under its answer: the time, and the tokens in and out but for those
 a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.
 A request that failed and is to be made again is counted down to over the prompt: its

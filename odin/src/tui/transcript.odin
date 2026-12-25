@@ -82,8 +82,9 @@ Transcript :: struct {
 	rows:      [dynamic]^Row,
 	developer: bool,
 	palette:   Palette,
-	// Counts the changes of palette.
+	// Counts the changes of palette, and of diffs.
 	look:      int,
+	diffs:     Diff_Layout,
 	// Counts the answers.
 	round:     int,
 	// What the answers of the turn that runs took.

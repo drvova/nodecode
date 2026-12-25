@@ -162,6 +162,9 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 				app.blue_orange = !app.blue_orange
 				repaint(app)
 			}
+			if s.id == "general." + DIFF_LAYOUT {
+				use_layout(app, s.value)
+			}
 		}
 		if own := &pages[0]; page.key == own.key {
 			// What the config has of this page stands ahead of the reset.
@@ -310,6 +313,8 @@ option_label :: proc(option: string) -> string {
 		return "Ask first"
 	case BLUE_ORANGE:
 		return "Blue and orange"
+	case DIFF_LAYOUTS[.Side_By_Side]:
+		return "Side by side"
 	}
 	return titled(option)
 }
