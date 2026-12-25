@@ -693,7 +693,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 			}
 		}
 		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {
-			first, second := place_of(a.text), place_of(b.text)
+			first, _ := place_of(a.text)
+			second, _ := place_of(b.text)
 			return first < second || first == second && a.text < b.text
 		})
 	case .Prompts:
@@ -939,28 +940,127 @@ LOCAL_COMMANDS := []Suggestion{
 @(private)
 ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", "/effort"}, {"/exit", "/quit"}}
 
-// The commands in the order they are looked for; the others follow by name.
+// Guide_Row is something to type or to press: a command, with the action that
+// does the same if there is one, an action alone, or a key that is always so.
 @(private)
-place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/plan", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/panel", "/find", "/copy", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/login", "/import", "/update"}
-	for known, i in ORDER {
-		if known == command {
-			return i
+Guide_Row :: struct {
+	command:    string,
+	action:     Maybe(Action),
+	key, about: string,
+}
+
+@(private)
+Guide_Part :: struct {
+	name: string,
+	rows: []Guide_Row,
+}
+
+// GUIDE is /help, by what somebody wants to do. Its commands stand in the same
+// order after a slash and in the menu, and it says which key does what a
+// command does. Every action is in it once.
+@(private)
+GUIDE := []Guide_Part{
+	{"Start here", {
+		{command = "/help", action = .Help},
+		{action = .Open_Command_Palette},
+		{key = "Esc", about = "Interrupt the turn; twice when none runs, the session tree"},
+		{key = "Ctrl+C", about = "Clear the composer, then interrupt the turn, then quit"},
+		{action = .Toggle_Dialog_Fullscreen},
+	}},
+	{"Sessions", {
+		{command = "/clear"},
+		{command = "/sessions", action = .Sessions_Dialog},
+		{key = "Left", about = "With an empty composer, pick a session"},
+		{command = "/rename"},
+		{action = .Rename},
+		{command = "/fork"},
+		{command = "/tree"},
+		{command = "/export"},
+		{command = "/exit", action = .Quit},
+	}},
+	{"Talk", {
+		{action = .Submit},
+		{action = .Submit_Turn_Queue},
+		{action = .Insert_Newline},
+		{key = "@", about = "Complete a file's path"},
+		{key = "!command", about = "Run a command here, beside the session"},
+		{action = .Paste_Image},
+		{action = .Accept_Suggestion},
+		{action = .History_Previous},
+		{action = .History_Next},
+		{command = "/history", action = .History_Dialog},
+		{command = "/editor", action = .Open_Editor},
+		{command = "/questions"},
+	}},
+	{"Changes and plan", {
+		{command = "/review", action = .Review},
+		{command = "/plan"},
+		{command = "/undo"},
+		{command = "/redo"},
+	}},
+	{"Look and find", {
+		{command = "/find", action = .Find},
+		{action = .Previous_Prompt},
+		{action = .Next_Prompt},
+		{action = .Page_Up},
+		{action = .Page_Down},
+		{action = .Scroll_Home},
+		{action = .Scroll_End},
+		{command = "/copy"},
+		{action = .Copy_Selection},
+		{command = "/details", action = .Toggle_Viewport},
+		{command = "/panel", action = .Panel},
+	}},
+	{"Models and settings", {
+		{command = "/models"},
+		{command = "/think"},
+		{command = "/context"},
+		{command = "/evict"},
+		{command = "/usage"},
+		{command = "/themes"},
+		{command = "/settings"},
+		{command = "/profile"},
+		{command = "/login"},
+		{command = "/import"},
+	}},
+	{"Machine", {
+		{command = "/status"},
+		{command = "/execs"},
+		{command = "/gateway"},
+		{command = "/web"},
+		{command = "/link"},
+		{command = "/channels"},
+		{command = "/cells"},
+		{command = "/generations"},
+		{command = "/rollback"},
+		{command = "/update"},
+	}},
+}
+
+// place_of is where the guide has a command. One it does not know, a cell's, is
+// behind them all.
+@(private)
+place_of :: proc(command: string) -> (place: int, known: bool) {
+	for part in GUIDE {
+		for row in part.rows {
+			if row.command == command {
+				return place, true
+			}
+			place += 1
 		}
 	}
-	return len(ORDER)
+	return
 }
 
 // key_of is the chord that does what a command does.
 @(private)
 key_of :: proc(app: ^App, command: string) -> string {
-	KEYED := [?]struct {
-		command: string,
-		action:  Action,
-	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/review", .Review}, {"/panel", .Panel}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
-	for keyed in KEYED {
-		if keys := app.keys.actions[keyed.action]; keyed.command == command && len(keys) > 0 {
-			return titled(chord_of(keys[0]))
+	for part in GUIDE {
+		for row in part.rows {
+			action := row.action.? or_continue
+			if keys := app.keys.actions[action]; row.command == command && len(keys) > 0 {
+				return titled(chord_of(keys[0]))
+			}
 		}
 	}
 	return ""

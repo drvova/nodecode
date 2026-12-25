@@ -463,6 +463,18 @@ def screen(run, env, root):
     term.keys(ESC)
     term.until("Reply, or / for commands")
 
+    # The help has a command and its key in one row, and Enter gives the command.
+    term.keys("?")
+    term.until("Start here")
+    term.keys("sessions")
+    term.until("▌/sessions")
+    term.keys("\x7f" * 8, "alt+/")
+    term.until(lambda text: any("▌/find" in row and "Alt+/" in row for row in text.split("\n")))
+    term.keys("\r")
+    term.until("/find")
+    term.gone("Look and find")
+    term.keys("\x03")
+
     # What waits behind a turn is taken back, and what came to nothing returns.
     term.keys("a slow one\r")
     term.until("thinking it over")

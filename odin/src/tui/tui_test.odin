@@ -134,6 +134,49 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	is(t, &p, "```\nopen", "   ▌\n   ▌ open\n")
 	is(t, &p, "> quoted\n> on", "   ▌ quoted\n   ▌ on\n")
 	is(t, &p, "| a | b |\n|---|---|\n| long | `x|y` |", "   a    │ b\n   long │ x|y\n")
+	// Too wide for columns, a row is a record.
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", "    a    one\n    bee  two\n         three\n   ──────────────\n    a    x\n    bee  y\n", 18)
+}
+
+@(test)
+the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
+	app := new(App)
+	defer free(app)
+	context.allocator = context.temp_allocator
+	placed: [Action]int
+	for part in GUIDE {
+		for row in part.rows {
+			if action, there := row.action.?; there {
+				placed[action] += 1
+			}
+		}
+	}
+	for times, action in placed {
+		testing.expectf(t, times == 1, "%v is in the guide %d times", action, times)
+	}
+	for command in LOCAL_COMMANDS {
+		_, known := place_of(command.text)
+		testing.expectf(t, known, "%s is not in the guide", command.text)
+		append(&app.commands, command)
+	}
+	append(&app.commands, Suggestion{text = "/weather", about = "What a cell tells"})
+
+	find, _ := parse_chord("ctrl+l")
+	app.keys.actions[.Find] = {find}
+	offer_guide(app)
+	rows := 0
+	for item in app.dialog.items {
+		if item.label == "/find" {
+			rows += 1
+			testing.expect_value(t, item.aside, "Ctrl+L")
+			testing.expect_value(t, item.group, "Look and find")
+		}
+		testing.expect(t, item.label != "Ctrl+L")
+	}
+	testing.expect_value(t, rows, 1)
+	last := app.dialog.items[len(app.dialog.items) - 1]
+	testing.expect_value(t, last.label, "/weather")
+	testing.expect_value(t, last.group, "From cells")
 }
 
 @(test)
