@@ -162,7 +162,7 @@ take :: proc(s: ^Server) {
 			continue
 		}
 		append(&s.visits, fd)
-		thread.create_and_start_with_poly_data(Visit{s, fd}, visit, runtime.default_context(), .Normal, true)
+		sys.apart(Visit{s, fd}, visit)
 	}
 	sys.close(s.listener)
 }

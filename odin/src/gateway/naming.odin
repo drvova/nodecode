@@ -4,12 +4,11 @@ import "../engine"
 import "../history"
 import "../home"
 import "../http"
+import "../sys"
 import "../wire"
-import "base:runtime"
 import "core:fmt"
 import "core:slice"
 import "core:strings"
-import "core:thread"
 
 // A session wears its first prompt's line until a model has written it a title,
 // in one request of its own beside the turn. A title is a nicety: when none
@@ -42,7 +41,7 @@ Naming :: struct {
 name_later :: proc(g: ^Gateway, session, prompt: string) {
 	n := new(Naming)
 	n^ = {g, strings.clone(session), strings.clone(prompt)}
-	thread.create_and_start_with_poly_data(n, name_session, runtime.default_context(), .Normal, true)
+	sys.apart(n, name_session)
 }
 
 @(private)

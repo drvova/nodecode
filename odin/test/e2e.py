@@ -768,6 +768,8 @@ def aside(run, env, root):
     time.sleep(1.1)
     term.keys("2")
     term.until("heard: No")
+    # That turn's notice too, which a program of its own writes down.
+    term.until(lambda _: "Ready for input" in open(notices, encoding="utf-8").read().split("Shall it rain?")[1])
 
     # An editor that fails leaves the draft, and without the section nothing pops up.
     term.keys("\x04")

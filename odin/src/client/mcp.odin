@@ -1,5 +1,6 @@
 package client
 
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -38,15 +39,17 @@ mcp :: proc(options: Options, folder: string) -> int {
 		fmt.eprintfln("nodecode: %s", problem)
 		return 1
 	}
-	m := Mcp{link = link, version = options.version}
-	listen(link, &m, mcp_event)
+	// Not this frame's: the link's thread reads it until the process is gone.
+	m := new(Mcp)
+	m.link, m.version = link, options.version
+	listen(link, m, mcp_event)
 	if _, problem = choose(link, "", folder); problem != "" {
 		fmt.eprintfln("nodecode: %s", problem)
 		return 1
 	}
 	follow(link, 0)
-	watch_calls(&m)
-	read_messages(&m, mcp_message)
+	watch_calls(m)
+	read_messages(m, mcp_message)
 	close(link)
 	return 0
 }
@@ -187,8 +190,7 @@ mcp_event :: proc(data: rawptr, event: Event) {
 // watch_calls cancels a call that runs past MCP_LIMIT, whose client may long be gone.
 @(private = "file")
 watch_calls :: proc(m: ^Mcp) {
-	in_background(m, proc(data: rawptr) {
-		m := (^Mcp)(data)
+	sys.apart(m, proc(m: ^Mcp) {
 		for {
 			time.sleep(10 * time.Second)
 			free_all(context.temp_allocator)

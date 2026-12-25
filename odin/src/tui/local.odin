@@ -1,11 +1,10 @@
 package tui
 
 import "../proc_run"
-import "base:runtime"
+import "../sys"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:unicode/utf8"
 
 @(private)
@@ -41,7 +40,7 @@ run_local :: proc(argv: []string, folder, command: string) -> ^Local {
 	for word, i in argv {
 		l.argv[i] = strings.clone(word)
 	}
-	thread.create_and_start_with_poly_data(l, proc(l: ^Local) {
+	sys.apart(l, proc(l: ^Local) {
 		how := proc_run.run({argv = l.argv, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
 		free_all(context.temp_allocator)
 		closed: bool
@@ -58,7 +57,7 @@ run_local :: proc(argv: []string, folder, command: string) -> ^Local {
 		} else {
 			nudge()
 		}
-	}, runtime.default_context(), .Normal, true)
+	})
 	return l
 }
 

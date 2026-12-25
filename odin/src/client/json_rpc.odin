@@ -2,11 +2,9 @@ package client
 
 import "../sys"
 import "../wire"
-import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
-import "core:thread"
 
 // The JSON-RPC 2.0 half that mcp and acp share: one message a line each way.
 
@@ -65,9 +63,4 @@ respond_error :: proc(id: string, code: int, message: string) {
 	wire.str_member(&b, "message", message)
 	strings.write_string(&b, "}}")
 	print_line(strings.to_string(b))
-}
-
-@(private)
-in_background :: proc(data: rawptr, body: proc(data: rawptr)) {
-	thread.create_and_start_with_data(data, body, runtime.default_context(), .Normal, true)
 }

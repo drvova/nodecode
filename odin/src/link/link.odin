@@ -18,7 +18,6 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 Host :: struct {
@@ -129,8 +128,8 @@ save :: proc(l: ^Link) -> (problem: string) {
 keep_line :: proc(l: ^Link) {
 	if !l.keeping {
 		l.keeping = true
-		thread.create_and_start_with_poly_data(l, keep, runtime.default_context(), .Normal, true)
-		thread.create_and_start_with_poly_data(l, pulse, runtime.default_context(), .Normal, true)
+		sys.apart(l, keep)
+		sys.apart(l, pulse)
 	}
 	l.next_dial = time.tick_now()
 	sync.cond_broadcast(&l.changed)

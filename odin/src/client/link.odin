@@ -9,13 +9,11 @@ import "../proc_run"
 import "../service"
 import "../sys"
 import "../wire"
-import "base:runtime"
 import "core:fmt"
 import "core:math/rand"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 ATTACH_LIMIT :: 30 * time.Second
@@ -321,7 +319,7 @@ start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 // listen begins to hand on what the gateway says, on a thread of the link's own.
 listen :: proc(link: ^Link, data: rawptr, on_event: proc(data: rawptr, event: Event)) {
 	link.data, link.on_event = data, on_event
-	thread.create_and_start_with_poly_data(link, pump, runtime.default_context(), .Normal, true)
+	sys.apart(link, pump)
 }
 
 // close lets the gateway go. An organism started for this client alone then stops.
