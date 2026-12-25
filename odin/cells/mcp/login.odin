@@ -175,7 +175,9 @@ prepare :: proc(s: ^Server, kept: Kept, challenge: Challenge) -> (f: ^Sign_In, p
 	f.key, f.redirect, f.scope = strings.clone(key_of(s.spec)), strings.clone(redirect), strings.clone(scope)
 	f.state, f.verifier = strings.clone(nonce()), strings.clone(url_base64(random[:]))
 	f.client = client
-	f.client.id, f.client.secret, f.client.auth = strings.clone(client.id), strings.clone(client.secret), strings.clone(client.auth)
+	for text in ([]^string{&f.client.id, &f.client.secret, &f.client.auth, &f.client.via}) {
+		text^ = strings.clone(text^)
+	}
 	f.client.redirects = cloned(client.redirects)
 	f.authority = authority
 	for text in ([]^string{&f.authority.issuer, &f.authority.authorize, &f.authority.token, &f.authority.register, &f.authority.revoke, &f.authority.resource}) {

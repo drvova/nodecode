@@ -1541,7 +1541,9 @@ def discord(run, env, root):
 
 
 MCP_PROGRAM = r"""
-import json, os, sys, threading
+import json, os, signal, subprocess, sys, threading, time
+if "STUBBORN" in os.environ:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if sys.argv[2:]:
     # As mcp-remote: nothing is answered until a browser came by.
     import http.server
@@ -1597,11 +1599,17 @@ for line in sys.stdin:
         elif name == "tool2":
             if given.get("die"):
                 print("I give up: no coffee", file=sys.stderr, flush=True)
+                # What it leaves behind holds its output open.
+                left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(100)"])
+                with open(sys.argv[1], "a") as f:
+                    f.write(f"{left.pid}\n")
                 os._exit(3)
             if given.get("grow"):
                 tools.append({"name": "grown", "inputSchema": {"type": "object"}})
                 say({"method": "notifications/tools/list_changed"})
             answer("that went wrong", isError=True)
+while "STUBBORN" in os.environ:
+    time.sleep(1)
 """
 
 
@@ -1644,6 +1652,8 @@ class McpApi(http.server.BaseHTTPRequestHandler):
             self.answer(202)
         elif method == "tools/list":
             self.result(body, {"tools": [{"name": "look_up", "description": "Looks it up."}]})
+        elif body["params"]["arguments"].get("word") == "never":
+            time.sleep(100)
         elif body["params"]["arguments"].get("word") == "bad":
             self.answer(400, json.dumps({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32602, "message": "no such word"}}).encode(), Content_Type="application/json")
         else:
@@ -1812,6 +1822,7 @@ def mcp(run, env, root):
     heard("heard: Bo met", other)
 
     # A late one leaves the connection as it is, a failed one too.
+    before = len(pids())
     ask(server="local", tool="tool1", timeout=1)
     heard("no answer to tools/call within 1 s")
     ask(server="local", tool="tool2", arguments={"grow": True})
@@ -1822,7 +1833,7 @@ def mcp(run, env, root):
         if "grown" in term.until("› "):
             break
         assert time.time() < deadline, "a new tool was not found"
-    assert len(pids()) == 2, "it was started again"
+    assert len(pids()) == before, "it was started again"
 
     # One that ends says its last words, and is started once more by the next call.
     ask(server="local", tool="tool2", arguments={"die": True})
@@ -1830,13 +1841,15 @@ def mcp(run, env, root):
     tell("/mcp", "down: its program ended with 3")
     ask(server="local", tool="say-back", arguments={"text": "again"})
     heard('heard: back: {"text": "again"}')
-    assert len(pids()) == 3 and gone(pids()[1])
+    assert len(pids()) == before + 2 and gone(pids()[-3]) and gone(pids()[-2])
 
     # An address: a stream, an error in a refusal, a session that is over, and one that fails.
     ask(server="web", tool="look_up", arguments={"word": "tea"})
     heard("heard: found tea")
     ask(server="web", tool="look_up", arguments={"word": "bad"})
     heard("no such word (code -32602)")
+    ask(server="web", tool="look_up", arguments={"word": "never"}, timeout=1)
+    heard("/mcp within 1 s. The connection stays up")
     McpApi.sessions.append("another")
     ask(server="web", tool="look_up", arguments={"word": "milk"})
     heard("heard: found milk")
@@ -1844,7 +1857,11 @@ def mcp(run, env, root):
     with open(posixpath.join(root, "key"), "w") as f:
         f.write("a-wrong-key")
     said = tell("/mcp restart web", "HTTP 500 from")
-    assert ("DELETE", McpApi.sessions[-1]) in McpApi.asked and "a-wrong-key" not in said, McpApi.asked
+    assert "a-wrong-key" not in said, said
+    deadline = time.time() + 10
+    while ("DELETE", McpApi.sessions[-1]) not in McpApi.asked:
+        assert time.time() < deadline, McpApi.asked
+        time.sleep(0.02)
     with open(posixpath.join(root, "key"), "w") as f:
         f.write("sesame")
     ask(server="web", tool="look_up", arguments={"word": "salt"})
@@ -1927,7 +1944,9 @@ def mcp(run, env, root):
     tell("/mcp", "/mcp): off")
     assert gone(last)
 
-    # Off and on, what is known of a server is told without a start of it.
+    # Off and on, what is known of a server is told without a start of it. One
+    # that does not want to go is ended.
+    program["env"]["STUBBORN"] = "1"
     settings(root, mcp={"servers": servers})
     before = len(pids())
     assert run("cells", "mcp", "off").returncode == 0 and run("cells", "mcp", "on").returncode == 0
