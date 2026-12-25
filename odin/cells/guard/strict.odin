@@ -22,26 +22,6 @@ Mode :: enum {
 }
 
 ALLOW_SESSION :: "Allow for this session"
-USAGE :: "/guard shows the mode, the rules and what you allowed\n/guard ask risky|commands|changes sets the mode for this session; cells.guard.mode is for all\n/guard forget takes back what you allowed for this session"
-
-mode_named :: proc(name: string) -> (mode: Mode, ok: bool) {
-	switch name {
-	case "risky":
-		return .Risky, true
-	case "commands":
-		return .Commands, true
-	case "changes":
-		return .Changes, true
-	}
-	return
-}
-
-NAMES := [Mode]string {
-	.Risky    = "risky",
-	.Commands = "commands",
-	.Changes  = "changes",
-}
-
 // Act is one thing a call does: a command, or with a path a file that it writes.
 Act :: struct {
 	line:  string,
@@ -479,7 +459,9 @@ not_allowed :: proc(acts: []Act, denied: bool) -> string {
 	return fmt.tprintf("refused by the cell guard: the person did not allow it: %s -- %s", what, "do not retry it or work around it: ask them what they want instead" if denied else "nobody answered; say in your answer what you wanted to run and why")
 }
 
-forget :: proc() -> string {
+// Takes back what you allowed for this session.
+@(command = "guard forget")
+forget :: proc() -> cell.Answer {
 	here := here_now()
 	sync.guard(&lock)
 	h, known := held[here.session]
@@ -495,11 +477,9 @@ forget :: proc() -> string {
 	return "forgotten: you are asked again"
 }
 
-set_mode :: proc(name: string) -> cell.Answer {
-	mode, known := mode_named(name)
-	if !known {
-		return USAGE
-	}
+// Sets the mode for this session; cells.guard.mode is for all.
+@(command = "guard ask")
+set_mode :: proc(mode: Mode) -> cell.Answer {
 	here := here_now()
 	if here.session == "" {
 		return "there is no session here; cells.guard.mode is for all"

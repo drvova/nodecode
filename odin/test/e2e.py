@@ -7212,7 +7212,7 @@ def checked(env, root, name):
     sdk = posixpath.join(root, "cache/nodecode/odin/sdk")
     if not os.path.isdir(posixpath.join(sdk, "nc")):
         sdk = next(os.path.dirname(folder) for folder, _, files in os.walk(posixpath.join(root, "cache")) if "nc.odin" in files)
-    out = subprocess.run([env.get("NODECODE_ODIN", "odin"), "test", posixpath.join(HERE, "../cells", name), "-vet", f"-out:{root}/{name}-test",
+    out = subprocess.run([env.get("NODECODE_ODIN", "odin"), "test", posixpath.join(HERE, "../cells", name), "-vet", f"-out:{root}/{name}-test", "-custom-attribute:command,tool,on,every,channel",
                           f"-collection:nodecode={sdk}", f"-collection:declared={root}/.nodecode/odin/declared"], env=env, text=True, capture_output=True, timeout=120)
     assert out.returncode == 0, out
 

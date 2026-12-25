@@ -1,6 +1,5 @@
 package guard
 
-import own "declared:guard"
 import "core:fmt"
 import "core:strings"
 import "core:text/regex"
@@ -79,7 +78,7 @@ Hit :: struct {
 
 // compile makes the rules once. A pattern that cannot be read is skipped and
 // named: one bad rule must not take the others down.
-compile :: proc(s: own.Settings) -> (rules: Rules) {
+compile :: proc(s: Settings) -> (rules: Rules) {
 	built_in :: proc(b: Built_In) -> Rule {
 		rule := Rule{id = b.id, reason = b.reason, has_next = b.next != ""}
 		err: regex.Error
@@ -99,18 +98,17 @@ compile :: proc(s: own.Settings) -> (rules: Rules) {
 	}
 	append(&anywhere, built_in(FORK_BOMB))
 	for entry, i in s.deny {
-		id := entry.id.? or_else fmt.tprintf("rule-%d", i + 1)
-		pattern := entry.pattern.? or_else ""
-		if pattern == "" {
+		id := entry.id if entry.id != "" else fmt.tprintf("rule-%d", i + 1)
+		if entry.pattern == "" {
 			append(&skipped, fmt.aprintf("the rule %s has no pattern", id))
 			continue
 		}
-		made, err := expression(pattern)
+		made, err := expression(entry.pattern)
 		if err != nil {
-			append(&skipped, fmt.aprintf("the pattern of the rule %s cannot be read: %s: %v", id, pattern, err))
+			append(&skipped, fmt.aprintf("the pattern of the rule %s cannot be read: %s: %v", id, entry.pattern, err))
 			continue
 		}
-		rule := Rule{id = strings.clone(id), reason = strings.clone(entry.reason.? or_else id), pattern = made}
+		rule := Rule{id = strings.clone(id), reason = strings.clone(entry.reason if entry.reason != "" else id), pattern = made}
 		append(&commands if entry.gated else &anywhere, rule)
 		rules.own += 1
 	}
@@ -124,7 +122,7 @@ compile :: proc(s: own.Settings) -> (rules: Rules) {
 	}
 	rules.commands, rules.anywhere, rules.allow, rules.skipped = commands[:], anywhere[:], allow[:], skipped[:]
 	rules.ask, rules.ask_seconds = s.ask, clamp(s.ask_seconds, 5, 3600)
-	rules.mode, _ = mode_named(s.mode)
+	rules.mode = s.mode
 	folders := make([]string, len(s.folders))
 	for folder, i in s.folders {
 		folders[i] = strings.clone(folder)
