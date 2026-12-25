@@ -1698,6 +1698,20 @@ def guard(run, env, root):
     checked(env, root, "guard")
 
 
+def pdf(words):
+    """A page that says it, whole enough for any converter."""
+    drawn = f"BT /F 12 Tf 20 100 Td ({words}) Tj ET"
+    parts = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>",
+             f"<< /Length {len(drawn)} >>\nstream\n{drawn}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    text, places = "%PDF-1.4\n", []
+    for i, part in enumerate(parts):
+        places.append(len(text))
+        text += f"{i + 1} 0 obj\n{part}\nendobj\n"
+    table = "".join(f"{at:010} 00000 n \n" for at in places)
+    return (text + f"xref\n0 6\n0000000000 65535 f \n{table}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{len(text)}\n%%EOF\n").encode()
+
+
 class Web(http.server.BaseHTTPRequestHandler):
     """The pages, the search services and the readers, all on one address."""
 
@@ -1766,7 +1780,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif path == "/app":
             self.reply("<body>loading" + "<script>x</script>" * 5, "text/html")
         elif path == "/paper":
-            self.reply(b"%PDF-1.4 words of the paper\n\xff", "application/pdf")
+            self.reply(pdf("" if query else "words of the paper"), "application/pdf")
         elif path == "/leads-out":
             self.reply("", None, 302, Location="file:///etc/passwd")
         elif path == "/plain":
@@ -1781,11 +1795,11 @@ def websearch(run, env, root):
     """A search with and without keys, a page in parts, and who reads what cannot be read here."""
     for name in ("BRAVE", "EXA", "TAVILY", "FIRECRAWL"):
         env.pop(name + "_API_KEY", None)
-    # A converter that gives what it is given, or nothing.
+    # A converter, for a machine without one. On Windows the shell's own comes first.
     tools = posixpath.join(root, "bin")
     os.makedirs(tools)
     with open(tools + "/pdftotext", "w", newline="\n") as f:
-        f.write('#!/bin/sh\n[ "$4" = in.pdf ] && grep -a words "$4" >"$5"\n')
+        f.write('#!/bin/sh\n[ "$4" = in.pdf ] && sed -n "s/.*(\\(.*\\)) Tj.*/\\1/p" "$4" >"$5"\n')
     os.chmod(tools + "/pdftotext", 0o755)
     env["PATH"] = tools + os.pathsep + env["PATH"]
     shutil.copytree(posixpath.join(HERE, "../cells/websearch"), posixpath.join(root, ".nodecode/odin/cells/websearch"))
@@ -1881,9 +1895,7 @@ def websearch(run, env, root):
     assert said.startswith("ERROR: HTTP 404") and len(Web.came) == 1, (said, Web.came)
 
     said = ask("web_fetch", url=here + "/paper")
-    assert said == f"(pdf)\n{here}/paper\n\n%PDF-1.4 words of the paper", said
-    with open(tools + "/pdftotext", "w", newline="\n") as f:
-        f.write("#!/bin/sh\n")
+    assert said == f"(pdf)\n{here}/paper\n\nwords of the paper", said
     said = ask("web_fetch", url=here + "/paper?again")
     assert "[http: a PDF, and its conversion gave no text]" in said and said.endswith("what Exa read"), said
     assert os.listdir(posixpath.join(root, ".nodecode/odin/data/websearch/pdf")) == []

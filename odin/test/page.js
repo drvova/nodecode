@@ -119,7 +119,7 @@ async function main() {
   await keep("remote-off");
   await page.click("#dialog-close");
   await page.click("#cells");
-  await see("No cells yet", "#dialog-body");
+  await see("Refuses risky shell commands", "#dialog-body");
   await page.click("#dialog-close");
 
   await page.setViewportSize({ width: 390, height: 780 });
