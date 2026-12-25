@@ -2,6 +2,7 @@
   "name": "telegram",
   "description": "Answers in Telegram, through a bot of your own",
   "channel": true,
+  "on": ["run", "stop"],
   "settings": {
     "token": {"type": "secret", "required": true, "env": "TELEGRAM_BOT_TOKEN", "doc": "the bot's token, from @BotFather"},
     "api": {"type": "string", "default": "https://api.telegram.org", "doc": "the Bot API's address, for who runs a server of it"}

@@ -2,6 +2,7 @@
   "name": "slack",
   "description": "Answers in Slack, through an app of your own",
   "channel": true,
+  "on": ["run", "stop"],
   "settings": {
     "app_token": {"type": "secret", "required": true, "env": "SLACK_APP_TOKEN", "doc": "the app-level token, which begins with xapp-"},
     "bot_token": {"type": "secret", "required": true, "env": "SLACK_BOT_TOKEN", "doc": "the bot's token, which begins with xoxb-"},

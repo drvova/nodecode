@@ -2,6 +2,7 @@
   "name": "discord",
   "description": "Answers in Discord, through a bot of your own",
   "channel": true,
+  "on": ["run", "stop"],
   "settings": {
     "token": {"type": "secret", "required": true, "env": "DISCORD_BOT_TOKEN", "doc": "the bot's token, from the Bot page of its application"},
     "api": {"type": "string", "default": "https://discord.com/api/v10", "doc": "the API's address"}

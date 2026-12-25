@@ -7,10 +7,10 @@ import own "declared:telegram"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
-import "core:sync"
 import "core:thread"
 import "core:time"
 import "core:unicode/utf8"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -21,11 +21,10 @@ POLL :: 50
 PLAIN :: 4096
 RICH :: 30_000
 
-ended: bool
 sender: ^thread.Thread
 id, username: string
 
-run :: proc() {
+on_run :: proc() {
 	if !introduce() {
 		return
 	}
@@ -33,7 +32,7 @@ run :: proc() {
 	// After the thread, which outlives a turn of this loop.
 	context.allocator = context.temp_allocator
 	offset, failures := 0, 0
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		free_all(context.temp_allocator)
 		updates, problem := call("getUpdates", fmt.tprintf(`{{"offset":%d,"timeout":%d,"allowed_updates":["message"]}}`, offset, POLL))
 		if problem.text != "" {
@@ -54,8 +53,7 @@ run :: proc() {
 	}
 }
 
-stop :: proc() {
-	sync.atomic_store(&ended, true)
+on_stop :: proc() {
 	if sender != nil {
 		thread.join(sender)
 	}
@@ -64,7 +62,7 @@ stop :: proc() {
 // introduce learns who the bot is, for as long as it takes. It is false when the
 // token opens nothing.
 introduce :: proc() -> bool {
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		me, problem := call("getMe", "{}")
 		if problem.text == "" {
 			id, username = strings.clone(text_of(me, "id")), strings.clone(wire.str(me, "username"))
@@ -113,12 +111,7 @@ call :: proc(method, body: string) -> (result: wire.Value, problem: Problem) {
 // rest waits before the next try, longer each time, or as long as Telegram asks.
 rest :: proc(problem: Problem, failures: int) {
 	seconds := problem.after if problem.after > 0 else min(1 << uint(min(failures - 1, 5)), 30)
-	for _ in 0 ..< seconds * 10 {
-		if sync.atomic_load(&ended) {
-			return
-		}
-		time.sleep(100 * time.Millisecond)
-	}
+	cell.sleep(time.Duration(seconds) * time.Second)
 }
 
 // text_of is an id as text. Telegram's are numbers.
@@ -208,7 +201,7 @@ without_mention :: proc(text, name: string) -> (rest: string, mentioned: bool) {
 send_all :: proc() {
 	// It never ends, and would keep every message.
 	context.allocator = context.temp_allocator
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		free_all(context.temp_allocator)
 		o, found := nc.outgoing()
 		if !found {
@@ -239,12 +232,12 @@ deliver :: proc(o: nc.Outgoing, to: string) -> (problem: string, done: bool) {
 		reply = fmt.tprintf(`,"reply_parameters":{{"message_id":%s,"allow_sending_without_reply":true}}`, o.reply_to)
 	}
 	for piece in nc.pieces(o.text, RICH) {
-		rich := post("sendRichMessage", fmt.tprintf(`{{%s,"rich_message":{{"markdown":%s}}%s}}`, to, quoted(as_rich(piece)), reply)) or_return
+		rich := post("sendRichMessage", fmt.tprintf(`{{%s,"rich_message":{{"markdown":%s}}%s}}`, to, cell.quoted(as_rich(piece)), reply)) or_return
 		if rich.text != "" {
 			// It is more than this says, or a server from before rich messages: the
 			// words themselves always go.
 			for plain in nc.pieces(piece, PLAIN) {
-				refused := post("sendMessage", fmt.tprintf(`{{%s,"text":%s%s}}`, to, quoted(plain), reply)) or_return
+				refused := post("sendMessage", fmt.tprintf(`{{%s,"text":%s%s}}`, to, cell.quoted(plain), reply)) or_return
 				if refused.text != "" {
 					return refused.text, true
 				}
@@ -258,7 +251,7 @@ deliver :: proc(o: nc.Outgoing, to: string) -> (problem: string, done: bool) {
 
 // post tries until Telegram takes a message, or says that it never will.
 post :: proc(method, body: string) -> (refused: Problem, done: bool) {
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		_, problem := call(method, body)
 		switch problem.code {
 		case 0:
@@ -271,12 +264,6 @@ post :: proc(method, body: string) -> (refused: Problem, done: bool) {
 		rest(problem, failures)
 	}
 	return {}, false
-}
-
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
-	return strings.to_string(b)
 }
 
 // as_rich has Telegram's rich Markdown say what plain Markdown does. There a tag
