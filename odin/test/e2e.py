@@ -57,6 +57,10 @@ class Server(http.server.ThreadingHTTPServer):
             super().handle_error(request, address)
 
 
+# How the harness opens what is asked with /btw.
+BESIDE = "The person asks this beside the conversation"
+
+
 class Provider(http.server.BaseHTTPRequestHandler):
     """Answers by the last user text: a tool call for `eval: ...`, else an echo."""
 
@@ -141,7 +145,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
         else:
             self.event(choices=[{"delta": {"content": "heard: " + text}}])
-            self.event(choices=[{"delta": {}, "finish_reason": "stop"}])
+            # Only what is asked with /btw is counted.
+            counted = {"usage": {"prompt_tokens": 700, "completion_tokens": 7}} if BESIDE in content else {}
+            self.event(choices=[{"delta": {}, "finish_reason": "stop"}], **counted)
         self.wfile.write(b"data: [DONE]\n\n")
 
 
@@ -562,14 +568,64 @@ def screen(run, env, root):
     term.keys(ESC)
     term.until(" turns · ")
     term.keys("look at\r")
-    term.until("at turn 1")
+    # What stays behind is said first, and Escape goes back to where one stood.
+    term.until("Leaves 3 turns, which the tree keeps")
+    term.until("Session tree · to turn 1")
+    term.until("▌ Conversation and files")
+    term.keys(ESC)
+    term.until(re.compile(r"▌ .*look at @src").search)
+    term.keys("\r")
+    term.until("▌ Conversation and files")
+    term.resize(40, 14)
+    shown = term.until("▌ Conversation and")
+    assert "Leaves 3 turns" in shown and "  Conversation only" in shown, shown
+    term.resize(100, 30)
+    term.keys(DOWN, "\r")
+    term.until("at turn 1; the files stay as they are")
     term.gone("heard: 1")
+    assert os.path.exists(posixpath.join(work, "made.txt"))
+    term.keys("/redo\r")
+    term.until("heard: a busy day")
+    term.keys(ESC)
+    time.sleep(0.1)
+    term.keys(ESC)
+    term.until(" turns · ")
+    term.keys("look at\r")
+    term.until("▌ Conversation and files")
+    term.keys("\r")
+    term.until("files put back: made.txt")
+    term.gone("heard: 1")
+    assert not os.path.exists(posixpath.join(work, "made.txt"))
     # Said of the session by this shell alone; the next prompt goes on from turn 1.
     term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
     term.until("[Paste #1 · ")
     term.keys(" and more\r")
     term.until("heard: many lines and more")
     assert len(prompts()) == 2 and prompts()[-1].count("many lines") == 11, prompts()
+
+    # The path of an image is the image, a click goes beside it, and what was cut returns.
+    shot = posixpath.join(work, "a shot.png")
+    with open(shot, "wb") as out:
+        out.write(base64.b64decode(PNG))
+    # As a terminal writes a file that is dropped on it.
+    dropped = '"' + shot.replace("/", "\\") + '"' if WINDOWS else shot.replace(" ", "\\ ")
+    term.keys(f"\x1b[200~{dropped}\x1b[201~")
+    term.until("attached a shot.png")
+    term.keys("tail")
+    shown = term.until("▌ [Image #1]tail")
+    row = ["[Image #1]tail" in line for line in shown.split("\n")].index(True)
+    column = shown.split("\n")[row].index("[Image") + 1
+    term.keys(f"\x1b[<0;{column + 4};{row + 1}M", f"\x1b[<0;{column + 4};{row + 1}m", "ahead ")
+    term.until("▌ ahead [Image #1]tail")
+    term.keys("\x15")
+    term.gone("▌ ahead")
+    term.keys("\x19")
+    term.until("▌ ahead [Image #1]tail")
+    term.keys("\x1a", "\x1a", "\x1a")
+    term.until("▌ [Image #1]tail")
+    term.keys("\r")
+    term.until("heard: [Image #1]tail")
+    assert Provider.asked[-1]["messages"][-1]["content"][-1]["image_url"]["url"].endswith(PNG)
 
     # A command here, and what it said with a question.
     term.keys("!echo from here; exit 3\r")
@@ -622,6 +678,37 @@ def screen(run, env, root):
     term.keys("\x1bk")
     term.gone("Pinned")
     term.keys("\r")
+    # The list shows that answer too.
+    term.gone("Last reply")
+    term.until("heard: !important")
+
+    # What is written while a session is made goes along; else a draft stays with its own.
+    term.keys("/new\r", "moved thought")
+    term.gone("heard:")
+    term.until("▌ moved thought")
+    term.keys("\r")
+    term.until("heard: moved thought")
+    term.gone("esc stops")
+    term.keys("for later")
+    term.until("▌ for later")
+    term.keys("\x13")
+    term.until(re.compile(r"moved thought .*draft · just now").search)
+    term.keys("look at\r")
+    term.until("/ for commands")
+    term.until("heard: !important")
+    term.gone("for later")
+    term.keys(LEFT)
+    term.until(re.compile(r"moved thought .*draft · just now").search)
+    term.keys("moved\r")
+    term.until("heard: moved thought")
+    term.until("▌ for later")
+    term.keys("\x03")
+    term.gone("for later")
+    term.keys(LEFT)
+    term.until(re.compile(r"✓ look at .* just now").search)
+    assert "draft · " not in term.text(), term.text()
+    term.keys("look at\r")
+    term.until("/ for commands")
     term.until("heard: !important")
 
     # The size changes, down to one that has room for little.
@@ -782,6 +869,11 @@ def pages(run, env, root):
     term.until("Costliest sessions")
     term.keys("\t")
     term.until("This week, $0.99")
+    # A row for each day, the newest first, last on the page.
+    term.keys("\x1b[F")
+    term.until(re.compile(r"Days +spend +calls +from cache .*\n +Today +■{10} +\$0\.99 +2 .*\n(.* [A-Z][a-z]{2} [A-Z][a-z]{2} \d+ +□{10} +- +0 +- .*\n){6}").search)
+    term.keys("\x1b[H")
+    term.until("This week, $0.99")
     term.keys(ESC)
     term.gone("This week")
 
@@ -793,6 +885,11 @@ def pages(run, env, root):
     asked = len(Provider.asked)
     term.keys("is it lit\r")
     term.until("this session has spent $0.99 of the $0.50 allowed")
+    term.keys("/btw and now?\r")
+    shown = term.until("No answer: this session has spent $0.99")
+    assert "raise it with /settings limits" in shown.split("No answer:")[1], shown
+    term.keys(ESC)
+    term.gone("No answer")
     assert len(Provider.asked) == asked, Provider.asked[asked:]
     term.keys("/settings limits\r")
     term.until("A session may spend")
@@ -807,6 +904,7 @@ def pages(run, env, root):
     term.until("this session has spent $0.99 of the $1.00 allowed")
     term.keys("/models\r")
     term.until(re.compile(r"fake/m .*\$1000 in +\$10000 out").search)
+    term.until(re.compile(r"Used last *\n.*fake/m +used (just now|\dm ago) .*\$1000 in").search)
     term.until(re.compile(r"fake/thinker .*100k +price not known").search)
     term.keys(ESC)
     term.gone("price not known")
@@ -912,7 +1010,8 @@ def pages(run, env, root):
     term.until(re.compile(r"Diff colours +Standard").search)
     term.keys(DOWN, DOWN, "\x1b[C")
     term.until(re.compile(r"Reset to defaults +1 changed").search)
-    assert section("general", "diff_colors") == "blue_orange", section("general")
+    # The sheet shows a choice before it is saved.
+    term.until(lambda _: section("general", "diff_colors") == "blue_orange")
     term.keys("\x03")
     term.gone("Diff colours")
     term.keys("\x04")
@@ -969,6 +1068,7 @@ def aside(run, env, root):
     term.keys(evaluate('// Fall over\nnc.print("so far"); panic("on purpose")') + "\r")
     term.until("ERROR: run.odin")
     term.gone("esc stops")
+    term.until(re.compile(r"▸ 1 step · 1 failed: .*on purpose").search)
     term.keys("/execs\r")
     shown = term.until("Execs · 2")
     assert "Fall over" in shown.split("Execs · 2")[1].split("Count up")[0], shown
@@ -995,8 +1095,32 @@ def aside(run, env, root):
     term.until("2 of 4")
     term.keys("x")
     term.until("not there")
+    # What only a call printed is told of, with the key that shows it.
+    term.keys("\x15", "nc.print(\"so far")
+    term.until("not there · 1 in outputs · Ctrl+O shows them")
+    term.keys("\x0f")
+    term.until("1 of 1")
+    term.keys("\x0f")
+    term.until("not there · 1 in outputs")
     term.keys(ESC)
     term.gone("not there")
+    # Further up it says what is below, and what came there meanwhile.
+    term.keys("\x1b[F")
+    term.until("heard: prompt 11")
+    term.keys(evaluate('// Nap\nnc.sh("sleep 3")') + "\r")
+    term.until("● Nap running")
+    term.keys("\x1b[5~")
+    term.until("↓ below · End")
+    shown = term.until("↓ 1 new · End")
+    row = next(i for i, line in enumerate(shown.split("\n"), 1) if "↓ 1 new" in line)
+    column = shown.split("\n")[row - 1].index("↓") + 1
+    term.keys(f"\x1b[<0;{column};{row}M", f"\x1b[<0;{column};{row}m")
+    term.gone("↓ 1 new")
+    term.until("heard: [done, nothing printed]")
+    term.keys("\x1b[5~")
+    term.until("↓ below · End")
+    term.keys("\x1b[F")
+    term.gone("↓ below")
     # From prompt to prompt, and past the last to the end.
     term.keys("\x1b[F")
     term.until("heard: prompt 11")
@@ -1026,6 +1150,38 @@ def aside(run, env, root):
     term.until("heard: No")
     # That turn's notice too, which a program of its own writes down.
     term.until(lambda _: "Ready for input" in open(notices, encoding="utf-8").read().split("Shall it rain?")[1])
+
+    # A question beside the turn, in a dialog of its own that leaves nothing behind.
+    term.gone("esc stops")
+    term.keys(evaluate('// Take a while\nnc.sh("sleep 8")') + "\r")
+    term.until("Take a while")
+    term.keys("/btw\r")
+    term.until("type what to ask beside")
+    term.keys("where are we?\r")
+    shown = term.until("heard: where are we?")
+    assert "By the way" in shown and "Take a while" in shown and shown.count("where are we?") == 2, shown
+    assert "copy" in shown and "close" in shown, shown
+    term.keys(ESC)
+    term.gone("By the way")
+    term.keys("/btw slow and steady\r")
+    shown = term.until("answering · ")
+    assert "stop" in shown and "slow and steady" in shown, shown
+    term.keys(ESC)
+    shown = term.gone("By the way")
+    assert "slow and steady" not in shown and "esc stops" in shown, shown
+    # A tool is not to be had there, which is said; narrow as the window may be.
+    term.resize(40, 20)
+    term.until("esc stops")
+    term.keys("/btw eval: {}\r")
+    term.until("✕ No answer: the model gave no")
+    term.keys(ESC)
+    term.gone("By the way")
+    term.resize(100, 30)
+    term.until("heard: ", 30)
+    term.gone("esc stops")
+    assert "where are we?" not in term.text() and BESIDE not in json.dumps(Provider.asked[-1]), term.text()
+    # Its notice is on its way still, and is not the next program's.
+    term.until(lambda _: open(notices, encoding="utf-8").read().split("Shall it rain?")[1].count("Ready for input") == 2)
 
     # An editor that fails leaves the draft, and without the section nothing pops up.
     term.keys("\x04")
@@ -1109,6 +1265,13 @@ def sessions(run, env, root):
     term.say("/undo")
     said = term.until("› ")
     assert read("kept") == "after" and read("started") is None, said
+
+    # The conversation goes back alone, and no undo or redo then claims the files.
+    for line, answer in (("/tree 1 talk", "at turn 1; the files stay as they are"), ("/undo", "they were not as this turn left them"), ("/redo", "returned"), ("/tree 2 talk", "at turn 2;")):
+        term.say(line)
+        term.until(answer)
+        said = term.until("› ")
+        assert "put back" not in said and "left alone" not in said and (read("kept"), read("made")) == ("after", "after"), said
 
     # A fork goes its own way.
     term.say("/fork")
@@ -1278,6 +1441,37 @@ def rpc(run, env, root):
     assert kinds == ["turn.started", "turn.input_committed", "turn.assistant_message_completed"], kinds
     sequences = [m["sequence"] for m in [first, *before, done] if m["sequence"]]
     assert sequences == list(range(1, len(sequences) + 1)), sequences
+
+    # What is asked beside the running turn is answered ahead of its end, while other
+    # commands are, and the conversation has nothing of it.
+    program.say(type="start_turn", command_id="work", request={"prompt": evaluate('nc.sh("sleep 3")')})
+    program.until(fact("turn.tool_call_started"))
+    program.say(type="slash", command_id="beside", line="/btw what is\nthat for?")
+    answer, before = program.until(result("beside"))
+    assert not any(fact("turn.completed")(m) for m in before), before
+    assert answer["payload"]["result"]["response"]["text"] == "heard: that for?", answer
+    beside, turn = Provider.asked[-1], Provider.asked[-2]
+    assert BESIDE in beside["messages"][-1]["content"], beside["messages"][-1]
+    # All that was sent for the turn, so that the provider has it cached; the call without a result is not there.
+    assert beside["tools"] == turn["tools"] and beside["messages"][:-1] == turn["messages"], (beside, turn)
+    for line, text in (("/btw", "takes a question"), ("/btw eval: {}", "it called a tool")):
+        program.say(type="slash", command_id=line, line=line)
+        refused = program.until(result(line))[0]["payload"]["result"]
+        assert refused["status"] == "rejected" and text in refused["message"], refused
+    # One at a time, which can be stopped without the turn.
+    program.say(type="slash", command_id="long", line="/btw slow")
+    program.say(type="slash", command_id="second", line="/btw too many")
+    assert program.until(result("second"))[0]["payload"]["result"]["code"] == "already_asked"
+    program.say(type="stop_beside", command_id="stop")
+    assert program.until(result("long"))[0]["payload"]["result"]["code"] == "stopped"
+    program.until(fact("turn.completed"))
+    assert Provider.asked[-1]["messages"][-1]["role"] == "tool" and BESIDE not in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    # At rest too, and it is counted as spent.
+    program.say(type="slash", command_id="rest", line="/btw at rest")
+    assert program.until(result("rest"))[0]["payload"]["result"]["response"]["text"] == "heard: at rest"
+    program.say(type="slash", command_id="usage", line="/usage")
+    spent = program.until(result("usage"))[0]["payload"]["result"]["response"]["text"]
+    assert spent.startswith("This session: 1400 tokens in,") and " 14 out" in spent.split("\n")[0], spent
 
     # One runs, one waits, one is taken back, one cuts in.
     program.say(type="start_turn", command_id="slow", request={"prompt": "slow"})
@@ -1541,6 +1735,10 @@ def shell(run, env, root):
     # One turn from a pipe: the answer alone on stdout.
     once = run(stdin="hello")
     assert (once.returncode, once.stdout.strip()) == (0, "heard: hello"), once
+
+    # A question goes beside the session, and gives its answer alone.
+    once = run(stdin="/btw hello\n")
+    assert (once.returncode, once.stdout) == (0, "heard: hello\n") and BESIDE in json.dumps(Provider.asked[-1]), once
 
     define = json.dumps({
         "define": 'command_greet :: proc(args: string) -> string { return fmt.tprintf("hello, %s", args) }',

@@ -35,27 +35,87 @@ Step :: struct {
 Work :: struct {
 	calls, failed: int,
 	did:           [Step_Kind]int,
+	// Of the last that failed.
+	why:           string,
 }
 
 @(private)
 count :: proc(work: ^Work, row: ^Row) {
 	work.calls += 1
 	work.failed += int(row.failed)
+	if row.why != "" {
+		work.why = row.why
+	}
 	for step in row.steps {
 		work.did[step.kind] += 1
 	}
 }
 
 @(private)
+steps_of :: proc(work: Work) -> string {
+	return fmt.tprintf("%d step%s", work.calls, "" if work.calls == 1 else "s")
+}
+
+@(private)
 said_of :: proc(work: Work) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&b, "%d step%s", work.calls, "" if work.calls == 1 else "s")
+	strings.write_string(&b, steps_of(work))
 	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Ran = "command", .Asked = "question", .Planned = ""}) {
 		if n := work.did[kind]; n > 0 && name != "" {
 			fmt.sbprintf(&b, " · %d %s%s", n, name, "" if n == 1 else "s")
 		}
 	}
 	return strings.to_string(b)
+}
+
+// TELLING is the columns below which why a call failed would tell nothing.
+@(private)
+TELLING :: 14
+
+// error_line is which line of what a failed call gave says why, or -1: the last
+// one that begins so, for its own output may have such lines before.
+@(private)
+error_line :: proc(texts: []string) -> int {
+	#reverse for text, i in texts {
+		if strings.has_prefix(text, "ERROR") {
+			return i
+		}
+	}
+	return -1
+}
+
+// why_of is that line without its beginning. Where it only leads up to what a
+// compiler or a traceback says, it is the first line of that which names an error.
+@(private)
+why_of :: proc(output: string) -> string {
+	texts := strings.split(output, "\n", context.temp_allocator)
+	at := error_line(texts)
+	if at < 0 {
+		return ""
+	}
+	why := strings.trim_space(strings.trim_left(texts[at][len("ERROR"):], ":, "))
+	if strings.has_suffix(why, ":") {
+		below := ""
+		for text in texts[at + 1:] {
+			// What stands further in is code, or where it is.
+			if strings.trim_space(text) == "" || text[0] == ' ' || text[0] == '\t' {
+				continue
+			}
+			if strings.contains(text, "rror: ") {
+				below = text
+				break
+			}
+			below = below if below != "" else text
+		}
+		why = below if below != "" else why[:len(why) - 1]
+	}
+	// Where in the code of the call it was is told on its card.
+	if strings.has_prefix(why, "run.odin(") {
+		if _, _, rest := strings.partition(why, ") "); rest != "" {
+			why = rest
+		}
+	}
+	return one_line(strings.trim_prefix(why, "Error: "))
 }
 
 @(private)
@@ -411,8 +471,10 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 		made := make([dynamic]Line)
 		// Where it says why it failed, which is shown whatever else is.
 		why := -1
-		for text in strings.split(tabs(output), "\n", context.temp_allocator) {
-			if row.failed && strings.has_prefix(text, "ERROR") {
+		texts := strings.split(tabs(output), "\n", context.temp_allocator)
+		telling := error_line(texts) if row.failed else -1
+		for text, i in texts {
+			if i == telling {
 				why = len(made)
 			}
 			append(&made, ..wrap(one(text, p[.Danger if why >= 0 else .Muted]), inner))

@@ -63,16 +63,24 @@ turns :: proc(s: ^Session) -> (found: []Turn, problem: string) {
 	return
 }
 
-// chain is a turn and its ancestors, newest first.
+// chain is a turn and its ancestors, newest first; over FILES_CHAIN those whose
+// changes are in its files.
 @(private)
-chain :: proc(s: ^Session, turn: string) -> (line: []string, problem: string) {
+chain :: proc(s: ^Session, turn: string, over := CHAIN) -> (line: []string, problem: string) {
 	found: [][]string
-	found, problem = store.rows(s.log, CHAIN + "select turn from chain order by depth", turn, turn)
+	found, problem = store.rows(s.log, strings.concatenate({over, "select turn from chain order by depth"}, context.temp_allocator), turn, turn)
 	line = make([]string, len(found))
 	for row, i in found {
 		line[i] = row[0]
 	}
 	return
+}
+
+// files_in is the turn an event names under a key, or `otherwise` where the log
+// is from before files could be elsewhere than the head.
+@(private)
+files_in :: proc(about: wire.Value, key, otherwise: string) -> string {
+	return wire.at(about, key).(string) or_else otherwise
 }
 
 Move :: struct {
@@ -91,48 +99,83 @@ undo :: proc(s: ^Session) -> (move: Move, prompt, problem: string) {
 		return
 	}
 	about, _ := wire.parse(found[0].payload)
-	move, problem = go_to(s, wire.str(about, "parent-turn-id"))
+	parent := wire.str(about, "parent-turn-id")
+	if s.has_copies && s.files != s.head {
+		// They were left where they are when the conversation moved, and stay there.
+		move, problem = shift(s, parent, s.files)
+		move.note = "files were not touched: they were not as this turn left them"
+	} else {
+		move, problem = shift(s, parent, files_in(about, FILES, parent))
+	}
 	return move, found[0].text, problem
 }
 
-// redo returns to where the last undo or /tree came from.
+// redo returns to where the last undo or /tree came from, and to the files there were.
 redo :: proc(s: ^Session) -> (move: Move, problem: string) {
-	found: [][]string
-	found, problem = store.rows(s.log, "select json_extract(payload, '$.previous-turn-id') from events where session = ? and kind = '" + HEAD_MOVED + "' order by seq desc limit 1", s.id)
-	if problem != "" {
+	found: []store.Event
+	if found, problem = store.events(s.log, "select " + store.EVENT_COLUMNS + " from events e where e.session = ? and e.kind = '" + HEAD_MOVED + "' order by e.seq desc limit 1", s.id); problem != "" {
 		return
 	}
 	line: []string
 	if line, problem = chain(s, s.head); problem != "" {
 		return
 	}
-	if len(found) == 0 || found[0][0] == "" || slice.contains(line, found[0][0]) {
+	about: wire.Value
+	if len(found) > 0 {
+		about, _ = wire.parse(found[0].payload)
+	}
+	back := wire.str(about, "previous-turn-id")
+	if back == "" || slice.contains(line, back) {
 		return {}, "there is nothing to redo"
 	}
-	return go_to(s, found[0][0])
+	return shift(s, back, files_in(about, PREVIOUS_FILES, back))
 }
 
+@(private)
+PREVIOUS_FILES :: "previous-files-turn-id"
+
 // go_to moves the head to a turn, or to the start when it is empty, and turns
-// the files with it: back through the turns left, forward through those
-// entered. The caller loads the conversation again.
-go_to :: proc(s: ^Session, target: string) -> (move: Move, problem: string) {
+// the files with it unless they are to stay. The caller loads the conversation again.
+go_to :: proc(s: ^Session, target: string, with_files := true) -> (move: Move, problem: string) {
+	return shift(s, target, target if with_files else s.files)
+}
+
+// shift moves the head to one turn and the files to what another left: back
+// through the turns between, then forward.
+@(private)
+shift :: proc(s: ^Session, target, files: string) -> (move: Move, problem: string) {
 	if s.turn != "" {
 		return {}, "a turn is not finished; let it end first"
 	}
-	from, to: []string
-	if from, problem = chain(s, s.head); problem != "" {
+	files := files
+	if !s.has_copies && files != s.files {
+		move.note = fmt.aprintf("files were not touched: %s", s.why_not)
+		files = s.files
+	}
+	if target == s.head && files == s.files {
 		return
 	}
-	if to, problem = chain(s, target); problem != "" {
+	from, to: []string
+	if from, problem = chain(s, s.files, FILES_CHAIN); problem != "" {
+		return
+	}
+	if to, problem = chain(s, files, FILES_CHAIN); problem != "" {
 		return
 	}
 	// The log first: files can be put back again, a head that never moved cannot be told.
 	{
 		sync.guard(&s.lock)
-		if _, problem = record(s, {turn = s.head, kind = HEAD_MOVED, payload = object({"target-turn-id", target}, {"previous-turn-id", s.head})}); problem != "" {
+		b := strings.builder_make(context.temp_allocator)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "target-turn-id", target)
+		wire.str_member(&b, "previous-turn-id", s.head)
+		wire.str_member(&b, FILES, files)
+		wire.str_member(&b, PREVIOUS_FILES, s.files)
+		strings.write_byte(&b, '}')
+		if _, problem = record(s, {turn = s.head, kind = HEAD_MOVED, payload = strings.to_string(b)}); problem != "" {
 			return
 		}
-		s.head = target
+		s.head, s.files = target, files
 	}
 
 	restored, theirs := make(map[string]bool), make(map[string]bool)
@@ -154,7 +197,9 @@ go_to :: proc(s: ^Session, target: string) -> (move: Move, problem: string) {
 	move.left_alone, _ = slice.map_keys(theirs)
 	slice.sort(move.restored)
 	slice.sort(move.left_alone)
-	move.note = strings.join(notes[:], "\n")
+	if len(notes) > 0 {
+		move.note = strings.join(notes[:], "\n")
+	}
 	return
 }
 
@@ -164,10 +209,6 @@ carry_files :: proc(s: ^Session, turn, from, to: string, restored, theirs: ^map[
 		if !slice.contains(notes[:], text) {
 			append(notes, text)
 		}
-	}
-	if !s.has_copies {
-		say(notes, fmt.tprintf("files were not touched: %s", s.why_not))
-		return
 	}
 	trees, problem := captured(s, turn)
 	if problem == "" && (trees[from] == "" || trees[to] == "") {

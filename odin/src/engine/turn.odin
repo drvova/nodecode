@@ -20,8 +20,9 @@ Session :: struct {
 	messages:     [dynamic]Message,
 	// Messages up to floor are evicted; floor_seq is where the log says so.
 	floor, floor_seq: int,
-	// Guards messages, floor and asked against evaluations that read or edit the
-	// window while the turn goes on.
+	// Guards messages, floor, asked and what a question beside the conversation
+	// takes along (see beside) against who reads or edits the window while the
+	// turn goes on.
 	lock:         sync.Mutex,
 	// Edits that wait for the next request.
 	asked:        [dynamic]Edit,
@@ -34,6 +35,8 @@ Session :: struct {
 	index:        string,
 	has_index:    bool,
 	index_at, index_floor: int,
+	// The prompt that the last request went with.
+	system:       string,
 	// The cells' tools, offered beside eval.
 	tools:        []organism.Tool,
 	has_tools:    bool,
@@ -175,7 +178,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 	system := system_prompt(s, observer)
 	refusals := 0
 	route: Route
-	s.withheld = ""
+	withhold(s, "")
 	// The model was told that its window is nearly full, and has this round to
 	// make room itself.
 	warned := false
@@ -187,6 +190,10 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			}
 		}
 		take_tools(s)
+		{
+			sync.guard(&s.lock)
+			s.system = system
+		}
 		if problem = take_edits(s, system, observer); problem != "" {
 			return .Failed, problem
 		}
@@ -202,10 +209,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			request := window(s, p^)
 			defer delete(request)
 			waits := route.at < len(s.failover.chain) && (route.at > 0 || .Slow_Start in s.failover.on)
-			offers := make([dynamic]organism.Tool, context.temp_allocator)
-			append(&offers, EVAL)
-			append(&offers, ..s.tools)
-			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers[:])
+			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers(s))
 		}
 		if answer.outcome == .Cancelled {
 			return .Cancelled, ""
@@ -226,8 +230,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			}
 		}
 		if problem != "" && may_be_images(s, p^, answer.status) && !too_long(answer.status, answer.detail) {
-			s.withheld = answer.detail
-			s.floor_seq = s.messages[len(s.messages) - 1].seq
+			withhold(s, answer.detail)
 			if observer.notice != nil {
 				observer.notice(observer.data, fmt.tprintf("%s; asking again without the images", answer.detail))
 			}
@@ -315,6 +318,25 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 	}
 }
 
+// withhold keeps the running turn's images out of its requests, for that reason.
+@(private)
+withhold :: proc(s: ^Session, why: string) {
+	sync.guard(&s.lock)
+	s.withheld = why
+	if why != "" {
+		s.floor_seq = s.messages[len(s.messages) - 1].seq
+	}
+}
+
+// offers is every tool a request names.
+@(private)
+offers :: proc(s: ^Session) -> []organism.Tool {
+	tools := make([dynamic]organism.Tool, context.temp_allocator)
+	append(&tools, EVAL)
+	append(&tools, ..s.tools)
+	return tools[:]
+}
+
 @(private)
 evaluated :: proc(s: ^Session, call: Tool_Call) -> string {
 	if s.deadline != {} && time.tick_diff(time.tick_now(), s.deadline) <= 0 {
@@ -363,7 +385,9 @@ take_tools :: proc(s: ^Session) {
 		return
 	}
 	if gone := organism.gone_count(s.seat.organism); s.tools_at != gone || !s.has_tools {
-		s.tools, s.tools_at, s.has_tools = organism.tools(s.seat.organism), gone, true
+		tools := organism.tools(s.seat.organism)
+		sync.guard(&s.lock)
+		s.tools, s.tools_at, s.has_tools = tools, gone, true
 	}
 }
 

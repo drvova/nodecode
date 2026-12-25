@@ -30,6 +30,10 @@ Target :: enum {
 	Tab,
 	// One of a setting's.
 	Option,
+	// The end of the transcript, from further up.
+	End,
+	// A row of what is being typed.
+	Draft,
 }
 
 @(private)
@@ -51,6 +55,8 @@ View :: struct {
 	// The transcript's place, and how many lines it has.
 	x, y, width, height, total: int,
 	first:                      int,
+	// How many rows the transcript had when its end was last on the screen.
+	seen:                       int,
 	draft_width:                int,
 	regions:                    [dynamic]Region,
 
@@ -63,6 +69,8 @@ View :: struct {
 	// search goes up from.
 	found:                      [dynamic]Place,
 	at_found, sought:           int,
+	// How many the other viewport has, where this one has none.
+	folded:                     int,
 }
 
 // Below this many rows there is no welcome, and the prompt is one line.
@@ -178,6 +186,9 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 		app.top = last
 	}
 	v.first = app.top
+	if app.top == last && !is_sheet(app.dialog.kind) {
+		v.seen = len(app.rows)
+	}
 	if app.dialog.kind == .None {
 		for r in welcome(app, width).regions {
 			r := r
@@ -221,6 +232,9 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 		draw_found(app)
 	} else {
 		draw_pinned(app, placed, x, y, width, height)
+		if app.top < last && app.dialog.kind == .None && len(app.tags) == 0 {
+			draw_below(app, x, y + height - 1, width)
+		}
 	}
 	if total > height {
 		bar := min(x + width, s.width - 1)
@@ -233,6 +247,42 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 		draw_landmarks(app, placed, bar, y, height, total, at, size)
 	}
 	return y + height
+}
+
+// unseen is how many rows came since the end was last on the screen. An answer
+// is one however long it grows, and what a turn took is none.
+@(private)
+unseen :: proc(app: ^App) -> (count: int) {
+	for row in app.rows[min(app.view.seen, len(app.rows)):] {
+		count += int(row.kind != .Closed)
+	}
+	return
+}
+
+// draw_below says at the right of a row that the transcript goes on under it,
+// and the key that goes to its end while that would.
+@(private)
+draw_below :: proc(app: ^App, x, y, width: int) {
+	s, p := &app.screen, &app.palette
+	said, key := " ↓ below", ""
+	if count := unseen(app); count > 0 {
+		said = fmt.tprintf(" ↓ %d new", count)
+	}
+	if chord := chord_for(&app.keys, .Scroll_End); chord != "" && len(app.editor.text) == 0 {
+		key = fmt.tprintf(" · %s", titled(chord))
+	}
+	if 3 * (width_of(said) + width_of(key) + 1) > width {
+		key = ""
+	}
+	wide := min(width_of(said) + width_of(key) + 1, width)
+	at := x + width - wide
+	if at > x && s.cells[y * s.width + at].width == 0 {
+		// Half of a sign would be left.
+		fill(s, at - 1, y, 1, 1, s.cells[y * s.width + at].style.bg)
+	}
+	fill(s, at, y, wide, 1, p[.Raised].bg)
+	put(s, put(s, at, y, said, {fg = p[.Accent].fg}, x + width), y, key, {fg = p[.Muted].fg}, x + width)
+	append(&app.view.regions, Region{at, y, wide, 1, .End, 0, {}})
 }
 
 // draw_landmarks puts on the scroll bar where the prompts, the changes and the
@@ -431,7 +481,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 			return
 		}
 		if app.dialog.kind != .None && !inside {
-			if app.dialog.kind == .Local || app.dialog.kind == .Exec {
+			if app.dialog.kind == .Local || app.dialog.kind == .Exec || app.dialog.kind == .Beside {
 				dialog_move(app, by * WHEEL)
 			} else if app.dialog.at + by >= 0 && app.dialog.at + by < len(fitting(&app.dialog)) {
 				dialog_move(app, by)
@@ -516,6 +566,8 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		open_dialog(app, .Question)
 	case .Pinned:
 		app.follow, app.top = false, r.n
+	case .End:
+		app.follow = true
 	case .Copy:
 		placed, _ := placed_all(app, app.view.width)
 		for part in placed {
@@ -542,6 +594,8 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	case .Scrollbar:
 		app.view.bar = true
 		drag_bar(app, m.y)
+	case .Draft:
+		point(&app.editor, app.view.draft_width, r.n + m.y - r.y, m.x - r.x)
 	case .Option, .None:
 	}
 }

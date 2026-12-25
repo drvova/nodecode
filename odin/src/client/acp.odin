@@ -388,17 +388,28 @@ set_option :: proc(a: ^Acp, id: string, params: wire.Value) {
 	respond(id, fmt.tprintf(`{{"configOptions":%s}}`, config_options(a, wire.at(chosen, "target"))))
 }
 
+// path_of is the path of a file:// address, and any other text as it is.
+path_of :: proc(uri: string) -> string {
+	if !strings.has_prefix(uri, "file://") {
+		return uri
+	}
+	path, ok := net.percent_decode(strings.trim_prefix(uri[len("file://"):], "localhost"), context.temp_allocator)
+	if !ok {
+		return uri
+	}
+	when ODIN_OS == .Windows {
+		// file:///C:/a
+		if len(path) > 2 && path[0] == '/' && path[2] == ':' {
+			path = path[1:]
+		}
+	}
+	return path
+}
+
 // content is a prompt's blocks: one text, in which files the editor attached
 // are written out under their path or named by it, and the images.
 @(private = "file")
 content :: proc(blocks: []wire.Value) -> (text: string, pictures: []Picture, problem: string) {
-	path_of :: proc(uri: string) -> string {
-		if !strings.has_prefix(uri, "file://") {
-			return uri
-		}
-		path, ok := net.percent_decode(uri[len("file://"):], context.temp_allocator)
-		return path if ok else uri
-	}
 	parts := make([dynamic]string, context.temp_allocator)
 	shown := make([dynamic]Picture, context.temp_allocator)
 	for block in blocks {

@@ -18,12 +18,9 @@ Image :: struct {
 
 // keep_image stores what a person or an evaluation shows the model.
 keep_image :: proc(o: ^Organism, data: []byte) -> (image: Image, problem: string) {
-	media, ending := media_of(data)
-	switch {
-	case media == "":
-		return {}, "it is not a PNG, JPEG, GIF or WebP image"
-	case len(data) > MAX_IMAGE:
-		return {}, fmt.aprintf("it has %d bytes, and an image can have %d at most", len(data), MAX_IMAGE)
+	media, ending: string
+	if media, ending, problem = image_kind(data); problem != "" {
+		return {}, problem
 	}
 	name := string(hex.encode(hash.hash_bytes(.SHA256, data, context.temp_allocator), context.temp_allocator))
 	image = {fmt.aprintf("%s/%s.%s", o.images, name, ending), media}
@@ -40,6 +37,18 @@ keep_image :: proc(o: ^Organism, data: []byte) -> (image: Image, problem: string
 	if err != nil {
 		os.remove(beside)
 		return {}, fmt.aprintf("%s cannot be written: %v", image.file, err)
+	}
+	return
+}
+
+// image_kind is what sort of image it is, "" for none, and why it cannot be shown.
+image_kind :: proc(data: []byte, allocator := context.allocator) -> (media, ending, problem: string) {
+	media, ending = media_of(data)
+	switch {
+	case media == "":
+		problem = "it is not a PNG, JPEG, GIF or WebP image"
+	case len(data) > MAX_IMAGE:
+		problem = fmt.aprintf("it has %d bytes, and an image can have %d at most", len(data), MAX_IMAGE, allocator = allocator)
 	}
 	return
 }

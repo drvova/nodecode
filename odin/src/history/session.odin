@@ -72,6 +72,9 @@ Session :: struct {
 	created:        int,
 	// The turn it stands on; empty before the first.
 	head:           string,
+	// The turn that the folder's files are as of. It is the head, unless the
+	// conversation moved without them.
+	files:          string,
 	// The turn that is running, or that a crash left open. It is also the head.
 	turn:           string,
 
@@ -143,7 +146,7 @@ fork :: proc(from: ^Session) -> (s: ^Session, problem: string) {
 		return nil, "there is nothing to fork yet"
 	}
 	s = begin(from.log, from.folder)
-	s.parent, s.anchor, s.head = from.id, from.head, from.head
+	s.parent, s.anchor, s.head, s.files = from.id, from.head, from.head, from.files
 	s.pick = from.pick
 	last: int
 	if last, problem = store.number(from.log, "select max(seq) from events"); problem != "" {
@@ -190,7 +193,7 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session,
 	}
 	s = begin(from.log, from.folder, id if id != "" else new_id(FORK_PREFIX, 8))
 	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
-	s.head = s.anchor
+	s.head, s.files = s.anchor, strings.clone(from.files)
 	s.pick = from.pick
 	s.lineage = inherited(s.id, from.lineage, last + 1)
 	return s, ""
@@ -251,17 +254,18 @@ open :: proc(log: ^store.Store, id: string) -> (s: ^Session, problem: string) {
 	s.log, s.id, s.created, s.lineage = log, born.session, born.seq, line
 	s.folder = wire.str(about, "cwd")
 	s.parent, s.anchor = wire.str(about, "parent"), wire.str(about, "anchor-turn-id")
-	s.head = s.anchor
+	s.head, s.files = s.anchor, files_in(about, FILES, s.anchor)
 	s.cell, s.apart = wire.str(about, "cell"), wire.str(about, "apart") != ""
 	last: []store.Event
 	if last, problem = store.events(log, "select " + store.EVENT_COLUMNS + " from events e where e.session = ? and e.kind in ('" + STARTED + "', '" + HEAD_MOVED + "') order by e.seq desc limit 1", id); problem != "" {
 		return nil, problem
 	}
 	if len(last) > 0 {
-		s.head = last[0].turn
+		s.head, s.files = last[0].turn, last[0].turn
 		if last[0].kind == HEAD_MOVED {
 			moved, _ := wire.parse(last[0].payload)
 			s.head = wire.str(moved, "target-turn-id")
+			s.files = files_in(moved, FILES, s.head)
 		} else {
 			ended: int
 			if ended, problem = store.number(log, "select count(*) from events where turn = ? and kind in " + ENDS, s.head); problem != "" {
@@ -445,6 +449,9 @@ record :: proc(s: ^Session, events: ..store.Event) -> (first: int, problem: stri
 			wire.str_member(&b, "anchor-turn-id", s.anchor)
 			wire.member(&b, "until")
 			fmt.sbprint(&b, s.lineage[1].until)
+			if s.files != s.anchor {
+				wire.str_member(&b, FILES, s.files)
+			}
 		}
 		if s.cell != "" {
 			wire.str_member(&b, "cell", s.cell)

@@ -66,15 +66,24 @@ where kind = '` + ANSWER + `' and at >= ? and ms is not null order by ms`, since
 	return
 }
 
-// calls is what was asked since a stamp: all of it, or what one session did and
-// the forks that worked for it.
-calls :: proc(log: ^store.Store, since: string, of := "") -> (sums: []Calls, problem: string) {
-	WHAT :: `
-select session, json_extract(payload, '$.provider'), json_extract(payload, '$.model'), kind = '` + SIDE_CALL + `', count(*),
+// What is summed of the calls since a stamp, and which are.
+@(private)
+SUMS :: `count(*),
   total(json_extract(payload, '$.usage.input')), total(json_extract(payload, '$.usage.output')),
   total(json_extract(payload, '$.usage.cache-read')), total(json_extract(payload, '$.usage.cache-write'))
 from events where kind in ('` + ANSWER + `', '` + SIDE_CALL + `') and at >= ? and coalesce(json_extract(payload, '$.provider'), '') <> ''
 `
+
+@(private)
+sums_of :: proc(row: []string) -> (int, engine.Usage) {
+	return count(row[0]), {count(row[1]), count(row[2]), count(row[3]), count(row[4])}
+}
+
+// calls is what was asked since a stamp: all of it, or what one session did and
+// the forks that worked for it.
+calls :: proc(log: ^store.Store, since: string, of := "") -> (sums: []Calls, problem: string) {
+	WHAT :: `
+select session, json_extract(payload, '$.provider'), json_extract(payload, '$.model'), kind = '` + SIDE_CALL + `', ` + SUMS
 	BY :: ` group by 1, 2, 3, 4`
 	found: [][]string
 	if of == "" {
@@ -89,7 +98,55 @@ and session in (select ? union all select session from events
 	}
 	sums = make([]Calls, len(found))
 	for row, i in found {
-		sums[i] = {row[0], row[1], row[2], row[3] == "1", count(row[4]), {count(row[5]), count(row[6]), count(row[7]), count(row[8])}}
+		asked, usage := sums_of(row[4:])
+		sums[i] = {row[0], row[1], row[2], row[3] == "1", asked, usage}
+	}
+	return
+}
+
+// daily is what all sessions asked of each model from each stamp up to the next,
+// and from the last on. The stamps go up; no session is named.
+daily :: proc(log: ^store.Store, from: []string) -> (days: [][]Calls, problem: string) {
+	days = make([][]Calls, len(from))
+	if len(from) == 0 {
+		return
+	}
+	stamps := strings.join(from, `","`)
+	found: [][]string
+	if found, problem = store.rows(log, `
+select (select count(*) from json_each(?) where value <= at) - 1, json_extract(payload, '$.provider'), json_extract(payload, '$.model'), ` + SUMS + ` group by 1, 2, 3 order by 1`,
+		strings.concatenate({`["`, stamps, `"]`}), from[0]); problem != "" {
+		return
+	}
+	sums := make([]Calls, len(found))
+	start := 0
+	for row, i in found {
+		asked, usage := sums_of(row[3:])
+		sums[i] = {provider = row[1], model = row[2], count = asked, usage = usage}
+		if i + 1 == len(found) || found[i + 1][0] != row[0] {
+			days[count(row[0])] = sums[start:i + 1]
+			start = i + 1
+		}
+	}
+	return
+}
+
+// Used is when a model gave its newest answer.
+Used :: struct {
+	provider, model, at: string,
+}
+
+// used leaves out what was brought over from other programs, as spending does.
+used :: proc(log: ^store.Store) -> (models: []Used, problem: string) {
+	found: [][]string
+	if found, problem = store.rows(log, `
+select json_extract(payload, '$.provider'), json_extract(payload, '$.model'), max(at)
+from events where kind = '` + ANSWER + `' and coalesce(json_extract(payload, '$.provider'), '') <> '' group by 1, 2`); problem != "" {
+		return
+	}
+	models = make([]Used, len(found))
+	for row, i in found {
+		models[i] = {row[0], row[1], row[2]}
 	}
 	return
 }

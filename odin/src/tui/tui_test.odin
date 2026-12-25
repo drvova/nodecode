@@ -1,8 +1,14 @@
 package tui
 
 import "../client"
+import "../organism"
+import "../sys"
+import "../wire"
+import "core:encoding/base64"
 import "core:fmt"
 import "core:mem/virtual"
+import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 
@@ -60,13 +66,7 @@ a_chord_reads_back_as_it_is_written :: proc(t: ^testing.T) {
 @(test)
 the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
 	e: Editor
-	defer {
-		empty(&e)
-		delete(e.text)
-		delete(e.pastes)
-		delete(e.pictures)
-		delete(e.files)
-	}
+	defer close_editor(&e)
 	press :: proc(e: ^Editor, code: Code, mods: bit_set[Mod] = {}, r: rune = 0) {
 		edit(e, {code, r, mods})
 	}
@@ -111,7 +111,7 @@ the_composer_edits_whole_signs_and_pastes :: proc(t: ^testing.T) {
 @(test)
 the_cursor_keeps_its_column_across_rows :: proc(t: ^testing.T) {
 	e: Editor
-	defer delete(e.text)
+	defer close_editor(&e)
 	set_text(&e, "alpha beta gamma\nxy")
 	rows := flow(said(&e), 11)
 	testing.expect_value(t, len(rows), 3)
@@ -121,6 +121,164 @@ the_cursor_keeps_its_column_across_rows :: proc(t: ^testing.T) {
 	testing.expect(t, up_or_down(&e, 11, -1))
 	testing.expect_value(t, e.at, 2)
 	testing.expect(t, !up_or_down(&e, 11, -1))
+}
+
+@(test)
+a_draft_takes_back_and_puts_back :: proc(t: ^testing.T) {
+	e: Editor
+	defer close_editor(&e)
+	press :: proc(e: ^Editor, keys: string, mods: bit_set[Mod] = {}) {
+		for r in keys {
+			edit(e, {.Rune, r, mods})
+		}
+	}
+	is :: proc(t: ^testing.T, e: ^Editor, text: string, at: int, loc := #caller_location) {
+		testing.expect_value(t, said(e), text, loc)
+		testing.expect_value(t, e.at, at, loc)
+	}
+	press(&e, "one two thrxx")
+	press(&e, "hh", {.Ctrl})
+	press(&e, "ee")
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "one two thr", 11)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "one two thrxx", 13)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "", 0)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "", 0)
+
+	// Erased on both sides of the cursor.
+	press(&e, "abcdef")
+	e.at = 3
+	press(&e, "hdhd", {.Ctrl})
+	is(t, &e, "af", 1)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "abcdef", 3)
+	// Typed elsewhere is another step.
+	press(&e, "x")
+	e.at = 0
+	press(&e, "y")
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "abcxdef", 0)
+	e.at = 3
+	press(&e, "tz", {.Ctrl})
+	is(t, &e, "abcxdef", 3)
+	e.at = 0
+	press(&e, "u", {.Alt})
+	is(t, &e, "ABCXDEF", 7)
+	press(&e, "z", {.Ctrl})
+	is(t, &e, "abcxdef", 0)
+
+	// A chip that comes back is one, each time.
+	set_text(&e, "")
+	long := strings.repeat("line\n", 20, context.temp_allocator)
+	paste(&e, long)
+	press(&e, "wyy", {.Ctrl})
+	testing.expect_value(t, len(chips(&e)), 2)
+	text, _ := whole(&e)
+	testing.expect_value(t, text, strings.trim_space(strings.concatenate({long, long}, context.temp_allocator)))
+	press(&e, "zzz", {.Ctrl})
+	testing.expect_value(t, len(chips(&e)), 1)
+	paste_picture(&e, {"image/png", strings.clone("AAAA")})
+	press(&e, "h", {.Ctrl})
+	_, pictures := whole(&e)
+	testing.expect_value(t, len(pictures), 0)
+	press(&e, "z", {.Ctrl})
+	_, pictures = whole(&e)
+	testing.expect_value(t, len(pictures), 1)
+	press(&e, "w", {.Ctrl})
+	empty(&e)
+	press(&e, "zy", {.Ctrl})
+	is(t, &e, "", 0)
+
+	for _ in 0 ..< MAX_CHANGES + 5 {
+		insert(&e, "a")
+	}
+	for _ in 0 ..< MAX_CHANGES + 5 {
+		press(&e, "z", {.Ctrl})
+	}
+	is(t, &e, "aaaaa", 5)
+}
+
+@(test)
+a_click_goes_beside_a_chip :: proc(t: ^testing.T) {
+	e: Editor
+	defer close_editor(&e)
+	insert(&e, "ab 世界 ")
+	paste_picture(&e, {"image/png", strings.clone("AAAA")})
+	insert(&e, " cd\nlast")
+	is :: proc(t: ^testing.T, e: ^Editor, width, row, column: int, before: string, loc := #caller_location) {
+		point(e, width, row, column)
+		testing.expect_value(t, said(e)[:e.at], before, loc)
+	}
+	is(t, &e, 40, 0, 1, "a")
+	is(t, &e, 40, 0, 4, "ab ")
+	is(t, &e, 40, 0, 12, "ab 世界 ")
+	is(t, &e, 40, 0, 13, "ab 世界 [Image #1]")
+	is(t, &e, 40, 0, 17, "ab 世界 [Image #1]")
+	is(t, &e, 40, 0, 39, "ab 世界 [Image #1] cd")
+	is(t, &e, 40, 1, 2, "ab 世界 [Image #1] cd\nla")
+	is(t, &e, 40, 9, 0, "ab 世界 [Image #1] cd\n")
+	// In every width, and up and down as well.
+	for width in 4 ..< 20 {
+		rows := flow(said(&e), width)
+		for row in 0 ..< len(rows) {
+			for column in 0 ..< width {
+				for by in -1 ..= 1 {
+					point(&e, width, row, column)
+					if by != 0 {
+						up_or_down(&e, width, by)
+					}
+					from, to := chip_around(&e, e.at)
+					testing.expectf(t, from == to, "%d of %d, %d is in a chip", column, width, row)
+				}
+			}
+		}
+		e.at = 0
+		for i := 0; up_or_down(&e, width, 1); i += 1 {
+			if !testing.expect(t, i < 20, "it stays where it is") {
+				break
+			}
+		}
+	}
+}
+
+@(test)
+a_pasted_path_is_the_image_there :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	folder, _ := os.make_directory_temp("", "nodecode-tui-*", context.temp_allocator)
+	defer os.remove_all(folder)
+	folder = sys.slashes(folder)
+	image := strings.concatenate({folder, "/a shot's.png"})
+	other := strings.concatenate({folder, "/b.png"})
+	big := strings.concatenate({folder, "/big.gif"})
+	PNG :: "\x89PNG\r\n\x1a\nrest"
+	testing.expect(t, os.write_entire_file(image, PNG) == nil)
+	testing.expect(t, os.write_entire_file(other, "words") == nil)
+	testing.expect(t, os.write_entire_file(big, strings.concatenate({"GIF8", strings.repeat("x", organism.MAX_IMAGE)})) == nil)
+
+	ways := make([dynamic]string)
+	append(&ways, image, fmt.tprintf("%s \r\n", image), fmt.tprintf(`"%s"`, image))
+	when ODIN_OS == .Windows {
+		append(&ways, fmt.tprintf("file:///%s/a%%20shot's.png", folder))
+	} else {
+		append(&ways, fmt.tprintf(`%s/a\ shot\'s.png`, folder), fmt.tprintf(`'%s/a shot'\''s.png'`, folder))
+		append(&ways, fmt.tprintf("file://%s/a%%20shot's.png", folder), fmt.tprintf("file://localhost%s/a%%20shot's.png", folder))
+	}
+	for way in ways {
+		picture, name, problem := pasted_picture(way)
+		testing.expect_value(t, picture, client.Picture{"image/png", base64.encode(transmute([]byte)string(PNG))})
+		testing.expect_value(t, name, "a shot's.png")
+		testing.expect_value(t, problem, "")
+	}
+	for way in ([]string{other, folder, "a shot's.png", "", "'", fmt.tprintf("see %s", image), fmt.tprintf("%s\n%s", image, image), fmt.tprintf(`"%s" "%s"`, image, image)}) {
+		picture, _, problem := pasted_picture(way)
+		testing.expect(t, picture.media == "" && problem == "", way)
+	}
+	_, name, problem := pasted_picture(big)
+	testing.expect_value(t, name, "big.gif")
+	testing.expect(t, strings.contains(problem, "at most"), problem)
 }
 
 @(private)
@@ -270,7 +428,7 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	take(&tr, {kind = .Result, turn = "t", call = "c2", text = "printed\nERROR: why", failed = true, steps = `[{"kind":"read","what":"a"},{"kind":"edited","what":"a","added":1,"removed":1,"diff":"@@ -7 +7 @@\n-is one\n+is two\n"},{"kind":"failed","what":""}]`})
 	shows := lines(&tr, false)
 	for part in ([]string{
-		"▸ 3 steps · 1 read · 1 edit · 1 failed|all of it.|✓ Read a\n",
+		"▸ 3 steps · 1 read · 1 edit · 1 failed: why|all of it.|✓ Read a\n",
 		"\n│ ✓ Edited a +1 −1\n│   7 − is one\n│   7 + is two\n",
 		"\n│ ✕ Code failed\n│\n│ printed\n│ ERROR: why",
 	}) {
@@ -400,7 +558,7 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 		delete(app.rows)
 		delete(app.view.found)
 		empty(&app.dialog.look)
-		delete(app.dialog.look.text)
+		close_editor(&app.dialog.look)
 		free(app)
 	}
 	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
@@ -419,6 +577,109 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 		testing.expect_value(t, places(app, "a fox ünï", width), 0)
 	}
 	testing.expect_value(t, places(app, "", 80), 0)
+	// Only the other viewport has what a call printed.
+	take(&app.transcript, {kind = .Call, turn = "t", name = "eval", call = "c", text = `{"run":"// Look\none()"}`})
+	take(&app.transcript, {kind = .Result, turn = "t", call = "c", text = "a zebra, a zebra"})
+	take(&app.transcript, {kind = .Completed, turn = "t"})
+	app.view.width = 60
+	for known in ([]struct {
+		look:          string,
+		found, folded: int,
+	}{{"zebra", 0, 2}, {"fox", 2, 0}, {"nowhere", 0, 0}}) {
+		set_text(&app.dialog.look, known.look)
+		find_anew(app)
+		testing.expect_value(t, app.view.folded, known.folded)
+		testing.expect_value(t, len(app.view.found), known.found)
+		testing.expect(t, !app.developer)
+	}
+	testing.expect_value(t, not_there("Find", 0, "Ctrl+O", 60), "Find · not there")
+	testing.expect_value(t, not_there("Find", 2, "Ctrl+O", 60), "Find · not there · 2 in outputs · Ctrl+O shows them")
+	testing.expect_value(t, not_there("Find", 2, "Ctrl+O", 45), "not there · 2 in outputs · Ctrl+O shows them")
+	testing.expect_value(t, not_there("Find", 2, "Ctrl+O", 36), "not there · 2 in outputs · Ctrl+O")
+	testing.expect_value(t, not_there("Find", 2, "", 60), "Find · not there · 2 in outputs")
+}
+
+@(test)
+a_failure_says_why_in_short :: proc(t: ^testing.T) {
+	for known in ([][2]string{
+		{"ERROR: run.odin(2:9) panic: on purpose", "panic: on purpose"},
+		{"ERROR of its own\nERROR, not run: thing is missing\nIts definitions were not kept.", "not run: thing is missing"},
+		{"ERROR, nothing ran and nothing was kept:\nrun.odin(1:10) Error: Undeclared name: nope\n\tnc.print(nope)\n\t         ^~~^", "Undeclared name: nope"},
+		{"ERROR: Traceback (most recent call last):\n  File \"a.py\", line 1\n    raise ValueError(\"Error: x\")\nValueError: x\nIts definitions were not kept.", "ValueError: x"},
+		{"ERROR: it gave:\n\tnothing", "it gave"},
+		{"[stopped]", ""},
+	}) {
+		testing.expect_value(t, why_of(known[0]), known[1])
+	}
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	work := Work{calls = 6, failed = 1, why = "5 is out of range 0..<1"}
+	work.did[.Read] = 5
+	for known in ([]struct {
+		width: int,
+		said:  string,
+	}{
+		{80, " ▸ 6 steps · 5 reads · 1 failed: 5 is out of range 0..<1…"},
+		{50, " ▸ 6 steps · 5 reads · 1 failed: 5 is out of ra…"},
+		{40, " ▸ 6 steps · 5 reads · 1 failed…"},
+		{25, " ▸ 6 steps · 1 failed…"},
+	}) {
+		said := plain_text(fold_line(&tr, work, false, true, known.width)[0])
+		testing.expect_value(t, said, known.said)
+		testing.expect(t, width_of(said) < known.width)
+	}
+	testing.expect_value(t, plain_text(fold_line(&tr, work, true, false, 80)[0]), " ▾ 6 steps · 5 reads · 1 failed")
+}
+
+@(test)
+what_came_below_is_counted_by_rows :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.keys.actions[.Scroll_End] = {{code = .End}}
+	last :: proc(app: ^App, width: int) -> string {
+		resize(&app.screen, width + 1, 6)
+		clear(&app.view.regions)
+		draw_transcript(app, 0, 0, width, 6)
+		b := strings.builder_make()
+		for column in 0 ..< width {
+			cell := &app.screen.cells[5 * app.screen.width + column]
+			strings.write_string(&b, string(cell.glyph[:cell.len]))
+		}
+		_, _, said := strings.partition(strings.to_string(b), " ↓ ")
+		return strings.trim_space(said)
+	}
+	hear :: proc(app: ^App, kind: type_of(client.Event{}.kind), text: string, turn := "u") {
+		take(&app.transcript, {kind = kind, turn = turn, text = text, call = "c", name = "eval"})
+	}
+	hear(app, .Asked, "do", "t")
+	hear(app, .Answer, strings.repeat("全角\n\n", 20), "t")
+	app.follow = true
+	testing.expect_value(t, last(app, 60), "")
+	scroll(app, -4)
+	testing.expect_value(t, last(app, 60), "below · End")
+	hear(app, .Text, "half")
+	testing.expect_value(t, last(app, 60), "1 new · End")
+	hear(app, .Text, strings.repeat("\n\nmore", 9))
+	testing.expect_value(t, last(app, 60), "1 new · End")
+	hear(app, .Answer, "all of it")
+	hear(app, .Call, `{"run":"one()"}`)
+	hear(app, .Result, "1")
+	add(&app.transcript, .Closed, "u", "")
+	testing.expect_value(t, last(app, 60), "2 new · End")
+	testing.expect_value(t, last(app, 30), "2 new")
+	insert(&app.editor, "x")
+	// The key is the draft's then.
+	testing.expect_value(t, last(app, 60), "2 new")
+	app.view.selected = true
+	testing.expect_value(t, last(app, 60), "")
+	app.view.selected = false
+	last(app, 60)
+	on_mouse(app, {kind = .Press, x = 58, y = 5})
+	testing.expect(t, app.follow)
+	testing.expect_value(t, last(app, 60), "")
+	scroll(app, -4)
+	testing.expect_value(t, last(app, 60), "below")
 }
 
 @(test)
@@ -656,4 +917,150 @@ the_chosen_item_is_said_whole :: proc(t: ^testing.T) {
 	// What went wrong is always said whole.
 	d.items[0].bad = true
 	is(t, app, {"one two three four five", "six seven", "short", last}, 1)
+}
+
+@(test)
+the_models_used_last_come_first :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	d := &app.dialog
+	d.kind = .Models
+	add :: proc(d: ^Dialog, provider, model, used: string) {
+		item := offer(d, fmt.tprintf("%s/%s", provider, model), model, "")
+		item.group, item.used, item.aside = strings.clone(provider), strings.clone(used), strings.clone("  200k   $3.00 in  $15.00 out")
+	}
+	add(d, "a", "never", "")
+	for i in 1 ..= 6 {
+		add(d, "a" if i < 4 else "b", fmt.tprint(i), fmt.tprintf("2026-01-0%dT00:00:00.000Z", i))
+	}
+	d.items[2].here = true
+	keep_last_used(d)
+	testing.expect(t, slice.equal(fitting(d), []int{6, 5, 4, 3, 2, 0, 1}), fmt.tprint(fitting(d)))
+	stand_on_here(d)
+	testing.expect_value(t, d.at, 4)
+	testing.expect(t, slice.equal(providers_of(d), []string{"a", "b"}))
+	rows, _, _ := dialog_rows(app, fitting(d), 80)
+	// Their heading, and a row of rest before the others.
+	testing.expect_value(t, len(rows), 9)
+	testing.expect(t, rows[0].n < 0 && rows[6].n < 0 && rows[7].n == 5)
+
+	// The time and what is known of it, the time alone, or neither: the name is kept.
+	latest := d.items[6]
+	aside, _ := aside_of(d, latest, 80)
+	testing.expect(t, strings.has_prefix(aside, "used ") && strings.has_suffix(aside, "ago  200k   $3.00 in  $15.00 out"), aside)
+	aside, _ = aside_of(d, latest, 36)
+	testing.expect(t, strings.has_prefix(aside, "used ") && strings.has_suffix(aside, "ago"), aside)
+	latest.label = "a-model-with-a-long-name-1"
+	aside, _ = aside_of(d, latest, 36)
+	testing.expect_value(t, aside, "")
+	latest.label = "a-model-with-a-longer-name-of-many-words"
+	aside, _ = aside_of(d, latest, 72)
+	testing.expect(t, strings.has_suffix(aside, "ago"), aside)
+
+	// One provider's, and what is looked for, are as they were.
+	d.tab = 1
+	testing.expect(t, slice.equal(fitting(d), []int{0, 1, 2, 3}))
+	aside, _ = aside_of(d, d.items[2], 80)
+	testing.expect_value(t, aside, d.items[2].aside)
+	d.tab = 0
+	insert(&d.look, "b/")
+	testing.expect(t, slice.equal(fitting(d), []int{4, 5, 6}))
+}
+
+@(test)
+an_answer_beside_stays_within_its_dialog :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	d := &app.dialog
+	d.kind, d.loading, d.id, d.title = .Beside, true, strings.clone("one"), strings.repeat("what goes on here ", 40)
+	// What was asked before, and closed, answers late.
+	beside_answered(app, "none", "late")
+	testing.expect(t, d.loading && d.detail == "")
+	for width in ([]int{24, 40, 100}) {
+		d.loading = true
+		beside_answered(app, "one", "It is **done**.\n\n```odin\nx := 1\n```\n\n- one two three four five six seven")
+		testing.expect(t, !d.loading && !d.bad)
+		told := beside_told(app, width, 12, true)
+		testing.expect_value(t, len(told), 5)
+		testing.expect(t, strings.has_suffix(plain_text(told[3]), "…"), plain_text(told[3]))
+		for lines in ([][]Line{told, beside_lines(app, width)}) {
+			for line in lines {
+				testing.expectf(t, spans_width(line.spans) <= width, "%d: %s", width, plain_text(line))
+			}
+		}
+	}
+}
+
+@(test)
+a_draft_stays_with_its_session :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	go :: proc(app: ^App, to: string) {
+		change_draft(app, to)
+		keep(&app.session, to)
+	}
+	go(app, "a")
+	pasted := strings.repeat("line\n", PASTE_LINES + 1)
+	paste(&app.editor, pasted)
+	paste_picture(&app.editor, {media = "image/png", data = strings.clone("data")})
+	shown := strings.clone(said(&app.editor))
+	go(app, "b")
+	testing.expect_value(t, said(&app.editor), "")
+
+	// What is refused late goes where it was asked, and over nothing.
+	testing.expect(t, give_back(app, "b", "for b"))
+	testing.expect(t, !give_back(app, "a", "for a"))
+	testing.expect(t, give_back(app, "c", "for c"))
+
+	// A past prompt that is only looked at is no draft.
+	append(&app.prompts, strings.clone("past"))
+	recall(app, 1)
+	testing.expect_value(t, said(&app.editor), "past")
+	go(app, "a")
+	testing.expect_value(t, said(&app.editor), shown)
+	text, pictures := whole(&app.editor)
+	testing.expect(t, strings.has_prefix(text, strings.trim_space(pasted)) && len(pictures) == 1, text)
+	go(app, "c")
+	testing.expect_value(t, said(&app.editor), "for c")
+	go(app, "b")
+	testing.expect_value(t, said(&app.editor), "for b")
+	testing.expect_value(t, len(app.drafts), 2)
+}
+
+@(test)
+a_move_in_the_tree_says_what_it_leaves :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	d := &app.dialog
+	fill :: proc(app: ^App, rest: string) {
+		close_dialog(app)
+		app.dialog.kind = .Tree
+		// 1 has 2 and 4 after it; the session stands at 5, by way of 4.
+		response, _ := wire.parse(fmt.tprintf(`{{"turns":[
+			{{"number":1,"parent":0,"prompt":"one","shown":true}},{{"number":2,"parent":1,"prompt":"two"}},{{"number":3,"parent":2,"prompt":"three"}},
+			{{"number":4,"parent":1,"prompt":"four","shown":true}},{{"number":5,"parent":4,"prompt":"five","shown":true,"head":true}}]%s}}`, rest))
+		fill_dialog(app, .Turns, response)
+	}
+	fill(app, "")
+	for leaves, number in ([]int{3, 2, 2, 2, 1, 0}) {
+		testing.expect_value(t, d.items[number].leaves, leaves)
+	}
+	testing.expect_value(t, d.at, 5)
+	d.at = 3
+	dialog_choose(app)
+	testing.expect_value(t, d.kind, Dialog_Kind.Move)
+	testing.expect_value(t, d.title, "Leaves 2 turns, which the tree keeps")
+	testing.expect_value(t, len(d.items), 2)
+	testing.expect_value(t, d.items[0].value, "3")
+	testing.expect_value(t, d.items[1].value, "3 talk")
+
+	// What cannot be done is not offered, and the reason is told.
+	fill(app, `,"no_files":"it is off"`)
+	d.at = 4
+	dialog_choose(app)
+	testing.expect_value(t, d.title, "Leaves 1 turn, which the tree keeps")
+	testing.expect_value(t, len(d.items), 1)
+	testing.expect_value(t, d.items[0].value, "4 talk")
+	testing.expect_value(t, d.items[0].about, "files cannot go along: it is off")
 }

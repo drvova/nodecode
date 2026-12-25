@@ -29,6 +29,10 @@ LIMITS := [Limit]struct {
 @(private)
 LIMIT_NEAR :: 0.8
 
+// What a turn that was refused goes on by, and nothing else does.
+@(private)
+THEN_RETRY :: ", then /retry"
+
 // limit_of is a limit in dollars; 0 is none. One that is there and cannot be
 // read is a problem, for who wrote it counts on it.
 @(private)
@@ -81,7 +85,7 @@ over_limit :: proc(live: ^Live) -> (why: string, near: [Limit]string) {
 		}
 		said := fmt.tprintf("%s spent %s of the %s allowed", LIMITS[limit].whose, dollars(cost), dollars(most))
 		if cost >= most {
-			return fmt.tprintf("%s; raise it with /settings limits, then /retry", said), {}
+			return fmt.tprintf("%s; raise it with /settings limits%s", said, THEN_RETRY), {}
 		}
 		if cost >= most * LIMIT_NEAR {
 			near[limit] = said

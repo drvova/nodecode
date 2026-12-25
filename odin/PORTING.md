@@ -104,6 +104,10 @@ own before and after each turn. Undo reverses the difference between the two,
 file by file. A file that is not as the turn left it was changed by something
 else, and stays as it is. What `.gitignore` leaves out is not copied, and is
 never overwritten. A home folder, `/tmp` and the like are not copied at all.
+`/tree N talk` moves the conversation and leaves the files. The log then knows which
+turn the files are as of, and each turn which files it began on: undo leaves files
+alone that are not as its turn left them, redo returns to those there were, and
+`/tree N` goes from where the files are.
 
 **The window.** Past 85% of the model's window the oldest finished turns leave
 the requests, down to 50%, then the oldest rounds of the running turn. The
@@ -137,7 +141,8 @@ its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
 `preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
-`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
+`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
+`stop_beside`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
 questions to a person says so with `"answers": true` in
@@ -286,7 +291,8 @@ leaves the calls standing that changed files, and what goes on now, in the order
 came; it cuts what is long. Developer, which
 Ctrl+O switches to, shows every step whole, the code of each call and the time of each
 answer. A click turns one step the other way. On a card the output keeps the line that
-says why the call failed, whatever else is cut. A copy leaves the edges out.
+says why the call failed, whatever else is cut, and a folded line of steps has it in
+short: `▸ 6 steps · 1 failed: 5 is out of range`; a narrow one leaves it out. A copy leaves the edges out.
 
 What a turn took is under its answer: the time, and the tokens in and out but for those
 a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.
@@ -296,7 +302,10 @@ of it; the turn's end says how often it was.
 
 **The prompt.** A long paste, an image and a file picked behind `@` are chips: the
 cursor passes one in one step, and Backspace or Ctrl+W takes it whole. A paste says how
-long it is. The list behind `/` says how what a command picks stands now, as the model.
+long it is. A paste that is the path of an image, as a terminal writes a file dropped on
+it, attaches the image; behind a command it stays a path. Ctrl+Z takes back the last
+change, and Ctrl+Y puts back what was cut last, chips and all. A click puts the cursor
+where it was, beside a chip and never in it. The list behind `/` says how what a command picks stands now, as the model.
 
 **Sessions.** `list_sessions` gives each session a `state`: `working`, `asking`
 while a question of its waits, else how its last turn ended: `done`, `stopped` or
@@ -314,7 +323,19 @@ there; the log keeps it (`session.pinned`) and it does not count as use of the
 session. `/retry`, or F5, asks again what the last turn failed at or was stopped in,
 images and all, of the model chosen now; what that turn did stays. Shift+Tab goes
 through the levels of thinking. A draft that Ctrl+C cleared is there again with Up,
-but for its images.
+but for its images. A draft stays with its session for as long as the shell runs, and
+the list says `draft` of those that have one; only into a session that `/clear` or
+`/fork` makes does it go along.
+
+**Beside the turn.** `/btw QUESTION` asks something without a turn for it, also while
+one runs. The model gets what its next request would carry, so the provider reads it
+from its cache, but for a round whose results are not all there; it is told to call
+nothing, and a call is not carried out. The answer comes up in a dialog over the
+transcript with the question at its head; Esc stops it or closes it, and nothing of it
+is in the conversation. Its cost is a `side_call.usage` in the log, which `/usage` and
+`limits` count. A session answers one at a time. On the wire it is a `slash` whose
+result comes once the model has answered, or a `stop_beside`; a prompt on standard
+input that begins with `/btw ` is answered so too, and a chat has no such command.
 
 **Review.** `/review`, Alt+R or a click on what a turn says it changed opens a
 sheet of the changes the host recorded, by file and in the order they were made:
@@ -339,6 +360,15 @@ A code block has the word `copy` at the end of its first row, which copies all o
 written, tabs too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
 Control characters are left out of what is copied. The terminal does the copying
 (OSC 52), so one that refuses it copies nothing, and does not tell.
+
+Further up than the end, the last row says at its right that there is more below, or how
+much is new, and the key that goes there while the prompt is empty: `↓ 3 new · End`. A
+click there goes too. New are the rows that came since the end was last on the screen: an
+answer is one however long it grows, and what a turn took is none.
+
+`/find` looks through what the viewport shows. Words that Standard has nowhere are
+counted in what it leaves out, with the key that shows it: `not there · 3 in outputs ·
+Ctrl+O shows them`.
 
 **Tags.** Alt+O puts a letter, or two, at each thing in view that a click acts on:
 rows that open, the `copy` of code, changed files, the plan, links. Typing it does
@@ -639,12 +669,14 @@ a note rather than guess. No home but the tests' own has been imported yet.
   it along when it leaves. Here each is a client of a process of its own.
 - **An organism keeps the environment it started with.** A client with other
   `NODECODE_*` settings says so and goes on with the running one's.
-- **`navigate_checkpoint` always takes the files along**, and refuses
-  `restore_files: false` and the `user_message` boundary.
+- **`navigate_checkpoint` leaves the files** at `restore_files: false` only where a
+  turn is named, not for undo and redo, and refuses the `user_message` boundary.
 - **Undo takes an eviction back** when it was made in the turn undone, and redo
   brings back the state that turn set. In Lisp the floor and the state only go
   one way.
-- **`/tree N` always takes the files with it.** Lisp asks.
+- **`/tree N` takes the files with it**, and `/tree N talk` leaves them. The session tree
+  asks which, and says how many turns the move leaves; where files are not copied it
+  offers the conversation alone.
 - **Files are copied at a turn's start and end**, not at each tool call. A turn
   that a crash cut off has its second copy only once it is taken up and ends.
 - **`--ephemeral` keeps the session in memory**, not in a file in the temporary
@@ -706,7 +738,8 @@ a note rather than guess. No home but the tests' own has been imported yet.
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
 - **`/usage` prices a call at what models.dev says for its model**, without the
-  dearer rate some have past a length. `/status` stands as it was
+  dearer rate some have past a length. For 7 and 30 days it ends with a row for
+  each day, from midnight to midnight by the local clock. `/status` stands as it was
   read: Enter on *Refresh snapshots* reads it again.
 - **`limits` holds spending back.** `session_dollars` counts a session with its
   forks, `day_dollars` every session since midnight, at the prices `/usage` goes by;
@@ -714,7 +747,9 @@ a note rather than guess. No home but the tests' own has been imported yet.
   each request, so the one that goes past a limit is still answered. Then the turn
   fails and says so, and `/retry` goes on with it once the limit is raised.
 - **`/models` says of each what the catalog does**: how many tokens it reads at once
-  and its price, where the window is wide enough.
+  and its price, where the window is wide enough. Over the rest are up to five that
+  answered last in any session, the newest first, with how long ago; a search or one
+  provider's list leaves the order as it is.
 - **`/execs` knows an evaluation by nodecode's number for it**, and keeps the last
   eight that ended for as long as the organism has the session. What `nc.sh` runs is
   shown as it prints; the code still gets it whole, at the command's end.

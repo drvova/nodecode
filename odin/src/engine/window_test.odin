@@ -148,3 +148,42 @@ images_are_sent_while_their_turn_runs :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(sent[0].text, "/nowhere/a.png"), sent[0].text)
 	testing.expect_value(t, len(sent[1].thinking), 0)
 }
+
+@(test)
+a_question_beside_takes_whole_rounds_and_leaves_nothing :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	s := history()
+	_, ok := beside(&s, "why?")
+	testing.expect(t, !ok, "nothing was readied yet")
+	ready(&s)
+	count := len(s.messages)
+	b: Beside
+	b, ok = beside(&s, "why?")
+	testing.expect(t, ok)
+	testing.expect_value(t, len(b.messages), count + 1)
+	testing.expect_value(t, len(s.messages), count)
+	testing.expect_value(t, b.system, system_prompt(&s, {}))
+	testing.expect_value(t, b.tools[0].name, "eval")
+	last := b.messages[count]
+	testing.expect(t, last.role == .User && strings.has_suffix(last.text, "\n\nwhy?"), last.text)
+
+	// Two calls, of which one has its result: the round is not sent.
+	m := Message{role = .Assistant}
+	append(&m.calls, Tool_Call{id = "a", name = "eval"}, Tool_Call{id = "b", name = "eval"})
+	add(&s, m)
+	b, _ = beside(&s, "why?")
+	testing.expect_value(t, len(b.messages), count + 1)
+	add(&s, {role = .Tool, call_id = "a", text = "1"})
+	b, _ = beside(&s, "why?")
+	testing.expect_value(t, len(b.messages), count + 1)
+	add(&s, {role = .Tool, call_id = "b", text = "2"})
+	b, _ = beside(&s, "why?")
+	testing.expect_value(t, len(b.messages), count + 4)
+
+	// Ahead of a first prompt it brings the instructions itself.
+	empty := Session{instructions = "RULES"}
+	ready(&empty)
+	b, _ = beside(&empty, "why?")
+	testing.expect_value(t, len(b.messages), 1)
+	testing.expect(t, strings.has_prefix(b.messages[0].text, "RULES\n"), b.messages[0].text)
+}

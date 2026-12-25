@@ -36,6 +36,8 @@ Row :: struct {
 	// How many more there were.
 	unlisted:     int,
 	result:       string,
+	// Call: why it failed, in short.
+	why:          string,
 	done, failed: bool,
 	// Still being written.
 	live:         bool,
@@ -108,7 +110,7 @@ add :: proc(t: ^Transcript, kind: Row_Kind, turn, text: string) -> ^Row {
 
 @(private)
 discard :: proc(row: ^Row) {
-	for text in ([]string{row.turn, row.call, row.title, row.result, row.clock}) {
+	for text in ([]string{row.turn, row.call, row.title, row.result, row.why, row.clock}) {
 		delete(text)
 	}
 	forget_steps(row)
@@ -195,6 +197,9 @@ take :: proc(t: ^Transcript, event: client.Event) {
 				row.done, row.failed = true, event.failed
 				// What the engine says of a call the turn was stopped in.
 				row.cut = strings.has_suffix(event.text, "[stopped]") || strings.has_prefix(event.text, "[not run:")
+				if row.failed && !row.cut {
+					row.why = strings.clone(why_of(event.text))
+				}
 				read_steps(t, row, event.steps)
 				row.took = time.tick_since(row.began)
 				if event.past {
@@ -435,7 +440,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 		}
 		if folds {
 			height += 1 if len(list) > 0 else 0
-			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy), y = height, mark = .Failure if work.failed > 0 else .None, at = height})
+			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy, width), y = height, mark = .Failure if work.failed > 0 else .None, at = height})
 			height += 1
 		}
 		for row in rows {
@@ -448,15 +453,30 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 	return list[:], height
 }
 
+// fold_line stands for a turn's work. Where it has not room for all it says, why
+// something failed goes first, then what the steps were.
 @(private)
-fold_line :: proc(t: ^Transcript, work: Work, unfolded, busy: bool) -> []Line {
+fold_line :: proc(t: ^Transcript, work: Work, unfolded, busy: bool, width: int) -> []Line {
 	context.allocator = context.temp_allocator
 	what := said_of(work) if work.calls > 0 else "Thinking" if busy else "Thought"
-	spans := one(fmt.tprintf(" %s %s", "▾" if unfolded else "▸", what), t.palette[.Muted])
-	if work.failed > 0 {
-		spans = with(spans, {fmt.tprintf(" · %d failed", work.failed), t.palette[.Danger]})
+	failed := fmt.tprintf(" · %d failed", work.failed) if work.failed > 0 else ""
+	// Beside the mark, the ellipsis and the last column.
+	room := width - 5 - width_of(failed)
+	if work.failed > 0 && width_of(what) > room {
+		what = steps_of(work)
 	}
-	if busy {
+	room -= width_of(what)
+	spans := one(fmt.tprintf(" %s %s", "▾" if unfolded else "▸", what), t.palette[.Muted])
+	cut := false
+	if work.failed > 0 {
+		spans = with(spans, {failed, t.palette[.Danger]})
+		if !unfolded && work.why != "" && room >= TELLING {
+			why := fitted(work.why, room - 2)
+			spans = with(spans, {fmt.tprintf(": %s", why), t.palette[.Muted]})
+			cut = strings.has_suffix(why, "…")
+		}
+	}
+	if busy && !cut {
 		spans = with(spans, {"…", t.palette[.Muted]})
 	}
 	return slice.clone([]Line{{spans = spans}})

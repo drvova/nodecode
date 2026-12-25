@@ -62,8 +62,8 @@ write_outside :: proc(app: ^App) {
 		notice(app, "the editor left the draft as it was; one with a window of its own must wait, as `code --wait` does")
 	case:
 		// The images it still names stay; its pastes are in the text now.
-		set_text(&app.editor, "")
-		insert(&app.editor, text)
+		app.editor.at = len(app.editor.text)
+		insert(&app.editor, text, over = app.editor.at)
 		changed(app)
 		app.quiet = true
 	}

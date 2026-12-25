@@ -80,11 +80,20 @@ seek :: proc(app: ^App, width: int) {
 }
 
 // find_anew is for another look: it stands on the last place above the end of
-// what was on the screen when the search began.
+// what was on the screen when the search began. What Standard has nowhere it
+// counts in Developer.
 @(private)
 find_anew :: proc(app: ^App) {
 	v := &app.view
 	seek(app, v.width)
+	v.folded = 0
+	if len(v.found) == 0 && !app.developer {
+		app.developer = true
+		seek(app, v.width)
+		app.developer = false
+		v.folded = len(v.found)
+		clear(&v.found)
+	}
 	v.at_found = 0
 	for found, i in v.found {
 		if found.from.line <= v.sought {
@@ -143,6 +152,26 @@ find_key :: proc(app: ^App, key: Key) {
 	}
 }
 
+// not_there says how often the words are in what is not shown, and the key that
+// shows it. With no room for all, the title goes and then what the key does.
+@(private)
+not_there :: proc(title: string, folded: int, key: string, width: int) -> string {
+	if folded == 0 {
+		return fmt.tprintf("%s · not there", title)
+	}
+	short := fmt.tprintf("not there · %d in outputs", folded)
+	if key != "" {
+		short = fmt.tprintf("%s · %s", short, key)
+	}
+	does := " shows them" if key != "" else ""
+	for said in ([]string{fmt.tprintf("%s · %s%s", title, short, does), fmt.tprintf("%s%s", short, does)}) {
+		if width_of(said) <= width {
+			return said
+		}
+	}
+	return short
+}
+
 // draw_find stands where the composer does, and answers its first row.
 @(private)
 draw_find :: proc(app: ^App, bottom: int, roomy: bool) -> int {
@@ -151,7 +180,7 @@ draw_find :: proc(app: ^App, bottom: int, roomy: bool) -> int {
 	if len(v.found) > 0 {
 		title = fmt.tprintf("%s · %d of %d", title, v.at_found + 1, len(v.found))
 	} else if len(d.look.text) > 0 {
-		title = fmt.tprintf("%s · not there", title)
+		title = not_there(title, v.folded, app.expand, max(app.screen.width - 4, 1))
 	}
 	height := 6 if roomy else 4
 	y := max(bottom - height, 0)

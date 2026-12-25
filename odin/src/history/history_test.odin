@@ -1,6 +1,7 @@
 package history
 
 import "../engine"
+import "../snapshot"
 import "../store"
 import "core:fmt"
 import "core:os"
@@ -134,6 +135,119 @@ undo_redo_and_forks_follow_the_head :: proc(t: ^testing.T) {
 	testing.expect_value(t, entries[0].title, "one")
 	entries, _ = list(log, "/elsewhere", 9)
 	testing.expect_value(t, len(entries), 0)
+}
+
+@(test)
+files_stay_where_the_conversation_left_them :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-history-*", context.allocator)
+	defer os.remove_all(root)
+	folder := fmt.tprintf("%s/work", root)
+	os.make_directory(folder)
+	log, s := fresh(t)
+	defer store.close(log)
+	s.folder = folder
+	use_copies(s, root, nil)
+	testing.expect(t, s.has_copies, s.why_not)
+
+	// Each turn writes its name in one file, and makes another.
+	write :: proc(t: ^testing.T, s: ^Session, prompt: string) {
+		record_all(t, s, {role = .User, text = prompt})
+		assert(os.write_entire_file(fmt.tprintf("%s/shared", s.folder), prompt) == nil)
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", s.folder, prompt), prompt) == nil)
+		record_all(t, s, {role = .Assistant, text = "done"})
+		_, problem := finish(s, .Completed, "")
+		testing.expect_value(t, problem, "")
+	}
+	stands :: proc(t: ^testing.T, s: ^Session, conversation, shared, files: string, loc := #caller_location) {
+		data, _ := os.read_entire_file(fmt.tprintf("%s/shared", s.folder), context.allocator)
+		testing.expect_value(t, string(data), shared, loc)
+		there := strings.builder_make()
+		for name in ([]string{"one", "two", "three", "four"}) {
+			if os.exists(fmt.tprintf("%s/%s", s.folder, name)) {
+				fmt.sbprintf(&there, "%s ", name)
+			}
+		}
+		testing.expect_value(t, strings.to_string(there), files, loc)
+		testing.expect_value(t, line(t, s), fmt.tprintf("%sk=", conversation), loc)
+	}
+	silent :: proc(t: ^testing.T, move: Move, loc := #caller_location) {
+		testing.expect(t, len(move.restored) == 0 && len(move.left_alone) == 0, fmt.tprint(move), loc = loc)
+	}
+	NOT_ITS :: "files were not touched: they were not as this turn left them"
+
+	write(t, s, "one")
+	write(t, s, "two")
+	write(t, s, "three")
+	all, _ := turns(s)
+	move, problem := go_to(s, all[0].id, false)
+	testing.expect_value(t, problem, "")
+	silent(t, move)
+	stands(t, s, "one ", "three", "one two three ")
+
+	// The files are of turns after it: neither undo nor redo has any to put back.
+	move, _, problem = undo(s)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, move.note, NOT_ITS)
+	silent(t, move)
+	stands(t, s, "", "three", "one two three ")
+	move, problem = redo(s)
+	silent(t, move)
+	testing.expect_value(t, move.note, "")
+	stands(t, s, "one ", "three", "one two three ")
+
+	// So it is when the session is opened again. A turn from there takes back its own.
+	copies := s.copies
+	again :: proc(t: ^testing.T, s: ^Session, copies: snapshot.Folder) -> ^Session {
+		opened, problem := open(s.log, s.id)
+		testing.expect_value(t, problem, "")
+		opened.copies, opened.has_copies, opened.conversation = copies, true, new(engine.Session)
+		return opened
+	}
+	s = again(t, s, copies)
+	write(t, s, "four")
+	stands(t, s, "one four ", "four", "one two three four ")
+	s = again(t, s, copies)
+	move, _, problem = undo(s)
+	testing.expect_value(t, len(move.restored), 2)
+	testing.expect_value(t, len(move.left_alone), 0)
+	stands(t, s, "one ", "three", "one two three ")
+	move, problem = redo(s)
+	testing.expect_value(t, len(move.restored), 2)
+	stands(t, s, "one four ", "four", "one two three four ")
+
+	// A move with the files goes by what each turn began on, not by what was said.
+	all, _ = turns(s)
+	move, problem = go_to(s, all[1].id)
+	testing.expect_value(t, len(move.left_alone), 0)
+	stands(t, s, "one two ", "two", "one two ")
+	move, problem = go_to(s, all[3].id)
+	testing.expect_value(t, len(move.left_alone), 0)
+	stands(t, s, "one four ", "four", "one two three four ")
+
+	// They can be fetched to where the conversation is, and a fork knows where they are.
+	go_to(s, "", false)
+	go_to(s, all[0].id)
+	stands(t, s, "one ", "one", "one ")
+	go_to(s, all[2].id, false)
+	child, _ := fork(s)
+	set_state(child, "other", "1")
+	child = again(t, child, copies)
+	move, _, problem = undo(child)
+	testing.expect_value(t, move.note, NOT_ITS)
+	stands(t, child, "one two ", "one", "one ")
+
+	// Where the head and the files are already is no move that redo would go back from.
+	go_to(s, all[2].id)
+	undo(s)
+	go_to(s, all[1].id)
+	_, problem = redo(s)
+	testing.expect_value(t, problem, "")
+	stands(t, s, "one two three ", "three", "one two three ")
+	s.has_copies, s.why_not = false, "off"
+	move, _, problem = undo(s)
+	testing.expect_value(t, move.note, "files were not touched: off")
+	stands(t, s, "one two ", "three", "one two three ")
 }
 
 @(test)
@@ -402,4 +516,41 @@ a_fork_spends_for_its_parent :: proc(t: ^testing.T) {
 	testing.expect_value(t, asked(log, s.id), 2)
 	testing.expect_value(t, asked(log, own.id), 1)
 	testing.expect_value(t, asked(log, ""), 3)
+}
+
+@(test)
+a_day_ends_where_the_next_begins :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	asked :: proc(s: ^Session, at, model: string, kind := ANSWER, provider := "p") -> store.Event {
+		return {session = s.id, kind = kind, at = at, payload = strings.concatenate({`{"provider":"`, provider, `","model":"`, model, `","usage":{"input":5}}`})}
+	}
+	events := []store.Event {
+		asked(s, "2026-03-27T22:59:59.999Z", "before"),
+		asked(s, "2026-03-28T23:00:00.001Z", "m"),
+		asked(s, "2026-03-29T21:59:59.999Z", "m"),
+		asked(s, "2026-03-29T21:59:59.999Z", "n", SIDE_CALL),
+		asked(s, "2026-03-29T22:00:00.001Z", "m"),
+		asked(s, "2026-03-30T01:00:00.000Z", "foreign", provider = ""),
+	}
+	_, problem := store.append_events(log, events)
+	testing.expect_value(t, problem, "")
+
+	// Three days of Berlin, of which summer time cuts the second short.
+	days: [][]Calls
+	days, problem = daily(log, {"2026-03-27T23:00:00", "2026-03-28T23:00:00", "2026-03-29T22:00:00"})
+	testing.expect_value(t, problem, "")
+	if testing.expect_value(t, len(days), 3) && testing.expect_value(t, len(days[1]), 2) && testing.expect_value(t, len(days[2]), 1) {
+		testing.expect_value(t, len(days[0]), 0)
+		testing.expect_value(t, days[1][0], Calls{provider = "p", model = "m", count = 2, usage = {input = 10}})
+		testing.expect_value(t, days[1][1].model, "n")
+		testing.expect_value(t, days[2][0].count, 1)
+	}
+
+	models: []Used
+	models, problem = used(log)
+	testing.expect_value(t, problem, "")
+	if testing.expect_value(t, len(models), 2) {
+		testing.expect_value(t, models[1], Used{"p", "m", "2026-03-29T22:00:00.001Z"})
+	}
 }

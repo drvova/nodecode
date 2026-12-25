@@ -419,6 +419,9 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 		put(s, 0, top + row, PROMPT, {fg = p[.Accent].fg, bg = box.bg})
 	}
 	y := top + pad
+	if app.dialog.kind == .None {
+		append(&app.view.regions, Region{x = x, y = y, width = max(width - x, 0), height = most, target = .Draft, n = first})
+	}
 	last := 0
 	marked := chips(e)
 	for row, i in rows[first:min(first + most, len(rows))] {

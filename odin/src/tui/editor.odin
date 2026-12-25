@@ -16,7 +16,31 @@ Editor :: struct {
 	pictures: [dynamic]client.Picture,
 	// The files that were picked, as they stand in the text: @src/a.odin.
 	files:    [dynamic]string,
+	// What Ctrl+Z takes back, the last at the end.
+	past:     [dynamic]Change,
+	// The last change goes on while the next is of its kind and at its end.
+	stroke:   Stroke,
+	ended:    int,
+	// What Ctrl+Y puts back.
+	taken:    string,
 }
+
+// Change is a place in the text that was written over.
+Change :: struct {
+	from, written: int,
+	gone:          string,
+	// Where the cursor stood.
+	at:            int,
+}
+
+Stroke :: enum {
+	Alone,
+	Typing,
+	Erasing,
+}
+
+@(private)
+MAX_CHANGES :: 100
 
 said :: proc(e: ^Editor) -> string {
 	return string(e.text[:])
@@ -26,6 +50,19 @@ set_text :: proc(e: ^Editor, text: string) {
 	clear(&e.text)
 	append(&e.text, text)
 	e.at = len(e.text)
+	forget_past(e)
+}
+
+// forget_past: what is taken back or put back may name chips that are no more.
+@(private)
+forget_past :: proc(e: ^Editor) {
+	for change in e.past {
+		delete(change.gone)
+	}
+	clear(&e.past)
+	e.stroke = .Alone
+	delete(e.taken)
+	e.taken = ""
 }
 
 empty :: proc(e: ^Editor) {
@@ -43,17 +80,72 @@ empty :: proc(e: ^Editor) {
 	clear(&e.pastes)
 	clear(&e.pictures)
 	clear(&e.files)
+	forget_past(e)
 }
 
-insert :: proc(e: ^Editor, text: string) {
+close_editor :: proc(e: ^Editor) {
+	empty(e)
+	delete(e.text)
+	delete(e.pastes)
+	delete(e.pictures)
+	delete(e.files)
+	delete(e.past)
+	e^ = {}
+}
+
+// write_over puts a text in the place of another. Every change of a draft goes
+// through it, so that undo finds what it remembers where it was.
+@(private)
+write_over :: proc(e: ^Editor, from, to: int, text: string, stroke := Stroke.Alone) {
+	old := said(e)[from:to]
+	if old != text {
+		if stroke != .Alone && stroke == e.stroke && e.at == e.ended && len(e.past) > 0 {
+			last := &e.past[len(e.past) - 1]
+			last.written += len(text)
+			if old != "" {
+				before, after := last.gone, old
+				if from < last.from {
+					before, after = old, last.gone
+				}
+				gone := strings.concatenate({before, after})
+				delete(last.gone)
+				last.gone, last.from = gone, from
+			}
+		} else {
+			if len(e.past) == MAX_CHANGES {
+				delete(e.past[0].gone)
+				ordered_remove(&e.past, 0)
+			}
+			append(&e.past, Change{from, len(text), strings.clone(old), e.at})
+		}
+		remove_range(&e.text, from, to)
+		inject_at(&e.text, from, text)
+		e.stroke, e.ended = stroke, from + len(text)
+	}
+	e.at = from + len(text)
+}
+
+@(private)
+undo :: proc(e: ^Editor) {
+	if len(e.past) == 0 {
+		return
+	}
+	last := pop(&e.past)
+	remove_range(&e.text, last.from, last.from + last.written)
+	inject_at(&e.text, last.from, last.gone)
+	delete(last.gone)
+	e.at, e.stroke = last.at, .Alone
+}
+
+// insert writes at the cursor, in the place of the `over` bytes ahead of it.
+insert :: proc(e: ^Editor, text: string, over := 0, stroke := Stroke.Alone) {
 	b := strings.builder_make(context.temp_allocator)
 	for r in uncolored(text) {
 		if r == '\n' || r == '\t' || !hidden(r) {
 			strings.write_rune(&b, r)
 		}
 	}
-	inject_at(&e.text, e.at, strings.to_string(b))
-	e.at += strings.builder_len(b)
+	write_over(e, e.at - over, e.at, strings.to_string(b), stroke)
 }
 
 PASTE_LINES :: 10
@@ -84,10 +176,10 @@ paste_picture :: proc(e: ^Editor, picture: client.Picture) {
 	insert(e, fmt.tprintf("[Image #%d]", len(e.pictures)))
 }
 
-// add_file puts a file that was picked in the text.
-add_file :: proc(e: ^Editor, name: string) {
+// add_file puts a file that was picked in the place of the `over` bytes that asked for it.
+add_file :: proc(e: ^Editor, name: string, over := 0) {
 	append(&e.files, strings.clone(name))
-	insert(e, name)
+	insert(e, strings.concatenate({name, " "}, context.temp_allocator), over)
 }
 
 // whole is what is sent: the text with its pastes in place, and the images it
@@ -101,7 +193,7 @@ whole :: proc(e: ^Editor) -> (text: string, pictures: []client.Picture) {
 		}
 	}
 	for full, i in e.pastes {
-		text, _ = strings.replace(text, paste_chip(e, i), full, 1, context.temp_allocator)
+		text, _ = strings.replace(text, paste_chip(e, i), full, -1, context.temp_allocator)
 	}
 	return strings.trim_space(text), shown[:]
 }
@@ -232,9 +324,12 @@ line_end :: proc(e: ^Editor) -> int {
 }
 
 @(private)
-cut :: proc(e: ^Editor, from, to: int) {
-	remove_range(&e.text, from, to)
-	e.at = from
+cut :: proc(e: ^Editor, from, to: int, stroke := Stroke.Alone) {
+	if stroke == .Alone && from < to {
+		// What goes sign by sign is not worth putting back.
+		keep(&e.taken, said(e)[from:to])
+	}
+	write_over(e, from, to, "", stroke)
 }
 
 // edit takes a key that writes or moves within the text. false when it is none.
@@ -250,10 +345,17 @@ edit :: proc(e: ^Editor, key: Key) -> bool {
 	case .End:
 		e.at = len(e.text) if ctrl else line_end(e)
 	case .Backspace:
-		cut(e, word_before(e, e.at) if ctrl || alt else previous(e, e.at), e.at)
+		if ctrl || alt {
+			cut(e, word_before(e, e.at), e.at)
+		} else {
+			cut(e, previous(e, e.at), e.at, .Erasing)
+		}
 	case .Delete:
-		at := e.at
-		cut(e, at, word_after(e, at) if ctrl || alt else next(e, at))
+		if ctrl || alt {
+			cut(e, e.at, word_after(e, e.at))
+		} else {
+			cut(e, e.at, next(e, e.at), .Erasing)
+		}
 	case .Rune:
 		if ctrl && !alt {
 			return edit_control(e, key.r)
@@ -265,7 +367,7 @@ edit :: proc(e: ^Editor, key: Key) -> bool {
 			return false
 		}
 		glyph, size := utf8.encode_rune(key.r)
-		insert(e, string(glyph[:size]))
+		insert(e, string(glyph[:size]), stroke = .Typing)
 	case:
 		return false
 	}
@@ -284,9 +386,9 @@ edit_control :: proc(e: ^Editor, r: rune) -> bool {
 	case 'f':
 		e.at = next(e, e.at)
 	case 'd':
-		cut(e, e.at, next(e, e.at))
+		cut(e, e.at, next(e, e.at), .Erasing)
 	case 'h':
-		cut(e, previous(e, e.at), e.at)
+		cut(e, previous(e, e.at), e.at, .Erasing)
 	case 'w':
 		cut(e, word_before(e, e.at), e.at)
 	case 'k':
@@ -301,9 +403,12 @@ edit_control :: proc(e: ^Editor, r: rune) -> bool {
 		before, after := previous(e, at), next(e, at)
 		if before < at && at < after {
 			swapped := strings.concatenate({said(e)[at:after], said(e)[before:at]}, context.temp_allocator)
-			copy(e.text[before:after], swapped)
-			e.at = after
+			write_over(e, before, after, swapped)
 		}
+	case 'y':
+		write_over(e, e.at, e.at, e.taken)
+	case 'z':
+		undo(e)
 	case:
 		return false
 	}
@@ -342,9 +447,7 @@ edit_word :: proc(e: ^Editor, r: rune) -> bool {
 			word = lower
 		}
 	}
-	remove_range(&e.text, from, to)
-	inject_at(&e.text, from, word)
-	e.at = from + len(word)
+	write_over(e, from, to, word)
 	return true
 }
 
@@ -400,15 +503,49 @@ up_or_down :: proc(e: ^Editor, width, by: int) -> bool {
 	if at + by < 0 || at + by >= len(rows) {
 		return false
 	}
-	column := width_of(text[rows[at].from:e.at])
-	to := rows[at + by]
+	to_cell(e, rows, at + by, width_of(text[rows[at].from:e.at]))
+	if from, to := chip_around(e, e.at); from != to {
+		e.at = to if by > 0 else from
+	}
+	return true
+}
+
+// to_cell goes to a column of a row, or to the row's end. Where a chip takes
+// more than one row, that may be within it.
+@(private)
+to_cell :: proc(e: ^Editor, rows: []Extent, row, column: int) {
+	to := rows[row]
 	e.at = to.from
-	for e.at < to.to && width_of(text[to.from:next(e, e.at)]) <= column {
+	for e.at < to.to && width_of(said(e)[to.from:next(e, e.at)]) <= column {
 		e.at = next(e, e.at)
 	}
-	if e.at == to.to && at + by + 1 < len(rows) && rows[at + by + 1].from == to.to && e.at > to.from {
+	if e.at == to.to && row + 1 < len(rows) && rows[row + 1].from == to.to && e.at > to.from {
 		// Its end is the next row's start.
 		e.at = previous(e, e.at)
 	}
-	return true
+}
+
+@(private)
+chip_around :: proc(e: ^Editor, at: int) -> (from, to: int) {
+	for chip in chips(e) {
+		if at > chip.from && at < chip.to {
+			return chip.from, chip.to
+		}
+	}
+	return at, at
+}
+
+// point puts the cursor where a cell of the draft was clicked. A chip has it at
+// its nearer edge.
+point :: proc(e: ^Editor, width, row, column: int) {
+	rows := flow(said(e), width)
+	line := clamp(row, 0, len(rows) - 1)
+	to_cell(e, rows, line, column)
+	if from, to := chip_around(e, e.at); from != to {
+		e.at = from if e.at - from <= to - e.at else to
+	} else if _, to = chip_beside(e, e.at, false); to > e.at {
+		if column - width_of(said(e)[rows[line].from:e.at]) >= width_of(said(e)[e.at:to]) / 2 {
+			e.at = to
+		}
+	}
 }
