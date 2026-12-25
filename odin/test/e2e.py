@@ -850,7 +850,7 @@ def pages(run, env, root):
         return value
 
     Provider.title = "Lighting it"
-    term = Screen(env, root, width=110, height=34)
+    term = Screen(dict(env, NC_KEYLOG=posixpath.join(root, "keylog")), root, width=110, height=34)
     term.until("▌ ")
     term.keys("please light the lamp in the hall for us\r")
     term.until("heard: please light")
@@ -1006,6 +1006,21 @@ def pages(run, env, root):
     term.gone("Search themes")
     term.keys("/settings general\r")
     term.until(re.compile(r"Diff colours +Standard").search)
+    amiss = []
+    keylog = posixpath.join(root, "keylog")
+    for n in range(200):
+        start = os.path.getsize(keylog) if os.path.exists(keylog) else 0
+        term.keys(DOWN, DOWN, "\x1b[C")
+        shown = term.until(re.compile(r"Reset to defaults +1 changed").search)
+        if "Blue and orange" not in shown:
+            time.sleep(0.2)
+            amiss.append((n, re.findall(r"(?:Transcript view|Diff colours).*", shown), open(keylog).read()[start:] if os.path.exists(keylog) else ""))
+        term.keys("\x1b[3~")
+        term.until(re.compile(r"Reset to defaults +Nothing changed").search)
+        term.keys(UP, UP, UP, UP)
+        time.sleep(0.02)
+    print("e2e: KEYS LOST", len(amiss), amiss[:4])
+    print("e2e: REPEATS", sorted(set(re.findall(r"\S+x[2-9]\S*", open(keylog).read()))) if os.path.exists(keylog) else "")
     term.keys(DOWN, DOWN, "\x1b[C")
     term.until(re.compile(r"Reset to defaults +1 changed").search)
     assert section("general", "diff_colors") == "blue_orange", section("general")
