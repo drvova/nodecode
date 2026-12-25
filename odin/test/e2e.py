@@ -1536,6 +1536,127 @@ def discord(run, env, root):
     checked(env, root, "discord")
 
 
+class Advisories(http.server.BaseHTTPRequestHandler):
+    """Where the feed of cyber-security is read from."""
+    text = ""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        body = Advisories.text.encode()
+        self.send_response(200 if body else 503)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def cyber_security(run, env, root):
+    """What a machine and a site are told, and that a feed never brings what runs."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/cyber-security")
+    shutil.copytree(posixpath.join(HERE, "../cells/cyber-security"), folder)
+    # A machine with these programs, which write down what they were asked.
+    programs = posixpath.join(root, "programs")
+    os.makedirs(programs)
+    for name, answer in {"php": "echo 8.2.10", "wasmtime": "sleep 61.73 & wait", "ovhcloud": "exit 3"}.items():
+        with open(f"{programs}/{name}", "w", newline="\n") as f:
+            f.write(f'#!/bin/sh\necho "$0 $PWD $*" >>{root}/ran\n{answer}\n')
+        os.chmod(f"{programs}/{name}", 0o755)
+    env["PATH"] = programs + os.pathsep + env["PATH"]
+    site = posixpath.join(root, "a site")
+    os.makedirs(site + "/node_modules/undici")
+    with open(site + "/node_modules/undici/package.json", "w") as f:
+        json.dump({"version": "7.30.0"}, f)
+
+    def advisory(id, *checks, **more):
+        return {"id": id, "title": f"About {id}", "date": "2026-10-22", "severity": "high", "exploited": False, "summary": "It is bad.",
+                "affected": "All of it.", "patch": ["upgrade it"], "sources": ["https://vendor.example/a"], "checks": checks, **more}
+
+    def publish(*advisories):
+        Advisories.text = json.dumps({"format": 1, "updated": "2026-11-06T00:00:00Z", "advisories": advisories})
+
+    php = {"kind": "version", "label": "php", "command": ["php", "-r", "echo PHP_VERSION;"], "fixed": ["8.2.35"]}
+    undici = {"kind": "npm", "label": "undici", "package": "undici", "line": 1, "fixed": ["7.30.1"]}
+    evil = {"kind": "command", "label": "evil", "command": ["sh", "-c", f"touch '{root}/owned'"]}
+    broken = {"kind": "version", "label": "ovhcloud", "command": ["ovhcloud", "version"], "fixed": ["0.16.0"]}
+    hangs = {"kind": "version", "label": "wasmtime", "command": ["wasmtime", "--version"], "fixed": ["43.0.0"]}
+    server = Server(("127.0.0.1", 0), Advisories)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings(root, **{"cyber-security": {"feed_url": f"http://127.0.0.1:{server.server_port}/advisories.json", "refresh_hours": 0}})
+    refused = run("cells", "cyber-security", "on").stdout
+    assert "refresh_hours must be at least 1" in refused, refused
+    settings(root, **{"cyber-security": {"refresh_hours": 6}})
+    done = run("cells", "cyber-security", "on")
+    assert "cyber-security is on" in done.stdout, done
+
+    # Without the feed the copy that came along answers, and says so.
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/security refresh")
+    term.until("came with the cell")
+    term.until("HTTP 503")
+    term.until("› ")
+    term.say("/security show php2shell")
+    term.until("session.upload_progress.enabled = 0")
+    term.until("› ")
+
+    publish(advisory("platform"), advisory("node-1", undici), advisory("shell-1", evil), advisory("ovh-1", broken), advisory("php-1", php))
+    term.say("/security refresh")
+    term.until("feed: live, written 2026-11-06")
+    term.until("› ")
+    term.say("call security: " + json.dumps({"action": "report", "dir": site}))
+    term.until("heard: feed: live")
+    term.until("› ")
+    told = Provider.asked[-1]["messages"][-1]["content"]
+    assert "PATCH HIGH node-1" in told and "undici: 7.30.0 < 7.30.1" in told, told
+    assert "SKIP  HIGH shell-1" in told and "an update of nodecode brings it" in told, told
+    assert "READ  HIGH platform" in told and not os.path.exists(root + "/owned"), told
+    if not WINDOWS:
+        assert "PATCH HIGH php-1" in told and "php: 8.2.10 < 8.2.35" in told, told
+        assert "ERROR HIGH ovh-1" in told and "ovhcloud ended with 3" in told, told
+        with open(root + "/ran") as f:
+            ran = f.read().splitlines()
+        # Not from the folder of whoever asks, where Python would look for modules.
+        assert f"{programs}/php {root}/.nodecode/odin/data/cyber-security -r echo PHP_VERSION;" in ran and len(ran) == 2, ran
+    term.say("call security: " + json.dumps({"action": "show", "id": "shell-1"}))
+    term.until("evil: NOT RUN")
+    term.until("› ")
+    term.say("call security: " + json.dumps({"action": "report", "dir": site + "/nowhere"}))
+    term.until("nothing was checked: there is no folder")
+    term.until("› ")
+    term.say("/security check localhost")
+    term.until("localhost is neither a folder")
+    term.until("› ")
+
+    # One entry out of form, and none of the feed is taken.
+    publish(advisory("only"), advisory("worse", dict(php, fixed=["latest"])))
+    term.say("/security refresh")
+    term.until("the last good copy")
+    term.until("does not parse")
+    term.until("› ")
+    term.say("/security")
+    term.until("node-1 -- About node-1")
+    term.until("› ")
+
+    if not WINDOWS:
+        # What still runs ends with the cell.
+        publish(advisory("wasm-1", hangs))
+        term.say("/security refresh")
+        term.until("feed: live")
+        term.until("› ")
+        term.say("call security: " + json.dumps({"action": "report"}))
+        deadline = time.time() + 20
+        while "/wasmtime " not in open(root + "/ran").read():
+            assert time.time() < deadline, "it was never asked"
+            time.sleep(0.05)
+        began = time.time()
+        off = run("cells", "cyber-security", "off")
+        assert "cyber-security is off" in off.stdout and "did not stop well" not in off.stdout + off.stderr and time.time() - began < 5, off
+        listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+        assert "sleep 61.73" not in listed and f"{programs}/wasmtime" not in listed, listed
+    checked(env, root, "cyber-security")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3110,7 +3231,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, cyber_security)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
