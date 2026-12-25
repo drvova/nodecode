@@ -1,5 +1,4 @@
 // package cell is what the parts of a cell are given, and what they answer with.
-// cell.json names the parts; nodecode calls each by the procedure of its name.
 //
 // What comes from here is in the temporary allocator, which is emptied when the
 // call, or the round of an `every`, ends. Clone what is to stay.
@@ -13,14 +12,41 @@ import "nodecode:nc"
 import "nodecode:wire"
 
 // Answer is what a tool or a command says: a text, or a Problem, which the model
-// is told as an error.
+// is told as an error. A command may also have a turn begin, or have its person
+// go to a session.
 Answer :: union {
 	string,
 	Problem,
+	Prompt,
+	Go,
 }
 
 Problem :: struct {
 	text: string,
+}
+
+// Prompt begins a turn of the session that the command was given in, or waits for
+// the one that runs.
+Prompt :: struct {
+	// What stands in the conversation as said by the person.
+	text:  string,
+	// What the model is told ahead of it. It is gathered anew when they ask again.
+	facts: string,
+}
+
+// Go leads whoever gave the command to a session.
+Go :: struct {
+	session, said: string,
+}
+
+@(require_results)
+prompt :: proc(text: string, facts := "") -> Answer {
+	return Prompt{text, facts}
+}
+
+@(require_results)
+go :: proc(session: string, said := "") -> Answer {
+	return Go{session, said}
 }
 
 @(require_results)
@@ -204,6 +230,14 @@ yes :: proc(v: wire.Value, key: string) -> bool {
 	return wire.at(v, key).(bool) or_else false
 }
 
+// settings are the cell's as they are now, in its own struct: the operator may
+// change one while the cell runs.
+settings :: proc($T: typeid) -> T {
+	context.allocator = context.temp_allocator
+	value, _ := wire.parse(nc.settings())
+	return wire.read(T, value)
+}
+
 // one_line is a text with every run of blanks one space.
 one_line :: proc(text: string) -> string {
 	return strings.join(strings.fields(text, context.temp_allocator), " ", context.temp_allocator)
@@ -235,8 +269,7 @@ shell_word :: proc(text: string) -> string {
 	return fmt.tprintf("'%s'", inside)
 }
 
-// What a cell does by itself: each `every` of cell.json is a Job. They take turns
-// on the cell's one thread, so what they alone touch needs no lock.
+// What a cell does by itself: each `every` is a Job. They take turns on the cell's one thread, so what they alone touch needs no lock.
 Job :: struct {
 	name:    string,
 	run:     proc(),
@@ -292,13 +325,27 @@ rest :: proc(until: time.Tick) -> bool {
 }
 
 // again brings a job forward, if it is not due sooner. In the job's own round it
-// says when the next one is, later than usual too; the soonest said holds. A
-// cell calls own.again, which knows the names.
-again :: proc(name: string, after: time.Duration = 0) {
+// says when the next one is, later than usual too; the soonest said holds. The
+// job is its procedure; a cell with a cell.json calls own.again, which has names.
+again :: proc {
+	again_run,
+	again_named,
+}
+
+again_run :: proc(job: proc(), after: time.Duration = 0) {
+	bring_forward("", job, after)
+}
+
+again_named :: proc(name: string, after: time.Duration = 0) {
+	bring_forward(name, nil, after)
+}
+
+@(private)
+bring_forward :: proc(name: string, run: proc(), after: time.Duration) {
 	sync.guard(&lock)
 	at := time.tick_add(time.tick_now(), after)
 	for &j in jobs {
-		if j.name != name {
+		if j.run != run if run != nil else j.name != name {
 			continue
 		}
 		if &j == running {
@@ -431,10 +478,9 @@ halt :: proc(stop: proc(), served: bool) {
 
 // What follows is how the source that nodecode writes calls the parts.
 
-// try_out takes the place of serve while the examples of cell.json are tried: no
-// job and no loop runs, and each answer has a mark ahead, - for a problem.
+// try_out takes the place of serve while a cell's examples are tried: no job and
+// no loop runs.
 try_out :: proc(start: proc()) {
-	trying = true
 	if start != nil {
 		start()
 	}
@@ -442,42 +488,20 @@ try_out :: proc(start: proc()) {
 	reached(&over)
 }
 
-@(private)
-trying: bool
-
-tell_tool :: proc(a: Answer) {
-	if trying {
-		mark(a)
-		return
-	}
-	switch said in a {
-	case string:
-		nc.result(said)
-	case Problem:
-		nc.result(fmt.tprintf("ERROR: %s", said.text))
-	}
-}
-
-@(private)
-mark :: proc(a: Answer) {
+// tell gives nodecode an answer, with a mark ahead for which kind it is.
+tell :: proc(a: Answer) {
+	context.allocator = context.temp_allocator
 	switch said in a {
 	case string:
 		nc.result(fmt.tprintf("+%s", said))
 	case Problem:
 		nc.result(fmt.tprintf("-%s", said.text))
-	}
-}
-
-tell_command :: proc(a: Answer) {
-	if trying {
-		mark(a)
-		return
-	}
-	switch said in a {
-	case string:
-		nc.result(said)
-	case Problem:
-		nc.result(said.text)
+	case Prompt:
+		nc.result(fmt.tprintf(`>{{"text":%s,"facts":%s}}`, quoted(said.text), quoted(said.facts)))
+	case Go:
+		nc.result(fmt.tprintf(`@{{"text":%s,"session":%s}}`, quoted(said.said), quoted(said.session)))
+	case:
+		nc.result("+")
 	}
 }
 

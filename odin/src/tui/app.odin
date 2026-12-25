@@ -1471,6 +1471,11 @@ take_commands :: proc(app: ^App, offered: []wire.Value) {
 			delete(command.text)
 			delete(command.about)
 			delete(command.hint)
+			for word in command.words {
+				delete(word.text)
+				delete(word.about)
+			}
+			delete(command.words)
 		}
 		clear(list)
 	}
@@ -1500,7 +1505,11 @@ take_commands :: proc(app: ^App, offered: []wire.Value) {
 				}
 			}
 		}
-		append(&app.unused if is_unused else &app.commands, Suggestion{text = strings.clone(name), about = strings.clone(about), hint = strings.clone(wire.str(entry, "hint")), written = is_written})
+		words := make([]Suggestion, len(wire.array(entry, "words")))
+		for word, i in wire.array(entry, "words") {
+			words[i] = {text = strings.clone(wire.str(word, "word")), about = strings.clone(wire.str(word, "description"))}
+		}
+		append(&app.unused if is_unused else &app.commands, Suggestion{text = strings.clone(name), about = strings.clone(about), hint = strings.clone(wire.str(entry, "hint")), written = is_written, words = words})
 	}
 	for &command in app.commands {
 		for known in ALIASES {

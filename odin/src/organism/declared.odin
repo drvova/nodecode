@@ -101,6 +101,9 @@ amiss :: proc(schema, value: wire.Value, where_: string) -> (problem: string) {
 		if least, _ := wire.integer(schema, "minLength"); least > 0 && len(strings.trim_space(v)) < least {
 			return fmt.aprintf("%s must not be empty", where_) if least == 1 else fmt.aprintf("%s must have at least %d characters", where_, least)
 		}
+		if _, is_time := wire.duration(v); !is_time && wire.str(schema, "pattern") == wire.TIME_WORD {
+			return fmt.aprintf("%s must be %s", where_, TIME_KIND)
+		}
 	case json.Array:
 		if of := wire.at(schema, "items"); of != nil {
 			for item, i in v {
@@ -289,7 +292,7 @@ resolved_settings :: proc(o: ^Organism, c: ^Cell, running := false) -> (text, pr
 @(private)
 setting :: proc(o: ^Organism, c: ^Cell, key: string, running := false) -> (text, problem: string) {
 	if wire.at(c.manifest, "settings", key) == nil {
-		return "", fmt.aprintf("%s has no setting %s in its cell.json", c.name, key)
+		return "", fmt.aprintf("%s has no setting %s%s", c.name, key, " in its cell.json" if !c.typed else "")
 	}
 	config: wire.Value
 	if config, problem = settings_file(o, running); problem != "" {
@@ -308,30 +311,31 @@ setting :: proc(o: ^Organism, c: ^Cell, key: string, running := false) -> (text,
 	return strings.to_string(b), ""
 }
 
-// unfit says why a tool must not be called with these arguments.
+// fitted is a call's arguments, or why a tool must not be called with them.
 @(private)
-unfit :: proc(c: ^Cell, tool, arguments: string) -> (why: string) {
-	value, ok := wire.parse(arguments if strings.trim_space(arguments) != "" else "{}")
+fitted :: proc(c: ^Cell, tool, arguments: string) -> (given, why: string) {
+	given = arguments if strings.trim_space(arguments) != "" else "{}"
+	value, ok := wire.parse(given)
 	if !ok || !wire.is_object(value) {
-		return strings.clone("the arguments must be one JSON object")
+		return "", strings.clone("the arguments must be one JSON object")
 	}
 	said := wire.at(c.manifest, "tools", tool)
 	if wire.at(said, "actions") == nil {
-		return amiss(wire.at(said, "parameters"), value, "")
+		return given, amiss(wire.at(said, "parameters"), value, "")
 	}
 	action := wire.str(value, "action")
 	if !slice.contains(sorted_keys(wire.at(said, "actions")), action) {
-		return amiss(tool_schema(said, context.temp_allocator), value, "")
+		return given, amiss(tool_schema(said, context.temp_allocator), value, "")
 	}
 	// What an action does not take is refused, unless it is null.
-	given := wire.object(value)
-	delete_key(&given, "action")
-	for key, member in given {
+	members := wire.object(value)
+	delete_key(&members, "action")
+	for key, member in members {
 		if _, none := member.(json.Null); none {
-			delete_key(&given, key)
+			delete_key(&members, key)
 		}
 	}
-	if why = amiss(action_schema(said, action, context.temp_allocator), given, ""); why != "" {
+	if why = amiss(action_schema(said, action, context.temp_allocator), members, ""); why != "" {
 		why = fmt.aprintf("action %s: %s", action, why)
 	}
 	return
@@ -558,6 +562,9 @@ declared_file :: proc(o: ^Organism, name: string) -> string {
 // put_declared writes a cell's package to where it is imported from.
 @(private)
 put_declared :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
+	if c.typed {
+		return ""
+	}
 	file := declared_file(o, c.name)
 	if there, err := os.read_entire_file(file, context.temp_allocator); err == nil && string(there) == c.declared {
 		return ""

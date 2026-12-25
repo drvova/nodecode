@@ -105,6 +105,9 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect(t, problem == "", problem)
 	testing.expect(t, !defines(o, "command_weather"))
 
+	// One whose parts a cell.json lists goes on as it always did.
+	write(o, "weather/cell.json", `{"name":"weather","description":"Says the weather.","commands":{"weather":"Its units"}}`)
+
 	// One that does not build is told of, and changes nothing.
 	write(o, "weather/weather.odin", "package weather\nimport \"nodecode:cell\"\ncommand_weather :: proc(args: string) -> cell.Answer { return 1 }\n")
 	_, problem = cell_on(o, "weather")
@@ -117,9 +120,9 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	said, problem = cell_on(o, "weather")
 	testing.expect(t, problem == "" && said == "weather is on\nWhat it does was not checked for tool_weather, command_weather, on_call: no example in cell.json says what they are to answer", problem, said)
 
-	said, _ = call(seat, "command_weather", "")
+	said = command(seat, "weather", "").text
 	testing.expect_value(t, said, "f")
-	said, _ = call(seat, "command_weather", "wait")
+	said = command(seat, "weather", "wait").text
 	testing.expect_value(t, said, "it looked")
 	testing.expect_value(t, tools(o)[0].schema, `{"properties":{"day":{"type":"string"}},"type":"object"}`)
 	said, _ = use(seat, "weather", `{"day":"today"}`)
@@ -154,14 +157,14 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(cell_text(o, "weather"), "its files changed"))
 	_, problem = cell_on(o, "weather")
 	testing.expect_value(t, problem, "")
-	said, _ = call(seat, "command_trip", "")
+	said = command(seat, "trip", "").text
 	testing.expect_value(t, said, "Bergen")
 
 	// A new launch finds them on, without building them again.
 	stop_cells(o)
 	testing.expect(t, heard.said[len(heard.said) - 1] == "weather Notice stopped after one start 0 ", fmt.tprint(heard.said))
 	o, seat = launch(t, root, &heard)
-	said, _ = call(seat, "command_trip", "")
+	said = command(seat, "trip", "").text
 	testing.expect_value(t, said, "Bergen")
 	cell_off(o, "trip")
 	_, problem = cell_off(o, "weather")

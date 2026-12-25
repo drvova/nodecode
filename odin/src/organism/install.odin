@@ -88,8 +88,8 @@ add :: proc(o: ^Organism, name, commit: string) -> (said, problem: string) {
 }
 
 // install puts the folder of an entry in its place, checked whole before it
-// moves there. listed says that an index vouched for what its cell.json is to
-// say. The caller holds the lock.
+// moves there. listed says that an index vouched for what it is to say of
+// itself. The caller holds the lock.
 @(private)
 install :: proc(o: ^Organism, entry: hub.Entry, listed: bool) -> (problem: string) {
 	target := fmt.tprintf("%s/%s", o.cells_folder, entry.name)
@@ -123,19 +123,19 @@ install :: proc(o: ^Organism, entry: hub.Entry, listed: bool) -> (problem: strin
 	c := new(Cell)
 	defer drop_cell(c)
 	c.name, c.folder = entry.name, folder
-	if problem = read_manifest(c); problem != "" {
+	if _, problem = first_look(c); problem != "" {
 		return fmt.aprintf("%s is not installed: %s", entry.name, problem)
 	}
 	if listed {
 		if c.about != entry.about {
-			return fmt.aprintf("%s is not installed: its cell.json describes it as %q, and the index as %q", entry.name, c.about, entry.about)
+			return fmt.aprintf("%s is not installed: it describes itself as %q, and the index as %q", entry.name, c.about, entry.about)
 		}
 		same := len(c.depends) == len(entry.depends)
 		for other in entry.depends {
 			same &= slice.contains(c.depends, other)
 		}
 		if !same {
-			return fmt.aprintf("%s is not installed: its cell.json needs %v, and the index says %v", entry.name, c.depends, entry.depends)
+			return fmt.aprintf("%s is not installed: it needs %v, and the index says %v", entry.name, c.depends, entry.depends)
 		}
 	}
 	there := cell_names(o)

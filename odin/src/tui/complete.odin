@@ -21,6 +21,8 @@ Suggestion :: struct {
 	// A command: what its words are, and that a file has it.
 	hint:    string,
 	written: bool,
+	// Of a cell's, what may stand first behind it.
+	words:   []Suggestion,
 	// Taken, it is not whole yet: a folder.
 	opens:  bool,
 }
@@ -122,7 +124,7 @@ argument_of :: proc(text: string, commands: []Suggestion) -> (a: Argument, args:
 			return known, args, true
 		}
 	}
-	return
+	return {command = command.text, words = command.words}, args, len(command.words) > 0
 }
 
 // hint_of is what stands in quiet ink behind a command of a cell's or a file's

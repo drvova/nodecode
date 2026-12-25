@@ -1809,3 +1809,27 @@ what_came_of_an_errand_is_a_line_that_opens :: proc(t: ^testing.T) {
 		testing.expect(t, row_with(rows, "▾ Errand done") >= 0 && row_with(rows, "It is fixed now.") >= 0 && row_with(rows, "◇ docs/a.md") >= 0, strings.join(rows, "\n"))
 	}
 }
+
+@(test)
+what_a_cell_command_takes_comes_with_it :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	app := new(App)
+	defer free(app)
+	context.allocator = context.temp_allocator
+	app.keys = read_keys({root = "/nowhere"})
+	of :: proc(app: ^App, line: string) -> string {
+		set_text(&app.editor, line)
+		changed(app)
+		names := make([dynamic]string)
+		for item in suggestions(app).list {
+			append(&names, item.text)
+		}
+		return strings.join(names[:], " ")
+	}
+	offered, _ := wire.parse(`[{"name":"jobs","description":"d","hint":"add NAME | stop ID","words":[{"word":"add","description":"Adds"},{"word":"stop","description":"Stops"}]}]`)
+	take_commands(app, wire.array(offered))
+	testing.expect_value(t, hint_of("/jobs ", app.commands[:]), "add NAME | stop ID")
+	testing.expect_value(t, of(app, "/jobs "), "add stop")
+	testing.expect_value(t, of(app, "/jobs s"), "stop")
+	testing.expect_value(t, of(app, "/jobs stop "), "")
+}

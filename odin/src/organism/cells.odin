@@ -36,6 +36,10 @@ Cell :: struct {
 	// cell.json.
 	manifest:            wire.Value,
 	parts:               []Part,
+	// It has no cell.json: its declarations say it all, and these are its procedures
+	// that a command or a tool leads to.
+	typed:               bool,
+	acts:                []Act,
 	// Those of them that no file has, and those whose body is still to be written.
 	missing:             []Part,
 	unwritten:           []string,
@@ -46,7 +50,7 @@ Cell :: struct {
 	names:               []string,
 	// Everything its library was built from.
 	key:                 string,
-	// The source generated from cell.json.
+	// The source generated from cell.json, for a cell that has one.
 	declared:            string,
 	module:              Module,
 	seat:                ^Seat,
@@ -207,7 +211,7 @@ turn_on :: proc(o: ^Organism, name: string, trying := false) -> (problem: string
 		problem = put_declared(o, c)
 	}
 	if problem == "" && len(c.unwritten) > 0 {
-		problem = fmt.aprintf("still to be written, where unimplemented() stands: %s. The types they take are in %s", strings.join(c.unwritten, ", ", context.temp_allocator), declared_file(o, name))
+		problem = fmt.aprintf("still to be written, where unimplemented() stands: %s%s", strings.join(c.unwritten, ", ", context.temp_allocator), fmt.tprintf(". The types they take are in %s", declared_file(o, name)) if !c.typed else "")
 	}
 	if problem == "" {
 		problem = ready(o, c)
@@ -402,7 +406,7 @@ cell_on :: proc(o: ^Organism, name: string) -> (said, problem: string) {
 		if mine {
 			vcs.commit(cell_named(o, name).folder, "turned on")
 			if parts := without_example(cell_named(o, name)); parts != "" && bundled_named(name) == nil {
-				unsaid = fmt.tprintf("What it does was not checked for %s: no example in cell.json says what they are to answer", parts)
+				unsaid = fmt.tprintf("What it does was not checked for %s: no example%s says what they are to answer", parts, " in cell.json" if !cell_named(o, name).typed else "")
 			}
 		}
 		said = fmt.aprintf("%s is on%s%s", name, with_line(unsaid), with_line(seal(o, fmt.tprintf("%s turned on", name))))
@@ -513,17 +517,9 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	if err := os.make_directory(folder); err != nil {
 		return "", fmt.aprintf("%s cannot be made: %v", folder, err)
 	}
-	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, "{\n  \"name\": ")
-	wire.quote(&b, name)
-	strings.write_string(&b, ",\n  \"description\": ")
-	wire.quote(&b, strings.trim_space(about))
-	word, _ := strings.replace_all(name, "-", "_", context.temp_allocator)
-	fmt.sbprintf(&b, ",\n  \"depends_on\": [],\n  \"settings\": {{}},\n  \"tools\": {{}},\n  \"commands\": {{\"%s\": \"Says where it keeps its files\"}},\n  \"on\": [],\n  \"every\": {{}},\n  \"examples\": []\n}}\n", word)
-	source := fmt.tprintf("// %s\npackage %s\n\nimport \"nodecode:cell\"\nimport \"nodecode:nc\"\n\ncommand_%s :: proc(args: string) -> cell.Answer {{\n\treturn nc.data()\n}}\n", strings.trim_space(about), word, word)
-	if problem = write_atomically(fmt.tprintf("%s/cell.json", folder), strings.to_string(b)); problem == "" {
-		problem = write_atomically(fmt.tprintf("%s/%s.odin", folder, word), source)
-	}
+	word := strings.trim_suffix(main_file(name), ".odin")
+	source := fmt.tprintf("// %s\npackage %s\n\nimport \"nodecode:cell\"\nimport \"nodecode:nc\"\n\n// Says where it keeps its files.\n@(command = \"%s\")\nkeeps_at :: proc() -> cell.Answer {{\n\treturn nc.data()\n}}\n", plain_line(strings.trim_space(about)), word, word)
+	problem = write_atomically(fmt.tprintf("%s/%s.odin", folder, word), source)
 	if problem == "" {
 		problem = set_off(o, name, true)
 	}
@@ -538,7 +534,7 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	c := read_cell(o, name)
 	c.state = .Off
 	put_cell(o, c)
-	return fmt.aprintf("%s has cell.json and %s.odin. List its parts and examples in cell.json, then nc.cell_on(\"%s\") writes the form of each part for you to fill in. nc.help(\"cells\") says what a cell can do.%s", folder, word, name, with_line(warning)), ""
+	return fmt.aprintf("%s has %s.odin. Write what the cell is to do there as procedures, and nc.cell_on(\"%s\") turns it on. nc.help(\"cells\") says how.%s", folder, word, name, with_line(warning)), ""
 }
 
 // cell_port begins one from the folder of a cell of the Lisp build: what it
@@ -632,14 +628,93 @@ use :: proc(seat: ^Seat, tool, arguments: string) -> (text: string, known: bool)
 			return
 		}
 	}
-	if why := unfit(c, tool, arguments); why != "" {
+	given, why := fitted(c, tool, arguments)
+	if why != "" {
 		return fmt.aprintf("ERROR, not run: %s", why), true
 	}
+	if act := act_of_tool(c, tool, given); act != nil {
+		name = fmt.tprintf("%s%s", ACT_PREFIX, act.name)
+		given = whole_call(act, wire.object(wire.parse(given) or_else nil))
+	}
 	ok: bool
-	if text, ok = called(seat, c.module, c, name, arguments, TOOL_LIMIT); !ok {
+	if text, ok = called(seat, c.module, c, name, given, TOOL_LIMIT); !ok {
 		return fmt.aprintf("ERROR: %s", text), true
 	}
-	return clipped(hidden(text)), true
+	said := read_outcome(text)
+	if said.wrong || said.prompt != "" || said.session != "" {
+		return fmt.aprintf("ERROR: %s", hidden(said.text) if said.wrong else "that is an answer for a person's command, and no text"), true
+	}
+	return clipped(hidden(said.text)), true
+}
+
+@(private)
+act_of_tool :: proc(c: ^Cell, tool, arguments: string) -> ^Act {
+	given, _ := wire.parse(arguments, false, context.temp_allocator)
+	for &a in c.acts {
+		if a.tool == tool && (a.action == "" || a.action == wire.str(given, "action")) {
+			return &a
+		}
+	}
+	return nil
+}
+
+// Outcome is what a cell's command came to.
+Outcome :: struct {
+	// What its person reads.
+	text:    string,
+	wrong:   bool,
+	// A turn it wants begun, and what the model is told ahead of that.
+	prompt:  string,
+	facts:   string,
+	// The session it leads to.
+	session: string,
+}
+
+// read_outcome reads the mark that `cell.tell` puts ahead of an answer.
+@(private)
+read_outcome :: proc(said: string) -> (o: Outcome) {
+	if said == "" {
+		return
+	}
+	switch said[0] {
+	case '-':
+		return {text = said[1:], wrong = true}
+	case '>', '@':
+		v, _ := wire.parse(said[1:])
+		if said[0] == '@' {
+			return {text = wire.str(v, "text"), session = wire.str(v, "session")}
+		}
+		return {prompt = wire.str(v, "text"), facts = wire.str(v, "facts")}
+	}
+	return {text = said[1:]}
+}
+
+// command runs a slash command that the layer or a cell has.
+command :: proc(seat: ^Seat, name, line: string) -> Outcome {
+	o := seat.organism
+	whole := fmt.tprintf("%s%s", COMMAND_PREFIX, name)
+	c: ^Cell
+	{
+		sync.guard(&o.lock)
+		if !has(o, whole) {
+			c = offering(o, whole)
+		}
+	}
+	if c == nil {
+		text, _ := call(seat, whole, line)
+		return {text = text}
+	}
+	part, argument := whole, line
+	if c.typed {
+		act: ^Act
+		problem: string
+		if act, argument, problem = spoken_to(c, name, line); problem != "" {
+			return {text = problem, wrong = true}
+		}
+		part = fmt.tprintf("%s%s", ACT_PREFIX, act.name)
+	}
+	said, ok := called(seat, c.module, c, part, argument, CALL_LIMIT)
+	return read_outcome(said) if ok else {text = said, wrong = true}
 }
 
 @(private)
@@ -759,6 +834,9 @@ turn_ended :: proc(seat: ^Seat, turn: string) -> (warnings: []string) {
 
 Command :: struct {
 	name, about: string,
+	// What may stand behind it, and the first words among that, each with what it does.
+	hint:        string,
+	words:       [][2]string,
 }
 
 // commands is what the layer and the cells add to a person's, without its slash.
@@ -767,7 +845,7 @@ commands :: proc(o: ^Organism) -> []Command {
 	found := make([dynamic]Command)
 	for name in o.names {
 		if strings.has_prefix(name, COMMAND_PREFIX) {
-			append(&found, Command{strings.clone(name[len(COMMAND_PREFIX):]), "a command the agent keeps"})
+			append(&found, Command{name = strings.clone(name[len(COMMAND_PREFIX):]), about = "a command the agent keeps"})
 		}
 	}
 	for c in o.cells {
@@ -775,7 +853,10 @@ commands :: proc(o: ^Organism) -> []Command {
 			if c.state != .On || !strings.has_prefix(name, COMMAND_PREFIX) || has(o, name) {
 				continue
 			}
-			append(&found, Command{strings.clone(name[len(COMMAND_PREFIX):]), strings.clone(wire.str(c.manifest, "commands", name[len(COMMAND_PREFIX):]))})
+			word := name[len(COMMAND_PREFIX):]
+			made := Command{name = strings.clone(word), about = strings.clone(wire.str(c.manifest, "commands", word))}
+			made.hint, made.words = words_of(c, word)
+			append(&found, made)
 		}
 	}
 	return found[:]
@@ -825,8 +906,8 @@ cells :: proc(o: ^Organism) -> (found: []Cell_Row, problem: string) {
 		append(&rows, row_of(o, name))
 	}
 	for b in BUNDLED {
-		if manifest, found := offered(o, b); found {
-			append(&rows, Cell_Row{name = b.name, about = strings.clone(wire.str(manifest, "description")), state = "off", origin = "comes with nodecode"})
+		if about, found := offered(o, b); found {
+			append(&rows, Cell_Row{name = b.name, about = about, state = "off", origin = "comes with nodecode"})
 		}
 	}
 	slice.sort_by(rows[:], proc(a, b: Cell_Row) -> bool {return a.name < b.name})
@@ -907,8 +988,8 @@ cell_text :: proc(o: ^Organism, name: string) -> string {
 	sync.guard(&o.lock)
 	if !slice.contains(cell_names(o), name) {
 		if b := bundled_named(name); b != nil {
-			if manifest, found := offered(o, b^); found {
-				return fmt.aprintf("%s: %s\noff, comes with nodecode. /cells %s on turns it on", name, wire.str(manifest, "description"), name)
+			if about, found := offered(o, b^); found {
+				return fmt.aprintf("%s: %s\noff, comes with nodecode. /cells %s on turns it on", name, about, name)
 			}
 		}
 		return fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
@@ -934,6 +1015,11 @@ cell_text :: proc(o: ^Organism, name: string) -> string {
 	}
 	if len(c.depends) > 0 {
 		fmt.sbprintf(&b, "\nneeds %s", strings.join(c.depends, ", ", context.temp_allocator))
+	}
+	for each in c.names {
+		if lines := usage(c, each[len(COMMAND_PREFIX):]) if strings.has_prefix(each, COMMAND_PREFIX) else ""; lines != "" {
+			fmt.sbprintf(&b, "\n%s", lines)
+		}
 	}
 	if c.declared != "" {
 		fmt.sbprintf(&b, "\nits generated types are in %s", declared_file(o, name))

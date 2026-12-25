@@ -124,7 +124,16 @@ in_words :: proc(c: ^Cell) -> string {
 		}
 	}
 	headed := false
+	for &a in c.acts {
+		if a.command != "" {
+			section(&b, "You can type", &headed)
+			fmt.sbprintf(&b, "  %s\n", usage_of(&a))
+		}
+	}
 	for name in sorted_keys(wire.at(m, "commands")) {
+		if c.typed {
+			break
+		}
 		section(&b, "You can type", &headed)
 		fmt.sbprintf(&b, "  /%s: %s\n", name, plain_line(wire.str(m, "commands", name)))
 	}
@@ -161,24 +170,18 @@ in_words :: proc(c: ^Cell) -> string {
 		fmt.sbprintf(&b, "  %s%s%s\n", key, ", a secret" if secret else "", ", which it needs" if must else "")
 	}
 	headed = false
-	for each, i in wire.array(m, "examples") {
+	for x in c.examples {
 		section(&b, "It is turned on only when", &headed)
-		x := c.examples[i]
-		call := wire.at(each, "call")
-		switch {
-		case x.name == ON_CALL:
-			fmt.sbprintf(&b, "  before %s: ", call_in_words(wire.str(call, "tool"), wire.at(call, "arguments")))
+		if x.name == ON_CALL {
+			fmt.sbprintf(&b, "  before %s: ", x.told)
 			if x.want == "" {
 				strings.write_string(&b, "lets it run\n")
 			} else {
 				fmt.sbprintf(&b, "stops it with %q\n", x.want)
 			}
 			continue
-		case strings.has_prefix(x.name, COMMAND_PREFIX):
-			fmt.sbprintf(&b, "  %s", plain_line(x.shown))
-		case:
-			fmt.sbprintf(&b, "  %s", call_in_words(wire.str(each, "tool"), call))
 		}
+		fmt.sbprintf(&b, "  %s", x.told)
 		switch {
 		case x.wrong:
 			fmt.sbprintf(&b, ": refuses with %q\n", x.want)
@@ -206,6 +209,10 @@ unproven :: proc(c: ^Cell) -> []string {
 		}
 		what := p.name
 		switch {
+		case p.act != nil && p.act.command != "":
+			what = fmt.tprintf("/%s", p.act.command)
+		case p.act != nil:
+			what = strings.trim_space(fmt.tprintf("%s %s", p.tool, p.action))
 		case p.tool != "":
 			what = fmt.tprintf("%s %s", p.tool, p.action)
 		case strings.has_prefix(p.name, TOOL_PREFIX):

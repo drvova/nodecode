@@ -92,19 +92,36 @@ bundled_named :: proc(name: string) -> ^Bundled {
 	return nil
 }
 
-// offered is one that was not brought yet, as a person reads of it. Channels are
-// listed with the channels.
+// offered is what one is for that was not brought yet. Channels are listed with
+// the channels.
 @(private)
-offered :: proc(o: ^Organism, b: Bundled) -> (manifest: wire.Value, found: bool) {
+offered :: proc(o: ^Organism, b: Bundled) -> (about: string, found: bool) {
 	if b.channel || os.exists(fmt.tprintf("%s/%s", o.cells_folder, b.name)) {
 		return
 	}
 	for file in b.files {
 		if file.name == "cell.json" {
-			return wire.parse(string(file.data), false, context.temp_allocator)
+			manifest, _ := wire.parse(string(file.data), false, context.temp_allocator)
+			return strings.clone(wire.str(manifest, "description")), true
+		}
+	}
+	for file in b.files {
+		if file.name == main_file(b.name) {
+			return sentence_of(string(file.data)), true
 		}
 	}
 	return
+}
+
+// about_in is what the cell in a folder says it is for.
+@(private)
+about_in :: proc(o: ^Organism, name: string) -> (about: string) {
+	if !os.exists(fmt.tprintf("%s/%s/cell.json", o.cells_folder, name)) {
+		about, _ = sentence_in(fmt.tprintf("%s/%s", o.cells_folder, name), name)
+		return
+	}
+	manifest, _ := home.read_settings({root = o.cells_folder}, fmt.tprintf("%s/cell.json", name), false)
+	return wire.str(manifest, "description")
 }
 
 // cells_in lists a home's cells and those that come with the program, by name and
@@ -116,12 +133,11 @@ cells_in :: proc(root: string) -> []Cell_Row {
 	rows := make([dynamic]Cell_Row)
 	names, _ := cells_there(&o)
 	for name in names {
-		manifest, _ := home.read_settings({root = o.cells_folder}, fmt.tprintf("%s/cell.json", name), false)
-		append(&rows, Cell_Row{name = name, about = wire.str(manifest, "description")})
+		append(&rows, Cell_Row{name = name, about = about_in(&o, name)})
 	}
 	for b in BUNDLED {
-		if manifest, found := offered(&o, b); found {
-			append(&rows, Cell_Row{name = b.name, about = wire.str(manifest, "description")})
+		if about, found := offered(&o, b); found {
+			append(&rows, Cell_Row{name = b.name, about = about})
 		}
 	}
 	return rows[:]

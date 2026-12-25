@@ -145,7 +145,7 @@ command_shop :: proc(args: string) -> cell.Answer {
 		testing.expect(t, strings.contains(why, bad[1]), why)
 	}
 	testing.expect_value(t, configured(o, root, fmt.tprintf(`"key_file": %q, "note": null`, key_file)), "")
-	said, _ := call(seat, "command_shop", "")
+	said := command(seat, "shop", "").text
 	testing.expect_value(t, said, `3 ["a", "b"] s3cret true 1`)
 	// Nobody else is told a secret.
 	testing.expect(t, !strings.contains(cell_text(o, "shop"), "s3cret") && strings.contains(cell_text(o, "shop"), "cells.shop.key = (set)"), cell_text(o, "shop"))
@@ -337,7 +337,7 @@ till_total :: proc() -> cell.Answer { return fmt.tprint(total) }
 	testing.expect_value(t, said, "till is on\nWhat it does was not checked for command_till: no example in cell.json says what they are to answer")
 	// What the examples did is not there: neither the variables nor the data.
 	seat := sit(o, root)
-	answer, _ := call(seat, "command_till", "")
+	answer := command(seat, "till", "").text
 	testing.expect_value(t, answer, "0 false")
 	// One that no longer does what it is to does not take its place.
 	said = turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, set))
@@ -486,8 +486,7 @@ command_wait :: proc(args: string) -> cell.Answer {
 	o, seat, problem := launch(t, root, "caller", `{"name":"caller","description":"Calls.","commands":{"get":"g","socket":"s","listen":"l","wait":"w"}}`, SOURCE, `{}`)
 	testing.expect_value(t, problem, "")
 	ask :: proc(seat: ^Seat, name: string, site: ^Site, path: string) -> string {
-		said, _ := call(seat, name, fmt.tprintf("http://127.0.0.1:%d%s", port_of(site), path))
-		return said
+		return command(seat, strings.trim_prefix(name, COMMAND_PREFIX), fmt.tprintf("http://127.0.0.1:%d%s", port_of(site), path)).text
 	}
 	testing.expect_value(t, ask(seat, "command_get", site, "/a"), `200 plain "a\n\nb\x00" `)
 	testing.expect(t, strings.contains(site.heard[0], "Authorization: k"), site.heard[0])
@@ -514,7 +513,7 @@ command_wait :: proc(args: string) -> cell.Answer {
 	waiter := Waiter{seat, file}
 	other := thread.create_and_start_with_poly_data(&waiter, proc(w: ^Waiter) {
 		context.allocator = runtime.heap_allocator()
-		call(w.seat, "command_wait", w.file)
+		command(w.seat, "wait", w.file)
 	})
 	time.sleep(200 * time.Millisecond)
 	started := time.tick_now()

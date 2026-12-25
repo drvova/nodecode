@@ -62,19 +62,34 @@ SLASHES := []Slash{
 list_commands :: proc(g: ^Gateway, folder: string) -> Answer {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"commands":[`)
-	add :: proc(b: ^strings.Builder, name, about: string, moves: bool) {
+	add :: proc(b: ^strings.Builder, c: organism.Command, moves: bool) {
 		wire.comma(b)
 		strings.write_byte(b, '{')
-		wire.str_member(b, "name", name)
-		wire.str_member(b, "description", about)
+		wire.str_member(b, "name", c.name)
+		wire.str_member(b, "description", c.about)
 		wire.raw_member(b, "moves", "true" if moves else "false")
+		if c.hint != "" {
+			wire.str_member(b, "hint", c.hint)
+		}
+		if len(c.words) > 0 {
+			wire.member(b, "words")
+			strings.write_byte(b, '[')
+			for word in c.words {
+				wire.comma(b)
+				strings.write_byte(b, '{')
+				wire.str_member(b, "word", word[0])
+				wire.str_member(b, "description", word[1])
+				strings.write_byte(b, '}')
+			}
+			strings.write_byte(b, ']')
+		}
 		strings.write_byte(b, '}')
 	}
 	for s in SLASHES {
-		add(&b, s.name, s.about, s.moves)
+		add(&b, {name = s.name, about = s.about}, s.moves)
 	}
 	for c in organism.commands(g.body) {
-		add(&b, c.name, c.about, false)
+		add(&b, c, false)
 	}
 	for w in written(g.root, folder) {
 		wire.comma(&b)
@@ -217,8 +232,7 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil, id := "")
 			}
 			return rejected("unknown_command", fmt.tprintf("there is no /%s", name))
 		}
-		said, _ := organism.call(live.seat, command, args)
-		return answered(said)
+		return came_to(live, organism.command(live.seat, name, args), id)
 	}
 
 	if !at_rest(live) {
@@ -300,6 +314,15 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil, id := "")
 	case:
 		unreachable()
 	}
+}
+
+// came_to does what a cell's command answered with.
+@(private)
+came_to :: proc(live: ^Live, said: organism.Outcome, id: string) -> Answer {
+	if said.prompt == "" {
+		return answered(said.text, said.session)
+	}
+	return enqueue(live, said.prompt, command = id, facts = said.facts)
 }
 
 // moved reads the conversation again after the head moved, and says what came of the files.

@@ -798,24 +798,20 @@ release :: proc(e: ^Eval) {
 	e.output, e.under_way, e.seen = {}, {}, 0
 }
 
-// call runs a command or hook of the layer, else of a cell. ok is false, with
-// the reason as text, when there is none by that name or it did not return.
+// call runs a command or hook of the layer. ok is false, with the reason as text,
+// when there is none by that name or it did not return.
 call :: proc(seat: ^Seat, name, arg: string) -> (text: string, ok: bool) {
 	o := seat.organism
 	module: Module
-	cell: ^Cell
 	{
 		sync.guard(&o.lock)
-		if has(o, name) {
-			module = o.active
-			knowledge.note_use(o.ledger, "call", "", name)
-		} else if cell = offering(o, name); cell != nil {
-			module = cell.module
-		} else {
+		if !has(o, name) {
 			return fmt.aprintf("nothing kept is named %s", name), false
 		}
+		module = o.active
+		knowledge.note_use(o.ledger, "call", "", name)
 	}
-	return called(seat, module, cell, name, arg, CALL_LIMIT)
+	return called(seat, module, nil, name, arg, CALL_LIMIT)
 }
 
 @(private)

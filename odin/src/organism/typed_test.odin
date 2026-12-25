@@ -1,0 +1,288 @@
+package organism
+
+import "base:runtime"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+
+@(private = "file")
+JOBS :: `// Runs jobs. Second sentence.
+package jobs
+
+import "core:fmt"
+import "core:strings"
+import "core:time"
+import "nodecode:cell"
+import "nodecode:nc"
+
+Often :: enum {Hourly, Twice_A_Day}
+
+MOST :: 7
+
+Rule :: struct {
+	id:    string,
+	gated: bool,
+}
+
+Settings :: struct {
+	failures: int      ` + "`" + `default:"3" minimum:"1" doc:"in a row that pause a job"` + "`" + `,
+	often:    Often    ` + "`" + `default:"twice_a_day" doc:"how often one runs"` + "`" + `,
+	key:      string   ` + "`" + `secret:"yes" env:"NC_JOBS_KEY" doc:"from jobs.example"` + "`" + `,
+	folders:  []string ` + "`" + `doc:"where"` + "`" + `,
+	rules:    []Rule   ` + "`" + `doc:"yours"` + "`" + `,
+	pause:    int      ` + "`" + `default:"3600" minimum:"1" doc:"seconds between looks"` + "`" + `,
+}
+
+// What the tool is for.
+// id: which job
+@(tool = "jobs")
+ABOUT :: "Keeps jobs. " +
+	"Use it for what is to be done later."
+
+names: [dynamic]string
+
+@(on = "start")
+begin :: proc() {
+	clear(&names)
+}
+
+// Lists the jobs, the newest last.
+// Shown to whoever asks.
+// example: -> nothing
+@(command = "jobs", tool = "jobs list")
+list :: proc() -> cell.Answer {
+	s := cell.settings(Settings)
+	return fmt.tprintf("%s; %d %v %d %v", strings.join(names[:], " ", context.temp_allocator) if len(names) > 0 else "nothing", s.failures, s.often, len(s.folders), s.rules)
+}
+
+// Adds a job.
+// name: what it is called
+// days (1..30): how long it stays,
+//   from now
+// prompt: what is done
+// example: "tea time" days=2 make tea -> tea time Hourly 2
+// wrong: tea often=99 -> often must be hourly or twice_a_day
+@(command = "jobs add", tool = "jobs add")
+add_job :: proc(name: string, often := Often.Hourly, days: Maybe(int) = nil, wait := 5 * time.Minute, prompt := "") -> cell.Answer {
+	append(&names, strings.clone(name))
+	return fmt.tprintf("%s %v %d %v %s", name, often, days.? or_else MOST, wait, prompt)
+}
+
+// Stops one.
+// wrong: none -> no job
+@(command = "jobs stop", tool = "jobs stop")
+stop :: proc(id: string, count := MOST) -> cell.Answer {
+	return cell.wrong("no job %s, of %d", id, count)
+}
+
+// Asks the model.
+@(command = "jobs ask")
+ask :: proc(question: string) -> cell.Answer {
+	return cell.prompt(fmt.tprintf("/jobs ask %s", question), "facts")
+}
+
+// Leads there.
+@(command = "leave")
+leave :: proc() -> cell.Answer {
+	return cell.go("s-1", "gone")
+}
+
+// Counts texts.
+@(tool = "count_all")
+count_all :: proc(texts: []string, rules: []Rule = nil, any_json: wire.Value = nil) -> cell.Answer {
+	return fmt.tprintf("%d %v", len(texts), rules)
+}
+
+@(every = "pause")
+look :: proc() {}
+
+// example: eval {"run": "rob()"} -> no robbing
+// example: eval {"run": "x"} ->
+@(on = "call")
+judge :: proc(call: cell.Call) -> string {
+	return "no robbing" if strings.contains(call.arguments, "rob") else ""
+}
+
+// tell has nothing to do with nodecode.
+tell :: proc() { nc.print("x") }
+`
+
+@(private = "file")
+launched :: proc(root, name, source: string) -> (o: ^Organism, seat: ^Seat, problem: string) {
+	o, _, _ = create(root)
+	start_cells(o, {request = alone})
+	written(o, name, source)
+	_, problem = cell_on(o, name)
+	return o, sit(o, root), problem
+}
+
+@(private = "file")
+written :: proc(o: ^Organism, name, source: string) {
+	os.make_directory(fmt.tprintf("%s/%s", o.cells_folder, name))
+	_ = os.write_entire_file(fmt.tprintf("%s/%s/%s.odin", o.cells_folder, name, name), source)
+}
+
+// The procedures alone say what the cell is, to the model, the operator and the host.
+@(test)
+a_cell_is_its_procedures :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	source, _ := strings.replace_all(JOBS, `import "nodecode:nc"`, "import \"nodecode:nc\"\nimport \"nodecode:wire\"")
+	o, seat, problem := launched(root, "jobs", source)
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	c := cell_named(o, "jobs")
+	testing.expect_value(t, c.about, "Runs jobs")
+	testing.expect_value(t, strings.join(c.names, " "), "on_start every_look on_call tool_jobs command_jobs command_leave tool_count_all")
+	testing.expect_value(t, usage(c, "jobs"), `/jobs: Lists the jobs, the newest last
+/jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job
+/jobs stop ID [COUNT]: Stops one
+/jobs ask QUESTION: Asks the model`)
+	for tool in tools(o) {
+		switch tool.name {
+		case "jobs":
+			testing.expect_value(t, tool.about, "Keeps jobs. Use it for what is to be done later.")
+			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"action":{"enum":["add","list","stop"],"type":"string"},"count":{"default":7,"description":"for stop","type":"integer"},"days":{"description":"for add: how long it stays, from now","maximum":30,"minimum":1,"type":"integer"},"id":{"description":"for stop (needed): which job","type":"string"},"name":{"description":"for add (needed): what it is called","type":"string"},"often":{"default":"hourly","description":"for add","enum":["hourly","twice_a_day"],"type":"string"},"prompt":{"description":"for add: what is done","type":"string"},"wait":{"default":"5m","description":"for add","pattern":"^[0-9]+(ms|s|m|h)$","type":"string"}},"required":["action"],"type":"object"}`)
+		case "count_all":
+			testing.expect_value(t, tool.about, "Counts texts.")
+			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"any_json":{},"rules":{"items":{"additionalProperties":false,"properties":{"gated":{"type":"boolean"},"id":{"type":"string"}},"type":"object"},"type":"array"},"texts":{"items":{"type":"string"},"type":"array"}},"required":["texts"],"type":"object"}`)
+		}
+	}
+	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), `{"cells": {"jobs": {"often": "hourly", "folders": ["a", "b"], "rules": [{"id": "x"}]}}}`)
+	for each in ([][2]string {
+		{"", "nothing; 3 Hourly 2 [Rule{id = \"x\", gated = false}]"},
+		{"add tea", "tea Hourly 7 5m0s "},
+		{`ADD "tea time" often=twice_a_day wait=30s 'don't' do=it  now`, "tea time Twice_A_Day 7 30s 'don't' do=it  now"},
+		{"add tea prompt=x days=3", "tea Hourly 3 5m0s x"},
+		{"add", "name is missing\n/jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job"},
+		{"add tea often=sometimes", "often must be hourly or twice_a_day, not sometimes\n/jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job"},
+		{"add tea days=99", "days must be at most 30\n/jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job"},
+		{"add tea days=x", "days must be a whole number, not x\n/jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job"},
+		{"add tea wait=soon", "wait must be a time such as 30s, 5m or 1h, not soon\n/jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job"},
+		{"stop a", "no job a, of 7"},
+		{"stop a 2 more", "\"more\" is more than it takes\n/jobs stop ID [COUNT]: Stops one"},
+	}) {
+		testing.expect_value(t, command(seat, "jobs", each[0]).text, each[1])
+	}
+	lost := command(seat, "jobs", "dance now")
+	testing.expect(t, lost.wrong && strings.has_prefix(lost.text, "there is no /jobs dance now\n/jobs: Lists"), lost.text)
+	testing.expect_value(t, command(seat, "jobs", "ask why?"), Outcome{prompt = "/jobs ask why?", facts = "facts"})
+	testing.expect_value(t, command(seat, "leave", ""), Outcome{text = "gone", session = "s-1"})
+	for each in ([][3]string {
+		{"jobs", `{"action":"add","name":"a","days":null,"prompt":"p"}`, "a Hourly 7 5m0s p"},
+		{"jobs", `{"action":"add"}`, "ERROR, not run: action add: name is missing"},
+		{"jobs", `{"action":"add","name":"a","wait":"soon"}`, "ERROR, not run: action add: wait must be a time such as 30s, 5m or 1h"},
+		{"jobs", `{"action":"add","name":"a","days":31}`, "ERROR, not run: action add: days must be at most 30"},
+		{"count_all", `{"texts":["a","b"],"rules":[{"id":"r","gated":true}]}`, "2 [Rule{id = \"r\", gated = true}]"},
+		{"count_all", `{"texts":[],"rules":[{"name":"r"}]}`, "ERROR, not run: rules[0].name is not known here; there is gated, id"},
+	}) {
+		answer, _ := use(seat, each[0], each[1])
+		testing.expect_value(t, answer, each[2])
+	}
+	for offered in commands(o) {
+		if offered.name == "jobs" {
+			testing.expect_value(t, len(offered.words), 3)
+			testing.expect_value(t, offered.words[0], [2]string{"add", "Adds a job"})
+			testing.expect_value(t, offered.about, "Lists the jobs, the newest last")
+		}
+	}
+	testing.expect_value(t, in_words(c), `Runs jobs
+
+You can type
+  /jobs: Lists the jobs, the newest last
+  /jobs add NAME [often=hourly|twice_a_day] [days=N] [wait=30s] [PROMPT]: Adds a job
+  /jobs stop ID [COUNT]: Stops one
+  /jobs ask QUESTION: Asks the model
+  /leave: Leads there
+
+I can use
+  count_all (any_json, rules, texts)
+  jobs add (days, name, often, prompt, wait)
+  jobs list
+  jobs stop (count, id)
+
+By itself
+  looks at every tool call before it runs, and may stop it
+  look, every pause
+
+You can set
+  failures
+  folders
+  key, a secret
+  often
+  pause
+  rules
+
+It is turned on only when
+  /jobs: says "nothing"
+  /jobs add "tea time" days=2 make tea: says "tea time Hourly 2"
+  /jobs add tea often=99: refuses with "often must be hourly or twice_a_day"
+  /jobs stop none: refuses with "no job"
+  before eval, run rob(): stops it with "no robbing"
+  before eval, run x: lets it run
+
+Nothing checks
+  look, which goes by the clock
+  /jobs ask
+  /leave
+  count_all`)
+
+	// It is not asked of the compiler again until a file of it changes.
+	kept := o.compiler
+	o.compiler = "/nowhere"
+	again := read_cell(o, "jobs")
+	testing.expect(t, again.problem == "" && again.key == c.key, again.problem)
+	o.compiler = kept
+}
+
+// What a declaration cannot serve is refused with its place and what to write.
+@(test)
+a_declaration_that_cannot_serve_is_refused :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, _, _ := create(root)
+	HEAD :: "// Does x.\npackage x\nimport \"nodecode:cell\"\nimport \"core:time\"\n_ :: time.Second\n_ :: cell.wrong\n"
+	for each in ([][2]string {
+		{"package x\n", "x.odin needs a comment above its package line"},
+		{HEAD + "command_x :: proc() {}\n", `x.odin(7): nothing calls command_x. Without a cell.json a procedure is a part of the cell by its attribute, here @(command = "x")`},
+		{HEAD + "@(command = \"x\") a :: proc() -> cell.Answer { return \"\" }\n", "x.odin(7): a needs a comment above it that says what it does"},
+		{HEAD + "// A.\n@(command = \"x\") a :: proc() {}\n", "x.odin(8): a must answer with one cell.Answer, or a string"},
+		{HEAD + "// A.\n@(command = \"x\") a :: proc(at: ^int) -> cell.Answer { return \"\" }\n", "x.odin(8): at of a: there are no words for its type. Use string"},
+		{HEAD + "// A.\n@(command = \"x\") a :: proc(at: map[string]int) -> cell.Answer { return \"\" }\n", "x.odin(8): at of a: there are no words for its type"},
+		{HEAD + "// A.\n@(command = \"x\") a :: proc(n := len(\"abc\")) -> cell.Answer { return \"\" }\n", `x.odin(8): n of a: its default, len("abc"), must be a literal of its type`},
+		{HEAD + "// A.\n// m: what\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { return \"\" }\n", `x.odin(9): the comment says what "m" is, and there is no parameter of that name`},
+		{HEAD + "// A.\n// example: 3\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { return \"\" }\n", `x.odin(9): "example: 3" needs what it is to answer`},
+		{HEAD + "// A.\n// example: b -> c\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { return \"\" }\n", `x.odin(9): the example "/x b": n must be a whole number, not b`},
+		{HEAD + "// A.\n@(command = \"x\") a :: proc() -> cell.Answer { return \"\" }\n// B.\n@(command = \"x\") b :: proc() -> cell.Answer { return \"\" }\n", "x.odin(10): a and b are both /x"},
+		{HEAD + "// A.\n@(tool = \"x go\") a :: proc() -> cell.Answer { return \"\" }\n", `the tool x has actions, and nothing says what it is for: @(tool = "x") NAME :: "what`},
+		{HEAD + "@(tool = \"x\") A :: \"a\"\n", `the tool x has a description, and no procedure with @(tool = "x ACTION")`},
+		{HEAD + "@(tool = \"x\") A :: \"a\"\n// A.\n@(tool = \"x go\") a :: proc(n: int) -> cell.Answer { return \"\" }\n// B.\n@(tool = \"x by\") b :: proc(n: string) -> cell.Answer { return \"\" }\n", "x.actions.go.n is not what another action's n is"},
+		{HEAD + "@(on = \"noon\") a :: proc() {}\n", `x.odin(7): there is no event "noon", but start, run`},
+		{HEAD + "@(on = \"turn\") a :: proc() {}\n", "x.odin(7): a must be proc(turn: cell.Turn)"},
+		{HEAD + "@(on = \"turn\") a :: proc(t: cell.Turn) {}\n@(on = \"turn\") b :: proc(t: cell.Turn) {}\n", "x.odin(8): a and b are both for turn"},
+		{HEAD + "@(every = \"soon\") a :: proc() {}\n", "every.a must be a time like"},
+		{HEAD + "@(every = \"5s\") a :: proc() {}\n@(on = \"run\") b :: proc() {}\n", "it has both an every and an on run"},
+		{HEAD + "@(every = \"5s\", private) a :: proc() {}\n", "x.odin(7): it is private, so nodecode cannot call it"},
+		{HEAD + "Settings :: struct { a: int }\n", "x.odin(7): the setting a needs a doc"},
+		{HEAD + "Settings :: struct { a: int `default:\"b\" doc:\"d\"` }\n", "x.odin(7): Settings.a: default:\"b\" is not JSON"},
+		{HEAD + "Settings :: struct { a: int `defualt:\"3\" doc:\"d\"` }\n", "x.odin(7): Settings.a: its tag says defualt, and a tag can say default, doc"},
+		{HEAD + "Settings :: struct { a: enum {B, C} `doc:\"d\"` }\n", "x.odin(7): Settings.a: without a default nothing would tell"},
+		{HEAD + "// A.\n@(comand = \"x\") a :: proc() -> cell.Answer { return \"\" }\n", "x/x.odin(8:"},
+		{HEAD + "// A.\n@(command = \"x\") a :: proc() -> cell.Answer { return 3 }\n", "x/x.odin(8:"},
+	}) {
+		written(o, "x", each[0])
+		c := read_cell(o, "x")
+		testing.expect(t, strings.contains(c.problem, each[1]), fmt.tprintf("%s\n   for %s", c.problem, each[0]))
+		drop_cell(c)
+	}
+	// Signatures alone are enough to agree on.
+	written(o, "x", HEAD + "// Says a.\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { unimplemented() }\n")
+	c := read_cell(o, "x")
+	defer drop_cell(c)
+	testing.expect_value(t, c.problem, "")
+	testing.expect_value(t, strings.join(c.unwritten, " "), "a")
+	testing.expect_value(t, in_words(c), "Does x\n\nYou can type\n  /x N: Says a\n\nNothing checks\n  /x")
+}

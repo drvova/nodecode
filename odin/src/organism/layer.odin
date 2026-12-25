@@ -286,12 +286,8 @@ build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, 
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors")
 	append(&argv, ..checks)
-	append(&argv,
-		fmt.tprintf("-out:%s", library),
-		fmt.tprintf("-collection:nodecode=%s", o.sdk),
-		fmt.tprintf("-collection:cells=%s", o.cells_folder),
-		fmt.tprintf("-collection:declared=%s", o.declared),
-	)
+	append(&argv, fmt.tprintf("-out:%s", library))
+	append(&argv, ..seen_by_cells(o))
 	r := proc_run.run({argv = argv[:], timeout = COMPILE_LIMIT, cancel = cancel}, context.temp_allocator)
 	when ODIN_OS == .Windows {
 		// The linker leaves these beside a library, for programs linked to it.
@@ -302,6 +298,29 @@ build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, 
 	if r.ending == .Exited && r.exit_code == 0 && os.exists(library) {
 		return ""
 	}
+	message := told_by_compiler(r, {work, o.cells_folder})
+	if strings.contains(message, "nc_glue.odin") {
+		// The error is in generated source, which its author never saw.
+		return fmt.aprintf("%s\n%s", message, forms)
+	}
+	return message
+}
+
+// seen_by_cells is what the compiler is told for everything built here: where
+// the packages are, and the attributes that say what a cell's procedures are for.
+@(private)
+seen_by_cells :: proc(o: ^Organism) -> []string {
+	flags := make([]string, 4, context.temp_allocator)
+	flags[0] = fmt.tprintf("-collection:nodecode=%s", o.sdk)
+	flags[1] = fmt.tprintf("-collection:cells=%s", o.cells_folder)
+	flags[2] = fmt.tprintf("-collection:declared=%s", o.declared)
+	flags[3] = CELL_FLAG
+	return flags
+}
+
+// told_by_compiler is what it said of what it did not build, with paths from the folders.
+@(private)
+told_by_compiler :: proc(r: proc_run.Result, folders: []string) -> string {
 	if r.ending == .Cancelled {
 		return strings.clone(STOPPED_EARLY)
 	}
@@ -309,14 +328,10 @@ build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, 
 		return fmt.aprintf("the compiler did not finish: %v", r.ending)
 	}
 	message := r.output
-	for folder in ([]string{work, o.cells_folder}) {
+	for folder in folders {
 		for shown in ([]string{fmt.tprintf("%s/", folder), sys.native(fmt.tprintf("%s/", folder))}) {
 			message, _ = strings.replace_all(message, shown, "", context.temp_allocator)
 		}
-	}
-	if strings.contains(message, "nc_glue.odin") {
-		// The error is in generated source, which its author never saw.
-		message = fmt.tprintf("%s\n%s", message, forms)
 	}
 	return strings.clone(strings.trim_space(message))
 }
