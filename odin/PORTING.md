@@ -434,7 +434,7 @@ stopped when the sheet closes; `r` reads again, and the comments stay on their l
 are kept for the message where the line is gone. The first 200 files are listed, with
 20,000 lines or 2 MB of them, and of the rest their counts. A lock file and one that
 `.gitattributes` calls `linguist-generated` wait closed for Enter; a binary file and a
-repository in it are named. `src/vcs/changes.odin` has it: no diff program,
+repository in it are named. `src/vcs/changes.odin` has it: no hook, diff program,
 textconv or fsmonitor of the repository runs (its clean filters do, as `git status` runs
 them), and git compares by a copy of the index, for it would write that even when asked
 for no locks.

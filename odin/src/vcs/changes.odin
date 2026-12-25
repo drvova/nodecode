@@ -10,8 +10,8 @@ import "core:strings"
 import "core:time"
 
 // What changed in a person's own repository, for them to read. Nothing here
-// writes to it, not even what git would only bring up to date; runs a program
-// the repository names for its diffs; or takes a name for an option.
+// writes to it, not even what git would only bring up to date; runs a hook, or a
+// program the repository names for its diffs; or takes a name for an option.
 
 // More files than these are counted, and past so many lines or bytes only named.
 MOST_FILES, MOST_LINES, MOST_BYTES :: 200, 20_000, 2 << 20
@@ -65,7 +65,7 @@ NO_REPOSITORY :: "there is no git repository"
 @(private)
 look :: proc(r: Repository, args: []string, limit := LIST_LIMIT, errors := false) -> proc_run.Result {
 	argv := make([dynamic]string, context.temp_allocator)
-	append(&argv, "git", "--no-pager", "--literal-pathspecs", "-C", r.top, "-c", "core.fsmonitor=", "-c", "core.quotepath=false", "-c", "core.splitIndex=false", "-c", "core.bigFileThreshold=1m", "-c", "diff.suppressBlankEmpty=false")
+	append(&argv, "git", "--no-pager", "--literal-pathspecs", "-C", r.top, "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", "-c", "core.fsmonitor=", "-c", "core.quotepath=false", "-c", "core.splitIndex=false", "-c", "core.bigFileThreshold=1m", "-c", "diff.suppressBlankEmpty=false")
 	append(&argv, ..args)
 	environment := make([dynamic]string, context.temp_allocator)
 	append(&environment, "GIT_DIR", "GIT_WORK_TREE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_LITERAL_PATHSPECS", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")

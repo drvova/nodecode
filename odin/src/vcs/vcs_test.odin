@@ -244,6 +244,39 @@ no_program_that_a_repository_names_shows_a_change :: proc(t: ^testing.T) {
 }
 
 @(test)
+to_read_runs_no_hook_and_checks_no_signature :: proc(t: ^testing.T) {
+	when ODIN_OS != .Windows {
+		context.allocator = context.temp_allocator
+		p := place(t, {"a", "1\n"}, {"touched", "as it was\n"})
+		defer os.remove_all(p.root)
+		ran := fmt.tprintf("%s/ran", p.root)
+		program := fmt.tprintf("#!/bin/sh\necho x >>'%s'\necho signed by nobody\n", ran)
+		for name in ([]string{"post-index-change", "program"}) {
+			put(p, fmt.tprintf(".git/hooks/%s", name), program)
+			os.chmod(fmt.tprintf("%s/.git/hooks/%s", p.top, name), os.Permissions_All)
+		}
+		sh(p, "config", "log.showSignature", "true")
+		sh(p, "config", "gpg.program", fmt.tprintf("%s/.git/hooks/program", p.top))
+		signed, _ := strings.replace(sh(p, "cat-file", "commit", "HEAD"), "\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n", 1)
+		put(p, ".git/signed", signed)
+		sh(p, "update-ref", "HEAD", sh(p, "hash-object", "-t", "commit", "-w", ".git/signed"))
+		time.sleep(20 * time.Millisecond)
+		put(p, "touched", "as it was\n")
+		put(p, "a", "2\n")
+		os.remove(ran)
+		p.r, _ = find_repository(p.top)
+
+		testing.expect_value(t, told(t, p), "M \"a\" +1 -1 @@ -1 +1 @@/-1/+2\n")
+		_, problem := read_states(p.r)
+		testing.expect_value(t, problem, "")
+		c, _ := comparison(p.r, "HEAD")
+		testing.expect(t, strings.has_suffix(c.about, " first") && !strings.contains(c.about, "\n"), c.about)
+		testing.expect_value(t, strings.join(subjects_of(p.r, 5), "|"), "first")
+		testing.expect(t, !os.exists(ran), "a hook or a program of the repository ran")
+	}
+}
+
+@(test)
 other_repositories_links_and_changed_kinds_are_told :: proc(t: ^testing.T) {
 	when ODIN_OS != .Windows {
 		context.allocator = context.temp_allocator
