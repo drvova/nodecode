@@ -1536,6 +1536,257 @@ def discord(run, env, root):
     checked(env, root, "discord")
 
 
+MCP_PROGRAM = r"""
+import json, os, sys, threading
+write = threading.Lock()
+def say(message):
+    with write:
+        sys.stdout.buffer.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        sys.stdout.buffer.flush()
+with open(sys.argv[1], "a") as f:
+    f.write(f"{os.getpid()}\n")
+print("a banner that is no message", flush=True)
+print("side talk", file=sys.stderr, flush=True)
+text = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+tools = [{"name": "say-back", "description": "Says it back.", "inputSchema": text}]
+tools += [{"name": f"tool{i}", "inputSchema": {"type": "object"}} for i in range(3)]
+met = []
+for line in sys.stdin:
+    message = json.loads(line)
+    method, id, params = message.get("method"), message.get("id"), message.get("params", {})
+    if method == "initialize":
+        assert params["protocolVersion"] and params["clientInfo"]["name"] == "nodecode"
+        say({"id": id, "result": {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                                  "serverInfo": {"name": "stand-in", "version": "7"}, "instructions": "Ask it nicely."}})
+    elif method == "tools/list":
+        at = int(params.get("cursor", 0))
+        more = {"nextCursor": str(at + 2)} if at + 2 < len(tools) else {}
+        say({"id": id, "result": {"tools": tools[at:at + 2], **more}})
+    elif method == "tools/call":
+        name, given = params["name"], params["arguments"]
+        def answer(text, id=id, **more):
+            say({"id": id, "result": {"content": [{"type": "text", "text": text}], **more}})
+        if name == "say-back":
+            answer(f"back: {json.dumps(given, sort_keys=True)} {os.environ.get('KEY')} {os.environ.get('NOT_ITS')}")
+        elif name == "tool0":
+            # Two meet here, and the second is answered first.
+            met.append((id, given["who"]))
+            if len(met) == 2:
+                for each, who in reversed(met):
+                    answer(f"{who} met", each)
+        elif name == "tool1":
+            # Never answered, but the next one is.
+            pass
+        elif name == "tool2":
+            if given.get("die"):
+                print("I give up: no coffee", file=sys.stderr, flush=True)
+                os._exit(3)
+            if given.get("grow"):
+                tools.append({"name": "grown", "inputSchema": {"type": "object"}})
+                say({"method": "notifications/tools/list_changed"})
+            answer("that went wrong", isError=True)
+"""
+
+
+class McpApi(http.server.BaseHTTPRequestHandler):
+    """An MCP server over streamable HTTP."""
+
+    protocol_version = "HTTP/1.1"
+    asked = []
+    sessions = []
+    # What the authorization header must say.
+    key = "Bearer sesame"
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body=b"", **headers):
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_DELETE(self):
+        McpApi.asked.append(("DELETE", self.headers["Mcp-Session-Id"]))
+        self.answer(200)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        method, session = body["method"], self.headers["Mcp-Session-Id"]
+        McpApi.asked.append((method, session))
+        if self.headers["Authorization"] != McpApi.key:
+            self.answer(500)
+        elif method == "initialize":
+            McpApi.sessions.append(f"s{len(McpApi.asked)}")
+            self.result(body, {"protocolVersion": "2025-03-26", "serverInfo": {"name": "web"}}, Mcp_Session_Id=McpApi.sessions[-1])
+        elif session != McpApi.sessions[-1] or self.headers["MCP-Protocol-Version"] != "2025-03-26":
+            self.answer(404)
+        elif method == "notifications/initialized":
+            self.answer(202)
+        elif method == "tools/list":
+            self.result(body, {"tools": [{"name": "look_up", "description": "Looks it up."}]})
+        elif body["params"]["arguments"].get("word") == "bad":
+            self.answer(400, json.dumps({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32602, "message": "no such word"}}).encode(), Content_Type="application/json")
+        else:
+            said = {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": "found " + body["params"]["arguments"]["word"]}]}}
+            events = [{"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}, said]
+            self.answer(200, "".join(f"event: message\ndata: {json.dumps(e)}\n\n" for e in events).encode(), Content_Type="text/event-stream")
+
+    def result(self, body, result, **headers):
+        self.answer(200, json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode(), Content_Type="application/json", **headers)
+
+
+def serve(handler):
+    """A stand-in's address."""
+    server = Server(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+def gone(pid):
+    """Waits for a process to end."""
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if WINDOWS:
+            if f'"{pid}"' not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], text=True, capture_output=True).stdout:
+                return True
+        elif not os.path.exists(f"/proc/{pid}"):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def mcp(run, env, root):
+    """A program and an address that speak MCP: their tools, their failures, and their ends."""
+    shutil.copytree(posixpath.join(HERE, "../cells/mcp"), posixpath.join(root, ".nodecode/odin/cells/mcp"))
+    for name, text in (("server.py", MCP_PROGRAM), ("key", "sesame\n")):
+        with open(posixpath.join(root, name), "w") as f:
+            f.write(text)
+    env.update(BROWSER="true", ITS_KEY="the-key-of-it", NOT_ITS="kept from it")
+    starts = posixpath.join(root, "starts")
+    program = {"command": sys.executable, "args": [posixpath.join(root, "server.py"), starts], "env": {"KEY": "${env:ITS_KEY}"}, "timeout_ms": 20000}
+    if WINDOWS:
+        program["env"]["PYTHONUTF8"] = "1"
+    servers = {"local": program, "web": {"url": serve(McpApi) + "/mcp", "headers": {"Authorization": "Bearer ${file:~/key}"}},
+               "wrong": {"command": "x", "timeout_ms": -1}, "none": {"command": "surely-no-such-program"}}
+    settings(root, mcp={"servers": servers})
+    term = Terminal(env, root)
+    term.until("› ")
+    done = run("cells", "mcp", "on")
+    assert done.returncode == 0, done
+    checked(env, root, "mcp")
+
+    def pids():
+        with open(starts) as f:
+            return [int(pid) for pid in f.read().split()]
+
+    def ask(terminal=term, **call):
+        terminal.say("call mcp: " + json.dumps(call))
+
+    def heard(text, terminal=term):
+        said = terminal.until(text)
+        terminal.until("› ")
+        return said
+
+    def tell(line, text):
+        term.say(line)
+        return heard(text)
+
+    # What there is, how it stands, and what the model is told of it.
+    tell("/mcp restart local", "ready, 4 tools, stand-in 7")
+    tell("/mcp restart web", "ready, 1 tool, web")
+    tell("/mcp", "timeout_ms must be")
+    tell("/mcp none", "/mcp on, off")
+    tell("/mcp restart none", "there is no program surely-no-such-program")
+    tell("/mcp tools local", "say-back(text*) Says it back.")
+    ask(action="list", server="local")
+    listed = heard("tool2")
+    assert "Ask it nicely." in listed and '"required":["text"]' in listed, listed
+    prompt = Provider.asked[-1]["messages"][0]["content"]
+    assert "- local: say-back, tool0, tool1, tool2" in prompt and "- web: look_up" in prompt and "wrong" not in prompt, prompt[-3000:]
+
+    # A call, with its secret and without what is not its own.
+    ask(server="local", tool="say_back", arguments={"text": "é", "n": [1, {"b": None}]})
+    heard('heard: back: {"n": [1, {"b": null}], "text": "\\u00e9"} the-key-of-it None')
+    ask(server="local", tool="nothing")
+    heard('has no tool "nothing"; it has say-back')
+    ask(server="else", tool="x")
+    heard('there is no MCP server "else"')
+
+    # Two at once from two conversations, answered the other way round.
+    other = Terminal(env, posixpath.join(root, ".nodecode"))
+    other.until("› ")
+    ask(server="local", tool="tool0", arguments={"who": "Ana"})
+    ask(other, server="local", tool="tool0", arguments={"who": "Bo"})
+    heard("heard: Ana met")
+    heard("heard: Bo met", other)
+
+    # A late one leaves the connection as it is, a failed one too.
+    ask(server="local", tool="tool1", timeout=1)
+    heard("no answer to tools/call within 1 s")
+    ask(server="local", tool="tool2", arguments={"grow": True})
+    heard("ERROR from the tool: that went wrong")
+    deadline = time.time() + 10
+    while True:
+        term.say("/mcp tools local")
+        if "grown" in term.until("› "):
+            break
+        assert time.time() < deadline, "a new tool was not found"
+    assert len(pids()) == 2, "it was started again"
+
+    # One that ends says its last words, and is started once more by the next call.
+    ask(server="local", tool="tool2", arguments={"die": True})
+    assert "ended with 3" in heard("I give up: no coffee")
+    tell("/mcp", "down: its program ended with 3")
+    ask(server="local", tool="say-back", arguments={"text": "again"})
+    heard('heard: back: {"text": "again"}')
+    assert len(pids()) == 3 and gone(pids()[1])
+
+    # An address: a stream, an error in a refusal, a session that is over, and one that fails.
+    ask(server="web", tool="look_up", arguments={"word": "tea"})
+    heard("heard: found tea")
+    ask(server="web", tool="look_up", arguments={"word": "bad"})
+    heard("no such word (code -32602)")
+    McpApi.sessions.append("another")
+    ask(server="web", tool="look_up", arguments={"word": "milk"})
+    heard("heard: found milk")
+    assert [method for method, _ in McpApi.asked].count("initialize") == 3, McpApi.asked
+    with open(posixpath.join(root, "key"), "w") as f:
+        f.write("a-wrong-key")
+    said = tell("/mcp restart web", "HTTP 500 from")
+    assert ("DELETE", McpApi.sessions[-1]) in McpApi.asked and "a-wrong-key" not in said, McpApi.asked
+    with open(posixpath.join(root, "key"), "w") as f:
+        f.write("sesame")
+    ask(server="web", tool="look_up", arguments={"word": "salt"})
+    heard("heard: found salt")
+
+    # Off is for good, and what goes with a server that is taken out is its program.
+    tell("/mcp off web", "web is off")
+    ask(server="web", tool="look_up", arguments={"word": "tea"})
+    heard("web is turned off")
+    last = pids()[-1]
+    settings(root, mcp={"servers": {"web": servers["web"]}})
+    tell("/mcp", "/mcp): off")
+    assert gone(last)
+
+    # Off and on, what is known of a server is told without a start of it.
+    settings(root, mcp={"servers": servers})
+    before = len(pids())
+    assert run("cells", "mcp", "off").returncode == 0 and run("cells", "mcp", "on").returncode == 0
+    tell("/mcp", "4 tools; its first call starts it")
+    assert len(pids()) == before
+    ask(server="local", tool="say-back", arguments={"text": "up"})
+    heard('heard: back: {"text": "up"}')
+    assert run("cells", "mcp", "off").returncode == 0 and gone(pids()[-1])
+    folder = posixpath.join(root, ".nodecode/odin/data/mcp")
+    for name in os.listdir(folder):
+        with open(posixpath.join(folder, name)) as f:
+            text = f.read()
+        assert is_private(posixpath.join(folder, name)) and "sesame" not in text and "the-key-of-it" not in text, name
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3110,7 +3361,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, mcp)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
