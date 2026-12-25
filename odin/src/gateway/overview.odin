@@ -17,13 +17,14 @@ import "core:time"
 overview :: proc(g: ^Gateway, session: string) -> []Fact {
 	context.allocator = context.temp_allocator
 	facts := make([dynamic]Fact)
-	now, _ := time.time_to_rfc3339(time.now(), 0, false)
+	stamp, _ := time.time_to_rfc3339(time.now(), 0, false)
+	_, _, now := strings.partition(local_time(stamp), " ")
 	fact :: proc(facts: ^[dynamic]Fact, label, about: string, does := "", kind := Fact_Kind.plain) {
 		line, _, _ := strings.partition(about, "\n")
 		append(facts, Fact{label, line, does, kind})
 	}
 
-	fact(&facts, "Needs attention", "known runtime facts · no diagnostic probes", kind = .heading)
+	fact(&facts, "Needs attention", "", kind = .heading)
 	h, problem := home.open(g.root)
 	if problem != "" {
 		fact(&facts, "Settings", problem, kind = .bad)
@@ -38,13 +39,22 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 			fact(&facts, "Default model", trouble, "/models", .bad)
 		}
 	}
-	if g.warning != "" {
-		fact(&facts, "Start", g.warning, kind = .bad)
+	rows := organism.cells(g.body)
+	warnings := g.warning
+	warned: for line in strings.split_lines_iterator(&warnings) {
+		for row in rows {
+			// The cell's own row says it.
+			if first, _, _ := strings.partition(row.problem, "\n"); first != "" && strings.contains(line, first) {
+				continue warned
+			}
+		}
+		if line != "" {
+			fact(&facts, "Start", line, kind = .bad)
+		}
 	}
 	if said := release.standing(&g.releases); said != "" {
 		fact(&facts, "Update", said, kind = .bad)
 	}
-	rows := organism.cells(g.body)
 	on := 0
 	for row in rows {
 		if row.state == "on" {
@@ -67,10 +77,10 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 		}
 	}
 	if len(facts) == 1 {
-		fact(&facts, "No reported warnings", "in the reported health facts and standing notices")
+		fact(&facts, "Nothing is reported", "nothing was tried out for this")
 	}
 
-	fact(&facts, "Runtime", fmt.tprintf("snapshot %s", now), kind = .heading)
+	fact(&facts, "Runtime", fmt.tprintf("as of %s", now), kind = .heading)
 	fact(&facts, "Version", g.version)
 	profile := home.name_of(g.root)
 	fact(&facts, "Profile", profile if profile != "" else g.root)
@@ -88,13 +98,13 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 		}
 	}
 
-	fact(&facts, "Connections & cells", "standing board · cell-owned status", "/cells", .heading)
-	fact(&facts, "cells", fmt.tprintf("%d on", on) if on > 0 else "none is on", "/cells")
+	fact(&facts, "Connections & cells", "", kind = .heading)
+	fact(&facts, "Cells", fmt.tprintf("%d on", on) if on > 0 else "none is on", "/cells")
 	for n in calm {
 		fact(&facts, n.key if n.key != "" else n.cell, n.text, "/cells")
 	}
 
-	fact(&facts, "Work now", fmt.tprintf("live set · elapsed shown %s", now), "/sessions", .heading)
+	fact(&facts, "Work now", "", kind = .heading)
 	Working :: struct {
 		session, turn: string,
 	}
@@ -118,17 +128,18 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 		fact(&facts, title if title != "" else w.session, fmt.tprintf("running %s", duration_text(int(time.duration_seconds(time.since(history.began(g.log, w.turn)))))), fmt.tprintf("session %s", w.session))
 	}
 
-	fact(&facts, "Today · this store", fmt.tprintf("API-equivalent estimates · read %s", now), "/usage today", .heading)
+	fact(&facts, "Today", "at API prices", kind = .heading)
 	if t, trouble := tally(g, .Today); trouble != "" {
 		fact(&facts, "Usage", trouble, kind = .bad)
 	} else {
 		unpriced := fmt.tprintf(" · %s unpriced calls", grouped(t.all.unpriced)) if t.all.unpriced > 0 else ""
 		spend := fmt.tprintf("%s%s", "at least " if t.all.unpriced > 0 else "", spend_text(t.all)) if is_priced(t.all) else "unavailable"
 		fact(&facts, "Estimated spend", fmt.tprintf("%s%s", spend, unpriced), "/usage today")
-		fact(&facts, "Calls / turns / failed", fmt.tprintf("%s / %s / %s", grouped(t.all.calls), grouped(t.all.turns), grouped(t.all.failed)), "/usage today")
-		fact(&facts, "Cache / TTFT p50 / p90", fmt.tprintf("%s / %s / %s", share_text(t.all.usage), wait_text(t.typical), wait_text(t.slow)), "/usage today")
+		fact(&facts, "Turns", fmt.tprintf("%s · %s failed · %s", grouped(t.all.turns), grouped(t.all.failed), counted(t.all.calls, "model call")), "/usage today")
+		fact(&facts, "From cache", share_text(t.all.usage), "/usage today")
+		fact(&facts, "First word", first_word(t), "/usage today")
 	}
-	fact(&facts, "Refresh snapshots", "Enter · reads all of it again", "again")
+	fact(&facts, "Refresh", "reads all of it again", "again")
 	return facts[:]
 }
 

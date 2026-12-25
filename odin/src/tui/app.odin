@@ -124,6 +124,9 @@ App :: struct {
 	// Ours: the last turn a prompt of this shell began.
 	own:             string,
 	began, heard:    time.Tick,
+	// How long it has waited for the person, and since when it does again.
+	waited:          time.Duration,
+	waits_since:     time.Tick,
 	activity:        string,
 	// What the session had spent when the turn began.
 	before:          Usage,
@@ -140,6 +143,8 @@ App :: struct {
 	models:          [dynamic]Item,
 	// Newest first; at is which one is in the composer, 0 being the draft itself.
 	prompts:         [dynamic]string,
+	// Whether those are all there were, or only not here yet.
+	prompts_known:   bool,
 	at_prompt:       int,
 	draft:           string,
 
@@ -161,12 +166,21 @@ App :: struct {
 	follow:          bool,
 	top:             int,
 	view:            View,
+	// What can be opened by its name now, how much of one is typed, and whether
+	// the end was followed before.
+	tags:            [dynamic]Tag,
+	tag_typed:       string,
+	followed:        bool,
+	// Diffs are blue and orange, whatever the theme.
+	blue_orange:     bool,
 
 	toast:           string,
 	toast_bad:       bool,
 	toast_until:     time.Tick,
 	// A failure, or more than a line: it stays until Escape or the next prompt.
 	toast_held:      bool,
+	// What the terminal's own title was last said to be.
+	said_title:      string,
 	escaped:         time.Tick,
 	quit:            bool,
 	next:            string,
@@ -180,7 +194,7 @@ App :: struct {
 @(private)
 FRAME :: 33 * time.Millisecond
 @(private)
-SPIN :: 150 * time.Millisecond
+SPIN :: 160 * time.Millisecond
 // A lone escape is the key when nothing follows it for this long.
 @(private)
 ESCAPE_WAIT :: 30 * time.Millisecond
@@ -192,6 +206,8 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app := new(App)
 	app.options = options
 	app.link.answering = true
+	// It outlives a frame, whatever allocator what is drawn first goes by.
+	app.view.regions = make([dynamic]Region)
 	client.listen(app.link, app, on_event)
 	state: wire.Value
 	if state, problem = client.choose(app.link, options.session, app.folder); problem != "" {
@@ -201,7 +217,8 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app.follow = true
 	app.screen.profile = detect_profile()
 	app.keys = read_keys(app.home)
-	app.theme = strings.clone(chosen_theme(app.home))
+	app.theme = strings.clone(chosen_theme(app.home, app.ground))
+	app.blue_orange = wire.str(app.home.config, "general", "diff_colors") == BLUE_ORANGE
 	repaint(app)
 	if problem = take_terminal(); problem != "" {
 		return
@@ -211,14 +228,18 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	send(app, .Commands, "list_commands")
 	send(app, .Prompts, "list_prompts")
 	loop(app)
+	sys.give_terminal_back()
+	if app.next == "" {
+		write(parting(&app.transcript, app.screen.width, app.screen.height))
+	}
 	return app.session if app.stored && !app.ephemeral else "", app.next, app.fatal
 }
 
 @(private)
 repaint :: proc(app: ^App) {
-	palette, known := palette_named(app.home, app.theme, app.ground)
+	palette, known := palette_named(app.home, app.theme, app.ground, app.blue_orange)
 	if !known {
-		palette, _ = palette_named(app.home, DEFAULT_THEME, app.ground)
+		palette, _ = palette_named(app.home, DEFAULT_THEME, app.ground, app.blue_orange)
 	}
 	app.palette = palette
 	app.look += 1
@@ -247,6 +268,7 @@ loop :: proc(app: ^App) {
 		if (dirty && since >= FRAME) || (app.busy && since >= SPIN) {
 			draw(app)
 			write(flush(&app.screen))
+			say_title(app)
 			strings.builder_reset(&app.screen.out)
 			drawn, dirty = now, false
 			since = 0
@@ -311,6 +333,7 @@ loop :: proc(app: ^App) {
 				on_mouse(app, said)
 			case Ground:
 				app.ground = Color(said)
+				keep(&app.theme, chosen_theme(app.home, app.ground))
 				repaint(app)
 			}
 			remove_range(&typed, 0, used)
@@ -324,7 +347,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	app := (^App)(data)
 	context.allocator = runtime.heap_allocator()
 	kept := event
-	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.model}) {
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps}) {
 		text^ = strings.clone(text^)
 	}
 	{
@@ -346,7 +369,7 @@ hear :: proc(app: ^App) {
 		if event.session == "" || event.session == app.session {
 			on_news(app, event)
 		}
-		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.model}) {
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps}) {
 			delete(text)
 		}
 	}
@@ -406,6 +429,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.running, event.turn)
 		app.busy, app.stopping = true, false
 		app.began, app.before = app.heard, app.usage
+		app.waited, app.waits_since = 0, {}
 		keep(&app.activity, "")
 		if waited, ours := app.waiting[event.command]; ours && event.command != "" {
 			keep(&app.own, event.turn)
@@ -442,9 +466,10 @@ on_news :: proc(app: ^App, event: client.Event) {
 	case .Thinking:
 		keep(&app.activity, "thinking")
 	case .Text:
-		keep(&app.activity, "streaming")
+		keep(&app.activity, "answering")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
+	case .Plan:
 	case .Rows:
 		keep(&app.status, event.text)
 		return
@@ -464,7 +489,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 			notice(app, event.text)
 		}
 	case .Call:
-		keep(&app.activity, "evaluating")
+		keep(&app.activity, RUNS_CODE)
 	}
 	take(&app.transcript, event)
 	if !event.past && (event.kind == .Answer || event.kind == .Completed || event.kind == .Failed || event.kind == .Cancelled) {
@@ -543,7 +568,9 @@ enter :: proc(app: ^App, state: wire.Value) {
 	}
 	clear(&app.rows)
 	app.busy, app.stopping, app.entered, app.stored = false, false, false, false
+	forget_plan(&app.transcript)
 	app.follow, app.began = true, {}
+	app.waited, app.waits_since = 0, {}
 	app.home_since = time.tick_now()
 	app.tip += 1
 	app.view.selected = false
@@ -673,10 +700,12 @@ on_reply :: proc(app: ^App, id, text: string) {
 			}
 		}
 		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {
-			first, second := place_of(a.text), place_of(b.text)
+			first, _ := place_of(a.text)
+			second, _ := place_of(b.text)
 			return first < second || first == second && a.text < b.text
 		})
 	case .Prompts:
+		app.prompts_known = true
 		for prompt in wire.array(response, "prompts") {
 			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
 		}
@@ -756,6 +785,7 @@ on_questions :: proc(app: ^App, text: string) {
 		open |= app.dialog.kind == .Question && app.dialog.id == q.id
 		new |= !slice.contains(had[:], q.id)
 	}
+	mind_the_wait(app)
 	if app.dialog.kind == .Question && !open {
 		close_dialog(app)
 		new = len(app.questions) > 0
@@ -763,6 +793,28 @@ on_questions :: proc(app: ^App, text: string) {
 	if new && app.dialog.kind == .None {
 		open_dialog(app, .Question)
 	}
+}
+
+@(private)
+mind_the_wait :: proc(app: ^App) {
+	waits := false
+	for q in app.questions {
+		waits ||= q.session == app.session
+	}
+	now := time.tick_now()
+	if waits && app.waits_since == {} {
+		app.waits_since = now
+	} else if !waits && app.waits_since != {} {
+		app.waited += time.tick_diff(app.waits_since, now)
+		app.waits_since = {}
+	}
+}
+
+// worked is how long the turn that runs has been at it, but for its waits.
+@(private)
+worked :: proc(app: ^App, now: time.Tick) -> time.Duration {
+	until := app.waits_since if app.waits_since != {} else now
+	return max(time.tick_diff(app.began, until) - app.waited, 0)
 }
 
 @(private)
@@ -842,10 +894,13 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	for rung, i in rungs {
 		app.efforts[i] = strings.clone(rung.(string) or_else "")
 	}
-	if title := wire.str(state, "title"); title != "" {
-		keep(&app.title, title)
+	// Not its title: a new one may be told between the making of this and its
+	// sending, and the replay and session_titled tell them all in order.
+	app.elsewhere = wire.integer(state, "elsewhere")
+	// Told only before a session has begun; the masthead goes on saying it.
+	if wire.at(state, "cells") != nil {
+		app.cells, app.generations = wire.integer(state, "cells"), wire.integer(state, "generations")
 	}
-	app.elsewhere, app.cells, app.generations = wire.integer(state, "elsewhere"), wire.integer(state, "cells"), wire.integer(state, "generations")
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
 	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
 	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write")}
@@ -875,10 +930,15 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/themes", about = "List themes or switch the active theme"},
 	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
+	{text = "/login", about = "Sign in to nodecode.ai in a browser"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
+	{text = "/review", about = "Read what this session changed, and comment on its lines"},
+	{text = "/plan", about = "Read the plan, and comment on its steps"},
+	{text = "/annotate", about = "Read the last answer, and comment on its lines"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
+	{text = "/copy", about = "Copy the last answer, or its last code block: /copy [code]"},
 	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
 	{text = "/questions", about = "Answer what the organism asks"},
 	{text = "/details", about = "Switch between the Standard and Developer viewport"},
@@ -890,28 +950,131 @@ LOCAL_COMMANDS := []Suggestion{
 @(private)
 ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", "/effort"}, {"/exit", "/quit"}}
 
-// The commands in the order they are looked for; the others follow by name.
+// Guide_Row is something to type or to press: a command, with the action that
+// does the same if there is one, an action alone, or a key that is always so.
 @(private)
-place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
-	for known, i in ORDER {
-		if known == command {
-			return i
+Guide_Row :: struct {
+	command:    string,
+	action:     Maybe(Action),
+	key, about: string,
+}
+
+@(private)
+Guide_Part :: struct {
+	name: string,
+	rows: []Guide_Row,
+}
+
+// GUIDE is /help, by what somebody wants to do. Its commands stand in the same
+// order after a slash and in the menu, and it says which key does what a
+// command does. Every action is in it once.
+@(private)
+GUIDE := []Guide_Part{
+	{"Start here", {
+		{command = "/help", action = .Help},
+		{action = .Open_Command_Palette},
+		{key = "Esc", about = "Interrupt the turn; twice when none runs, the session tree"},
+		{key = "Ctrl+C", about = "Clear the composer, then interrupt the turn, then quit"},
+		{action = .Toggle_Dialog_Fullscreen},
+	}},
+	{"Sessions", {
+		{command = "/clear"},
+		{command = "/sessions", action = .Sessions_Dialog},
+		{key = "Left", about = "With an empty composer, pick a session"},
+		{command = "/rename"},
+		{action = .Rename},
+		{command = "/pin"},
+		{action = .Pin},
+		{command = "/fork"},
+		{command = "/tree"},
+		{command = "/export"},
+		{command = "/exit", action = .Quit},
+	}},
+	{"Talk", {
+		{action = .Submit},
+		{action = .Submit_Turn_Queue},
+		{action = .Insert_Newline},
+		{key = "@", about = "Complete a file's path"},
+		{key = "!command", about = "Run a command here, beside the session"},
+		{action = .Paste_Image},
+		{action = .Accept_Suggestion},
+		{action = .History_Previous},
+		{action = .History_Next},
+		{command = "/history", action = .History_Dialog},
+		{command = "/editor", action = .Open_Editor},
+		{command = "/questions"},
+		{command = "/retry", action = .Retry},
+	}},
+	{"Changes and plan", {
+		{command = "/review", action = .Review},
+		{command = "/plan"},
+		{command = "/annotate"},
+		{command = "/undo"},
+		{command = "/redo"},
+	}},
+	{"Look and find", {
+		{command = "/find", action = .Find},
+		{action = .Tags},
+		{action = .Previous_Prompt},
+		{action = .Next_Prompt},
+		{action = .Page_Up},
+		{action = .Page_Down},
+		{action = .Scroll_Home},
+		{action = .Scroll_End},
+		{command = "/copy"},
+		{action = .Copy_Selection},
+		{command = "/details", action = .Toggle_Viewport},
+	}},
+	{"Models and settings", {
+		{command = "/models"},
+		{command = "/think", action = .Next_Effort},
+		{command = "/context"},
+		{command = "/evict"},
+		{command = "/usage"},
+		{command = "/themes"},
+		{command = "/settings"},
+		{command = "/profile"},
+		{command = "/login"},
+		{command = "/import"},
+	}},
+	{"Machine", {
+		{command = "/status"},
+		{command = "/execs"},
+		{command = "/gateway"},
+		{command = "/web"},
+		{command = "/link"},
+		{command = "/channels"},
+		{command = "/cells"},
+		{command = "/generations"},
+		{command = "/rollback"},
+		{command = "/update"},
+	}},
+}
+
+// place_of is where the guide has a command. One it does not know, a cell's, is
+// behind them all.
+@(private)
+place_of :: proc(command: string) -> (place: int, known: bool) {
+	for part in GUIDE {
+		for row in part.rows {
+			if row.command == command {
+				return place, true
+			}
+			place += 1
 		}
 	}
-	return len(ORDER)
+	return
 }
 
 // key_of is the chord that does what a command does.
 @(private)
 key_of :: proc(app: ^App, command: string) -> string {
-	KEYED := [?]struct {
-		command: string,
-		action:  Action,
-	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
-	for keyed in KEYED {
-		if keys := app.keys.actions[keyed.action]; keyed.command == command && len(keys) > 0 {
-			return titled(chord_of(keys[0]))
+	for part in GUIDE {
+		for row in part.rows {
+			action := row.action.? or_continue
+			if keys := app.keys.actions[action]; row.command == command && len(keys) > 0 {
+				return titled(chord_of(keys[0]))
+			}
 		}
 	}
 	return ""
@@ -948,17 +1111,24 @@ line :: proc(app: ^App, text: string) {
 			return
 		}
 		// The launcher does it, beside the session as any command would run.
-		self, _ := sys.own_program()
 		argv := make([dynamic]string, context.temp_allocator)
-		append(&argv, self)
-		if own := home.name_of(app.home.root); own != "" {
-			append(&argv, "-p", own)
-		}
-		append(&argv, name)
+		append(&argv, ..own_command(app, name))
 		append(&argv, ..words)
 		close_dialog(app)
 		app.dialog.kind = .Local
 		app.dialog.local = run_local(argv[:], app.folder, text[1:])
+		return
+	case "login":
+		sign_in(app)
+		return
+	case "plan":
+		open_plan(app)
+		return
+	case "annotate":
+		open_annotate(app)
+		return
+	case "review":
+		open_review(app)
 		return
 	case "questions":
 		open_dialog(app, .Question)
@@ -972,6 +1142,14 @@ line :: proc(app: ^App, text: string) {
 	case "find":
 		open_dialog(app, .Find)
 		dialog_type(app, args)
+		return
+	case "copy":
+		switch args {
+		case "", "code":
+			copy_answer(app, args == "code")
+		case:
+			notice(app, "/copy takes code, or nothing for the answer", bad = true)
+		}
 		return
 	case "details":
 		switch args {
@@ -1107,8 +1285,8 @@ submit :: proc(app: ^App, queue := false) {
 	forget_files(&app.files)
 	is_line := is_slash_line(text)
 	draft := text if here else draft_of(text)
-	if !is_line && (len(app.prompts) == 0 || app.prompts[0] != draft) {
-		inject_at(&app.prompts, 0, strings.clone(draft))
+	if !is_line {
+		remember(app, draft)
 	}
 	app.at_prompt = 0
 	switch {
@@ -1133,6 +1311,33 @@ submit :: proc(app: ^App, queue := false) {
 		return
 	}
 	send(app, .Prompt, "start_turn", raw = request, text = draft)
+}
+
+// remember puts a draft first among those that Up goes back to.
+@(private)
+remember :: proc(app: ^App, draft: string) {
+	if strings.trim_space(draft) != "" && (len(app.prompts) == 0 || app.prompts[0] != draft) {
+		inject_at(&app.prompts, 0, strings.clone(draft))
+	}
+}
+
+// next_effort goes a level up, and from the last one to the default.
+@(private)
+next_effort :: proc(app: ^App) {
+	if len(app.efforts) == 0 {
+		notice(app, fmt.tprintf("%s/%s has no effort to pick", app.provider, app.model))
+		return
+	}
+	at := 0
+	for rung, i in app.efforts {
+		if rung == app.effort {
+			at = i + 1
+		}
+	}
+	next := app.efforts[at] if at < len(app.efforts) else ""
+	line(app, fmt.tprintf("/effort %s", next if next != "" else "default"))
+	// The next press may come before the host has said so.
+	keep(&app.effort, next)
 }
 
 // draft_of is a prompt as it is typed: with the mark of a command here at its
@@ -1184,11 +1389,18 @@ changed :: proc(app: ^App) {
 on_key :: proc(app: ^App, key: Key) {
 	k := &app.keys
 	e := &app.editor
+	if len(app.tags) > 0 {
+		tag_key(app, key)
+		return
+	}
 	if key == (Key{.Rune, 'c', {.Ctrl}}) {
 		switch {
 		case app.dialog.kind != .None:
 			close_dialog(app)
 		case len(e.text) > 0:
+			// Up has it back, but for its images.
+			text, _ := whole(e)
+			remember(app, draft_of(text))
 			empty(e)
 			changed(app)
 		case app.running != "" && !app.stopping:
@@ -1215,6 +1427,10 @@ on_key :: proc(app: ^App, key: Key) {
 	}
 
 	bare := len(e.text) == 0
+	if ways := ways_to_model(app); bare && key.code == .Rune && key.mods == {} && key.r >= '1' && int(key.r - '1') < len(ways) {
+		line(app, ways[key.r - '1'].command)
+		return
+	}
 	suggested := suggestions(app)
 	if len(suggested.list) > 0 {
 		app.chosen = clamp(app.chosen, 0, len(suggested.list) - 1)
@@ -1264,6 +1480,14 @@ on_key :: proc(app: ^App, key: Key) {
 		write_outside(app)
 	case is(k, key, .Find):
 		open_dialog(app, .Find)
+	case is(k, key, .Review):
+		open_review(app)
+	case is(k, key, .Tags):
+		open_tags(app)
+	case is(k, key, .Next_Effort):
+		next_effort(app)
+	case is(k, key, .Retry):
+		line(app, "/retry")
 	case is(k, key, .Previous_Prompt):
 		to_prompt(app, -1)
 	case is(k, key, .Next_Prompt):

@@ -1,0 +1,46 @@
+{
+  "themes": [
+    {
+      "name": "Limestone",
+      "transparent-background": true,
+      "colors": {
+        "background": "#faf8f5",
+        "foreground": "#292524",
+        "primary": "#1c1917",
+        "secondary": "#44403c",
+        "tertiary": "#6b645e",
+        "accent": "#b4460b",
+        "accent1": "#b4460b",
+        "accent2": "#b4460b",
+        "accent4": "#4d7c0f",
+        "syntax-keyword": "#b4460b",
+        "syntax-string": "#8a5a00",
+        "syntax-type": "#9a3412",
+        "syntax-function": "#1c1917",
+        "syntax-number": "#c2300b",
+        "syntax-comment": "#6b645e",
+        "syntax-punctuation": "#6b645e",
+        "user-input": "#b4460b",
+        "success": "#0f766e",
+        "error": "#b91c1c",
+        "info": "#92580a",
+        "link": "#1d5fa8",
+        "border": "#c9c2ba",
+        "background-void": "#faf8f5",
+        "background-canvas": "#faf8f5",
+        "background-subtle": "#f3f0eb",
+        "background-inset": "#f0ece6",
+        "background-input": "#ece7e0",
+        "background-surface": "#f0ece6",
+        "background-elevated": "#e3ddd4",
+        "background-floating": "#dbd4ca",
+        "background-hover": "#e8e2da",
+        "background-active": "#e8e2da",
+        "background-selected": "#f6dcc7",
+        "background-badge": "#e3ddd4",
+        "background-track": "#e8e2da",
+        "background-thumb": "#b5aca2"
+      }
+    }
+  ]
+}

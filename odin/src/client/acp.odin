@@ -646,7 +646,7 @@ session_told :: proc(s: ^Editor_Session, event: Event) -> (opening: string) {
 			respond_error(s.prompt, INTERNAL_ERROR, event.text)
 			s.prompt = ""
 		}
-	case .Started, .Note, .Reply, .Lost, .Back, .Rows, .Questions, .Commands:
+	case .Started, .Note, .Reply, .Lost, .Back, .Rows, .Plan, .Questions, .Commands:
 	}
 	return
 }

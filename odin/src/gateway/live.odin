@@ -342,6 +342,14 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		live.past.next = prompt.origin
 		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
+	{
+		// Whoever stopped the turn did not stop what follows it: the cells' turn,
+		// and an undo, which has files to put back.
+		sync.guard(&live.lock)
+		if !sync.atomic_load(&live.g.stopping) {
+			http.ready(&live.cancel)
+		}
+	}
 	// A key may have expired, or the settings been put right since.
 	live.stale = ending == .Failed
 	live.ending, live.problem = ending, problem
@@ -423,7 +431,8 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 		case history.HEAD_MOVED:
 			broadcast(live, typed("session_resync_required", live.past.id))
 		case history.TITLE:
-			broadcast(live, typed("session_titled", live.past.id, {"title", event.text}))
+			// A name taken back leaves the first prompt's.
+			broadcast(live, typed("session_titled", live.past.id, {"title", history.title(live.past)}))
 		}
 		told := make([dynamic]string, context.temp_allocator)
 		facts(&told, live.past.id, event)

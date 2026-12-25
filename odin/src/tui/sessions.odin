@@ -73,6 +73,9 @@ forget_preview :: proc(v: ^Preview) {
 }
 
 @(private)
+PINS :: "Pinned"
+
+@(private)
 fill_sessions :: proc(app: ^App, response: wire.Value) {
 	d := &app.dialog
 	first := d.loading
@@ -88,9 +91,11 @@ fill_sessions :: proc(app: ^App, response: wire.Value) {
 		item := offer(d, id, title if title != "" else id, short_path(folder) if elsewhere else "", here = id == app.session)
 		item.elsewhere = elsewhere
 		item.state = state_of(wire.str(entry, "state"))
-		item.aside = fmt.aprintf("%-9s %8s", STATES[item.state].word, age_of(wire.str(entry, "updated_at")))
-		item.group = strings.clone(day_of(wire.str(entry, "updated_at")))
+		item.aside = strings.clone(age_of(wire.str(entry, "updated_at")))
+		pinned := wire.at(entry, "pinned").(bool) or_else false
+		item.group = strings.clone(PINS if pinned else day_of(wire.str(entry, "updated_at")))
 	}
+	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {return a.group == PINS && b.group != PINS})
 	d.loading = false
 	if first {
 		d.tab = 0
@@ -167,17 +172,14 @@ refuse_preview :: proc(app: ^App, reason: string) {
 	v.id, v.problem = id, strings.clone(reason)
 }
 
-// draw_preview tells of a session in a panel beside the list.
+// draw_preview tells of a session beside the list.
 @(private)
-draw_preview :: proc(app: ^App, item: Item, left, y, width, height: int) {
+draw_preview :: proc(app: ^App, item: Item, x, y, inner, height: int) {
 	s, p := &app.screen, &app.palette
 	want_preview(app, item)
-	fill(s, left, y, width, height, p[.Toast].bg)
-	x := left + 2
-	inner := width - 4
 	muted := Style{fg = p[.Muted].fg}
-	row, last := y + 1, y + height - 1
-	put(s, x, row, fitted(item.label, inner), {fg = p[.Session_Title].fg})
+	row, last := y, y + height
+	put(s, x, row, fitted(item.label, inner), {fg = p[.Foreground].fg, bold = true})
 	row += 1
 	v := &app.dialog.preview
 	if v.id != item.value {
@@ -200,13 +202,13 @@ draw_preview :: proc(app: ^App, item: Item, left, y, width, height: int) {
 		context.allocator = context.temp_allocator
 		put(s, x, row^, heading, {fg = p[.Muted].fg})
 		row^ += 1
-		lines := wrap(inline(tabs(strings.trim_space(text)), {fg = p[tone].fg}, p), width - 1)
+		lines := wrap(inline(tabs(strings.trim_space(text)), {fg = p[tone].fg}, p), width)
 		for text_line, i in lines[:min(len(lines), room)] {
 			at := x
 			for span in text_line.spans {
 				style := span.style
 				style.bg = {}
-				at = put(s, at, row^, span.text, style, x + width - 1)
+				at = put(s, at, row^, span.text, style, x + width)
 			}
 			if i == room - 1 && len(lines) > room {
 				put(s, at, row^, "…", {fg = p[.Muted].fg})

@@ -187,13 +187,8 @@ tell_cells :: proc(live: ^Live, turn: string) {
 	if !organism.hears(live.g.body) {
 		return
 	}
-	{
-		sync.guard(&live.lock)
-		if sync.atomic_load(&live.g.stopping) {
-			return
-		}
-		// Whoever stopped the turn did not stop this.
-		http.ready(&live.cancel)
+	if sync.atomic_load(&live.g.stopping) {
+		return
 	}
 	context.allocator = context.temp_allocator
 	text, problem := history.turn_text(live.g.log, turn)

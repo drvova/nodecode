@@ -2,6 +2,7 @@ package tui
 
 import "../wire"
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -13,6 +14,10 @@ Step_Kind :: enum {
 	Edited,
 	Created,
 	Ran,
+	// The person: what took is how long they did.
+	Asked,
+	// The plan as it stood then: `what` is a line for each step, `done` how many are.
+	Planned,
 }
 
 Step :: struct {
@@ -21,6 +26,7 @@ Step :: struct {
 	what, diff:     string,
 	added, removed: int,
 	exit_code:      int,
+	done:           int,
 	took:           time.Duration,
 }
 
@@ -44,8 +50,8 @@ count :: proc(work: ^Work, row: ^Row) {
 said_of :: proc(work: Work) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%d step%s", work.calls, "" if work.calls == 1 else "s")
-	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Ran = "command"}) {
-		if n := work.did[kind]; n > 0 {
+	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Ran = "command", .Asked = "question", .Planned = ""}) {
+		if n := work.did[kind]; n > 0 && name != "" {
 			fmt.sbprintf(&b, " · %d %s%s", n, name, "" if n == 1 else "s")
 		}
 	}
@@ -53,7 +59,7 @@ said_of :: proc(work: Work) -> string {
 }
 
 @(private)
-read_steps :: proc(row: ^Row, text: string) {
+read_steps :: proc(t: ^Transcript, row: ^Row, text: string) {
 	forget_steps(row)
 	if text == "" {
 		return
@@ -73,6 +79,14 @@ read_steps :: proc(row: ^Row, text: string) {
 			step.kind = .Created
 		case "ran":
 			step.kind = .Ran
+		case "asked":
+			step.kind = .Asked
+		case "plan":
+			take_plan(t, entry)
+			if len(t.plan.steps) > 0 {
+				append(&row.steps, Step{kind = .Planned, what = strings.join(t.plan.steps[:], "\n"), done = t.plan.done})
+			}
+			continue
 		case "more":
 			row.unlisted = wire.integer(entry, "count")
 			continue
@@ -94,6 +108,15 @@ forget_steps :: proc(row: ^Row) {
 	row.steps, row.unlisted = nil, 0
 }
 
+// waited is how long a call had the person think.
+@(private)
+waited :: proc(row: ^Row) -> (took: time.Duration) {
+	for step in row.steps {
+		took += step.took if step.kind == .Asked else 0
+	}
+	return
+}
+
 @(private)
 changed_files :: proc(row: ^Row) -> bool {
 	for step in row.steps {
@@ -102,13 +125,6 @@ changed_files :: proc(row: ^Row) -> bool {
 		}
 	}
 	return false
-}
-
-// headed tells whether a call has a line of its own. One that says nothing but
-// its code goes by what it did.
-@(private)
-headed :: proc(row: ^Row) -> bool {
-	return row.noted || row.failed || row.cut || len(row.steps) == 0
 }
 
 @(private)
@@ -122,148 +138,394 @@ begins_with_note :: proc(arguments: string) -> bool {
 	return false
 }
 
-// reason_of is the line of a failed call's result that says why.
+// A card is a block that is being laid out: an edge at its left, whose colour
+// says how it stands, and what it holds beside that.
 @(private)
-reason_of :: proc(row: ^Row) -> string {
-	if !row.failed {
-		return ""
-	}
-	text := row.result
-	if at := strings.last_index(text, "\nERROR"); at >= 0 {
-		text = text[at + 1:]
-	}
-	text = strings.trim_prefix(text, "ERROR: ")
-	line, _, rest := strings.partition(text, "\n")
-	if strings.has_suffix(line, ":") && strings.trim_space(rest) != "" {
-		line, _, _ = strings.partition(strings.trim_space(rest), "\n")
-	}
-	return strings.trim_space(tabs(line))
+Card :: struct {
+	lines: ^[dynamic]Line,
+	width: int,
+	edge:  Style,
 }
 
-// lay_steps lists what a call did, a file's changes on a card of their own.
-// The first has the call's mark where the call has no line itself.
+// EDGED is what the edge takes of the width, with the column at the right that
+// nothing stands in.
 @(private)
-lay_steps :: proc(row: ^Row, p: ^Palette, lines: ^[dynamic]Line, width: int, whole, named: bool) {
-	LISTED, CHANGES :: 6, 10
-	listed, left := 0, row.unlisted
+EDGED :: 3
+
+@(private)
+card_rows :: proc(card: Card, made: []Line) {
+	for line in made {
+		line := line
+		line.spans = slice.concatenate([][]Span{one("│ ", card.edge), line.spans})
+		line.gutter += 2
+		append(card.lines, line)
+	}
+}
+
+// card_head is what a card says of itself, or of a part of it.
+@(private)
+card_head :: proc(card: Card, said: []Span) {
+	card_rows(card, wrap(said, card.width - EDGED, nil, one("  ", {})))
+}
+
+// apart leaves a row between what is there and what comes.
+@(private)
+apart :: proc(lines: ^[dynamic]Line) {
+	if len(lines) > 0 {
+		append(lines, Line{})
+	}
+}
+
+// left_out says how many lines are not shown, and how to have them.
+@(private)
+left_out :: proc(t: ^Transcript, n: int, which := "more", hinted := true) -> []Line {
+	made := make([]Line, 1)
+	hint := fmt.tprintf(" · %s shows all", t.expand) if hinted && t.expand != "" else ""
+	made[0] = {spans = one(fmt.aprintf("… %d %s line%s%s", n, which, "" if n == 1 else "s", hint), t.palette[.Muted])}
+	return made
+}
+
+// lay_call shows what a call did in the order it did it: what it read, the
+// files it changed and the plan each by themselves, and the call on a card
+// where its first command was, or at the end. One that says nothing but its
+// code, and ran nothing, goes by what it did.
+@(private)
+lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
+	whole := t.developer != row.turned
+	framed := whole || row.noted || row.failed || row.cut || len(row.steps) == 0
+	ran, changed := false, false
 	for step, i in row.steps {
-		card := step.kind == .Edited || step.kind == .Created
-		if !card {
-			listed += 1
-			if listed > LISTED && !whole {
-				left += 1
-				continue
+		switch step.kind {
+		case .Read:
+			if i == 0 || row.steps[i - 1].kind != .Read {
+				lay_reads(t, row.steps[i:], lines, width, whole)
 			}
-		}
-		ground := p[.Card].bg if card else Color{}
-		on :: proc(style: Style, ground: Color) -> Style {
-			style := style
-			style.bg = ground
-			return style
-		}
-		verbs := [Step_Kind]string{.Read = "Read ", .Edited = "Edited ", .Created = "Created ", .Ran = "Ran "}
-		verb := p[.Foreground]
-		verb.bold = true
-		spans := with(one("   " if named || i > 0 else " ✓ ", on(p[.Success], ground)), {verbs[step.kind], on(verb, ground)})
-		tail := ""
-		took := ""
-		if step.took >= time.Second {
-			took = fmt.aprintf(" · %s", span_of(step.took))
-		}
-		if step.exit_code != 0 {
-			tail = fmt.aprintf(" exit %d", step.exit_code)
-		}
-		counts := width_of(tail) + width_of(took) + (14 if card else 0)
-		// The row keeps its lines, and what fitted cuts is the frame's.
-		what := strings.clone(fitted(tabs(step.what), max(width - spans_width(spans) - counts - 1, 8)))
-		spans = with(spans, {what, on(p[.Foreground if card else .Muted], ground)})
-		if tail != "" {
-			spans = with(spans, {tail, on(p[.Danger], ground)})
-		}
-		if took != "" {
-			spans = with(spans, {took, on(p[.Muted], ground)})
-		}
-		if step.added > 0 {
-			spans = with(spans, {fmt.aprintf(" +%d", step.added), on(p[.Added], ground)})
-		}
-		if step.removed > 0 {
-			spans = with(spans, {fmt.aprintf(" −%d", step.removed), on(p[.Removed], ground)})
-		}
-		if card && i > 0 {
-			append(lines, Line{})
-		}
-		append(lines, Line{spans = spans, bg = ground})
-		if card {
-			lay_diff(step.diff, p, lines, width, max(int) if whole else CHANGES)
+		case .Edited, .Created:
+			if !changed && !row.failed {
+				changed, row.marked = true, len(lines)
+			}
+			lay_file(t, step, lines, width, whole)
+		case .Planned:
+			lay_todo(t, step, lines, width, whole)
+		case .Asked:
+			apart(lines)
+			head := with(one(" ✓ ", t.palette[.Success]), {"Asked ", bold(t.palette[.Foreground])})
+			said := make([]Span, 2)
+			said[0] = {tabs(step.what), t.palette[.Foreground]}
+			said[1] = {fmt.tprintf("  %s", span_of(step.took)), t.palette[.Muted]}
+			append(lines, ..wrap(said, width - 1, head, one("   ", {})))
+		case .Ran:
+			if !ran {
+				lay_run(t, row, lines, width, whole)
+			}
+			ran = true
 		}
 	}
-	if left > 0 {
-		append(lines, Line{spans = one(fmt.aprintf("   +%d more", left), p[.Muted])})
+	if framed && !ran {
+		lay_run(t, row, lines, width, whole)
+	}
+	if row.unlisted > 0 {
+		apart(lines)
+		append(lines, Line{spans = one(fmt.aprintf(" … %d more steps", row.unlisted), t.palette[.Muted])})
 	}
 }
 
-// lay_diff numbers a diff's lines and marks what differs in those that took
-// another's place. Its form is organism.line_diff's.
 @(private)
-lay_diff :: proc(diff: string, p: ^Palette, lines: ^[dynamic]Line, width, most: int) {
-	if diff == "" {
+bold :: proc(style: Style) -> Style {
+	style := style
+	style.bold = true
+	return style
+}
+
+// lay_reads has the files read one after another: a row for one, a list
+// for more.
+@(private)
+lay_reads :: proc(t: ^Transcript, steps: []Step, lines: ^[dynamic]Line, width: int, whole: bool) {
+	LISTED :: 8
+	p := &t.palette
+	apart(lines)
+	count := 0
+	for count < len(steps) && steps[count].kind == .Read {
+		count += 1
+	}
+	place :: proc(head: []Span, path: string, width: int, p: ^Palette) -> Line {
+		// The row keeps its lines, and what tail_of cuts is the temp allocator's.
+		name := strings.clone(tail_of(one_line(path), width - spans_width(head) - 1))
+		at := strings.last_index_byte(name, '/') + 1
+		return {spans = with(with(head, {name[:at], p[.Muted]}), {name[at:], p[.Tool]}), gutter = spans_width(head)}
+	}
+	if count == 1 {
+		append(lines, place(with(one(" ✓ ", p[.Success]), {"Read ", bold(p[.Foreground])}), steps[0].what, width, p))
 		return
 	}
-	texts := strings.split(strings.trim_suffix(diff, "\n"), "\n", context.temp_allocator)
-	left, right := 0, 0
+	append(lines, Line{spans = with(with(one(" ✓ ", p[.Success]), {"Read", bold(p[.Foreground])}), {fmt.aprintf(" (%d)", count), p[.Muted]})})
+	shown := count if whole || count <= LISTED + 1 else LISTED
+	for step in steps[:shown] {
+		append(lines, place(one("   ", {}), step.what, width, p))
+	}
+	if shown < count {
+		append(lines, Line{spans = one(fmt.aprintf("   … %d more", count - shown), p[.Muted])})
+	}
+}
+
+// lay_file is a file's changes on a card, or what was written of a new one.
+@(private)
+lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, whole: bool) {
+	CHANGED, WRITTEN :: 40, 6
+	p := &t.palette
+	apart(lines)
+	card := Card{lines, width, p[.Border]}
+	fresh := step.kind == .Created
+	muted := Style{fg = p[.Muted].fg}
+
+	tail := make([dynamic]Span)
+	if step.added > 0 {
+		append(&tail, Span{fmt.aprintf(" +%d", step.added), {fg = p[.Added].fg}})
+	}
+	if step.removed > 0 {
+		append(&tail, Span{fmt.aprintf(" −%d", step.removed), {fg = p[.Removed].fg}})
+	}
+	head := with(one("✓ ", p[.Success]), {"Created " if fresh else "Edited ", bold(p[.Foreground])})
+	room := width - EDGED - spans_width(head) - spans_width(tail[:])
+	head = with(head, {strings.clone(tail_of(one_line(step.what), max(room, 8))), p[.Tool]})
+	card_head(card, slice.concatenate([][]Span{head, tail[:]}))
+
+	diff := diff_lines(step.diff)
+	language := step.what[strings.last_index_byte(step.what, '.') + 1:]
+	digits := 3
+	counted := 0
+	for line in diff {
+		digits = max(digits, len(fmt.tprint(line.number)) + 1)
+		counted += int(line.sign == '+' || line.sign == '-')
+	}
+	// Those the log has not.
+	lost := max(step.added + step.removed - counted, 0)
+	made := make([dynamic]Line)
+	most := max(int) if whole else WRITTEN if fresh else CHANGED
 	shown := 0
+	for line in diff {
+		if shown == most {
+			break
+		}
+		shown += 1
+		if fresh {
+			number := one(fmt.aprintf("%*d ", digits, line.number), muted)
+			comment := false
+			append(&made, ..wrap(colored(tabs(line.text, 4), language, p, &comment), width - EDGED, number, one(strings.repeat(" ", digits + 1), {})))
+			for &row in made {
+				row.gutter = digits + 1
+			}
+			continue
+		}
+		append(&made, ..lay_diff_line(line, p, width - EDGED, language, digits))
+	}
+	card_rows(card, made[:])
+	if left := len(diff) - shown + lost; left > 0 {
+		card_rows(card, left_out(t, left, hinted = !whole))
+	}
+}
+
+// lay_run is the card of a call: its code where that is asked for or nothing
+// else tells of it, the commands it ran, and what it printed.
+@(private)
+lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, whole: bool) {
+	WINDOW :: 20
+	p := &t.palette
+	apart(lines)
+	if row.failed {
+		row.marked = len(lines)
+	}
+	tone := Tone.Accent if !row.done else .Danger if row.failed && !row.cut else .Muted
+	card := Card{lines, width, {fg = p[tone].fg}}
+	inner := width - EDGED
+	head := one("● " if !row.done else "■ " if row.cut else "✕ " if row.failed else "✓ ", p[.Success if tone == .Muted && !row.cut else tone])
+	head = with(head, {strings.clone(one_line(row.title)) if row.noted else "Code", bold(p[.Foreground])})
+	if !row.done || row.cut || row.failed {
+		head = with(head, {" running" if !row.done else " stopped" if row.cut else " failed", p[tone]})
+	}
+	if took := row.took if row.done else time.tick_since(row.began); took >= 100 * time.Millisecond {
+		head = with(head, {fmt.aprintf(" · %s", span_of(took)), p[.Muted]})
+	}
+	card_head(card, head)
+
+	code := make([dynamic]Line)
+	if whole || len(row.steps) == 0 {
+		asked, _ := wire.parse(strings.to_string(row.text), false, context.temp_allocator)
+		titled := false
+		// The title is of the first of these that there is.
+		for key in ([]string{"run", "define"}) {
+			source := strings.trim_space(wire.str(asked, key))
+			if source != "" && !titled {
+				titled = true
+				if strings.has_prefix(source, "//") {
+					_, _, rest := strings.partition(source, "\n")
+					source = strings.trim_right_space(rest)
+				}
+			}
+			if source == "" {
+				continue
+			}
+			comment := false
+			for text in strings.split(tabs(source, 4), "\n", context.temp_allocator) {
+				append(&code, ..wrap(colored(text, "odin", p, &comment), inner))
+			}
+		}
+		for key, value in wire.object(asked, "strings") {
+			append(&code, Line{spans = one(fmt.aprintf("%s: %d characters", key, strings.rune_count(value.(string) or_else "")), p[.Muted])})
+		}
+	}
+	if from := len(code) - WINDOW; from > 0 && !whole {
+		card_rows(card, left_out(t, from, "earlier"))
+		card_rows(card, code[from:])
+	} else {
+		card_rows(card, code[:])
+	}
+
+	first := true
+	for step in row.steps {
+		if step.kind != .Ran {
+			continue
+		}
+		if first && len(code) > 0 {
+			card_rows(card, []Line{{}})
+		}
+		first = false
+		comment := false
+		said := make([dynamic]Span, context.temp_allocator)
+		append(&said, ..colored(tabs(step.what), "sh", p, &comment))
+		if step.took >= time.Second {
+			append(&said, Span{fmt.tprintf("  %s", span_of(step.took)), p[.Muted]})
+		}
+		if step.exit_code != 0 {
+			append(&said, Span{fmt.tprintf("  exit %d", step.exit_code), p[.Danger]})
+		}
+		made := wrap(said[:], inner, one("✕ " if step.exit_code != 0 else "$ ", p[.Danger if step.exit_code != 0 else .Muted]), one("  ", {}))
+		for &line in made {
+			line.gutter = 2
+		}
+		card_rows(card, made)
+	}
+
+	if output := strings.trim_space(row.result); output != "" && output != "[done, nothing printed]" {
+		card_rows(card, []Line{{}})
+		made := make([dynamic]Line)
+		// Where it says why it failed, which is shown whatever else is.
+		why := -1
+		for text in strings.split(tabs(output), "\n", context.temp_allocator) {
+			if row.failed && strings.has_prefix(text, "ERROR") {
+				why = len(made)
+			}
+			append(&made, ..wrap(one(text, p[.Danger if why >= 0 else .Muted]), inner))
+		}
+		from, to := 0, len(made)
+		if !whole {
+			from = max(to - WINDOW, 0)
+			if why >= 0 {
+				from = min(from, why)
+			}
+			to = min(from + WINDOW, to)
+		}
+		if from > 0 {
+			card_rows(card, left_out(t, from, "earlier"))
+		}
+		card_rows(card, made[from:to])
+		if to < len(made) {
+			card_rows(card, left_out(t, len(made) - to, hinted = from == 0))
+		}
+	}
+}
+
+// Diff_Line is a line of a diff: the one it was or is now, and which parts of it
+// the line it changed places with has not.
+@(private)
+Diff_Line :: struct {
+	// 0 is where lines between were left out.
+	sign:    u8,
+	number:  int,
+	text:    string,
+	changed: [][2]int,
+}
+
+// diff_lines reads what organism.line_diff wrote. The texts point into it, and
+// what is told of the changed parts lasts as long as the context's allocator has it.
+@(private)
+diff_lines :: proc(diff: string) -> []Diff_Line {
+	if diff == "" {
+		return nil
+	}
+	texts := strings.split(strings.trim_suffix(diff, "\n"), "\n", context.temp_allocator)
+	lines := make([dynamic]Diff_Line, 0, len(texts), context.temp_allocator)
+	left, right := 0, 0
 	for text, i in texts {
 		if strings.has_prefix(text, "@@ ") {
 			fields := strings.fields(text, context.temp_allocator)
 			left, _ = strconv.parse_int(strings.trim_prefix(fields[1], "-"), 10)
 			right, _ = strconv.parse_int(strings.trim_prefix(fields[2], "+"), 10)
-			if i > 0 && shown < most {
-				append(lines, Line{spans = one("      ⋮", {fg = p[.Muted].fg, bg = p[.Card].bg}), bg = p[.Card].bg})
+			if i > 0 {
+				append(&lines, Diff_Line{})
 			}
 			continue
 		}
-		sign := text[0]
-		number := left if sign == '-' else right
-		left += int(sign != '+')
-		right += int(sign != '-')
-		shown += 1
-		if shown > most {
-			continue
-		}
-		ground, word := p[.Card], p[.Card]
-		mark := Style{fg = p[.Muted].fg}
-		switch sign {
-		case '+':
-			ground, word, mark.fg = p[.Card_Added], p[.Word_Added], p[.Added].fg
-		case '-':
-			ground, word, mark.fg = p[.Card_Removed], p[.Word_Removed], p[.Removed].fg
-		}
-		mark.bg = ground.bg
-		quiet := Style{fg = p[.Muted].fg, bg = ground.bg}
-		first := with(one(fmt.aprintf(" %5d ", number), quiet), {fmt.aprintf("%s ", "−" if sign == '-' else text[:1]), mark})
-		rest := one(strings.repeat(" ", spans_width(first)), ground)
-		body := make([]Span, 3)
-		from, to := differs(texts, i)
-		body[0], body[1], body[2] = {tabs(text[1:][:from], 4), ground}, {tabs(text[1:][from:to], 4), word}, {tabs(text[1:][to:], 4), ground}
-		for line in wrap(body, width - 1, first, rest) {
-			made := line
-			made.bg, made.gutter = ground.bg, spans_width(first)
-			append(lines, made)
-		}
+		made := Diff_Line{sign = text[0], number = left if text[0] == '-' else right, text = text[1:]}
+		left += int(made.sign != '+')
+		right += int(made.sign != '-')
+		made.changed = differs(texts, i)
+		append(&lines, made)
 	}
-	if shown > most {
-		append(lines, Line{spans = one(fmt.aprintf("       +%d lines (click to expand)", shown - most), {fg = p[.Muted].fg, bg = p[.Card].bg}), bg = p[.Card].bg})
-	}
+	return lines[:]
 }
 
-// differs is which bytes of a diff's line are not in the one it took the place
-// of, or that took its. Lines go in pairs where as many came as went. Two that
-// share too little are no pair, and nothing of them is marked.
+// lay_diff_line numbers a line and marks what changed in it. `digits` is how
+// wide its number is.
 @(private)
-differs :: proc(texts: []string, at: int) -> (from, to: int) {
+lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", digits := 6) -> []Line {
+	muted := Style{fg = p[.Muted].fg}
+	gutter := digits + 3
+	if line.sign == 0 {
+		made := make([]Line, 1)
+		made[0] = {spans = one(fmt.aprintf("%*s", digits, "⋮"), muted), gutter = gutter}
+		return made
+	}
+	style := p[.Added if line.sign == '+' else .Removed if line.sign == '-' else .Muted]
+	style.bg = {}
+	first := with(one(fmt.aprintf("%*d ", digits, line.number), muted), {"− " if line.sign == '-' else "+ " if line.sign == '+' else "  ", style})
+	body := make([dynamic]Span, context.temp_allocator)
+	if line.sign == ' ' {
+		comment := false
+		for span in colored(tabs(line.text, 4), language, p, &comment) {
+			append(&body, Span{span.text, muted if span.style == p[.Foreground] else span.style})
+		}
+	} else {
+		put_part :: proc(body: ^[dynamic]Span, text: string, style: Style) {
+			if text != "" {
+				append(body, Span{tabs(text, 4), style})
+			}
+		}
+		word := Style{fg = p[.Foreground].fg, bg = blend(style.fg, p[.Canvas].bg, 34)}
+		at := 0
+		for part in line.changed {
+			put_part(&body, line.text[at:part[0]], style)
+			put_part(&body, line.text[part[0]:part[1]], word)
+			at = part[1]
+		}
+		put_part(&body, line.text[at:], style)
+	}
+	made := wrap(body[:], width, first, one(strings.repeat(" ", gutter), {}))
+	for &row in made {
+		row.gutter = gutter
+	}
+	return made
+}
+
+// differs is which parts of a diff's line are not in the one it took the place
+// of, or that took its, word by word. Lines go in pairs where as many came as
+// went. Two that share too little are no pair, and nothing of them is marked.
+@(private)
+differs :: proc(texts: []string, at: int) -> [][2]int {
+	MOST :: 200
 	sign := texts[at][0]
 	if sign == ' ' {
-		return
+		return nil
 	}
 	run :: proc(texts: []string, at: int, sign: u8, by: int) -> (n: int) {
 		for i := at; i >= 0 && i < len(texts) && len(texts[i]) > 0 && texts[i][0] == sign; i += by {
@@ -275,30 +537,59 @@ differs :: proc(texts: []string, at: int) -> (from, to: int) {
 	size := run(texts, first, sign, 1)
 	other := first + size if sign == '-' else first - size
 	if other < 0 || run(texts, other, '+' if sign == '-' else '-', 1) != size {
-		return
+		return nil
 	}
 	if sign == '+' && run(texts, first - 1, '-', -1) != size {
-		return
+		return nil
+	}
+	words_of :: proc(text: string) -> [][2]int {
+		words := make([dynamic][2]int, context.temp_allocator)
+		for i := 0; i < len(text); {
+			// A character beyond ASCII is of a word, and so never cut.
+			part :: proc(c: u8) -> bool {
+				return c == '_' || c >= 0x80 || c >= '0' && c <= '9' || c | 0x20 >= 'a' && c | 0x20 <= 'z'
+			}
+			end := i + 1
+			for part(text[i]) && end < len(text) && part(text[end]) {
+				end += 1
+			}
+			append(&words, [2]int{i, end})
+			i = end
+		}
+		return words[:]
 	}
 	own, its := texts[at][1:], texts[other + at - first][1:]
-	head, tail := 0, 0
-	for head < min(len(own), len(its)) && own[head] == its[head] {
-		head += 1
+	a, b := words_of(own), words_of(its)
+	if len(a) > MOST || len(b) > MOST {
+		return nil
 	}
-	for tail < min(len(own), len(its)) - head && own[len(own) - 1 - tail] == its[len(its) - 1 - tail] {
-		tail += 1
+	// longest[i][j] is the most words a[i:] and b[j:] share in order.
+	wide := len(b) + 1
+	longest := make([]i32, (len(a) + 1) * wide, context.temp_allocator)
+	#reverse for x, m in a {
+		#reverse for y, n in b {
+			same := own[x[0]:x[1]] == its[y[0]:y[1]]
+			longest[m * wide + n] = longest[(m + 1) * wide + n + 1] + 1 if same else max(longest[(m + 1) * wide + n], longest[m * wide + n + 1])
+		}
 	}
-	shared := strings.trim_space(own[:head])
-	if (len(shared) + tail) * 4 < max(len(own), len(its)) {
-		return
+	changed := make([dynamic][2]int)
+	shared := 0
+	j := 0
+	for word, i in a {
+		for j < len(b) && longest[i * wide + j] == longest[i * wide + j + 1] {
+			j += 1
+		}
+		if j < len(b) && own[word[0]:word[1]] == its[b[j][0]:b[j][1]] {
+			shared += len(strings.trim_space(own[word[0]:word[1]]))
+			j += 1
+		} else if last := len(changed) - 1; last >= 0 && changed[last][1] == word[0] {
+			changed[last][1] = word[1]
+		} else {
+			append(&changed, word)
+		}
 	}
-	from, to = head, len(own) - tail
-	// Not within a character.
-	for from > 0 && from < len(own) && own[from] & 0xC0 == 0x80 {
-		from -= 1
+	if shared * 4 < max(len(strings.trim_space(own)), len(strings.trim_space(its))) {
+		return nil
 	}
-	for to < len(own) && own[to] & 0xC0 == 0x80 {
-		to += 1
-	}
-	return
+	return changed[:]
 }

@@ -83,10 +83,27 @@ chosen :: proc(home: Home, id := "", model := "") -> (p: Provider, problem: stri
 	return provider(home, id, model)
 }
 
+// names_model says whether the settings name a model to begin with, right or not.
+names_model :: proc(home: Home) -> bool {
+	id, model := default_model(home)
+	return id != "" && model != ""
+}
+
+@(private)
+default_model :: proc(home: Home) -> (id, model: string) {
+	named := wire.at(home.config, "general", "default_model")
+	return first_set(env("NODECODE_PROVIDER"), wire.str(named, "provider")), first_set(env("NODECODE_MODEL"), wire.str(named, "model"))
+}
+
 // described is provider without the key, which a command may have to be run for.
 described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: Provider, problem: string) {
-	p.id = strings.clone(id) if id != "" else first_set(env("NODECODE_PROVIDER"), wire.str(home.config, "general", "default_model", "provider"))
-	p.model = strings.clone(model) if model != "" else first_set(env("NODECODE_MODEL"), wire.str(home.config, "general", "default_model", "model"))
+	p.id, p.model = default_model(home)
+	if id != "" {
+		p.id = strings.clone(id)
+	}
+	if model != "" {
+		p.model = strings.clone(model)
+	}
 	if p.id == "" || p.model == "" {
 		return {}, fmt.aprintf(
 			"no model is set. `nodecode-odin login` signs in to nodecode.ai, or name one in %s/config.jsonc:\n  {{\"general\": {{\"default_model\": {{\"provider\": \"anthropic\", \"model\": \"MODEL\"}}}}}}",

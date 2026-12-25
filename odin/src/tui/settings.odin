@@ -111,7 +111,7 @@ own_page :: proc(app: ^App) -> Page {
 		guide = "How this shell looks, and every setting you changed given its default back.",
 		settings = slice.clone([]Setting{
 			{id = "theme", label = "Theme", kind = .theme, set = strings.trim_space(string(saved)) != "", doc = "The palette every shell on this machine paints with."},
-			{id = "viewport", label = "Transcript view", kind = .viewport, options = slice.clone([]string{"standard", "developer"}), doc = "Standard shows each call as its name and comment; Developer groups routine calls and previews what they wrote. Ctrl+O switches it too."},
+			{id = "viewport", label = "Transcript view", kind = .viewport, options = slice.clone([]string{"standard", "developer"}), doc = "Standard folds the steps of a turn to one line and cuts long ones; Developer shows every step whole. Ctrl+O switches it too."},
 			{id = "reset", label = "Reset to defaults", kind = .reset, doc = "Every setting changed here back to its default. The models, the secrets and what a section needs to work stay as they are."},
 		}),
 	}
@@ -132,9 +132,9 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 	}
 	sections := wire.array(response, "sections")
 	v.loading = false
-	v.pages = make([]Page, len(sections) + 1)
-	v.pages[0] = own_page(app)
-	for section, i in sections {
+	pages := make([dynamic]Page, 0, len(sections) + 1)
+	append(&pages, own_page(app))
+	for section in sections {
 		page := Page{copied(section, "key"), copied(section, "label"), copied(section, "group"), copied(section, "guide"), nil}
 		entries := wire.array(section, "settings")
 		page.settings = make([]Setting, len(entries))
@@ -161,9 +161,20 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 				s.options = slice.clone([]string{"true", "false"})
 			}
 			page.settings[n] = s
+			if s.id == "general.diff_colors" && (s.value == BLUE_ORANGE) != app.blue_orange {
+				app.blue_orange = !app.blue_orange
+				repaint(app)
+			}
 		}
-		v.pages[i + 1] = page
+		if own := &pages[0]; page.key == own.key {
+			// What the config has of this page stands ahead of the reset.
+			last := len(own.settings) - 1
+			own.settings = slice.concatenate([][]Setting{own.settings[:last], page.settings, own.settings[last:]})
+			continue
+		}
+		append(&pages, page)
 	}
+	v.pages = pages[:]
 }
 
 @(private)
@@ -300,6 +311,8 @@ option_label :: proc(option: string) -> string {
 		return "Automatic"
 	case "ask":
 		return "Ask first"
+	case BLUE_ORANGE:
+		return "Blue and orange"
 	}
 	return titled(option)
 }
@@ -338,20 +351,6 @@ shown_value :: proc(app: ^App, s: Setting) -> string {
 	case .text, .file:
 	}
 	return s.value if s.value != "" else "Not set"
-}
-
-@(private)
-is_quiet :: proc(text: string) -> bool {
-	return slice.contains([]string{"Not set", "None", "None for this model", "Nothing changed"}, text)
-}
-
-// chips_width is what a setting's options take side by side; 0 has none.
-@(private)
-chips_width :: proc(s: Setting) -> (width: int) {
-	for option in s.options {
-		width += width_of(option_label(option)) + 2
-	}
-	return
 }
 
 // say_setting says something under the setting stood on, until the keys move on.
@@ -396,7 +395,7 @@ change_setting :: proc(app: ^App, s: ^Setting, text: string) {
 @(private)
 forget_theme :: proc(app: ^App) {
 	os.remove(home.path(app.home, "theme-selection", context.temp_allocator))
-	keep(&app.theme, chosen_theme(app.home))
+	keep(&app.theme, chosen_theme(app.home, app.ground))
 	repaint(app)
 }
 
@@ -589,12 +588,12 @@ settings_key :: proc(app: ^App, key: Key) {
 	stepped := s != nil && (s.kind == .toggle || s.kind == .choice || s.kind == .viewport)
 	switch {
 	case search_key(app, key, space = len(app.dialog.look.text) > 0 && !stepped):
-		sheet_searched(app)
+		page_searched(app)
 	case key.code == .Escape:
 		switch {
 		case len(app.dialog.look.text) > 0:
 			empty(&app.dialog.look)
-			sheet_searched(app)
+			page_searched(app)
 		case !v.on_rail:
 			open_page(app, v.page, true)
 		case:
@@ -649,6 +648,8 @@ settings_click :: proc(app: ^App, r: Region) {
 		return
 	}
 	#partial switch r.target {
+	case .Press:
+		on_key(app, r.key)
 	case .Tab:
 		empty(&app.dialog.look)
 		open_page(app, r.n, false)
@@ -670,291 +671,296 @@ settings_click :: proc(app: ^App, r: Region) {
 }
 
 @(private)
-settings_keys :: proc(app: ^App) -> [][2]string {
+settings_hints :: proc(app: ^App) -> []Hint {
 	v := app.dialog.settings
 	s := stood_on(app)
-	keys := make([dynamic][2]string, context.temp_allocator)
+	enter, escape := Key{code = .Enter}, Key{code = .Escape}
+	hints := make([dynamic]Hint, context.temp_allocator)
 	if v.editing {
-		append(&keys, [2]string{"enter", "save"}, [2]string{"esc", "cancel"}, [2]string{"ctrl+u", "clear"})
-		return keys[:]
+		append(&hints, hint(enter, "save"), hint(escape, "cancel"), hint({.Rune, 'u', {.Ctrl}}, "clear"))
+		return hints[:]
 	}
 	if v.armed {
-		append(&keys, [2]string{"enter", "reset"}, [2]string{"esc", "keep"})
-		return keys[:]
+		append(&hints, hint(enter, "reset"), hint(escape, "keep"))
+		return hints[:]
 	}
 	if s == nil && !is_searching(app) {
-		append(&keys, [2]string{"↑↓", "section"}, [2]string{"→", "open"}, [2]string{"type", "search"}, [2]string{"esc", "close"})
-		return keys[:]
+		append(&hints, Hint{sign = "↑↓", does = "section"}, hint({code = .Right}, "open"), Hint{sign = "type", does = "to search"}, hint(escape, "close"))
+		return hints[:]
 	}
 	if s != nil {
 		switch s.kind {
 		case .toggle, .choice, .viewport:
-			append(&keys, [2]string{"→", "change"})
+			append(&hints, hint(enter, "change"))
 		case .theme:
-			append(&keys, [2]string{"→", "change"}, [2]string{"enter", "open"})
+			append(&hints, hint({code = .Right}, "change"), hint(enter, "open"))
 		case .number:
-			append(&keys, [2]string{"→", "up"}, [2]string{"enter", "type"})
+			append(&hints, hint({code = .Right}, "up"), hint(enter, "type"))
 		case .model:
-			append(&keys, [2]string{"enter", "open"})
+			append(&hints, hint(enter, "open"))
 		case .reset:
-			append(&keys, [2]string{"enter", "review"})
+			append(&hints, hint(enter, "review"))
 		case .text, .list, .secret:
-			append(&keys, [2]string{"enter", "edit"})
+			append(&hints, hint(enter, "edit"))
 		case .file:
+		}
+		if resettable(app, s^) {
+			append(&hints, hint({code = .Delete}, "default"))
 		}
 	}
 	if is_searching(app) {
-		append(&keys, [2]string{"↑↓", "move"}, [2]string{"esc", "clear"})
+		append(&hints, Hint{sign = "↑↓", does = "move"}, hint(escape, "clear"))
 	} else {
-		append(&keys, [2]string{"↑↓", "setting"}, [2]string{"←", "sections"})
+		append(&hints, Hint{sign = "↑↓", does = "setting"}, hint({code = .Left}, "sections"), Hint{sign = "type", does = "to search"})
 	}
-	if s != nil && resettable(app, s^) {
-		append(&keys, [2]string{"del", "default"})
-	}
-	return keys[:]
+	return hints[:]
 }
 
+// GENERAL is what the pages of no group are under.
 @(private)
-Pane_Line :: struct {
-	kind: enum {
-		Text,
-		Setting,
-		Control,
-	},
-	// What it stands on is the ground of the setting stood on.
-	on:   bool,
-	text: string,
-	tone: Tone,
-	in_:  int,
-	s:    ^Setting,
-	// Its place among those shown.
-	n:    int,
+GENERAL :: "General"
+
+// draw_groups has the groups for tabs. A click on one opens its first page.
+@(private)
+draw_groups :: proc(app: ^App, x, y, end: int) {
+	v := app.dialog.settings
+	names := make([dynamic]string, context.temp_allocator)
+	first := make([dynamic]int, context.temp_allocator)
+	chosen := 0
+	for page, i in v.pages {
+		if i == 0 || page.group != v.pages[i - 1].group {
+			append(&names, page.group if page.group != "" else GENERAL)
+			append(&first, i)
+		}
+		if i == v.page {
+			chosen = len(names) - 1
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	before := len(app.view.regions)
+	draw_tabs(app, x, y, end, names[:], chosen)
+	for &region in app.view.regions[before:] {
+		region.n = first[region.n]
+	}
 }
 
+// draw_settings has the groups for its tabs, the open one's pages for its rail,
+// and under the settings of the open page what is to be said of the one stood on.
 @(private)
 draw_settings :: proc(app: ^App) {
-	context.allocator = context.temp_allocator
 	s, p, v := &app.screen, &app.palette, app.dialog.settings
-	b, rail := draw_sheet_ground(app, 108, 32, proc(width: int) -> int {
-		return 26 if width >= 104 else 22 if width >= 84 else 16
-	})
-	x, width := b.x + rail + 3, b.width - rail - 6
-	end := x + width
-	put(s, b.x + 3, b.title, "Settings", p[.Title])
-	draw_search(app, x, b.title, width, "Search every setting")
-	top := b.title + 2
-	rows := max(b.keys - top - (0 if b.height < 20 else 1), 1)
+	roomy := s.height >= ROOMY
+	b := draw_box(app, 0, s.height, "Settings", roomy)
+	end := b.x + b.width
+	muted := Style{fg = p[.Muted].fg}
+	searching := is_searching(app)
+	if len(app.dialog.look.text) > 0 {
+		draw_search(app, b.x, b.y, end, "")
+	} else {
+		draw_groups(app, b.x, b.y, end)
+	}
+	y := b.y + 1
+	if roomy {
+		draw_rule(app, y)
+		y += 1
+	}
 	if v.loading {
-		put(s, x, top, "Reading the settings…", {fg = p[.Muted].fg})
+		put(s, b.x + 2, y, "Reading the settings…", muted)
 	}
-	if len(v.pages) > 0 {
-		draw_rail(app, b.x, top, max(b.y + b.height - top - 1, 1), rail)
-		draw_page(app, x, top, width, rows)
+	if len(v.pages) == 0 {
+		draw_hints(app, b, settings_hints(app))
+		return
 	}
-	draw_keys(app, x, b.keys, end, settings_keys(app))
+
+	// Below the list: a row of rest, and what is said.
+	said := settings_said(app, b.width - 2)
+	left := b.y + b.height - y
+	foot := min(max(len(said), 5 if s.height >= AIRY else 2), max(left / 3, 1))
+	if v.armed || v.said_bad && v.said != "" {
+		foot = min(max(foot, len(said)), max(left - 4, 1))
+	}
+	apart := 1 if roomy else 0
+	rows := max(left - foot - apart, 1)
+	x := b.x
+	if !searching {
+		rail := 20 if b.width >= 80 else 13
+		draw_rail(app, b.x, y, rows, rail)
+		draw_split(app, b.x + rail + 1, y - 1, y + rows)
+		x = b.x + rail + 3
+	}
+	draw_page(app, x, y, end, rows)
+	from := y + rows + apart
+	for line, i in said[:min(len(said), foot)] {
+		draw_line(app, line, b.x + 2, from + i, b.width - 2)
+		if i == 0 && !v.armed {
+			options_regions(app, b.x + 2, from, end)
+		}
+	}
+	draw_hints(app, b, settings_hints(app))
+}
+
+// options_of are a setting's options side by side, the one it has marked.
+@(private)
+options_of :: proc(app: ^App, setting: Setting, width: int) -> []Span {
+	p := &app.palette
+	context.allocator = context.temp_allocator
+	spans := make([dynamic]Span)
+	for option in setting.options {
+		on := option == held(app, setting)
+		text := fmt.tprintf("%s %s", "●" if on else "○", option_label(option))
+		if spans_width(spans[:]) + width_of(text) > width {
+			break
+		}
+		append(&spans, Span{text, {fg = p[.Success if on else .Muted].fg}}, Span{"  ", {}})
+	}
+	return spans[:]
+}
+
+// options_regions has a click on one of those choose it.
+@(private)
+options_regions :: proc(app: ^App, x, y, end: int) {
+	if s := stood_on(app); s != nil {
+		at := x
+		for span, i in options_of(app, s^, end - x) {
+			if i % 2 == 0 {
+				append(&app.view.regions, Region{at, y, width_of(span.text), 1, .Option, i / 2, {}})
+			}
+			at += width_of(span.text)
+		}
+	}
+}
+
+// settings_said are the lines under the list: of a setting its options and what
+// it is for, or how a change went; of a page what it is about.
+@(private)
+settings_said :: proc(app: ^App, width: int) -> []Line {
+	v, p := app.dialog.settings, &app.palette
+	context.allocator = context.temp_allocator
+	muted := Style{fg = p[.Muted].fg}
+	setting := stood_on(app)
+	if setting == nil {
+		return wrap(one(v.pages[v.page].guide, muted), width) if !is_searching(app) else nil
+	}
+	lines := make([dynamic]Line)
+	if len(setting.options) > 0 {
+		append(&lines, Line{spans = options_of(app, setting^, width)})
+	}
+	if v.said != "" {
+		append(&lines, ..wrap(one(v.said, {fg = p[.Danger if v.said_bad else .Foreground].fg}), width))
+		if v.armed {
+			for name in resets(app) {
+				append(&lines, Line{spans = one(fitted(fmt.tprintf("%s  %s", name[0], name[1]), width), muted)})
+			}
+		}
+	} else if setting.doc != "" {
+		append(&lines, ..wrap(one(setting.doc, muted), width))
+	}
+	return lines[:]
 }
 
 @(private)
 draw_rail :: proc(app: ^App, x, y, rows, width: int) {
 	s, p, v := &app.screen, &app.palette, app.dialog.settings
-	// A page's place, or -1 for a name of a group and -2 for the blank before it.
-	entries := make([dynamic]int, context.temp_allocator)
-	names := make([dynamic]string, context.temp_allocator)
-	at := 0
-	for page, i in v.pages {
-		if i > 0 && page.group != v.pages[i - 1].group {
-			append(&entries, -2, -1)
-			append(&names, "", strings.to_upper(page.group, context.temp_allocator))
-		}
-		if i == v.page {
-			at = len(entries)
-		}
-		append(&entries, i)
-		append(&names, page.label)
+	first, count := v.page, 0
+	for first > 0 && v.pages[first - 1].group == v.pages[v.page].group {
+		first -= 1
 	}
-	v.rail_top = clamp(max(min(v.rail_top, at - 1), at - rows + 1), 0, max(len(entries) - rows, 0))
-	for entry, i in entries[v.rail_top:min(v.rail_top + rows, len(entries))] {
-		row, name := y + i, names[v.rail_top + i]
-		if entry < 0 {
-			put(s, x + 3, row, fitted(name, width - 5), {fg = p[.Muted].fg})
-			continue
+	for page in v.pages[first:] {
+		if page.group != v.pages[v.page].group {
+			break
 		}
-		on := entry == v.page && !is_searching(app)
-		if on {
-			fill(s, x, row, width, 1, p[.Sheet].bg)
+		count += 1
+	}
+	v.rail_top = clamp(max(min(v.rail_top, v.page - first), v.page - first - rows + 1), 0, max(count - rows, 0))
+	for row in 0 ..< min(rows, count - v.rail_top) {
+		n := first + v.rail_top + row
+		on := n == v.page
+		style := Style{fg = p[.Accent if on else .Muted].fg, bold = on}
+		if on && v.on_rail {
+			put(s, x, y + row, CHOSEN, style)
 		}
-		tone := Tone.System if !on else .Dialog_Accent if v.on_rail else .Foreground
-		put(s, x + 3, row, fitted(name, width - 7), {fg = p[tone].fg, bold = on})
-		for setting in v.pages[entry].settings {
+		at := put(s, x + 2, y + row, fitted(v.pages[n].label, width - 4), style)
+		for setting in v.pages[n].settings {
 			if is_set(app, setting) {
-				put(s, x + width - 3, row, "•", {fg = p[.Dialog_Accent].fg})
+				put(s, at + 1, y + row, "•", {fg = p[.Accent].fg})
 				break
 			}
 		}
-		append(&app.view.regions, Region{x, row, width, 1, .Tab, entry, {}})
+		append(&app.view.regions, Region{x, y + row, width, 1, .Tab, n, {}})
 	}
-	draw_more(app, x + width - 2, y, rows, v.rail_top, len(entries))
+	draw_scroll(app, x + width, y, rows, v.rail_top, count)
 }
 
 @(private)
-draw_page :: proc(app: ^App, x, y, width, rows: int) {
+draw_page :: proc(app: ^App, x, y, right, rows: int) {
 	s, p, v := &app.screen, &app.palette, app.dialog.settings
-	end := x + width
+	// A page's name, a setting, or what is said in place of any.
+	Pane_Line :: struct {
+		text:   string,
+		s:      ^Setting,
+		// Its place among those shown.
+		n:      int,
+		heads:  bool,
+	}
 	lines := make([dynamic]Pane_Line, context.temp_allocator)
-	say :: proc(lines: ^[dynamic]Pane_Line, text: string, width: int, tone: Tone, in_ := 0, on := false, most := max(int)) {
-		parts := wrap(one(text, {}), width)
-		for part, i in parts[:min(len(parts), most)] {
-			line := strings.trim_space(plain_text(part))
-			if i == most - 1 && len(parts) > most {
-				line = strings.concatenate({cut_to(line, width - 1), "…"}, context.temp_allocator)
-			}
-			append(lines, Pane_Line{text = line, tone = tone, in_ = in_, on = on})
-		}
-	}
-	// The first line of the setting stood on, and its last.
-	from, to := 0, 0
-	docs := 3 if rows >= 18 else 2
-	add :: proc(app: ^App, lines: ^[dynamic]Pane_Line, setting: ^Setting, n: int, on: bool, width, docs: int) -> (from, to: int) {
-		v := app.dialog.settings
-		from = len(lines)
-		append(lines, Pane_Line{kind = .Setting, s = setting, n = n, on = on})
-		to = from
-		if !on {
-			return
-		}
-		if v.editing || chips_width(setting^) > 0 && !chips_beside(setting^, width) {
-			append(lines, Pane_Line{kind = .Control, s = setting, n = n, on = true, in_ = 2})
-		}
-		if v.said != "" {
-			say(lines, v.said, width - 2, .Danger if v.said_bad else .System, 2, true)
-			if v.armed {
-				for name in resets(app) {
-					append(lines, Pane_Line{text = fitted(fmt.tprintf("%s  %s", name[0], name[1]), width - 2), tone = .Muted, in_ = 2, on = true})
-				}
-			}
-		} else {
-			say(lines, setting.doc, width - 2, .Muted, 2, true, docs)
-		}
-		return from, len(lines) - 1
-	}
+	chosen := -1
 	if is_searching(app) {
 		found := found_settings(app)
-		if len(found) == 0 {
-			say(&lines, fmt.tprintf("Nothing matches “%s”", strings.trim_space(said(&app.dialog.look))), width, .Muted)
-		} else {
-			say(&lines, fmt.tprintf("%d setting%s", len(found), " matches" if len(found) == 1 else "s match"), width, .Muted)
-		}
-		append(&lines, Pane_Line{})
+		append(&lines, Pane_Line{text = fmt.tprintf("%d setting%s", len(found), " matches" if len(found) == 1 else "s match") if len(found) > 0 else "Nothing matches"})
 		for f, n in found {
 			page := v.pages[f.page]
 			if n == 0 || found[n - 1].page != f.page {
-				append(&lines, Pane_Line{text = page.label, tone = .Muted})
+				append(&lines, Pane_Line{text = page.label, heads = true})
 			}
-			first, last := add(app, &lines, &page.settings[f.setting], n, n == v.hit, width, docs)
-			if n == v.hit {
-				from, to = first, last
-			}
+			chosen = len(lines) if n == v.hit else chosen
+			append(&lines, Pane_Line{s = &page.settings[f.setting], n = n})
 		}
 	} else {
 		page := v.pages[v.page]
-		append(&lines, Pane_Line{text = page.label, tone = .Title})
-		if guides := 2 if rows >= 18 else 1 if rows >= 12 else 0; guides > 0 && page.guide != "" {
-			say(&lines, page.guide, width, .Muted, most = guides)
-		}
-		append(&lines, Pane_Line{})
+		append(&lines, Pane_Line{text = page.label, heads = true})
 		for &setting, n in page.settings {
-			on := !v.on_rail && n == v.at
-			first, last := add(app, &lines, &setting, n, on, width, docs)
-			if on {
-				from, to = first, last
-			}
+			chosen = len(lines) if n == v.at && !v.on_rail else chosen
+			append(&lines, Pane_Line{s = &setting, n = n})
 		}
 		if len(page.settings) == 0 {
-			say(&lines, "Nothing to set here.", width, .Muted)
+			append(&lines, Pane_Line{text = "Nothing to set here."})
 		}
 	}
-	// The line above it is seen too.
-	if v.on_rail && !is_searching(app) {
+	end := right - (2 if len(lines) > rows else 0)
+	if chosen < 0 {
 		v.top = 0
+	} else {
+		// The line above it is seen too.
+		v.top = clamp(max(min(v.top, chosen - 1), chosen - rows + 1), 0, max(len(lines) - rows, 0))
 	}
-	v.top = clamp(min(from, max(min(v.top, from - 1), to - rows + 1)), 0, max(len(lines) - rows, 0))
+	muted := Style{fg = p[.Muted].fg}
+	value_at := x + 2 + clamp((end - x) / 2, 8, 32)
 	for line, i in lines[v.top:min(v.top + rows, len(lines))] {
 		row := y + i
-		if line.on {
-			fill(s, x - 2, row, width + 4, 1, p[.Sheet_Focus].bg)
+		if line.s == nil {
+			style := muted
+			style.bold = line.heads
+			put(s, x + 2, row, line.text, style, end)
+			continue
 		}
-		switch line.kind {
-		case .Text:
-			title := line.tone == .Title
-			put(s, x + line.in_, row, fitted(line.text, width - line.in_), {fg = p[line.tone].fg, bold = title})
-			APPLIES :: "applies now"
-			if title && width_of(line.text) + 2 + len(APPLIES) <= width {
-				put(s, end - len(APPLIES), row, APPLIES, {fg = p[.Muted].fg})
-			}
-		case .Control:
-			if v.editing {
-				draw_field(app, x + 2, row, min(width - 2, 40), line.s.kind == .secret)
-			} else {
-				draw_chips(app, x + 2, row, end, line.s^)
-			}
-		case .Setting:
-			setting := line.s^
-			append(&app.view.regions, Region{x - 2, row, width + 4, 1, .Dialog_Row, line.n, {}})
-			if is_set(app, setting) {
-				put(s, x, row, "•", {fg = p[.Dialog_Accent].fg})
-			}
-			used := 0
-			if line.on && chips_width(setting) > 0 {
-				if chips_beside(setting, width) {
-					used = chips_width(setting)
-					draw_chips(app, end - used, row, end, setting)
-				}
-			} else if !(line.on && v.editing) {
-				value := shown_value(app, setting)
-				tone := Tone.Muted if is_quiet(value) else .Foreground if line.on || is_set(app, setting) else .System
-				value = tail_of(value, max(width / 2, 8))
-				used = width_of(value)
-				put(s, end - used, row, value, {fg = p[tone].fg})
-			}
-			put(s, x + 2, row, fitted(setting.label, max(width - used - 4, 1)), {fg = p[.Dialog_Accent if line.on else .System].fg})
+		setting, on := line.s^, v.top + i == chosen
+		append(&app.view.regions, Region{x, row, end - x, 1, .Dialog_Row, line.n, {}})
+		if on {
+			put(s, x, row, CHOSEN, {fg = p[.Accent].fg})
+		}
+		put(s, x + 2, row, fitted(setting.label, value_at - x - 3), {fg = p[.Accent if on else .Foreground].fg})
+		if on && v.editing {
+			fill(s, value_at, row, end - value_at, 1, p[.Selection].bg)
+			draw_typed(app, value_at, row, end, &v.field, setting.kind == .secret)
+			continue
+		}
+		value := tail_of(shown_value(app, setting), end - value_at - 2)
+		at := put(s, value_at, row, value, {fg = p[.Accent if on else .Foreground if is_set(app, setting) else .Muted].fg})
+		if is_set(app, setting) {
+			put(s, at + 1, row, "•", {fg = p[.Accent].fg}, end)
 		}
 	}
-	draw_more(app, end + 1, y, rows, v.top, len(lines))
-}
-
-// chips_beside says whether a setting's options fit on its own row.
-@(private)
-chips_beside :: proc(s: Setting, width: int) -> bool {
-	return width_of(s.label) + 4 + chips_width(s) <= width - 2
-}
-
-@(private)
-draw_chips :: proc(app: ^App, x, y, end: int, setting: Setting) {
-	p := &app.palette
-	at := x
-	for option, i in setting.options {
-		label := fmt.tprintf(" %s ", option_label(option))
-		if at + width_of(label) > end {
-			break
-		}
-		style := p[.Tab] if option == held(app, setting) else Style{fg = p[.Muted].fg}
-		from := at
-		at = put(&app.screen, at, y, label, style)
-		append(&app.view.regions, Region{from, y, at - from, 1, .Option, i, {}})
-	}
-}
-
-@(private)
-draw_field :: proc(app: ^App, x, y, width: int, secret: bool) {
-	s, p := &app.screen, &app.palette
-	field := &app.dialog.settings.field
-	fill(s, x, y, width, 1, p[.Composer].bg)
-	shown :: proc(text: string, secret: bool) -> string {
-		return strings.repeat("*", strings.rune_count(text), context.temp_allocator) if secret else text
-	}
-	// The end of what is ahead of the cursor, and what follows it.
-	text := said(field)
-	at := put(s, x + 1, y, tail_of(shown(text[:field.at], secret), width - 3), {fg = p[.Composer].fg})
-	put(s, at, y, shown(text[field.at:], secret), {fg = p[.Composer].fg}, x + width - 1)
-	s.cursor_x, s.cursor_y = at, y
+	draw_scroll(app, right - 1, y, rows, v.top, len(lines))
 }

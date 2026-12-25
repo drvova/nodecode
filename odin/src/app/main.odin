@@ -271,7 +271,8 @@ main :: proc() {
 	case "add":
 		leave(link, add_cell(link, strings.trim_prefix(rest[0], "nc://"), options.yes))
 	}
-	if link.started {
+	// Without a model the full screen shows the ways to one.
+	if link.started && (!full || home.names_model(h)) {
 		// It read what this process would. Later, the settings may have become right.
 		if _, provider_problem := home.chosen(h); provider_problem != "" {
 			quit(1, "%s", provider_problem)

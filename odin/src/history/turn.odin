@@ -85,7 +85,11 @@ finish :: proc(s: ^Session, ending: engine.Ending, reason: string) -> (engine.En
 	// and those changes are not the turn's.
 	copied := s.before != ""
 	if copied {
-		capture(s, "end")
+		// What stopped the turn is not to stop this: the files of a turn cut off
+		// are the ones most wanted back. The start's copy left little to do.
+		copies := s.copies
+		copies.cancel = nil
+		capture(s, copies, "end")
 		s.before = ""
 	}
 	{
@@ -105,8 +109,8 @@ finish :: proc(s: ^Session, ending: engine.Ending, reason: string) -> (engine.En
 // capture copies the folder at a turn's start or end. A turn goes on without
 // it: undo then says that it cannot restore the files.
 @(private)
-capture :: proc(s: ^Session, boundary: string) -> string {
-	tree, problem := snapshot.capture(s.copies, fmt.tprintf("%s/%s", s.turn, boundary))
+capture :: proc(s: ^Session, copies: snapshot.Folder, boundary: string) -> string {
+	tree, problem := snapshot.capture(copies, fmt.tprintf("%s/%s", s.turn, boundary))
 	if problem != "" && s.observer.notice != nil {
 		s.observer.notice(s.observer.data, fmt.tprintf("undo will not restore this turn's files: %s", problem))
 	}
@@ -150,7 +154,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 		}
 		// After the prompt is safe: a folder's first copy takes a while.
 		if s.has_copies {
-			s.before = capture(s, "start")
+			s.before = capture(s, s.copies, "start")
 		}
 	case .Assistant:
 		sync.guard(&s.lock)

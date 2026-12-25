@@ -78,6 +78,7 @@ Verb :: enum i32 {
 	Session_About,
 	Sessions,
 	Turn_About,
+	Plan,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -259,6 +260,16 @@ ask :: proc(title: string, choices: ..string, detail := "", seconds := 120) -> (
 	append(&arguments, ..choices)
 	answer = request(.Ask, ..arguments[:])
 	return answer, answer != ""
+}
+
+// plan shows the person what is to be done, and how many of the steps are. The
+// one after those is under way. Given again it takes the last one's place;
+// without steps it only says how far that has come.
+plan :: proc(steps: ..string, done := 0) {
+	arguments := make([dynamic]string, context.temp_allocator)
+	append(&arguments, fmt.tprint(done))
+	append(&arguments, ..steps)
+	request(.Plan, ..arguments[:])
 }
 
 // fork gives each task to a copy of this session, all at once, and waits for

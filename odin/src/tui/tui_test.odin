@@ -2,6 +2,7 @@ package tui
 
 import "../client"
 import "core:fmt"
+import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
 
@@ -124,15 +125,59 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	is :: proc(t: ^testing.T, p: ^Palette, text, wanted: string, width := 40, loc := #caller_location) {
 		testing.expect_value(t, shown(markdown(text, width, p)), wanted, loc)
 	}
-	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", " ▌ Top\n   words bold and co*de*\n   on\n")
-	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) ~~x~~", "   snake_case_name * 2 * 3 a x\n")
-	is(t, &p, "- one\n  - two\n- [x] done\n3. three", "   • one\n     ◦ two\n   ▣ done\n  3. three\n")
-	is(t, &p, "- one two three four", "   • one two\n     three\n     four\n", 14)
-	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", "   a\n\n   ▌ c\n   ▌ if (x) {\n   ▌\n   ▌     y\n   ▌ }\n   ▌\n\n   b\n")
+	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", " Top\n\n words bold and co*de*\n on\n")
+	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) [b_c](b_c) ~~x~~", " snake_case_name * 2 * 3 a (b_c) b_c x\n", 60)
+	is(t, &p, "- one\n    - two\n\n      its own\n\n- [x] done\nstill\n\n3. three\n3. four\n\nend", " • one\n   ◦ two\n     its own\n • [x] done\n       still\n\n 3. three\n 4. four\n\n end\n")
+	is(t, &p, "- one two three four", " • one two\n   three four\n", 14)
+	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", " a\n\n┌ c\n│ if (x) {\n│\n│     y\n│ }\n└\n\n b\n")
 	// It is still being written.
-	is(t, &p, "```\nopen", "   ▌\n   ▌ open\n")
-	is(t, &p, "> quoted\n> on", "   ▌ quoted\n   ▌ on\n")
-	is(t, &p, "| a | b |\n|---|---|\n| long | `x|y` |", "   a    │ b\n   long │ x|y\n")
+	is(t, &p, "```\nopen", "┌\n│ open\n└\n")
+	is(t, &p, "> quoted\n>\n> - on\n> > in", " ▏ quoted\n ▏\n ▏ • on\n ▏\n ▏ ▏ in\n")
+	is(t, &p, "| a | b |\n|---|--:|\n| long | `x|y` |", " a    │   b\n ─────┼────\n long │ x|y\n")
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |", " a   │ bee\n ────┼───────\n one │ two\n     │ three\n", 14)
+	// Too narrow for the words, a row is a record.
+	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", " a    one\n bee  two\n      three\n ──────────\n a    x\n bee  y\n", 12)
+}
+
+@(test)
+the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
+	app := new(App)
+	defer free(app)
+	context.allocator = context.temp_allocator
+	placed: [Action]int
+	for part in GUIDE {
+		for row in part.rows {
+			if action, there := row.action.?; there {
+				placed[action] += 1
+			}
+		}
+	}
+	for times, action in placed {
+		testing.expectf(t, times == 1, "%v is in the guide %d times", action, times)
+	}
+	for command in LOCAL_COMMANDS {
+		_, known := place_of(command.text)
+		testing.expectf(t, known, "%s is not in the guide", command.text)
+		append(&app.commands, command)
+	}
+	append(&app.commands, Suggestion{text = "/weather", about = "What a cell tells"})
+
+	find, _ := parse_chord("ctrl+l")
+	app.keys.actions[.Find] = {find}
+	offer_guide(app)
+	rows := 0
+	for item in app.dialog.items {
+		if item.label == "/find" {
+			rows += 1
+			testing.expect_value(t, item.aside, "Ctrl+L")
+			testing.expect_value(t, item.group, "Look and find")
+		}
+		testing.expect(t, item.label != "Ctrl+L")
+	}
+	testing.expect_value(t, rows, 1)
+	last := app.dialog.items[len(app.dialog.items) - 1]
+	testing.expect_value(t, last.label, "/weather")
+	testing.expect_value(t, last.group, "From cells")
 }
 
 @(test)
@@ -196,13 +241,13 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	hear(&tr, .Call, `{"run":"// First\none()"}`, "c1")
 	hear(&tr, .Result, "1", "c1")
 	hear(&tr, .Call, `{"run":"// Second\ntwo()"}`, "c1")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌  do\n▌|▸ 2 steps…|✓ First|● Second running|")
+	testing.expect_value(t, lines(&tr, true), "▌\n▌ do\n▌|│ ✓ First\n│ one()\n│\n│ 1|│ ● Second running\n│ two()|")
 	hear(&tr, .Result, "2", "c1")
 	hear(&tr, .Text, "half an ans")
 	hear(&tr, .Voided, "")
 	hear(&tr, .Text, "all of ")
 	hear(&tr, .Text, "it")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌  do\n▌|▸ 2 steps|✓ First|✓ Second|all of it|")
+	testing.expect_value(t, lines(&tr, true), "▌\n▌ do\n▌|│ ✓ First\n│ one()\n│\n│ 1|│ ✓ Second\n│ two()\n│\n│ 2|all of it|")
 	hear(&tr, .Answer, "all of it.")
 	hear(&tr, .Completed, "")
 	testing.expect_value(t, len(tr.rows), 4)
@@ -210,11 +255,125 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	take(&tr, {kind = .Call, turn = "t", name = "eval", call = "c2", text = `{"run":"nc.edit(a, b, c)"}`})
 	take(&tr, {kind = .Result, turn = "t", call = "c2", text = "printed\nERROR: why", failed = true, steps = `[{"kind":"read","what":"a"},{"kind":"edited","what":"a","added":1,"removed":1,"diff":"@@ -7 +7 @@\n-is one\n+is two\n"},{"kind":"failed","what":""}]`})
 	shows := lines(&tr, false)
-	testing.expect(t, strings.contains(shows, "▸ 3 steps · 1 read · 1 edit · 1 failed|✕ nc.edit(a, b, c) failed\n   why\n   Read a"), shows)
-	testing.expect(t, strings.contains(shows, "Edited a +1 −1\n     7 − is one\n     7 + is two"), shows)
+	for part in ([]string{
+		"▸ 3 steps · 1 read · 1 edit · 1 failed|all of it.|✓ Read a\n",
+		"\n│ ✓ Edited a +1 −1\n│   7 − is one\n│   7 + is two\n",
+		"\n│ ✕ Code failed\n│\n│ printed\n│ ERROR: why",
+	}) {
+		testing.expectf(t, strings.contains(shows, part), "%s in %s", part, shows)
+	}
 	testing.expect_value(t, tr.rows[1].result, "1")
 	tr.developer = true
 	testing.expect(t, strings.contains(lines(&tr, false), "two()"))
+}
+
+@(test)
+what_is_left_behind_is_plain :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	row :: proc(tr: ^Transcript, kind: Row_Kind, text: string) {
+		made := new(Row)
+		made.kind = kind
+		strings.write_string(&made.text, text)
+		append(&tr.rows, made)
+	}
+	testing.expect_value(t, parting(&tr, 60, 30), "")
+	row(&tr, .User, "first")
+	row(&tr, .Answer, "of the first")
+	row(&tr, .User, "one\ntwo\nthree\nfour")
+	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n")
+	// What a model writes tells the terminal nothing.
+	row(&tr, .Answer, "a\x1b]0;b\ac\u009bd and **bold**")
+	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n acd and \x1b[0;1mbold\x1b[0m\n\n")
+	row(&tr, .Answer, strings.repeat("line\n\n", 50))
+	testing.expect_value(t, strings.count(parting(&tr, 60, 30), "\n"), 7 + 1 + 20)
+}
+
+@(test)
+a_plan_goes_when_it_is_over_or_left :: proc(t: ^testing.T) {
+	tr: Transcript
+	defer {
+		for row in tr.rows {
+			discard(row)
+		}
+		delete(tr.rows)
+		forget_plan(&tr)
+		delete(tr.plan.steps)
+	}
+	told :: proc(tr: ^Transcript, steps: string) {
+		take(tr, {kind = .Plan, steps = steps})
+	}
+	prompt :: proc(tr: ^Transcript) {
+		take(tr, {kind = .Asked, turn = "t", text = "do"})
+	}
+	// How far a plan has come is nothing without one.
+	told(&tr, `[{"kind":"plan","done":3}]`)
+	testing.expect(t, !tr.plan.shown && tr.plan.done == 0)
+	told(&tr, `[{"kind":"plan","what":"dig\nsow","done":0}]`)
+	told(&tr, `[{"kind":"plan","done":1}]`)
+	testing.expect(t, tr.plan.shown && tr.plan.done == 1 && len(tr.plan.steps) == 2)
+	prompt(&tr)
+	testing.expect(t, tr.plan.shown)
+	prompt(&tr)
+	testing.expect(t, !tr.plan.shown && len(tr.plan.steps) == 2)
+	told(&tr, `[{"kind":"plan","done":9}]`)
+	testing.expect(t, tr.plan.shown && tr.plan.done == 2)
+	prompt(&tr)
+	testing.expect(t, !tr.plan.shown && len(tr.plan.steps) == 0)
+}
+
+@(test)
+the_plan_over_the_prompt_keeps_to_its_room :: proc(t: ^testing.T) {
+	app := new(App, context.temp_allocator)
+	defer delete(app.plan.steps)
+	for text in ([]string{"dig", "sow", "water", "wait", "reap"}) {
+		append(&app.plan.steps, text)
+	}
+	app.plan.done, app.plan.shown = 1, true
+	is :: proc(t: ^testing.T, app: ^App, height: int, wanted: string, loc := #caller_location) {
+		app.screen.height = height
+		testing.expect_value(t, shown(todo_lines(app, 40)), wanted, loc)
+	}
+	is(t, app, 30, " Plan · 1 of 5 done\n ✓ dig\n ▸ sow\n ○ water\n ○ wait\n ○ reap\n")
+	is(t, app, 12, " Plan · 1 of 5 done\n ✓ dig\n ▸ sow\n   … 3 more\n")
+	is(t, app, 6, " Plan · 1 of 5 done\n ▸ sow\n")
+	app.plan.done = 5
+	is(t, app, 9, " Plan · 5 of 5 done\n ✓ wait\n ✓ reap\n")
+}
+
+@(test)
+comments_on_changes_name_their_lines :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	row :: proc(kind: Row_Kind, text: string, steps: ..Step) -> ^Row {
+		made := new(Row)
+		made.kind = kind
+		strings.write_string(&made.text, text)
+		append(&made.steps, ..steps)
+		return made
+	}
+	v: Review
+	defer virtual.arena_destroy(&v.memory)
+	read_review(&v, {
+		row(.User, "first"),
+		row(.Call, "", Step{kind = .Created, what = "b.odin", added = 90, diff = "@@ -1 +1 @@\n+one\n"}),
+		row(.User, "second"),
+		row(.Call, "", Step{kind = .Read, what = "c.odin"}, Step{kind = .Edited, what = "a.odin", added = 1, removed = 1, diff = "@@ -7 +7 @@\n six\n-\told\n+\tnew\n"}),
+	})
+	testing.expect_value(t, len(v.files), 2)
+	testing.expect_value(t, tally(&v, false), Tally{files = 1, added = 1, removed = 1})
+	testing.expect_value(t, tally(&v, true), Tally{files = 2, added = 91, removed = 1})
+	// What the log did not keep is owned up to.
+	testing.expect(t, strings.has_prefix(v.lines[3].text, "89 more changed lines"))
+	// The last turn is what is in view first, and its headings are passed over.
+	testing.expect(t, stand_on_line(&v, 0, 1) && v.lines[v.chosen].kind == .File && v.lines[v.chosen].file == 1)
+	testing.expect_value(t, review_draft(&v), "")
+	for &line in v.lines {
+		if line.code.sign == '-' {
+			line.note = "keep this"
+		}
+	}
+	v.lines[0].note = "split it"
+	testing.expect_value(t, review_draft(&v), "My comments on your changes:\n- b.odin: split it\n- a.odin:8 (removed) `old`: keep this")
 }
 
 @(test)
@@ -249,15 +408,238 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 }
 
 @(test)
+an_answer_knows_its_headings_and_its_code :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	p, _ := palette_named({}, DEFAULT_THEME, {})
+	row := new(Row)
+	row.kind = .Answer
+	lines := markdown("# A `b`\nx\n## C\ny\n### D\nz\n## E\nw\n  ```sh\n  a\n  \tb\n  ```\n# #\nend", 40, &p)
+	at :: proc(row: ^Row, lines: []Line, text: string) -> string {
+		for line, i in lines {
+			if strings.trim_space(plain_text(line)) == text {
+				said := make([dynamic]string)
+				for heading in headings_at({{row = row, lines = lines, y = 5}}, 5 + i) {
+					append(&said, heading.title)
+				}
+				return strings.join(said[:], "/")
+			}
+		}
+		return "not there"
+	}
+	testing.expect_value(t, at(row, lines, "x"), "A b")
+	testing.expect_value(t, at(row, lines, "z"), "A b/C/D")
+	testing.expect_value(t, at(row, lines, "w"), "A b/E")
+	for line in lines {
+		if line.source != "" {
+			testing.expect_value(t, line.source, "a\n\tb")
+		}
+	}
+}
+
+@(test)
+an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
+	v := new(Review)
+	defer free(v)
+	defer virtual.arena_destroy(&v.memory)
+	v.of = .Answer
+	read_answer(v, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	said := make([dynamic]string, context.temp_allocator)
+	for line in v.lines {
+		append(&said, fmt.tprintf("%s%s%s", "^" if line.apart else "", "=" if line.literal else "", line.text))
+	}
+	testing.expect_value(t, strings.join(said[:], "/", context.temp_allocator), "One/two/^| a | b |/| c | d |/^=# not a heading/=~~~/^last")
+	v.lines[1].note = "no"
+	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"two\": no")
+}
+
+@(test)
+what_is_on_the_screen_has_names :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	for count in ([]int{0, 1, 26, 27, 200, 5000}) {
+		names := tag_names(count)
+		testing.expect_value(t, len(names), min(count, 234))
+		for name, i in names {
+			for other in names[:i] {
+				testing.expectf(t, !strings.has_prefix(name, other) && !strings.has_prefix(other, name), "%s and %s of %d", name, other, count)
+			}
+		}
+	}
+	for address in ([]string{"file:///tmp/a.desktop", "javascript:alert(1)", "https://a b", "https://a\x1b]0;b", "-x", ""}) {
+		testing.expect(t, opened_by(address, afar = false) == nil, address)
+	}
+	testing.expect(t, opened_by("https://example.com", afar = true) == nil)
+}
+
+@(test)
+diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
+	DIFFS :: bit_set[Tone]{.Added, .Removed}
+	for name in theme_names({}) {
+		usual, _ := palette_named({}, name, {})
+		p, _ := palette_named({}, name, {}, true)
+		for tone in Tone {
+			testing.expectf(t, (p[tone] != usual[tone]) == (tone in DIFFS), "%v of %s", tone, name)
+		}
+		for tone in DIFFS {
+			testing.expectf(t, contrast(p[tone].fg, p[.Canvas].bg) >= READABLE && contrast(p[tone].fg, p[.Raised].bg) >= READABLE, "%v of %s", tone, name)
+		}
+		testing.expect(t, p[.Added].fg.b > p[.Added].fg.r && p[.Removed].fg.r > p[.Removed].fg.b, name)
+	}
+}
+
+@(test)
 every_colour_of_the_default_theme_can_be_read :: proc(t: ^testing.T) {
 	for ground in ([]Color{{}, {0, 0, 0, true}, {255, 255, 255, true}}) {
 		p, known := palette_named({}, DEFAULT_THEME, ground)
 		testing.expect(t, known)
 		under := p[.Background].bg if p[.Background].bg.set else ground
-		for tone in ([]Tone{.Foreground, .Muted, .Danger, .Success, .Tool, .Comment}) {
+		for tone in ([]Tone{.Foreground, .Muted, .Danger, .Success, .Tool, .Comment, .Link, .Inline_Strong, .Heading, .Subheading, .Inline_Code, .List_Mark, .Address}) {
 			if under.set {
 				testing.expectf(t, contrast(p[tone].fg, under) >= 3, "%v on %v", tone, under)
 			}
 		}
 	}
+}
+
+@(test)
+a_mermaid_block_is_drawn_or_left_as_it_is :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	p, _ := palette_named({}, DEFAULT_THEME, {})
+	laid :: proc(p: ^Palette, source: string, width := 80, end := "\n```") -> string {
+		return shown(markdown(strings.concatenate({"```mermaid\n", source, end}), width, p))
+	}
+	flow := "flowchart TD\n  %% why\n  A[Start] --> B{Valid?}\n  B -->|yes| C(Save)\n  B -- no --> A; style A fill:#f00"
+	testing.expect_value(t, laid(&p, flow), `   ┌───────┐
+   │ Start │
+   └─┬─────┘
+     │   ▲
+     │   │
+     │  no
+     │   │
+     ▼   │
+ ╱───────┴╲
+ │ Valid? │
+ ╲────┬───╱
+      │
+     yes
+      │
+      ▼
+  ╭──────╮
+  │ Save │
+  ╰──────╯
+`)
+	chain := "graph LR\nA[One] --> B[日本] ==> C & D"
+	testing.expect_value(t, laid(&p, chain), `                     ┌───┐
+          ┌──────┐┏━►│ C │
+ ┌─────┐  │ 日本 ├┛  └───┘
+ │ One ├─►│      ├━┓
+ └─────┘  └──────┘ ┃ ┌───┐
+                   ┗►│ D │
+                     └───┘
+`)
+	testing.expect_value(t, laid(&p, chain, 24), `    ┌─────┐
+    │ One │
+    └──┬──┘
+       │
+       ▼
+   ┌──────┐
+   │ 日本 │
+   └─┬──┬─┘
+   ┏━┛  ┗━┓
+   ▼      ▼
+ ┌───┐  ┌───┐
+ │ C │  │ D │
+ └───┘  └───┘
+`)
+	talk := "sequenceDiagram\nparticipant U as User\nU->>+S: Ask\nalt known\nS-->>-U: Answer\nelse\nS-xU: No\nend\nNote over U,S: Done"
+	testing.expect_value(t, laid(&p, talk), `   ┌──────┐   ┌───┐
+   │ User │   │ S │
+   └───┬──┘   └─┬─┘
+       │  Ask   │
+       ├───────►│
+ ┌─ alt known ──┼───┐
+ │     │ Answer ┃   │
+ │     │◄┄┄┄┄┄┄┄┤   │
+ ├┄ else ┄┄┄┄┄┄┄┼┄┄┄┤
+ │     │   No   │   │
+ │     │x───────┤   │
+ └─────┼────────┼───┘
+     ┌────────────┐
+     │    Done    │
+     └────────────┘
+       │        │
+`)
+
+	// What is not understood in full, has no room or goes on is the code it was.
+	for source in ([]string {
+		"pie\n\"a\": 1",
+		"graph TD",
+		"graph TD\nA --> B\nsubgraph x\nC\nend",
+		"graph TD\nA --> A",
+		"graph TD\nA --> B C",
+		"graph TD\nA --o B",
+		"graph TD\nA ---oB",
+		"graph TD\nA[a <b>c</b>] --> B",
+		"graph TD\nA[#quot;] --> B",
+		"graph TD\nA[open --> B",
+		"sequenceDiagram\nA->>B",
+		"sequenceDiagram\nloop x\nA->>B: y",
+		"sequenceDiagram\nrect rgb(0,0,0)\nA->>B: y\nend",
+		"sequenceDiagram\nA->>B: y\ndeactivate B",
+	}) {
+		first, _, _ := strings.partition(source, "\n")
+		testing.expectf(t, strings.contains(laid(&p, source), first), "%q was drawn", source)
+	}
+	testing.expect(t, strings.contains(laid(&p, flow, end = ""), "flowchart TD"))
+	testing.expect(t, strings.contains(laid(&p, flow, 11), "flowch"))
+
+	// However it is cut or spoilt, and in any room, it ends and stays within it.
+	for source in ([]string{flow, chain, talk}) {
+		for mark in ([]string{"", "\"", "[", "&", "-", "\n", "|", "日", "end\n", ":", "A --> B\n"}) {
+			for at in 0 ..= len(source) {
+				if at < len(source) && source[at] & 0xc0 == 0x80 {
+					continue
+				}
+				width := 16 + at % 60
+				spoilt := strings.concatenate({source[:at], mark, source[at + (at < len(source) && source[at] < 0x80 ? 1 : 0):]})
+				for line in markdown(strings.concatenate({"```mermaid\n", spoilt, "\n```"}), width, &p) {
+					testing.expect(t, spans_width(line.spans) <= width)
+				}
+			}
+			free_all(context.temp_allocator)
+			p, _ = palette_named({}, DEFAULT_THEME, {})
+		}
+	}
+	many := strings.builder_make()
+	strings.write_string(&many, "graph LR\n")
+	for i in 0 ..< 5000 {
+		fmt.sbprintf(&many, "n%d --> n%d\n", i, i * 7 % 60)
+	}
+	testing.expect(t, strings.contains(laid(&p, strings.to_string(many)), "graph LR"))
+}
+
+@(test)
+the_chosen_item_is_said_whole :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	d := &app.dialog
+	d.kind = .Cells
+	offer(d, "a", "a", "one two three four five six seven")
+	offer(d, "b", "b", "short")
+	offer(d, "c", "c", "one two three four five six seven eight nine")
+	is :: proc(t: ^testing.T, app: ^App, wanted: []string, rest: int, loc := #caller_location) {
+		rows, _, spare := dialog_rows(app, {0, 1, 2}, 33)
+		testing.expect_value(t, len(rows), len(wanted), loc)
+		testing.expect_value(t, spare, rest, loc)
+		for row, i in rows[:min(len(rows), len(wanted))] {
+			testing.expect_value(t, row.about, wanted[i], loc)
+		}
+	}
+	last := d.items[2].about
+	is(t, app, {"one two three four five", "six seven", "short", last}, 0)
+	// The box is as high wherever one stands.
+	d.at = 1
+	is(t, app, {d.items[0].about, "short", last}, 1)
+	// What went wrong is always said whole.
+	d.items[0].bad = true
+	is(t, app, {"one two three four five", "six seven", "short", last}, 1)
 }

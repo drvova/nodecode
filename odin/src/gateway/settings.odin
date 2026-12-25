@@ -66,6 +66,9 @@ own_sections :: proc() -> []Section {
 		return {id = id, label = label, doc = doc, type = .number, usual = fmt.tprint(usual), least = least, unit = unit}
 	}
 	sections := [?]Section {
+		{key = "general", label = "General", guide = "How the terminal looks.", settings = slice.clone([]Setting{
+			{id = "general.diff_colors", label = "Diff colours", type = .choice, options = slice.clone([]string{"standard", "blue_orange"}), usual = "standard", doc = "What was added and removed in the theme's green and red, or in blue and orange, which nearly every eye tells apart. The + and − stay."},
+		})},
 		{key = "models", label = "Models", guide = "The model every new session starts on, and the one that does the small work beside it.", settings = slice.clone([]Setting{
 			{id = "general.default_model", label = "Default model", type = .model, kept = true, doc = "The model every new session starts on; /models picks this session's own as well."},
 			{id = "general.default_model.effort", label = "Default effort", type = .choice, kept = true, doc = "How hard it reasons where nothing else is asked for."},

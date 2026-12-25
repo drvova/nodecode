@@ -1,16 +1,19 @@
 package tui
 
 import "../sys"
+import "core:fmt"
+import "core:os"
 import "core:strings"
 
 // The alternate screen, pasted text marked as such, clicks and drags told with
 // cell positions, and keys told apart that would arrive as one (kitty's
 // protocol; a terminal without it ignores the request). Last, a question: what
-// the background is.
+// the background is. The terminal's own title is put by first, and cleared for
+// a terminal that cannot.
 @(private)
-ENTER :: "\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[>1u\x1b]11;?\x1b\\"
+ENTER :: "\x1b[22;2t\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[>1u\x1b]11;?\x1b\\"
 @(private)
-LEAVE :: "\x1b[<1u\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?1049l"
+LEAVE :: "\x1b]2;\x1b\\\x1b[23;2t\x1b[<1u\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?1049l"
 
 // Rung, it wakes the loop: news from the link, or a new size.
 @(private)
@@ -364,4 +367,17 @@ terminal_said :: proc(text: string) -> Input {
 		digits += 1
 	}
 	return Ground(rgb(c))
+}
+
+// say_title has the terminal's tab tell whose it is and how it stands, for when
+// another is looked at.
+@(private)
+say_title :: proc(app: ^App) {
+	_, folder := os.split_path(app.folder)
+	mark := "? " if len(app.questions) > 0 else "● " if app.busy else ""
+	title := fmt.tprintf("%s%s · nodecode", mark, one_line(app.title if app.title != "" else folder))
+	if title != app.said_title {
+		keep(&app.said_title, title)
+		write(fmt.tprintf("\x1b]2;%s\x1b\\", title))
+	}
 }
