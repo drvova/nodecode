@@ -37,7 +37,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 	#partial switch verb {
 	case .Hear, .Outgoing, .Delivered, .Channel_State:
 		if e.cell == nil || !is_channel(e.cell) {
-			return "", "only a cell whose cell.json says \"channel\": true speaks for a chat"
+			return "", "only a channel speaks for a chat"
 		}
 		if verb == .Hear {
 			// As the config is at this message. Without the lock: the cell may be being turned off.

@@ -1,8 +1,8 @@
 # The cells that come with nodecode
 
-Fifteen cells are in the program and off until you turn one on, with `/cells NAME on` in
-a session or `nodecode-odin cells NAME on` in a shell. `/cells` lists them, and
-`/cells NAME off` turns one off again. Settings are in `~/.nodecode/config.jsonc` under
+Sixteen cells are in the program. All but **commit** are off until you turn one on, with
+`/cells NAME on` in a session or `nodecode-odin cells NAME on` in a shell. `/cells` lists
+them, and `/cells NAME off` turns one off again, for good. Settings are in `~/.nodecode/config.jsonc` under
 `cells.NAME`. A cell that is turned on is written to `~/.nodecode/odin/cells/NAME`, where
 you or the agent may change it; updates renew it only while nobody has.
 
@@ -47,6 +47,17 @@ Every session may drive Chrome once the extension is loaded. It works in a tab o
 own and leaves Chrome's focus alone; `/chrome background off` brings Chrome forward so
 that you can watch. The bridge listens on 127.0.0.1:17318 only and needs a secret that
 only your account can read.
+
+## commit
+
+**commit** has the model commit what the session changed. It is on from the start, and is
+built when you first type `/commit`, which takes a moment then.
+
+- `/commit [words]` sends what git has along: the branch, what is staged, the last
+  subjects, and each changed file with whose it is, *yours* being the session's.
+- What is staged is committed and nothing else, or else what is the session's own, by
+  name. Nothing is pushed or amended, and no hook is skipped.
+- Without a change, or in the middle of a merge or a rebase, it says so and asks no model.
 
 ## context
 
@@ -257,3 +268,36 @@ DeepSeek that one answers alone:
 A page that cannot be read here goes to Firecrawl or Exa, which then know its address.
 `"reader": "exa"` always asks one of them. PDFs need `pdftotext`, or `python3` with
 pypdf.
+
+## Your own
+
+`/cell remind me to stand up every hour` has the agent write one, after you agreed to
+what it is to do. To write one yourself, put an Odin package in
+`~/.nodecode/odin/cells/NAME`: a cell is its procedures, and an attribute above each says
+what it is for. This is all of `NAME.odin` for `/tea add green 3m`, and the agent has the
+same as a tool:
+
+```odin
+// Keeps track of tea.
+package tea
+
+import "core:fmt"
+import "core:time"
+import "nodecode:cell"
+
+@(tool = "tea")
+ABOUT :: "Tells when a tea is ready."
+
+// Puts one on.
+// example: green 3m -> green in 3m
+// wrong: green soon -> must be a time
+@(command = "tea add", tool = "tea add")
+add :: proc(name: string, steeps := 4 * time.Minute) -> cell.Answer {
+	return fmt.tprintf("%s in %v", name, steeps)
+}
+```
+
+`/cells tea on` builds it, tries its examples and turns it on; `/tea add` alone tells what
+is missing and how it goes. The whole of it, settings, clocks, events, sessions and chats,
+is in the agent's manual, [cells.md](src/organism/cells.md). A cell with a `cell.json` is of
+the older form, and goes on working.

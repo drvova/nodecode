@@ -117,6 +117,14 @@ more, made by `format.odin`. A screenshot is saved and its path answered.
 - The doctor needs the port for its last remark only (another extension polling); from a
   process that relays, that remark is missing.
 
+## commit
+
+`cells/commit` answers `/commit` with a turn to begin and what git has as its facts; it
+runs no command that changes anything, the model does. It is on from the start.
+[PORTING.md](PORTING.md) tells how it knows whose a change is. The session's own part
+comes from nodecode, `cell.traces`: what each file was before and after every turn that
+wrote it. Lisp has no such command.
+
 ## context
 
 One `on_prompt` that puts one rule behind the system prompt: when to edit the context
@@ -138,7 +146,7 @@ holds, and forks and resumed sessions have it too.
 
 Prompts on a schedule. `cells/cron` keeps its jobs in `jobs.json` in its data folder,
 which is written whole to a file beside it and renamed before anything is done on the
-strength of it. One job, `every_tick`, sleeps until the next job is due, 20 seconds at most,
+strength of it. One job, `tick`, sleeps until the next job is due, 20 seconds at most,
 and is woken by a change, a check that ended or a turn that did. `schedule.odin` and
 `zone.odin` are pure: the moment and the zone are passed in, and the tests go by that.
 
@@ -152,8 +160,9 @@ failed one is left out of what the next fire is told: that goes on in a fork fro
 it. A fire found late goes out within half the time to the next one (two minutes at
 least, two hours at most) and is recorded as missed after that.
 
-Checks run on threads of their own, in a process group on Linux and a job object on
-Windows, and are killed whole at their limit or when the cell is turned off.
+Checks run on threads of their own, through `nodecode:programs`, and are killed whole at
+their limit or when the cell is turned off. Who may change jobs is judged in `gate.odin`,
+before the tool runs: what a job's own session asks of it is refused there.
 
 The wake is one more job with its own clock between two bounds. It is passed over at no
 cost when nothing is new, and `on_call` lets its turns only look: `eval` code is read
@@ -392,12 +401,12 @@ its next turn begins.
 
 `cells/guard` refuses a short list of risky shell commands before they run. It is a
 speed bump, not a security boundary: evaluated code has the whole authority of the
-account, and can be written in a way that no pattern sees. It is one `on_call` over a
+account, and can be written in a way that no pattern sees. It is one procedure `@(on = "call")` over a
 table of patterns, the Lisp cell's.
 
 **A call is read, not searched.** `call.odin` parses the code of an eval with
 `core:odin/parser` and finds the calls that start a program: `nc.sh`, `nc.sh_status`,
-`os.process_exec`, `os.process_start`, `system` and `popen`, by the package that a name
+`programs.run`, `os.process_exec`, `os.process_start`, `system` and `popen`, by the package that a name
 was imported from. What each is told to run is taken from its strings, quoted or raw,
 from `nc.text("name")`, from constants joined with `+`, and from a name that is given
 one such value in the call. A comment, a file's text or a message that names a danger is

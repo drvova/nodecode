@@ -213,32 +213,51 @@ is none `nc.ask` returns at once with no answer.
 
 ## Cells
 
-A cell is a folder under `~/.nodecode/odin/cells/`: an Odin package and a
-`cell.json`. It is compiled to a library of its own, apart from the layer. `src/organism/cells.md` is the manual, which the
-agent reads with `nc.help("cells")`.
+A cell is a folder under `~/.nodecode/odin/cells/` with an Odin package. It is compiled
+to a library of its own, apart from the layer. `src/organism/cells.md` is the manual,
+which the agent reads with `nc.help("cells")`.
 
 Turning a cell on again builds its files as they are now. While they do not
 build, the one that ran goes on. The cells and definitions built on it are built
 again after it, since a library holds what it imports.
 
-**What a cell declares** in `cell.json` is written out as an Odin package of its
-own, `declared:NAME`: a struct of its settings and one for the fields of each
-action of its tools. nodecode checks both against the declaration before the cell's
-code sees them. The declarations are a part of JSON Schema; the model is shown the rest of
-it too, but nodecode does not check it. A secret is named in
-the config by a file or a variable, and no other cell or definition can read it.
+**A cell is its procedures** (`src/organism/typed.odin`). An attribute above one says what
+it is for: `command`, `tool`, `on`, `every`; its parameters are what a person types and
+what the model fills in; its comment is what both read, with a line for each parameter
+that needs one and for each example. `Settings` is a struct with tags. From that alone
+come the words of a command, its usage and what a client completes, the schema of a tool,
+the check of a call and the sentence that refuses it. The compiler reads it: `odin doc
+-doc-format -custom-attribute:...` writes all it knows of the package, type-checked, and
+`core:odin/doc-format` is read into the same description that a `cell.json` gives. What it
+wrote is kept by the digest of the cell's files, so a start runs no compiler. Everything
+that was read is checked: an unknown attribute, event, tag or parameter in a comment, a
+type that has no words, a private procedure and two with one name stop the build with the
+place in the file.
 
-**`cell.json` lists the parts, and nodecode connects them.** A tool, an action of one, a
-command, an event (`on`) and a job (`every`) each have one procedure, whose name and form
-follow from the list. A part without its procedure, a procedure of such a name that is not
-listed, and one of another form stop the build, with the name and form that is needed. So
-nothing is left out in silence. In a cell made here nodecode writes the missing procedures
-itself, each with `unimplemented()` for a body, and does not turn the cell on while one is
-left. The glue between the two is written anew at each build and
-is no part of the cell. `sdk/cell` (`nodecode:cell`) holds what the parts are given and
-answer with, and runs the jobs: they take turns on one thread, and end with the cell. A
-tool with actions is one tool to the model, with all their fields and, at each, which
-actions it is for; what a call says is checked against the fields of its action alone.
+A call's values are read by type, in one procedure for a command, a tool and the
+settings (`wire.read`). The declarations are a part of JSON Schema, checked before the
+cell's code runs. A secret is named in the config by a file or a variable, and no other
+cell or definition can read it.
+
+**The glue is written anew at each build** and is no part of the cell. `sdk/cell`
+(`nodecode:cell`) holds what the parts are given and answer with, and runs the jobs: they
+take turns on one thread, and end with the cell. A tool with actions is one tool to the
+model, with all their fields and, at each, which actions it is for; what a call says is
+checked against the fields of its action alone. A cell is not turned on while
+`unimplemented()` stands in one of its procedures.
+
+**A command may lead on.** It answers with a text, or with a turn to begin and the facts
+the model is told ahead of it, which nodecode hides secrets in and frames, or with a
+session to go to. `/retry` of such a turn asks the cell again.
+
+**Cells and the program share packages**: `nodecode:git`, `programs`, `files`, `sys` and
+`wire` are those of `src`. Each knows nothing of who calls it.
+
+**A cell with a `cell.json` is of the older form and works as ever.** There the file lists
+the parts, each has one procedure whose name follows from the list, and its types are in
+a generated package, `declared:NAME`. A part without its procedure, a procedure of such a
+name that is not listed, and one of another form stop the build. In a cell made here
+nodecode writes the missing ones itself.
 
 **`examples` say what a cell is to answer**, and are tried each time it is turned on by hand or
 installed, before it takes the place of the one that runs; not when nodecode starts. They
@@ -250,10 +269,10 @@ failed have `@(require_results)`.
 
 **`/cell WHAT` has a cell made that its operator agreed to.** It is a prompt to the model, and
 marks the session: from then on `nc.cell_on` refuses a cell made here that nobody agreed
-to. `nc.cell_agree` puts what `cell.json` says to the operator as a question. The words are
-made from `cell.json` alone, never by the model, so what is read is what is tried; what no
+to. `nc.cell_agree` puts what the cell declares to the operator as a question. The words are
+made from that alone, never by the model, so what is read is what is tried; what no
 example shows is listed too. The words agreed to are kept in `odin/cells.agreed`, and a
-`cell.json` that would now read otherwise is refused with the lines that differ, in every
+cell that would now read otherwise is refused with the lines that differ, in every
 session. It guards against a model that bends an example until its code passes, not against
 code that means harm: that can write the file. What a person turns on by hand is not asked
 about, and without anybody to answer nothing is agreed.
@@ -264,8 +283,10 @@ Such a prompt is recorded with the cell that gave it and is shown as that cell's
 `on_turn` hears how every turn ended, and `on_news` adds to what the model reads next.
 Definitions of the layer cannot begin or prompt sessions, only cells.
 
-**Some come with nodecode**: the channels, and the fifteen of [CELLS.md](CELLS.md). They
-are in the program and are written to the home when they are turned on. An update renews
+**Some come with nodecode**: the channels, and the sixteen of [CELLS.md](CELLS.md). They
+are in the program and are written to the home when they are turned on. One that
+`starts_on` is on without that, for its one command, and is written and built when that is
+first given: a start compiles nothing for who never does. An update renews
 a copy that nobody edited. [PORTING-CELLS.md](PORTING-CELLS.md) says how each is unlike the
 Lisp one.
 
@@ -281,7 +302,7 @@ out as the Lisp runs, so `PORT.md` asks for them.
 
 **The hub.** `add` reads the two indexes the Lisp build reads, shows what is
 listed, and installs only the commit that was shown. An index with one entry out
-of form is refused whole. What `cell.json` says must match the index. A folder
+of form is refused whole. What the cell says of itself must match the index. A folder
 edited since it was installed is not replaced or removed.
 
 **Generations.** After each change to the layer or a cell, the commit of each is

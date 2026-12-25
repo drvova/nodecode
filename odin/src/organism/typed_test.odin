@@ -291,3 +291,38 @@ a_declaration_that_cannot_serve_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.join(c.unwritten, " "), "a")
 	testing.expect_value(t, in_words(c), "Does x\n\nYou can type\n  /x N: Says a\n\nNothing checks\n  /x")
 }
+
+// The manual's example is a cell as it stands, and does what the manual says of it.
+@(test)
+the_example_of_the_manual_is_a_cell :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-manual-*", context.allocator)
+	defer os.remove_all(root)
+	_, _, rest := strings.partition(MANUAL[0][1], "```odin\n")
+	source, _, _ := strings.partition(rest, "```")
+	o, seat, problem := launched(root, "weather", source)
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	c := cell_named(o, "weather")
+	testing.expect_value(t, c.about, "Tells the weather of the cities you watch")
+	testing.expect_value(t, len(c.examples), 3)
+	testing.expect_value(t, usage(c, "weather"), "/weather watch CITY [DAYS]: Watches the weather of a city\n/weather: Lists the cities")
+	testing.expect_value(t, command(seat, "weather", "watch Bergen").text, "Bergen for 3 days")
+	testing.expect_value(t, command(seat, "weather", "").text, "Bergen")
+	said, _ := use(seat, "weather", `{"action":"watch","city":"Oslo","days":31}`)
+	testing.expect(t, strings.contains(said, "days must be at most 30"), said)
+}
+
+@(test)
+the_example_for_a_person_is_a_cell :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-manual-*", context.allocator)
+	defer os.remove_all(root)
+	_, _, rest := strings.partition(#load("../../CELLS.md", string), "```odin\n")
+	source, _, _ := strings.partition(rest, "```")
+	o, seat, problem := launched(root, "tea", source)
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, command(seat, "tea", "add").text, "name is missing\n/tea add NAME [STEEPS]: Puts one on")
+	testing.expect_value(t, command(seat, "tea", "add green").text, "green in 4m0s")
+}

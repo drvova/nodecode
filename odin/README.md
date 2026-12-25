@@ -212,7 +212,7 @@ answers so, and is held to what you agreed to from then on. `/index` lists what 
 one out, and `/cells` turns cells on and off. `/cells port FOLDER` begins a cell
 from one of the Lisp build: its settings, tools and commands are written, and a
 `PORT.md` in it lists the functions left to translate, which you can ask the
-agent to do. Eighteen cells come with nodecode, among them web search, MCP servers,
+agent to do. Nineteen cells come with nodecode, among them web search, MCP servers,
 schedules and goals: [CELLS.md](CELLS.md) says what each does. `/generations` lists how the
 definitions and cells were before, and `/rollback N` goes back. All of these but
 `/index` are commands of `nodecode-odin` as well, for when no session starts.

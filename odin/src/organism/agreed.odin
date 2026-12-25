@@ -37,6 +37,7 @@ want_cell :: proc(seat: ^Seat, what: string) -> (prompt: string) {
 agree :: proc(e: ^Eval, name: string) -> (said, problem: string) {
 	o := e.seat.organism
 	words, before: string
+	typed: bool
 	{
 		sync.guard(&o.lock)
 		if !slice.contains(cell_names(o), name) {
@@ -48,7 +49,7 @@ agree :: proc(e: ^Eval, name: string) -> (said, problem: string) {
 		if c.problem != "" && len(c.missing) == 0 {
 			return "", fmt.aprintf("%s: %s", name, c.problem)
 		}
-		words, before = in_words(c), agreement(o, name)
+		words, before, typed = in_words(c), agreement(o, name), c.typed
 	}
 	if words == before {
 		return fmt.aprintf("they agreed to %s as it is", name), ""
@@ -65,9 +66,9 @@ agree :: proc(e: ^Eval, name: string) -> (said, problem: string) {
 		if problem = keep_agreement(o, name, words); problem != "" {
 			return
 		}
-		return fmt.aprintf("they agreed. nc.cell_on(\"%s\") writes the form of each part that is missing, for you to fill in, and holds the cell to its examples", name), ""
+		return fmt.aprintf("they agreed. Write %s; nc.cell_on(\"%s\") holds the cell to its examples", "the bodies now" if typed else "each part, whose form nc.cell_on puts into the file where it is missing", name), ""
 	case OTHERWISE:
-		return strings.clone("they want it otherwise. Write no code: end your turn by asking what is to be different, then change cell.json and ask again"), ""
+		return fmt.aprintf("they want it otherwise. Write no code: end your turn by asking what is to be different, then change %s and ask again", "its declarations" if typed else "cell.json"), ""
 	}
 	return strings.clone("nobody answered. Write no code: end your turn with what the cell would do, and ask again once they are back"), ""
 }
@@ -95,7 +96,7 @@ disagreement :: proc(seat: ^Seat, name: string) -> (problem: string) {
 		return ""
 	}
 	if words := in_words(c); words != before {
-		return fmt.aprintf("%s: its cell.json is not what the operator agreed to. Put it back, or ask them with nc.cell_agree(\"%s\"). What differs has a + or a -:\n%s", name, name, compared(before, words))
+		return fmt.aprintf("%s: it is not what the operator agreed to. Put it back, or ask them with nc.cell_agree(\"%s\"). What differs has a + or a -:\n%s", name, name, compared(before, words))
 	}
 	return ""
 }
