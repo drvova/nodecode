@@ -107,6 +107,20 @@ cells guard on`; `/guard` lists its rules. Your own go in the config:
   "allow": ["^sudo systemctl restart caddy$"] } } }
 ```
 
+It can ask you more often. `/guard ask commands` asks before every command, `/guard ask
+changes` before every command and every file that is written, `/guard ask risky` is the
+list alone; `"mode"` in the config sets it for all sessions, and `"folders": ["~/work"]`
+names folders where it stays `risky`.
+
+- What only reads passes unasked: `ls`, `rg`, `git status`, `git diff` and the like.
+- `Allow for this session` remembers a command by its first two words, `go test`, and a
+  file by its folder. A command with `;`, `&&`, `|` or `>` is remembered as it stands,
+  and one that a rule stops asks each time.
+- `/guard` shows what you allowed, `/guard forget` takes it back, and a restart does too.
+- Where nobody can answer, nothing that would be asked about runs.
+
+It helps against mistakes and is no wall: whoever wants past it, gets past it.
+
 ## mcp
 
 **mcp** gives the model the tools of MCP servers, programs or addresses. `nodecode-odin

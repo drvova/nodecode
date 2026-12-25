@@ -2621,6 +2621,10 @@ def guard(run, env, root):
     # Asked for, a question; a pipe has nobody to answer it.
     settings(root, guard={"ask": True, "allow": []})
     refused(evaluate(f'nc.sh("{danger}")'), "give the operator the command")
+    settings(root, guard={"mode": "commands"})
+    alone = run(stdin=evaluate('nc.sh("touch alone")'))
+    assert "the person did not allow it: touch alone" in alone.stdout and not os.path.exists(posixpath.join(root, "alone")), alone
+    settings(root, guard={"mode": "risky"})
     term = Terminal(env, root)
     term.until("› ")
     term.say("/guard")
@@ -2647,6 +2651,65 @@ def guard(run, env, root):
     term.until("did not answer in time")
     term.until("› ")
     assert not os.path.exists(ran)
+
+    # A stricter mode asks before every command that does more than read, and remembers what is allowed.
+    os.makedirs(posixpath.join(root, "a"))
+    here = lambda name: os.path.exists(posixpath.join(root, name))
+    settings(root, guard={"mode": "commands", "ask": False, "ask_seconds": 60})
+    term.say(evaluate('nc.print(nc.sh("ls -d a"), "read")'))
+    term.until("heard: a")
+    term.until("› ")
+    term.say(evaluate('nc.sh("mkdir a/one"); nc.sh("touch a/two"); nc.write_file("a/three", "x"); nc.print("all of it")'))
+    asked = term.until("3  Deny")
+    assert "? The guard asks before 2 commands" in asked and "mkdir a/one" in asked and "touch a/two" in asked and "2  Allow for this session" in asked and "three" not in asked.split("? The guard")[1], asked
+    term.say("2")
+    term.until("heard: all of it")
+    term.until("› ")
+    assert here("a/one") and here("a/two") and here("a/three")
+    term.say(evaluate('nc.sh("touch a/two"); nc.print("unasked")'))
+    term.until("heard: unasked")
+    term.until("› ")
+    # A fork asks through the session it came from, by what was allowed there.
+    term.say(evaluate('nc.print(nc.fork(nc.text("one"), nc.text("two")))', strings={"one": evaluate('nc.sh("touch a/two"); nc.print("as allowed")'), "two": evaluate('nc.sh("touch forked")')}))
+    assert "touch forked" in term.until("3  Deny")
+    term.say("3")
+    said = term.until("› ")
+    assert "as allowed" in said and "the person did not allow it: touch forked" in said and not here("forked"), said
+    # What a rule stops asks each time, and without that choice.
+    term.say(evaluate('nc.sh("git clean -f a/none")'))
+    asked = term.until("2  Deny")
+    assert "rule git-clean" in asked and "Allow for this session" not in asked, asked
+    term.say("2")
+    term.until("chose Deny")
+    term.until("› ")
+    term.say("/guard ask changes")
+    term.until("Mode changes: you are asked before every command that does more than read, and every file")
+    term.until("› ")
+    term.say(evaluate('nc.write_file("a/four", "x"); nc.print("changed")'))
+    assert "write a/four" in term.until("3  Deny")
+    term.say("2")
+    term.until("heard: changed")
+    term.until("› ")
+    term.say("/guard")
+    listed = term.until("You are asked first, and have 60 s to answer.")
+    assert "Mode changes" in listed and "allowed here: touch a/two ..." in listed and f"allowed here: changes in {root}/a\n" in listed.replace("\r", ""), listed
+    term.until("› ")
+    term.say("/guard forget")
+    term.until("forgotten: you are asked again")
+    term.until("› ")
+    term.say(evaluate('nc.edit("a/four", "x", "y")'))
+    assert "edit a/four" in term.until("3  Deny")
+    term.say("3")
+    term.until("the person did not allow it: edit a/four")
+    term.until("› ")
+    # In a folder of one's own the mode is the first.
+    term.say("/guard ask risky")
+    term.until("Mode risky")
+    term.until("› ")
+    settings(root, guard={"folders": [root]})
+    alone = run(stdin=evaluate('nc.sh("touch alone")'))
+    assert here("alone"), alone
+
     term.say("/cells guard off")
     term.until("guard is off")
     term.say(evaluate(f'nc.sh("{danger}"); nc.print("it ran")'))

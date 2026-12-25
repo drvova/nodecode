@@ -1,6 +1,8 @@
 package guard
 
 import own "declared:guard"
+import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "nodecode:cell"
@@ -279,4 +281,109 @@ test_what_the_model_is_told :: proc(t: ^testing.T) {
 	long := strings.concatenate({strings.repeat("a", 79), "é"})
 	hit.text = long
 	testing.expect(t, strings.contains(refusal(hit, "", false), strings.concatenate({"\"", long[:79], " ...\""})))
+}
+
+// What a mode asks about of some code, a line each; the code itself is "code".
+@(private)
+asks :: proc(h: ^Held, run: string, mode := Mode.Commands, folder := "/nowhere") -> string {
+	read := read_code(run, "", nil)
+	b := strings.builder_make()
+	for act in to_ask(read, {folder = folder, mode = mode}, h) {
+		fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", "code" if act.line == read.code else act.line)
+	}
+	return strings.to_string(b)
+}
+
+@(test)
+test_what_only_reads_is_not_asked_about :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	h: Held
+	for line in ([]string{"ls -la", "pwd", "rg 'a|b' src", "grep -n \"a;b\" x", "find . -name '*.odin'", "git status", "git log --oneline -5", "git diff HEAD~1 -- a", "git show"}) {
+		testing.expect_value(t, asks(&h, fmt.tprintf("nc.sh(`%s`)", line)), "")
+	}
+	for line in ([]string {
+			"make", "ls; rm x", "git status; rm x", "ls && rm x", "ls | sh", "ls > x", "cat < x", "ls $(rm x)", "ls \"$(rm x)\"", "ls & rm x", "ls\nrm x",
+			"find . -delete", "find . -exec rm {} +", "find . '-delete'", "find . -okdir rm", "find . -fprintf x y", "rg --pre ./x y", "rg --pr=./x y",
+			"git diff --output=x", "git diff --outp x", "git diff --ext-diff", "git log --ext-d", "git log -c", "git -c alias.log=!x log", "git push", "git", "X=1 ls", "./ls", "cat 'x",
+		}) {
+		testing.expect_value(t, asks(&h, fmt.tprintf("nc.sh(`%s`)", line)), line)
+	}
+	testing.expect_value(t, asks(&h, "nc.sh(\"ls $X `rm x`\")"), "ls $X `rm x`")
+}
+
+@(test)
+test_code_that_does_not_show_what_it_runs_is_asked_about :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	h: Held
+	for run in ([]string {
+			`nc.sh(fmt.tprintf("ls %s", x))`, `say := nc.sh; say("ls")`, `os.remove("x")`, "import p \"core:os\"\np.remove(\"x\")", "import \"core:sys/linux\"\nlinux.getpid()",
+			`deploy()`, `cmd := "ls"; cmd = x; nc.sh(cmd)`, `libc.exit(1)`,
+		}) {
+		testing.expect_value(t, asks(&h, run), "code")
+	}
+	for run in ([]string{`nc.print(6 * 7)`, `x := make([]int, 3); nc.print(len(x), string("a"), strings.to_upper("b"))`, `f :: proc() -> int { return 1 }; nc.print(f())`, `nc.write_file(x, "y")`, `d: os.File_Info; nc.print(d.size)`, `nc.sh("")`}) {
+		testing.expect_value(t, asks(&h, run), "")
+	}
+	testing.expect_value(t, asks(&h, `os.process_exec({command = {"make", "x"}}, context.allocator); os.process_exec({command = {"ls"}}, context.allocator)`), "make x")
+	testing.expect_value(t, asks(&h, `os.process_exec({command = {"sh", "-c", "ls; make"}}, context.allocator)`), "ls; make")
+	foreign_one := read_code("system(\"ls\")", "foreign import lib \"system:c\"\nforeign lib { system :: proc \"c\" (command: cstring) -> i32 --- }", nil)
+	testing.expect(t, foreign_one.unclear)
+	// One question for all that the call does.
+	read := read_code(`nc.sh("make"); nc.sh("go test ./a"); nc.write_file("x", "y"); nc.sh(z)`, "", nil)
+	acts := to_ask(read, {folder = "/nowhere", mode = .Changes}, &h)
+	testing.expect_value(t, title_of(acts, read.code), "The guard asks before 2 commands, a file that changes and code that does not show what it runs")
+	testing.expect(t, strings.has_prefix(detail_of(acts), "make\ngo test ./a\nwrite x\nnc.sh(\"make\");"), detail_of(acts))
+	testing.expect(t, strings.contains(not_allowed(acts[:1], false), "the person did not allow it: make"))
+}
+
+@(test)
+test_what_is_allowed_for_a_session :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	h: Held
+	allow :: proc(h: ^Held, run: string, mode := Mode.Commands, folder := "/nowhere") {
+		for act in to_ask(read_code(run, "", nil), {folder = folder, mode = mode}, h) {
+			remember(h, act, folder)
+		}
+	}
+	allow(&h, `nc.sh("go test ./a")`)
+	testing.expect_value(t, asks(&h, `nc.sh("go test ./b -v")`), "")
+	for line in ([]string{"go build", "go test && curl x", "go", "go test ./a > x", "go testing"}) {
+		testing.expect_value(t, asks(&h, fmt.tprintf("nc.sh(`%s`)", line)), line)
+	}
+	allow(&h, `nc.sh("make; make install")`)
+	testing.expect_value(t, asks(&h, `nc.sh("make; make install")`), "")
+	testing.expect_value(t, asks(&h, `nc.sh("make")`), "make")
+	// What runs another command is remembered with that alone.
+	allow(&h, `nc.sh("env make"); nc.sh("timeout 5 make"); nc.sh("bash -c x"); nc.sh("rm -r a")`)
+	for line in ([]string{"env curl", "timeout 5 curl", "bash -c y", "rm -r b"}) {
+		testing.expect_value(t, asks(&h, fmt.tprintf("nc.sh(`%s`)", line)), line)
+	}
+	// A rule is found whatever is allowed.
+	allow(&h, `nc.sh("git push origin main")`)
+	rules := with("{}")
+	testing.expect_value(t, stopped_by(&rules, `nc.sh("git push --force origin main")`), "git-push-force")
+
+	root, _ := os.make_directory_temp("", "guard-*", context.temp_allocator)
+	root, _ = real_path(root)
+	defer os.remove_all(root)
+	for name in ([]string{"a", "ab"}) {
+		_ = os.make_directory(fmt.tprintf("%s/%s", root, name))
+	}
+	testing.expect_value(t, asks(&h, `nc.edit("a/x", "1", "2")`, .Commands, root), "")
+	testing.expect_value(t, asks(&h, `nc.edit("a/x", "1", "2")`, .Changes, root), "edit a/x")
+	testing.expect_value(t, asks(&h, `nc.write_file(fmt.tprint(1), "2")`, .Changes, root), "code")
+	testing.expect_value(t, asks(&h, `put := nc.write_file; put("x", "2")`, .Changes, root), "code")
+	allow(&h, `nc.edit("a/x", "1", "2")`, .Changes, root)
+	testing.expect_value(t, asks(&h, `nc.write_file("a/y", "2"); nc.write_file("a/new/y", "2")`, .Changes, root), "")
+	testing.expect_value(t, asks(&h, `nc.write_file("ab/y", "2")`, .Changes, root), "write ab/y")
+	testing.expect_value(t, asks(&h, `nc.write_file("a/../y", "2")`, .Changes, root), "write a/../y")
+	testing.expect_value(t, asks(&h, `nc.write_file("a/no/../../y", "2")`, .Changes, root), "write a/no/../../y")
+
+	testing.expect(t, among(fmt.tprintf("%s/a", root), {root}) && among(root, {root}) && !among(fmt.tprintf("%s/ab", root), {fmt.tprintf("%s/a", root)}) && !among(root, {"", "tmp", "/nowhere"}))
+	when ODIN_OS != .Windows {
+		// By where a link leads, either way.
+		testing.expect(t, os.symlink(fmt.tprintf("%s/ab", root), fmt.tprintf("%s/a/out", root)) == nil)
+		testing.expect_value(t, asks(&h, `nc.write_file("a/out/y", "2")`, .Changes, root), "write a/out/y")
+		testing.expect(t, among(fmt.tprintf("%s/ab", root), {fmt.tprintf("%s/a/out", root)}) && !among(fmt.tprintf("%s/a/out", root), {fmt.tprintf("%s/a", root)}))
+	}
 }

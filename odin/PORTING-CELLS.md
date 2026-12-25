@@ -368,6 +368,20 @@ line is not looked into, as in Lisp.
 
 **The settings are read at each call**, and the rules made again when they changed.
 
+**The stricter modes** are `strict.odin`, and Lisp has none. `commands` asks before every
+command, `changes` before every `nc.write_file` and `nc.edit` too. All that one call does
+is one question. A line passes unasked when it is one plain command that only reads
+(`only_reads`), or was allowed for the session: by its first word and subcommand, by the
+whole line where a shell would part it or fill something in, and for a file by the real
+path of its folder. A command that starts another, `env` or `timeout`, or that has an
+option before its subcommand is remembered whole. The rules go first and ask each time.
+
+Code asks as a whole when it does not show what it runs: a command made as the code
+runs, `core:os` but for a program whose words are there, any package that reaches the
+system, a foreign procedure, and a procedure kept from an earlier call, whose body is
+not at hand. A kept one that is handed on and not called is not seen. A fork counts to
+its session, for the mode and for what is allowed. Both are in memory alone.
+
 ### Differences
 
 - **Patterns are those of `core:text/regex`**: no lookahead, no lookbehind, no back

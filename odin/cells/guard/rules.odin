@@ -67,6 +67,9 @@ Rules :: struct {
 	skipped:            []string,
 	ask:                bool,
 	ask_seconds:        int,
+	mode:               Mode,
+	// In these the mode is Risky.
+	folders:            []string,
 }
 
 Hit :: struct {
@@ -121,6 +124,12 @@ compile :: proc(s: own.Settings) -> (rules: Rules) {
 	}
 	rules.commands, rules.anywhere, rules.allow, rules.skipped = commands[:], anywhere[:], allow[:], skipped[:]
 	rules.ask, rules.ask_seconds = s.ask, clamp(s.ask_seconds, 5, 3600)
+	rules.mode, _ = mode_named(s.mode)
+	folders := make([]string, len(s.folders))
+	for folder, i in s.folders {
+		folders[i] = strings.clone(folder)
+	}
+	rules.folders = folders
 	return
 }
 

@@ -1,4 +1,5 @@
-// guard refuses a short list of risky shell commands before they run.
+// guard refuses a short list of risky shell commands before they run, and in its
+// stricter modes asks before every command, or every command and change.
 //
 // It is a speed bump, not a security boundary: evaluated code has the whole
 // authority of the account it runs in, and can be written in a way that no
@@ -28,8 +29,19 @@ on_start :: proc() {
 }
 
 command_guard :: proc(args: string) -> cell.Answer {
+	context.allocator = context.temp_allocator
 	rules := current()
+	words := strings.fields(args)
+	switch {
+	case len(words) == 1 && words[0] == "forget":
+		return forget()
+	case len(words) == 2 && words[0] == "ask":
+		return set_mode(words[1])
+	case len(words) > 0:
+		return USAGE
+	}
 	b := strings.builder_make(context.temp_allocator)
+	write_mode(&b, rules)
 	fmt.sbprintf(&b, "%d rules stop a command, %d of them yours; %d patterns let one pass.\n", len(rules.commands) + len(rules.anywhere), rules.own, len(rules.allow))
 	for set in ([][]Rule{rules.commands, rules.anywhere}) {
 		for rule in set {
@@ -39,7 +51,7 @@ command_guard :: proc(args: string) -> cell.Answer {
 	for problem in rules.skipped {
 		fmt.sbprintf(&b, "  skipped: %s\n", problem)
 	}
-	if rules.ask {
+	if _, strict := strictly(rules); rules.ask || strict {
 		fmt.sbprintf(&b, "You are asked first, and have %d s to answer.", rules.ask_seconds)
 	} else {
 		strings.write_string(&b, "A command that matches is refused without asking you; cells.guard.ask changes that.")
@@ -52,6 +64,9 @@ on_call :: proc(call: cell.Call) -> string {
 	rules := current()
 	read := read_call(call)
 	hit, found := judge(rules, read)
+	if here, strict := strictly(rules); strict {
+		return ask_strictly(rules, read, here, hit, found)
+	}
 	if !found {
 		return ""
 	}
