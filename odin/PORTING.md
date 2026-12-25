@@ -304,7 +304,8 @@ generations. Other terminals were studied for ideas, none for its looks.
   do not overwhelm. The others come with the first letters typed, or with a word of what
   they do; found that way, Enter puts one in the prompt and does not run it. Models and
   themes come into the menu with the words too. `/help` has everything.
-- `▌` stands before what the person says, typed or sent. Code stands along a rail
+- `▌` stands before what the person says, typed or sent, and `›` before the row of a
+  list that is stood on. The one other upright bar is the thumb of what scrolls. Code stands along a rail
   that names its language.
 - One accent, for what is alive or can be acted on; the rest is shades of one ink.
 - What the model does stands along a thin rail (`│`), whose colour says how it goes: a

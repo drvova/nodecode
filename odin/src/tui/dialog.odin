@@ -1872,7 +1872,7 @@ context_lines :: proc(app: ^App, width: int) -> []Line {
 			part := parts[row]
 			tenths := part.tokens * 1000 / whole
 			chosen := row == app.dialog.at
-			append(&spans, Span{"   " if columns > 0 else "", {}}, Span{"▌ " if chosen else "  ", {fg = p[.Accent].fg}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), {fg = p[.Foreground].fg, bold = chosen}}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
+			append(&spans, Span{"   " if columns > 0 else "", {}}, Span{CHOSEN + " " if chosen else "  ", {fg = p[.Accent].fg}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), {fg = p[.Foreground].fg, bold = chosen}}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
 		}
 		append(&lines, Line{spans = spans[:]})
 	}

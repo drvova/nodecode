@@ -15,9 +15,13 @@ import "core:time"
 @(private)
 SUGGESTED :: 10
 
+// EDGE runs along what is typed, and what opens in its place.
+@(private)
+EDGE :: "▌"
+
 // PROMPT begins each row of what is typed.
 @(private)
-PROMPT :: "▌ "
+PROMPT :: EDGE + " "
 
 // DIVIDING is a cell that becomes two, for while there is work.
 @(private)

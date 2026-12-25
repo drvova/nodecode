@@ -31,9 +31,10 @@ is_sheet :: proc(kind: Dialog_Kind) -> bool {
 	return is_page(kind)
 }
 
-// The row stood on.
+// The row stood on. It is no bar: that is a prompt's, a title's or a list's that
+// goes on.
 @(private)
-CHOSEN :: "▌"
+CHOSEN :: "›"
 
 // Box is what there is room for, over the row of its keys.
 @(private)
@@ -51,7 +52,7 @@ draw_box :: proc(app: ^App, y, height: int, title: string, roomy: bool) -> (b: B
 	whole := is_sheet(app.dialog.kind)
 	fill(s, 0, y, s.width, height, p[.Background if whole else .Raised].bg)
 	for row in 0 ..< (1 if whole else height) {
-		put(s, 0, y + row, CHOSEN, {fg = p[.Accent].fg})
+		put(s, 0, y + row, EDGE, {fg = p[.Accent].fg})
 	}
 	put(s, 2, y + (1 if roomy && !whole else 0), fitted(title, max(s.width - 4, 1)), {fg = p[.Title].fg, bold = true})
 	b = {2, y + 1, max(s.width - 4, 1), height - 3, y + height - 2}
