@@ -10,10 +10,10 @@ import "core:fmt"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // Every procedure that nodecode calls allocates in its temporary allocator, and
@@ -52,13 +52,13 @@ every_end_overdue :: proc() {
 // sessions to judging.
 on_stop :: proc() {
 	@(static) halted: bool
-	thread.create_and_start(proc() {
+	sys.apart(&halted, proc(halted: ^bool) {
 		context.allocator = context.temp_allocator
 		for session in ranking_sessions() {
 			nc.session_stop(session)
 		}
-		sync.atomic_store(&halted, true)
-	}, context, self_cleanup = true)
+		sync.atomic_store(halted, true)
+	}, context)
 	for _ in 0 ..< 80 {
 		if sync.atomic_load(&halted) && !sync.atomic_load(&preparing) {
 			return

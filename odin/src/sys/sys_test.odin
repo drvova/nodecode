@@ -1,5 +1,6 @@
 package sys
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:sync"
@@ -55,11 +56,14 @@ threads_set_apart_each_have_their_data :: proc(t: ^testing.T) {
 	}
 	sum: Sum
 	sync.wait_group_add(&sum.left, 500)
+	// Nothing of a thread is the caller's, whose allocator may be emptied first.
+	context.allocator = runtime.panic_allocator()
 	for n in 1 ..= 500 {
-		apart(Part{&sum, n}, proc(part: Part) {
+		started := apart(Part{&sum, n}, proc(part: Part) {
 			sync.atomic_add(&part.sum.total, part.n)
 			sync.wait_group_done(&part.sum.left)
 		})
+		testing.expect(t, started)
 	}
 	sync.wait_group_wait(&sum.left)
 	testing.expect_value(t, sum.total, 500 * 501 / 2)

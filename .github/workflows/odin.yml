@@ -35,8 +35,8 @@ jobs:
       - name: Fetch the compiler
         if: matrix.system == 'linux'
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/odin.tar.gz" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz
-          echo "ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01  $RUNNER_TEMP/odin.tar.gz" | sha256sum -c
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/odin.tar.gz" https://github.com/odin-lang/Odin/releases/download/dev-2026-12a/odin-linux-amd64-dev-2026-12a-christmas.tar.gz
+          echo "891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3  $RUNNER_TEMP/odin.tar.gz" | sha256sum -c
           mkdir "$RUNNER_TEMP/odin"
           tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP/odin" --strip-components=1
           "$RUNNER_TEMP/odin/odin" report
@@ -56,8 +56,8 @@ jobs:
         if: matrix.system == 'windows'
         run: |
           temp=$(cygpath -m "$RUNNER_TEMP")
-          curl -fsSL --retry 3 -o "$temp/odin.zip" https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-windows-amd64-dev-2026-12.zip
-          echo "d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8  $temp/odin.zip" | sha256sum -c
+          curl -fsSL --retry 3 -o "$temp/odin.zip" https://github.com/odin-lang/Odin/releases/download/dev-2026-12a/odin-windows-amd64-dev-2026-12a-christmas.zip
+          echo "d5553b2200d810cdaf8b0a5bb9926a9b69d5626e7d857640327395a8045400d3  $temp/odin.zip" | sha256sum -c
           mkdir "$temp/odin"
           # The system's own reads a zip.
           "$SYSTEMROOT/System32/tar.exe" -xf "$temp/odin.zip" -C "$temp/odin"

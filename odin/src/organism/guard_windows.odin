@@ -71,6 +71,10 @@ guard_thread :: proc(e: ^Eval) {
 	SetThreadStackGuarantee(&size)
 }
 
+// unguard_thread has nothing to give back: what is kept is of the thread's own stack.
+@(private)
+unguard_thread :: proc() {}
+
 // on_fault sees each exception before whoever expects it, so it takes only the
 // codes nobody raises on purpose, on the threads that are not nodecode's own.
 @(private)

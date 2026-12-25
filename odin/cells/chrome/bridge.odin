@@ -8,9 +8,9 @@ import "core:net"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // The bridge is the HTTP server that the extension asks for work: GET /next is
@@ -180,7 +180,7 @@ serve :: proc(b: ^Bridge) {
 			continue
 		}
 		append(&b.visits, socket)
-		thread.create_and_start_with_poly_data(Visit{b, socket}, proc(v: Visit) {
+		sys.apart(Visit{b, socket}, proc(v: Visit) {
 			visit(v.b, v.socket)
 			sync.guard(&v.b.lock)
 			for other, i in v.b.visits {
@@ -191,7 +191,7 @@ serve :: proc(b: ^Bridge) {
 			}
 			net.close(v.socket)
 			sync.cond_broadcast(&v.b.news)
-		}, nil, .Normal, true)
+		})
 	}
 }
 

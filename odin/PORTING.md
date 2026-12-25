@@ -919,11 +919,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   `$VISUAL` or `$EDITOR`, Alt+/ or `/find` finds text in the conversation as the
   viewport shows it, and Alt+PgUp and Alt+PgDn go from prompt to prompt.
 - **Without a command yet:** `/setup`.
-- **TLS is 1.3 only**, which is what Odin's client speaks. `src/tls` is
-  `core:crypto/tls` as it is in Odin's commit `dfb805bc`, unchanged: that of the
-  release `dev-2026-12` refuses a server that names the key exchanges it prefers, as
-  one with OpenSSL 3.0 does. Once a release of Odin has it, `src/tls` goes and
-  `src/http` imports `core:crypto/tls` again.
+- **TLS is 1.3 only**, which is what Odin's client speaks.
 - **Each request opens a connection of its own.**
 - **Stopping a loop that never leaves its own code** needs the thread's program
   counter, which is read on Linux, and on Windows on x86_64.

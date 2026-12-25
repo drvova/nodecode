@@ -30,6 +30,7 @@ SDK := [?][2]string {
 	{"files", #load("../../sdk/files/files.odin", string)},
 	{"cell", #load("../../sdk/cell/cell.odin", string)},
 	{"wire", #load("../wire/wire.odin", string)},
+	{"sys", #load("../sys/thread.odin", string)},
 }
 
 DEFAULT_YIELD_MS :: 30_000
@@ -511,6 +512,7 @@ start :: proc(e: ^Eval) {
 		}
 		// Past here a stop would come too late to mean anything.
 		running_here = nil
+		unguard_thread()
 		if len(e.changed) > 0 {
 			note := keep(e)
 			sync.guard(&e.lock)
