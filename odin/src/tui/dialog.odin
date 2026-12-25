@@ -167,30 +167,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 			offer(d, name, name, "in use" if name == app.theme else "").lead = strings.clone("  theme")
 		}
 	case .Help:
-		for command in app.commands {
-			offer(d, command.text, command.text, command.about)
-		}
-		for about, action in ACTIONS {
-			chords := make([dynamic]string, context.temp_allocator)
-			for key in app.keys.actions[action] {
-				append(&chords, titled(chord_of(key)))
-			}
-			if len(chords) > 0 {
-				offer(d, "", strings.join(chords[:], " / ", context.temp_allocator), about.about)
-			}
-		}
-		for pair in ([][2]string{
-			{"Esc", "Interrupt the turn; twice when none runs, the session tree"},
-			{"Ctrl+C", "Clear the composer, then interrupt the turn, then quit"},
-			{"Left", "With an empty composer, pick a session"},
-			{"@", "Complete a file's path"},
-			{"!command", "Run a command here, beside the session"},
-		}) {
-			offer(d, "", pair[0], pair[1])
-		}
-		for bound in app.keys.lines {
-			offer(d, "", titled(chord_of(bound.key)), bound.line)
-		}
+		offer_guide(app)
 	case .History:
 		for prompt in app.prompts {
 			first, _, rest := strings.partition(strings.trim_space(prompt), "\n")
@@ -322,6 +299,46 @@ titled :: proc(chord: string) -> string {
 		strings.write_byte(&b, chord[i] - 32 if first && len(chord) > 1 && chord[i] >= 'a' && chord[i] <= 'z' else chord[i])
 	}
 	return strings.to_string(b)
+}
+
+// offer_guide lists all there is to type and to press, a command and its keys in
+// one row, by the parts of the guide. What a cell brings follows them.
+@(private)
+offer_guide :: proc(app: ^App) {
+	d := &app.dialog
+	for part in GUIDE {
+		for row in part.rows {
+			chords, about := row.key, row.about
+			if action, there := row.action.?; there {
+				each := make([dynamic]string, context.temp_allocator)
+				for key in app.keys.actions[action] {
+					append(&each, titled(chord_of(key)))
+				}
+				chords, about = strings.join(each[:], " / ", context.temp_allocator), ACTIONS[action].about
+			}
+			item: ^Item
+			for command in app.commands {
+				if row.command == command.text {
+					item = offer(d, command.text, command.text, command.about)
+					item.aside = strings.clone(chords)
+				}
+			}
+			if item == nil && chords != "" {
+				item = offer(d, "", chords, about)
+			}
+			if item != nil {
+				item.group = strings.clone(part.name)
+			}
+		}
+	}
+	for bound in app.keys.lines {
+		offer(d, "", titled(chord_of(bound.key)), bound.line).group = strings.clone("Your own keys")
+	}
+	for command in app.commands {
+		if _, known := place_of(command.text); !known {
+			offer(d, command.text, command.text, command.about).group = strings.clone("From cells")
+		}
+	}
 }
 
 @(private)
@@ -520,7 +537,9 @@ fitting :: proc(d: ^Dialog) -> []int {
 		if d.kind == .Sessions && d.tab == 0 && item.elsewhere {
 			continue
 		}
-		text := strings.to_lower(strings.join({item.lead, item.label, item.about, item.aside, item.group}, " ", context.temp_allocator), context.temp_allocator)
+		// A part of the help named as a command is, Sessions, is not to bring all it has.
+		group := item.group if d.kind != .Help else ""
+		text := strings.to_lower(strings.join({item.lead, item.label, item.about, item.aside, group}, " ", context.temp_allocator), context.temp_allocator)
 		for word in words {
 			if !strings.contains(text, word) {
 				continue next

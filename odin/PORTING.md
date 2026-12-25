@@ -319,6 +319,11 @@ question waits.
 Ctrl+P opens one menu of commands, sessions, models and themes. A name that
 begins with what is typed comes first.
 
+**Help.** `/help` or `?` lists what there is to type and to press by what it is for,
+a command and its keys in one row. `GUIDE` in `src/tui/app.odin` is its one table;
+it also orders the commands after a slash, so a new command or key goes there. A
+cell's commands come last.
+
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when
 its text, the width, the theme or the viewport changes. Nothing is drawn while
