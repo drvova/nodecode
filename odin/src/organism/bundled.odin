@@ -33,6 +33,7 @@ Inside :: struct {
 @(private)
 BUNDLED := [?]Bundled {
 	{name = "board", files = #load_directory("../../cells/board")},
+	{name = "check", files = #load_directory("../../cells/check")},
 	{
 		name = "chrome",
 		files = #load_directory("../../cells/chrome"),

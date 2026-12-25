@@ -133,6 +133,8 @@ Seat :: struct {
 	// The files its code saw, by their key, and how often it looked at any.
 	seen:     map[string]Seen,
 	looks:    int,
+	// Those that the turn wrote.
+	written:  [dynamic]Written,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -315,8 +317,10 @@ leave :: proc(seat: ^Seat) -> bool {
 	}
 	delete(seat.past)
 	seat.past = nil
+	forget_written(seat)
+	delete(seat.written)
 	delete(seat.seen)
-	seat.seen = nil
+	seat.seen, seat.written = nil, nil
 	return true
 }
 

@@ -135,6 +135,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			}
 			did_write(e, path, string(old), text, created)
 			saw(e, target, text)
+			wrote(e, target)
 		},
 		edit = proc "c" (call: rawptr, path, old, new: string) {
 			e := entered(call)
@@ -160,6 +161,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			}
 			did_write(e, path, text, edited)
 			saw(e, target, edited)
+			wrote(e, target)
 		},
 		state_get = proc "c" (call: rawptr, key: string, found: ^bool) -> string {
 			e := entered(call)

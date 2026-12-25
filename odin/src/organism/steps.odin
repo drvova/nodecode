@@ -56,6 +56,11 @@ AROUND :: 2
 
 @(private)
 did :: proc(e: ^Eval, step: Step) {
+	if e.name == HOOK_NEWS || e.name == ON_NEWS {
+		// It runs behind the calls, so it would be told as the next one's.
+		delete(step.diff)
+		return
+	}
 	seat := e.seat
 	sync.guard(&seat.lock)
 	if len(seat.steps) >= MOST_STEPS && step.kind != .Failed {

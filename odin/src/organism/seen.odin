@@ -1,6 +1,7 @@
 package organism
 
 import "../sys"
+import "../wire"
 import "core:crypto/hash"
 import "core:fmt"
 import "core:strings"
@@ -124,4 +125,73 @@ forget_all_seen :: proc(seat: ^Seat) {
 		delete(s.text)
 	}
 	clear(&seat.seen)
+}
+
+// Written is a file that the running turn wrote, and when, on a count of all
+// writes of this process.
+@(private)
+Written :: struct {
+	path: string,
+	at:   int,
+}
+
+@(private = "file")
+MOST_WRITTEN :: 1000
+
+// wrote notes a file the session's code wrote. One in the session's folder is
+// named by that folder as the session has it, whatever links lead there.
+@(private)
+wrote :: proc(e: ^Eval, path: string) {
+	@(static)
+	writes: int
+	if e.cell != nil {
+		return
+	}
+	seat := e.seat
+	sync.guard(&seat.lock)
+	whole, there := sys.real_path(path)
+	if !there {
+		whole = path
+	}
+	if folder, known := sys.real_path(seat.folder); known && strings.has_prefix(whole, fmt.tprintf("%s/", folder)) {
+		whole = fmt.tprintf("%s%s", seat.folder, whole[len(folder):])
+	}
+	for w, i in seat.written {
+		if strings.equal_fold(w.path, whole) if ODIN_OS == .Windows else w.path == whole {
+			delete(w.path)
+			ordered_remove(&seat.written, i)
+			break
+		}
+	}
+	if len(seat.written) >= MOST_WRITTEN {
+		delete(seat.written[0].path)
+		ordered_remove(&seat.written, 0)
+	}
+	append(&seat.written, Written{strings.clone(whole), sync.atomic_add(&writes, 1) + 1})
+}
+
+// written is the files the running turn wrote, or the last one, each once and
+// the newest last: [{"path","at"}].
+written :: proc(seat: ^Seat) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '[')
+	sync.guard(&seat.lock)
+	for w in seat.written {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "path", w.path)
+		wire.raw_member(&b, "at", fmt.tprint(w.at))
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return strings.to_string(b)
+}
+
+@(private)
+forget_written :: proc(seat: ^Seat) {
+	sync.guard(&seat.lock)
+	for w in seat.written {
+		delete(w.path)
+	}
+	clear(&seat.written)
 }

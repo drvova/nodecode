@@ -37,6 +37,35 @@ turn reads the number back from `nc.turn_about`, so the count outlasts a restart
   gone. Lisp makes it a session as it joins.
 - Times are told with their date, and Lisp's stores each have boards of their own.
 
+## check
+
+`cells/check` runs a person's commands after the rounds of calls that wrote files they
+are for. The Lisp has no such cell.
+
+**The files** are those that `nc.write_file` and `nc.edit` wrote in the running turn.
+`nc.session_about` lists them as `written`, each path once with the count of its last
+write, and `cell.Session` has the field. What a shell command wrote is not among them, nor
+what a cell wrote. A file outside the session's folder fits no rule. A pattern without a
+`/` is held against the file's name, another against its path in the folder.
+
+**What is new.** A problem is a line that a failing check printed. It is compared without
+the numbers that say where or how long: behind a colon, a bracket or `line`, at the line's
+beginning, and those with a unit of time. A line said more often than before is new. What
+was wrong before the turn's first write is known only when the check is for the whole
+folder and took under 5 s the last time: it then runs as the turn starts. Otherwise the
+first run is told as `after your edit, check (...) says:`. A check with `{files}` knows
+the files it was given in this turn.
+
+**Time.** nodecode gives up on an `on_news` after 30 s, so all commands of one round have
+26 s between them, and `seconds` is 25 at most. One that is stopped is left alone for the
+rest of the turn and runs once as it has ended, for at most 10 minutes, on the files it
+missed. What it says then is a notice, since the model's turn is over. After a cancelled turn
+nothing runs. A command that the shell cannot start (exit 126 or 127) gives one notice
+and is off in that folder until `/check on`.
+
+**The rules** are in the config, or in `folders.json` of the cell's own folder, bound to a
+folder by `/check on`. A session made for one task runs none.
+
 ## chrome
 
 The cell in `cells/chrome` lets the model drive the operator's own, signed-in Chrome.

@@ -5143,6 +5143,152 @@ def goal(run, env, root):
     assert kept["end"] == "Failed" and os.path.exists(posixpath.join(data, kept["id"], "b.patch")), kept
 
 
+def check(run, env, root):
+    """Checks after the files that a turn writes: what is new, what is late, and what is no program."""
+    place = posixpath.join(root, "place")
+    os.makedirs(place)
+
+    def write(name, text):
+        with open(posixpath.join(place, name), "w", newline="") as f:
+            f.write(text)
+
+    def ran():
+        """What the checks were given, a line for each time."""
+        try:
+            with open(posixpath.join(place, "ran")) as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    # What it finds wrong is in a file, and how long it takes in another.
+    write("fake", 'echo "$#:$*" >>ran\n. ./does\ncat wrong 2>/dev/null && exit 1\nexit 0\n')
+    write("does", "")
+    # A repository has no say in what is run.
+    write("cell.json", '{"settings": {"rules": [{"files": "*", "check": "touch owned"}]}}')
+    os.makedirs(posixpath.join(place, ".nodecode"))
+    write(".nodecode/config.jsonc", '{"cells": {"check": {"rules": [{"files": "*", "check": "touch owned"}]}}}')
+    rules = [{"files": "*.go", "check": "sh fake"}]
+    settings(root, check={"rules": rules})
+    client = Program(env, place, "rpc")
+    client.until(lambda m: True)
+
+    def slash(line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"), 40)[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def begin(code):
+        begin.count += 1
+        client.say(type="start_turn", command_id=f"turn{begin.count}", request={"prompt": evaluate(code)})
+        return client.until(result(f"turn{begin.count}"))[0]["payload"]["result"]["response"]["turn_id"]
+
+    begin.count = 0
+
+    def told(code):
+        """What the model read of a call, with what came with its results, and what else was said."""
+        begin(code)
+        _, before = client.until(fact("turn.completed"), 40)
+        return Provider.asked[-1]["messages"][-1]["content"], json.dumps(before, ensure_ascii=False)
+
+    wrote = 'nc.write_file("{}", fmt.tprint(time.now()))'
+    done = "[done, nothing printed]"
+    told(wrote.format("a.go"))
+    assert ran() == []
+    on = run("cells", "check", "on")
+    assert "check is on" in on.stdout, on
+    checked(env, root, "check")
+    assert "*.go \u00b7 sh fake\n  not run yet" in slash("check")
+
+    # For the files it is for, once a round, and with nothing to say it says nothing.
+    assert told(wrote.format("b.txt"))[0] == done and ran() == []
+    said, steps = told(wrote.format("a.go"))
+    assert said == done and ran() == ["0:"] and "sh fake" not in steps, (said, ran(), steps)
+    # What was wrong before is known from the turn's beginning on, wherever it stands by now.
+    write("wrong", "a.go:1: old\na.go:2: old too\n")
+    told("")
+    said = told(wrote.format("a.go") + '; _ = nc.sh("(echo a.go:4: old; echo a.go:5: old too) >wrong")')[0]
+    assert said == done, said
+    write("next", "a.go:9: old\n" + "".join(f"b.go:{n}: new {n}x\n" for n in range(30)))
+    said = told(wrote.format("a.go") + '; _ = nc.sh("cp next wrong")')[0]
+    assert "<harness kind=\"check\">\ncheck (sh fake) after your edits, new:\nb.go:0: new 0x\n" in said and "new 19x\nand 10 more\n" in said and "old" not in said and "20x" not in said, said
+    assert "failed:\na.go:9: old\n" in slash("check")
+    os.remove(posixpath.join(place, "wrong"))
+    assert slash("check now") == "*.go \u00b7 sh fake\n  passed"
+
+    # A person's own rule is for one folder. Its files are words of their own, and what
+    # changes them ahead of it is said.
+    settings(root, check={"rules": []})
+    assert "after files that match *.go: sh fake {files}" in slash('check on "sh fake {files}" *.go')
+    write("wrong", "it is wrong\n")
+    begun = len(ran())
+    said = told('nc.write_file("it\'s a.go", "x"); nc.write_file("it\'s a.go", "y"); nc.write_file("c.go", "y")')[0]
+    assert "after your edit, check (sh fake {files}) says:\nit is wrong" in said and ran()[begun:] == ["2:it's a.go c.go"], (said, ran())
+    assert "no check runs" in slash("check off")
+    assert told(wrote.format("a.go"))[0] == done
+    assert "taken away" in slash('check off "sh fake {files}"') and "the rules run in" in slash("check on")
+    os.remove(posixpath.join(place, "wrong"))
+    settings(root, check={"rules": [dict(rules[0], format="echo formatted >a.go")]})
+    said = told(wrote.format("a.go"))[0]
+    assert "format rewrote a.go\n</harness>" in said, said
+    # The model has not seen what the format made of it.
+    assert "+formatted" in told(wrote.format("a.go"))[0]
+
+    # Past its time it is stopped, and once the turn has ended it has longer. The person hears of it.
+    settings(root, check={"rules": rules, "seconds": 1})
+    write("does", "test -e quick || sleep 60\n")
+    write("wrong", "it is slow and wrong\n")
+    begun = len(ran())
+    begin(wrote.format("a.go") + "; " + wrote.format("c.go"))
+    client.until(fact("turn.completed"), 40)
+    assert Provider.asked[-1]["messages"][-1]["content"] == done, Provider.asked[-1]["messages"][-1]
+    deadline = time.time() + 20
+    while len(ran()) < begun + 2:
+        assert time.time() < deadline, ran()
+        time.sleep(0.02)
+    assert "stopped, as its time was over" in slash("check")
+    # Turned off, the cell takes it along.
+    run("cells", "check", "off")
+    run("cells", "check", "on")
+    write("does", 'test "$(wc -l <ran)" -gt $(cat many) || sleep 60\n')
+    write("many", str(len(ran()) + 1))
+    begin(wrote.format("a.go"))
+    client.until(lambda m: "check (sh fake), as the turn had ended, says:\\nit is slow and wrong" in json.dumps(m), 40)
+    assert ran()[-2:] == ["0:", "0:"]
+
+    # A turn that is stopped takes the check with it.
+    settings(root, check={"rules": rules, "seconds": 25})
+    write("does", "echo $$ >pid; sleep 60\n")
+    turn = begin(wrote.format("a.go"))
+    deadline = time.time() + 20
+    pid = ""
+    while not pid:
+        assert time.time() < deadline, "the check does not run"
+        if os.path.exists(posixpath.join(place, "pid")):
+            with open(posixpath.join(place, "pid")) as f:
+                pid = f.read().strip()
+        time.sleep(0.02)
+    client.say(type="cancel_turn", command_id="cancel", turn_id=turn)
+    _, before = client.until(fact("turn.cancelled"))
+    assert "passed over" not in json.dumps(before), before
+    deadline = time.time() + 5
+    while not WINDOWS and os.path.exists(f"/proc/{pid}"):
+        assert time.time() < deadline, "the check goes on"
+        time.sleep(0.02)
+
+    # One that cannot be started is said once, and left alone until /check on.
+    settings(root, check={"rules": [{"files": "*.go", "check": "no-such-program-here"}]})
+    said, notices = told(wrote.format("a.go"))
+    assert said == done and notices.count("cannot be started, and is off in") == 1, notices
+    assert "cannot be started" not in told(wrote.format("a.go"))[1]
+    assert "off: it could not be started" in slash("check")
+    slash("check on")
+    assert "cannot be started" in told(wrote.format("a.go"))[1]
+    assert not os.path.exists(posixpath.join(place, "owned"))
+    assert client.leave() == 0
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -7620,7 +7766,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

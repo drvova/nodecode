@@ -241,7 +241,7 @@ Such a prompt is recorded with the cell that gave it and is shown as that cell's
 `on_turn` hears how every turn ended, and `on_news` adds to what the model reads next.
 Definitions of the layer cannot begin or prompt sessions, only cells.
 
-**Some come with nodecode**: the channels, and the thirteen of [CELLS.md](CELLS.md). They
+**Some come with nodecode**: the channels, and the fourteen of [CELLS.md](CELLS.md). They
 are in the program and are written to the home when they are turned on. An update renews
 a copy that nobody edited. [PORTING-CELLS.md](PORTING-CELLS.md) says how each is unlike the
 Lisp one.

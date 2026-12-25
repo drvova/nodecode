@@ -1,6 +1,6 @@
 # The cells that come with nodecode
 
-Thirteen cells are in the program and off until you turn one on, with `/cells NAME on` in
+Fourteen cells are in the program and off until you turn one on, with `/cells NAME on` in
 a session or `nodecode-odin cells NAME on` in a shell. `/cells` lists them, and
 `/cells NAME off` turns one off again. Settings are in `~/.nodecode/config.jsonc` under
 `cells.NAME`. A cell that is turned on is written to `~/.nodecode/odin/cells/NAME`, where
@@ -19,6 +19,22 @@ apart. The chat channels are in the [README](README.md#run).
 - `/board post everyone rebase first` posts as you; `/board off` leaves.
 - The agent joins and posts by itself when you ask it to. A post that names a session as
   `@ID` starts its turn when it is idle, at most `cells.board.hops` (4) times in a row.
+
+## check
+
+**check** runs your checks after the agent wrote files, and tells it only what is newly
+wrong. Turn it on with `/cells check on`, then name a check for the folder you are in:
+
+    /check on "go vet ./..." *.go      after each round of calls that wrote a .go file
+    /check on "gofmt -l {files}" *.go  {files} stands for the files written
+    /check                             the rules, and what each said last
+    /check now
+    /check off ["COMMAND"]             all of them here, or takes one away
+
+Rules for every folder go in `cells.check.rules`, each with `files`, `check` and, if a
+formatter should run first, `format`. Only your own config is read, never a repository's.
+A check may hold up a turn for `seconds` (20). One that takes longer runs once more after
+the turn, and what it finds is shown to you.
 
 ## chrome
 

@@ -92,7 +92,7 @@ Sessions of its own, for work beside the operator's:
 id, problem := nc.session_begin("a title", folder = "", from = nc.session(), turn = "", provider = "", model = "", apart = true)   from makes it a fork of that session, as it stands or at a turn. apart is for one task: what it defines stays its own
 turn, problem := nc.session_prompt(id, "do this", steer = false, seconds = 600)   waits its turn, or cuts in with steer; past the seconds its calls are refused, so that it answers
 nc.session_stop(id)
-s, there := cell.session(id)   or the one the call is for: s.folder, s.title, s.parent, s.turn, s.apart, s.room; cell.busy(s)
+s, there := cell.session(id)   or the one the call is for: s.folder, s.title, s.parent, s.turn, s.apart, s.room, s.written, the files its turn wrote; cell.busy(s)
 t, there := cell.turn(id)      t.stage (.Running, .Completed, .Failed, .Cancelled ...), t.session, t.cell, t.prompt, t.answer, t.reason, t.rounds, t.calls
 Hear the end in on_turn, and look with cell.turn in every for what ended meanwhile. A prompt of a cell's makes on_turn run again when it ends: go by turn.cell and turn.session, so that nothing answers itself for ever.
 cell.clip(text, most)   cell.one_line(text)   cell.quoted(text), as JSON   cell.shell_word(text), for nc.sh
