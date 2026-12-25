@@ -5,9 +5,9 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // MCP is JSON-RPC 2.0. A Connection is one server reached: a program, whose
@@ -92,12 +92,17 @@ Problem :: struct {
 
 // spawn runs a body on a thread of its own, which on_stop waits for.
 spawn :: proc(data: rawptr, body: proc(data: rawptr)) {
-	context.allocator = runtime.heap_allocator()
+	Task :: struct {
+		data: rawptr,
+		body: proc(data: rawptr),
+	}
 	sync.atomic_add(&threads, 1)
-	thread.create_and_start_with_poly_data2(data, body, proc(data: rawptr, body: proc(data: rawptr)) {
-		body(data)
+	if !sys.apart(Task{data, body}, proc(task: Task) {
+		task.body(task.data)
 		sync.atomic_sub(&threads, 1)
-	}, self_cleanup = true)
+	}) {
+		sync.atomic_sub(&threads, 1)
+	}
 }
 
 left_until :: proc(until: time.Tick) -> time.Duration {

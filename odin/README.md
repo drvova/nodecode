@@ -42,7 +42,7 @@ again on it once nothing runs in it. `"update": {"mode": "ask"}` in
 
 ## Build and test
 
-Needs Odin (built and tested with `dev-2026-12`, commit `dfb805bc`), a linker,
+Needs Odin (built and tested with `dev-2026-12a`), a linker,
 SQLite's library and its development link (`libsqlite3-dev`), git, and Python 3
 and `openssl` for the end-to-end test. It opens the web page in Chromium where Node
 finds Playwright, and says so where it does not. It runs on Linux and Windows,

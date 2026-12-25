@@ -1,16 +1,15 @@
 package prs
 
 import own "declared:prs"
-import "base:runtime"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 
 // A pull request is prepared on a thread of its own, one at a time: its checks
 // may run longer than a command or a tool may take.
@@ -20,13 +19,14 @@ OUTPUT_LIMIT :: 1_000_000
 
 // Whether one is being prepared. It is set and cleared under the lock.
 preparing: bool
-preparation: struct {
+Preparation :: struct {
 	repo:   string,
 	n:      int,
 	report: string,
 	// Whoever asked did not wait for the end.
 	tell, owed: bool,
 }
+preparation: Preparation
 
 // prepare begins, or joins one that runs for the same pull request.
 prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
@@ -46,11 +46,8 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 	drop(p.report)
 	preparation = {repo = kept(repo), n = n, tell = tell}
 	sync.atomic_store(&preparing, true)
-	// The thread's own record is to outlive this call.
-	context.allocator = runtime.heap_allocator()
-	thread.create_and_start(proc() {
+	if !sys.apart(p, proc(p: ^Preparation) {
 		context.allocator = context.temp_allocator
-		p := &preparation
 		report, problem := prep(p.repo, p.n)
 		if problem != nil {
 			report = fmt.tprintf("%s is not prepared: %s", key_of(p.repo, p.n), problem)
@@ -66,7 +63,10 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 			nc.notice(fmt.tprintf("%s\n/prs prep shows the whole of it", line_of(report, 300)))
 		}
 		sync.atomic_store(&preparing, false)
-	}, context, self_cleanup = true)
+	}, context) {
+		sync.atomic_store(&preparing, false)
+		return "the system has no thread to prepare it on"
+	}
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package home
 
 import "../http"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:encoding/json"
@@ -9,7 +10,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 // The models of the providers that models.dev does not have, as each of them
@@ -175,7 +175,7 @@ keep_listings :: proc(home: Home) {
 		return
 	}
 	root := new_clone(strings.clone(home.root, runtime.heap_allocator()), runtime.heap_allocator())
-	thread.create_and_start_with_poly_data(root, proc(root: ^string) {
+	sys.apart(root, proc(root: ^string) {
 		context.allocator = context.temp_allocator
 		defer free_all(context.temp_allocator)
 		if h, problem := open(root^); problem == "" {
@@ -190,7 +190,7 @@ keep_listings :: proc(home: Home) {
 		}
 		delete(root^, runtime.heap_allocator())
 		free(root, runtime.heap_allocator())
-	}, self_cleanup = true)
+	})
 }
 
 @(private)

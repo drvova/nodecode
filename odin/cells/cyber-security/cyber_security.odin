@@ -11,10 +11,10 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 
 // A command is answered within 30 seconds, and a tool within 10 minutes.
 COMMAND_TIME :: 24 * time.Second
@@ -146,11 +146,11 @@ run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
 	job.directory = strings.clone(nc.data(), heap)
 	job.limit = min(limit, PROGRAM_TIME)
 	sync.atomic_add(&in_flight, 1)
-	if cell.ending() || thread.create_and_start_with_poly_data(job, proc(job: ^Job) {
+	if cell.ending() || !sys.apart(job, proc(job: ^Job) {
 			perform(job)
 			sync.atomic_store(&job.done, true)
 			sync.atomic_sub(&in_flight, 1)
-		}, self_cleanup = true) == nil {
+		}) {
 		sync.atomic_sub(&in_flight, 1)
 		return {problem = "it could not be started"}
 	}

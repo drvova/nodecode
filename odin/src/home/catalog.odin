@@ -10,7 +10,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 
 // The models.dev catalog: what is known of a model that the config does not
@@ -354,11 +353,11 @@ keep_catalog :: proc() {
 		}
 		catalog_fetched = time.tick_now()
 	}
-	thread.create_and_start(proc() {
+	sys.apart(0, proc(_: int) {
 		// A catalog that cannot be fetched leaves the one there is.
 		fetch_catalog()
 		free_all(context.temp_allocator)
-	}, self_cleanup = true)
+	})
 }
 
 // fetch_catalog downloads the catalog into its file and waits for it.

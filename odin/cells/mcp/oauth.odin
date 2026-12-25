@@ -362,7 +362,8 @@ discover :: proc(s: Spec, named: string) -> (a: Authority, problem: Maybe(string
 		if metadata == nil {
 			return a, fmt.tprintf("HTTP %d and no metadata from %s", status, shown(s.oauth.metadata_url))
 		}
-		return a, take_metadata(&a, metadata, s.oauth.metadata_url)
+		problem = take_metadata(&a, metadata, s.oauth.metadata_url)
+		return
 	}
 	a.issuer = origin
 	if issuers := strings_of(about, "authorization_servers"); len(issuers) > 0 {
@@ -390,7 +391,8 @@ discover :: proc(s: Spec, named: string) -> (a: Authority, problem: Maybe(string
 		if issuer := wire.str(metadata, "issuer"); strings.trim_right(issuer, "/") != strings.trim_right(a.issuer, "/") {
 			return a, fmt.tprintf("the metadata at %s is of the issuer %s, not of %s", shown(place), issuer, a.issuer)
 		}
-		return a, take_metadata(&a, metadata, place)
+		problem = take_metadata(&a, metadata, place)
+		return
 	}
 	a.authorize, a.token, a.register = fmt.tprintf("%s/authorize", origin), fmt.tprintf("%s/token", origin), fmt.tprintf("%s/register", origin)
 	return

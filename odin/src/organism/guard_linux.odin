@@ -58,6 +58,17 @@ guard_thread :: proc(e: ^Eval) {
 	running_here = e
 }
 
+// unguard_thread gives that stack back. A handler that comes later runs on the
+// thread's own.
+@(private)
+unguard_thread :: proc() {
+	none, spare: posix.stack_t
+	none.ss_flags = {.DISABLE}
+	if posix.sigaltstack(&none, &spare) == .OK {
+		free(spare.ss_sp, runtime.heap_allocator())
+	}
+}
+
 @(private)
 on_fault :: proc "c" (signal: posix.Signal, info: ^posix.siginfo_t, ucontext: rawptr) {
 	if e := running_here; e != nil {

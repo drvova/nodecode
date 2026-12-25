@@ -11,10 +11,10 @@ import "core:os"
 import "core:path/slashpath"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 
 // How long, in seconds, one run of a scorer may take for an answer of the cell's.
 VERIFY_SECONDS :: 3600
@@ -30,7 +30,7 @@ caught_up: bool
 
 on_start :: proc() {
 	load(nc.data())
-	thread.create_and_start(tell_results, context, self_cleanup = true)
+	sys.apart(0, tell_results, context)
 }
 
 // on_stop does not wait for the thread: a scorer may hold it, and is ended with
@@ -170,7 +170,7 @@ every_mind :: proc() {
 
 // tell_results is a thread of its own, since a scorer may take an hour and the
 // teams are minded meanwhile.
-tell_results :: proc() {
+tell_results :: proc(_: int) {
 	context.allocator = context.temp_allocator
 	for {
 		free_all(context.temp_allocator)
