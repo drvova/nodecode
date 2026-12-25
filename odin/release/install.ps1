@@ -54,7 +54,17 @@ function Install-NodecodeOdin([string]$From, [string]$Version, [string]$Beside) 
     if (-not $script) {
       $script = $fetched = Join-Path ([IO.Path]::GetTempPath()) "nodecode-odin-$([Guid]::NewGuid()).sh"
       [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-      Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.sh' -OutFile $script
+      # GitHub now and then has no room for a request, and has it a moment later.
+      foreach ($wait in 1, 2, 4, 0) {
+        try {
+          Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.sh' -OutFile $script
+          break
+        } catch {
+          $status = [int]$_.Exception.Response.StatusCode
+          if (-not $wait -or ($status -ge 400 -and $status -lt 500 -and $status -ne 429)) { throw }
+          Start-Sleep $wait
+        }
+      }
     }
     & $shell $script @words | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'nodecode-odin was not installed; the reason is above' }
