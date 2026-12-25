@@ -545,6 +545,21 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 			to = len(lines) - 1
 		}
 	}
+	if first, ok := pulled(app, .Selves); ok {
+		v.top = first
+		near := -1
+		for line, i in lines {
+			if line.kind == .Row && i > first && i < first + rows && (near < 0 || abs(i - from) < abs(near - from)) {
+				near = i
+			}
+		}
+		if near >= 0 && lines[near].n != chosen {
+			// Another is unfolded.
+			v.chosen = lines[near].n
+			draw_self_list(app, x, y, width, rows, seen, v.chosen, wide)
+			return
+		}
+	}
 	// The heading of the one stood on comes with it, and what it carries too.
 	head := from - 1 if from > 0 && lines[from - 1].kind == .Day else from
 	v.top = clamp(min(head, max(min(v.top, head), to - rows + 1)), 0, max(len(lines) - rows, 0))
@@ -589,5 +604,5 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 			append(&app.view.regions, Region{x, row, end - x, 1, .Dialog_Row, line.n, {}})
 		}
 	}
-	draw_scroll(app, x + width - 1, y, rows, v.top, len(lines))
+	draw_scroll(app, .Selves, x, x + width - 1, y, rows, v.top, len(lines))
 }

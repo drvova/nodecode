@@ -410,6 +410,18 @@ answer is one however long it grows, and what a turn took is none.
 counted in what it leaves out, with the key that shows it: `not there · 3 in outputs ·
 Ctrl+O shows them`.
 
+**Mouse.** What a click acts on is lit up under it. A scroll bar comes to where it is
+clicked and can be dragged, and one column beside it is its too; the wheel turns the
+list it is over, not the one the keys are in. A click on a link does what its tag does (see
+below), and one on a notice takes it away (`src/tui/scroll.odin`). It needs a terminal
+that tells where the mouse is with no button down (mode 1003); with others all but the
+lighting up is the same.
+
+**Ticks.** From 60 columns on the column beside the conversation's scroll bar has one
+tick for each prompt, `━`. It is `±` where the turn changed files, and `!` where it did not
+finish. Pointed at, it says the prompt, that in words, and when; a click goes there. Where
+they would fill more than half of the column, those that are only `━` are left out.
+
 **Tags.** Alt+O puts a letter, or two, at each thing in view that a click acts on:
 rows that open, the `copy` of code, changed files, the plan, links. Typing it does
 what the click would, any other key takes the letters away. An `http` link opens in

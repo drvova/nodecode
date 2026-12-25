@@ -114,7 +114,13 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 		}
 	}
 	if len(app.queue) > 0 {
-		append(&dock, Docked{line = {spans = one(fitted("     ↑ takes the last back · esc sends the first at once", width - 1), muted)}})
+		INSET, BACK, FIRST :: 5, "↑ takes the last back", "esc sends the first at once"
+		keys := make([]Region, 2)
+		back := width_of(BACK)
+		keys[0] = {INSET, 0, back, 1, .Press, 0, {code = .Up}}
+		keys[1] = {INSET + back + 3, 0, width_of(FIRST), 1, .Press, 0, {code = .Escape}}
+		text := fmt.tprintf("%s%s · %s", strings.repeat(" ", INSET), BACK, FIRST)
+		append(&dock, Docked{{spans = one(fitted(text, width - 1), muted)}, keys})
 	}
 	if app.toast != "" {
 		append(&dock, Docked{})
@@ -125,7 +131,7 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 			made[most - 1] = {spans = one("  …", style)}
 		}
 		for line in made {
-			append(&dock, Docked{line = line})
+			append(&dock, Docked{line, whole(width, .Toast)})
 		}
 	}
 	if app.status != "" {
@@ -403,7 +409,7 @@ hints_now :: proc(app: ^App) -> (keys: []Hint, words: string) {
 	case at_home(app) && len(app.efforts) > 1 && len(app.keys.actions[.Next_Effort]) > 0:
 		offer(app, &hints, .Next_Effort, "changes the effort")
 	case:
-		return nil, "/ for commands"
+		append(&hints, hint({code = .Rune, r = '/'}, "for commands"))
 	}
 	return hints[:], ""
 }
@@ -458,6 +464,9 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 	if words != "" {
 		if from := width - 1 - width_of(words); from > last + 1 {
 			put(s, from, y + most - 1, words, muted)
+			if len(app.questions) > 0 && len(app.tags) == 0 {
+				append(&app.view.regions, Region{from, y + most - 1, width_of(words), 1, .Question, 0, {}})
+			}
 		}
 		return
 	}
@@ -513,6 +522,9 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 	}
 	s, p := &app.screen, &app.palette
 	app.chosen = clamp(app.chosen, 0, len(found.list) - 1)
+	if first, ok := pulled(app, .Suggestions); ok {
+		app.chosen = first + shown / 2
+	}
 	first := clamp(app.chosen - shown / 2, 0, len(found.list) - shown)
 	typed := said(&app.editor)
 	// Its other name is told where that is what was typed.
@@ -542,7 +554,7 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 		put(s, about, y + i, fitted(item.about, max(about_end - about, 0)), muted)
 		append(&app.view.regions, Region{0, y + i, width, 1, .Suggestion, first + i, {}})
 	}
-	draw_scroll(app, width - 1, y, shown, first, len(found.list))
+	draw_scroll(app, .Suggestions, 0, width - 1, y, shown, first, len(found.list))
 }
 
 @(private)

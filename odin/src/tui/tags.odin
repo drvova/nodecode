@@ -71,12 +71,7 @@ things :: proc(app: ^App) -> []Thing {
 	found := make([dynamic]Thing, context.temp_allocator)
 	for r, i in v.regions {
 		#partial switch r.target {
-		case .Models, .Effort, .Context, .Copy, .Recent, .Question, .Fact, .Plan:
-		case .Pinned:
-			if r.width == 1 {
-				// A mark on the scroll bar.
-				continue
-			}
+		case .Models, .Effort, .Context, .Copy, .Recent, .Question, .Fact, .Plan, .Pinned, .Open:
 		case:
 			continue
 		}
@@ -87,7 +82,9 @@ things :: proc(app: ^App) -> []Thing {
 				// Of the plan's rows one is enough.
 				same := false
 				for known in found {
-					if known.target == r.target && (known.n == r.n || r.target == .Plan) {
+					// Of what opens too, and it stands on rows that follow each other.
+					follows := r.target == .Open && known.n + 1 == r.n
+					if known.target == r.target && (known.n == r.n || r.target == .Plan || follows) {
 						same = true
 					}
 				}

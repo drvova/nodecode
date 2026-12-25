@@ -359,11 +359,26 @@ class Screen:
         return True
 
     def text(self):
-        """Without the last column, which is the scroll bar's."""
-        return "\n".join("".join(row[:-1]).rstrip() for row in self.rows)
+        """Without the last columns, which are the scroll bar's and its ticks'."""
+        return "\n".join("".join(row[:-2]).rstrip() for row in self.rows)
 
-    def bar(self):
-        return "".join(row[-1] for row in self.rows)
+    def bar(self, column=-1):
+        return "".join(row[column] for row in self.rows)
+
+    def mouse(self, *what):
+        """Presses, drags to and lets go at places, counted from 0, or points at one or turns the wheel."""
+        kinds = {"press": "0;{};{}M", "drag": "32;{};{}M", "release": "0;{};{}m", "point": "35;{};{}M", "up": "64;{};{}M", "down": "65;{};{}M"}
+        for kind, x, y in what:
+            self.keys("\x1b[<" + kinds[kind].format(x + 1, y + 1))
+
+    def click(self, x, y):
+        self.mouse(("press", x, y), ("release", x, y))
+
+    def find(self, words):
+        """Where the words are, first."""
+        rows = self.until(words).split("\n")
+        y = next(i for i, row in enumerate(rows) if words in row)
+        return rows[y].index(words), y
 
     def until(self, wanted, seconds=20):
         """Waits for a text, or for a condition on the screen's."""
@@ -798,12 +813,19 @@ def plan(run, env, root):
     term.resize(100, 14)
     term.gone("▸ Fill")
 
-    # The scroll bar has nothing on it, whatever stands beside it, and a click goes there.
+    # The scroll bar has nothing on it. Beside it is a tick for the prompt, which
+    # says how its turn went when pointed at, and a click goes there.
     term.resize(100, 14)
-    term.until(lambda _: "▐" in term.bar())
-    assert not term.bar().strip(" ▐"), term.bar()
-    term.keys("\x1b[<0;100;1M", "\x1b[<0;100;1m")
-    term.until(lambda _: term.bar().startswith("▐"))
+    term.until(lambda _: "▐" in term.bar() and "±" in term.bar(-2))
+    assert not term.bar().strip(" ▐") and len(term.bar(-2).strip()) == 1, (term.bar(), term.bar(-2))
+    tick = term.bar(-2).index("±")
+    term.mouse(("point", 98, tick))
+    term.until(" · changed 1 file · ")
+    term.click(98, tick)
+    term.until("↓ below")
+    term.until(lambda text: text.startswith("▌\n▌ eval: "))
+    term.mouse(("point", 0, 13))
+    term.gone(" · changed 1 file · ")
     term.resize(100, 30)
 
     # A step is commented on, and the plan is still there for the prompt that is of it.
@@ -841,6 +863,75 @@ def plan(run, env, root):
     term.keys("something else\r")
     term.until("heard: something else")
     term.until(lambda text: not docked(text))
+    term.keys("\x04")
+    term.leave()
+
+
+def mouse(run, env, root):
+    """What the mouse does: bars that are clicked and dragged, wheels over what they turn, links, notices."""
+    work = posixpath.join(root, "work")
+    os.makedirs(work)
+    # From afar an address is copied: no browser comes up here.
+    term = Screen(dict(env, SSH_TTY="afar"), work, width=100, height=24)
+    term.until("▌ ")
+
+    def thumb(column=-1):
+        return term.bar(column).find("▐")
+
+    # A list scrolls under the wheel, and its thumb goes where it is dragged.
+    term.keys("/help\r")
+    column = -3
+    term.until(lambda _: thumb(column) >= 0)
+    top = thumb(column)
+    shown = term.text()
+    term.mouse(*[("down", 10, 10)] * 3)
+    term.until(lambda text: text != shown)
+    term.until(lambda _: thumb(column) > top)
+    x, y = term.width + column, thumb(column)
+    term.mouse(("press", x, y), ("drag", x, 23))
+    term.until(lambda _: term.bar(column).rfind("▐") > y + 3)
+    bottom = term.text()
+    term.mouse(("drag", x, 0), ("release", x, 0))
+    term.until(lambda _: thumb(column) == top)
+    assert term.text() != bottom
+    # A click beside the thumb brings it there. One column off is near enough.
+    term.click(x - 1, 18)
+    term.until(lambda _: thumb(column) > top)
+    term.keys(ESC)
+    term.gone("esc close")
+
+    # Over what completes a command the wheel goes from one to the next.
+    term.keys("/")
+    x, y = term.find("› /help")
+    term.mouse(("down", x, y))
+    term.until("› /clear")
+    term.keys("\x03")
+    term.gone("› /clear")
+
+    # A notice goes with a click, and a link leads where it says.
+    term.keys("/plan\r")
+    term.click(*term.find("there is no plan"))
+    term.gone("there is no plan")
+    term.keys("see https://example.invalid/page now\r")
+    term.until("heard: see https://example.invalid/page now")
+    term.gone("esc stops")
+    at, row = term.find("heard: see https")
+    term.click(at + 14, row)
+    term.until("copied the address")
+
+    # What a click acts on is lit up under the mouse.
+    x, y = term.find("/ for commands")
+    drawn = len(term.raw)
+    term.mouse(("point", x + 2, y))
+    term.until(lambda _: "/ for commands" in re.sub(r"\x1b\[[\d;]*m", "", term.raw[drawn:]))
+    drawn = len(term.raw)
+    term.mouse(("point", x + 3, y))
+    term.feed(0.3)
+    assert "commands" not in term.raw[drawn:], term.raw[drawn:]
+    term.click(x + 2, y)
+    term.until("› /help")
+    term.keys("\x03")
+    term.gone("› /help")
     term.keys("\x04")
     term.leave()
 
@@ -7442,7 +7533,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

@@ -16,8 +16,13 @@ Target :: enum {
 	// How full the context is.
 	Context,
 	Sessions,
-	Scrollbar,
 	Pinned,
+	// One beside the scroll bar.
+	Tick,
+	// A row of the transcript that opens.
+	Open,
+	// What was told last.
+	Toast,
 	// The word on a code block that copies it.
 	Copy,
 	// One of the last sessions, on the first screen.
@@ -65,7 +70,20 @@ View :: struct {
 	// The mouse went down at `from`, and is or was at `to`.
 	pressed, selected:          bool,
 	from, to:                   Spot,
-	bar:                        bool,
+
+	// The scroll bars. One is held by the mouse, so many rows down its thumb, and
+	// a list is wanted to begin with that line.
+	bars:                       [dynamic]Bar,
+	held:                       Scrolled,
+	grip:                       int,
+	pull:                       struct {
+		of:    Scrolled,
+		first: int,
+	},
+	// Where the mouse is.
+	at:                         [2]int,
+	// What was drawn is to be drawn again at once.
+	again:                      bool,
 
 	// Where /find has its look, which of them it stands on, and the line the
 	// search goes up from.
@@ -84,6 +102,9 @@ AIRY :: 24
 // And from this many columns, room beside a list.
 @(private)
 WIDE :: 100
+// And from this many, room for the ticks.
+@(private)
+TICKED :: 60
 // How many rows a list has at least that has one of it beside it.
 @(private)
 PREVIEWED :: 20
@@ -92,15 +113,22 @@ PREVIEWED :: 20
 draw :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, &app.view
 	clear(&v.regions)
+	clear(&v.bars)
+	v.again = false
 	clear_screen(s, p[.Background].bg)
 	defer if len(app.tags) > 0 {
 		draw_tags(app)
+	} else {
+		draw_pointed(app)
 	}
-	// The last column is the scroll bar's.
-	width, roomy := max(s.width - 1, 1), s.height >= ROOMY
+	// The last column is the scroll bar's, and with room the one before the ticks'.
+	width, roomy := max(s.width - (2 if s.width >= TICKED else 1), 1), s.height >= ROOMY
 	switch {
 	case is_sheet(app.dialog.kind):
 		draw_transcript(app, 0, 0, width, s.height)
+		// None of it is to be seen.
+		clear(&v.regions)
+		clear(&v.bars)
 		draw_sheet(app)
 	case app.dialog.kind == .Find:
 		seek(app, width)
@@ -210,6 +238,9 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 				continue
 			}
 			draw_line(app, text_line, x, y + row, width)
+			if opens(part) {
+				append(&v.regions, Region{x, y + row, width, 1, .Open, part.y + i, {}})
+			}
 			if text_line.source != "" {
 				wide := width_of(text_line.aside)
 				append(&v.regions, Region{x + width - 1 - wide, y + row, wide, 1, .Copy, part.y + i, {}})
@@ -239,13 +270,10 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 		}
 	}
 	if total > height {
-		bar := min(x + width, s.width - 1)
-		size := max(height * height / total, 1)
-		at := (height - size) * app.top / max(last, 1)
-		for row in at ..< at + size {
-			put(s, bar, y + row, "▐", {fg = p[.Muted].fg})
+		if x + width < s.width - 1 {
+			draw_ticks(app, ticks_of(app, placed), x + width, y, height, total)
 		}
-		append(&v.regions, Region{bar, y, 1, height, .Scrollbar, 0, {}})
+		draw_scroll(app, .Transcript, x, s.width - 1, y, height, app.top, total)
 	}
 	return y + height
 }
@@ -439,16 +467,27 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 		close_tags(app)
 	}
 	spot := Spot{v.first + clamp(m.y - v.y, 0, max(v.height - 1, 0)), clamp(m.x - v.x, 0, v.width)}
+	v.at = {m.x, m.y}
 	inside := m.x >= v.x && m.x < v.x + v.width && m.y >= v.y && m.y < v.y + v.height
 	switch m.kind {
 	case .Wheel_Up, .Wheel_Down:
 		by := -1 if m.kind == .Wheel_Up else 1
+		for &b in v.bars {
+			if m.x >= b.left && m.x <= b.x && m.y >= b.y && m.y < b.y + b.rows {
+				scroll_to(app, &b, b.first + by * WHEEL)
+				return
+			}
+		}
 		if is_sheet(app.dialog.kind) {
 			sheet_wheel(app, by)
 			return
 		}
 		if app.dialog.kind == .Question && app.dialog.fits > 0 {
 			app.dialog.read += by * WHEEL
+			return
+		}
+		if n := region_at(v, m.x, m.y); n >= 0 && v.regions[n].target == .Suggestion {
+			app.chosen += by
 			return
 		}
 		if app.dialog.kind != .None && !inside {
@@ -461,18 +500,22 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 		}
 		scroll(app, by * WHEEL)
 	case .Press:
-		v.selected, v.pressed, v.bar = false, false, false
-		#reverse for r in v.regions {
-			if m.x >= r.x && m.x < r.x + r.width && m.y >= r.y && m.y < r.y + r.height {
-				on_click(app, r, m)
-				return
-			}
+		v.selected, v.pressed, v.held = false, false, .None
+		n := pointed_at(v)
+		if n < -1 {
+			grab(app, v.bars[-2 - n], m.y)
+			return
+		}
+		// What opens does so when the mouse comes up: its text can be selected.
+		if n >= 0 && v.regions[n].target != .Open {
+			on_click(app, v.regions[n], m)
+			return
 		}
 		if inside && !is_sheet(app.dialog.kind) {
 			v.pressed, v.from, v.to = true, spot, spot
 		}
 	case .Drag:
-		if v.bar {
+		if v.held != .None {
 			drag_bar(app, m.y)
 		} else if v.pressed {
 			// At an edge the text comes to the mouse.
@@ -488,18 +531,25 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 		if v.selected {
 			copy_selection(app)
 		} else if v.pressed {
-			open_row(app, v.from.line)
+			if link := link_at(app, m.x, m.y); link != 0 {
+				go_to(app, links[link - 1])
+			} else {
+				open_row(app, v.from.line)
+			}
 		}
-		v.pressed, v.bar = false, false
+		v.pressed, v.held = false, .None
+	case .Move:
 	}
 }
 
+// link_at is which address a place on the screen leads to, 0 for none.
 @(private)
-drag_bar :: proc(app: ^App, y: int) {
-	v := &app.view
-	last := max(v.total - v.height, 0)
-	app.top = clamp((y - v.y) * last / max(v.height - 1, 1), 0, last)
-	app.follow = app.top == last
+link_at :: proc(app: ^App, x, y: int) -> int {
+	s := &app.screen
+	if x < 0 || x >= s.width || y < 0 || y >= s.height {
+		return 0
+	}
+	return s.cells[y * s.width + x].style.link
 }
 
 @(private)
@@ -537,7 +587,11 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		open_dialog(app, .Menu)
 	case .Question:
 		open_dialog(app, .Question)
-	case .Pinned:
+	case .Toast:
+		keep(&app.toast, "")
+	case .Open:
+		open_row(app, r.n)
+	case .Pinned, .Tick:
 		app.follow, app.top = false, r.n
 	case .End:
 		app.follow = true
@@ -564,9 +618,6 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		open_plan(app, r.n)
 	case .Tab:
 		dialog_tab(app, r.n)
-	case .Scrollbar:
-		app.view.bar = true
-		drag_bar(app, m.y)
 	case .Draft:
 		point(&app.editor, app.view.draft_width, r.n + m.y - r.y, m.x - r.x)
 	case .Option, .None:

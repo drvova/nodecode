@@ -230,6 +230,8 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app.link.answering = true
 	// It outlives a frame, whatever allocator what is drawn first goes by.
 	app.view.regions = make([dynamic]Region)
+	app.view.bars = make([dynamic]Bar)
+	app.view.at = {-1, -1}
 	client.listen(app.link, app, on_event)
 	state: wire.Value
 	if state, problem = client.choose(app.link, options.session, app.folder); problem != "" {
@@ -293,7 +295,7 @@ loop :: proc(app: ^App) {
 			write(flush(&app.screen))
 			say_title(app)
 			strings.builder_reset(&app.screen.out)
-			drawn, dirty = now, false
+			drawn, dirty = now, app.view.again
 			since = 0
 		}
 		wait := time.Duration(-1)
@@ -349,7 +351,11 @@ loop :: proc(app: ^App) {
 			if used == 0 {
 				break
 			}
-			dirty |= input != nil
+			if m, is_mouse := input.(Mouse); is_mouse && m.kind == .Move {
+				dirty |= point_at(app, m)
+			} else {
+				dirty |= input != nil
+			}
 			switch said in input {
 			case Key:
 				on_key(app, normal(said))

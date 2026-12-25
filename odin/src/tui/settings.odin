@@ -60,7 +60,7 @@ Settings :: struct {
 	hit:           int,
 	// The keys are on the pages, not on the open one's settings.
 	on_rail:       bool,
-	rail_top:      int,
+	rail:          Rail,
 	// The setting stood on is being typed into, and what is typed is being saved.
 	editing:       bool,
 	saving:        bool,
@@ -869,9 +869,9 @@ draw_rail :: proc(app: ^App, x, y, rows, width: int) {
 		}
 		count += 1
 	}
-	v.rail_top = clamp(max(min(v.rail_top, v.page - first), v.page - first - rows + 1), 0, max(count - rows, 0))
-	for row in 0 ..< min(rows, count - v.rail_top) {
-		n := first + v.rail_top + row
+	top := rail_top(app, .Settings_Rail, &v.rail, v.page - first, rows, count)
+	for row in 0 ..< min(rows, count - top) {
+		n := first + top + row
 		on := n == v.page
 		style := Style{fg = p[.Accent if on else .Muted].fg, bold = on}
 		if on && v.on_rail {
@@ -886,7 +886,7 @@ draw_rail :: proc(app: ^App, x, y, rows, width: int) {
 		}
 		append(&app.view.regions, Region{x, y + row, width, 1, .Tab, n, {}})
 	}
-	draw_scroll(app, x + width, y, rows, v.rail_top, count)
+	draw_scroll(app, .Settings_Rail, x, x + width, y, rows, top, count)
 }
 
 @(private)
@@ -924,6 +924,22 @@ draw_page :: proc(app: ^App, x, y, right, rows: int) {
 			append(&lines, Pane_Line{text = "Nothing to set here."})
 		}
 	}
+	if first, ok := pulled(app, .Settings_Page); ok {
+		// The nearest in view is stood on.
+		v.top = first
+		near := -1
+		for i in first + 1 ..< min(first + rows, len(lines)) {
+			if lines[i].s != nil && (near < 0 || abs(i - chosen) < abs(near - chosen)) {
+				near = i
+			}
+		}
+		if near >= 0 && near != chosen {
+			(&v.hit if is_searching(app) else &v.at)^ = lines[near].n
+			v.on_rail = false
+			quiet_setting(app)
+			chosen = near
+		}
+	}
 	end := right - (2 if len(lines) > rows else 0)
 	if chosen < 0 {
 		v.top = 0
@@ -958,5 +974,5 @@ draw_page :: proc(app: ^App, x, y, right, rows: int) {
 			put(s, at + 1, row, "•", {fg = p[.Accent].fg}, end)
 		}
 	}
-	draw_scroll(app, right - 1, y, rows, v.top, len(lines))
+	draw_scroll(app, .Settings_Page, x, right - 1, y, rows, v.top, len(lines))
 }

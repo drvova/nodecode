@@ -53,6 +53,7 @@ Review :: struct {
 	last_turn:   int,
 	// The line stood on, by its place.
 	chosen:      int,
+	rail:        Rail,
 	// The look is the comment on it.
 	writing:     bool,
 	of:          Review_Of,
@@ -510,7 +511,7 @@ draw_review_files :: proc(app: ^App, x, y, width, rows: int) {
 			append(&seen, i)
 		}
 	}
-	top := clamp(at - rows / 2, 0, max(len(seen) - rows, 0))
+	top := rail_top(app, .Review_Files, &v.rail, at, rows, len(seen))
 	end := x + width - 1
 	for n, i in seen[top:min(top + rows, len(seen))] {
 		line := v.lines[n]
@@ -528,7 +529,7 @@ draw_review_files :: proc(app: ^App, x, y, width, rows: int) {
 		draw_spans(app, tail, y + i, end, spans)
 		append(&app.view.regions, Region{x, y + i, width, 1, .Option, n, {}})
 	}
-	draw_scroll(app, x + width, y, rows, top, len(seen))
+	draw_scroll(app, .Review_Files, x, x + width, y, rows, top, len(seen))
 }
 
 // review_rows is a line as it is drawn. Only the one stood on is told whole:
@@ -593,11 +594,46 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 	return rows[:]
 }
 
+// pull_review has the lines begin with one, and stands on the nearest in view.
+@(private)
+pull_review :: proc(app: ^App, first, rows, width: int) {
+	v := app.dialog.review
+	v.top = 0
+	left := first
+	for line, n in v.lines {
+		if in_review(v, line) {
+			v.top = n
+			if left == 0 {
+				break
+			}
+			left -= 1
+		}
+	}
+	last, taken := v.top, 0
+	for n in v.top ..< len(v.lines) {
+		if in_review(v, v.lines[n]) {
+			if taken += len(review_rows(app, n, width)); taken > rows {
+				break
+			}
+			last = n
+		}
+	}
+	// Two over it stay in view.
+	if v.chosen < v.top + 2 {
+		stand_on_line(v, min(v.top + 2, last), 1)
+	} else if v.chosen > last {
+		stand_on_line(v, last, -1)
+	}
+}
+
 @(private)
 draw_review_lines :: proc(app: ^App, edge, y, wide, rows: int) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
 	// Ahead of the lines is the cursor's column, and behind them the scroll bar's.
 	x, width := edge + 2, max(wide - 4, 1)
+	if first, ok := pulled(app, .Review_Lines); ok {
+		pull_review(app, first, rows, width)
+	}
 	// The heading over the one stood on comes with it, where that is near.
 	v.top = min(v.top, max(v.chosen - 2, 0))
 	taken := 0
@@ -649,6 +685,6 @@ draw_review_lines :: proc(app: ^App, edge, y, wide, rows: int) {
 		after += int(n > shown && in_review(v, line))
 	}
 	if before + after > 0 {
-		draw_scroll(app, x + width + 1, y, rows, before, max(before + row + after, rows + 1))
+		draw_scroll(app, .Review_Lines, edge, x + width + 1, y, rows, before, max(before + row + after, rows + 1))
 	}
 }

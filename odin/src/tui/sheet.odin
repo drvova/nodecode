@@ -69,21 +69,6 @@ draw_rule :: proc(app: ^App, y: int) {
 	put(&app.screen, 2, y, strings.repeat("─", width, context.temp_allocator), {fg = app.palette[.Border].fg})
 }
 
-// draw_scroll shows which part of a list is in view, where not all of it is. It
-// has no track, and nothing else is an upright line at a list's side: either
-// would look like a second one.
-@(private)
-draw_scroll :: proc(app: ^App, x, y, rows, first, count: int) {
-	if count <= rows || rows < 1 {
-		return
-	}
-	size := max(rows * rows / count, 1)
-	at := (rows - size) * min(first, count - rows) / (count - rows)
-	for row in at ..< at + size {
-		put(&app.screen, x, y + row, "▐", {fg = app.palette[.Muted].fg})
-	}
-}
-
 // draw_tabs draws names side by side, those around the chosen one where they
 // have no room together.
 @(private)
