@@ -7660,6 +7660,57 @@ def drive(part):
                 process.kill()
 
 
+def drafts(run, env, root):
+    """What was typed and not sent is there again, and is nowhere once it was sent."""
+    folder = posixpath.join(root, ".nodecode/odin/drafts")
+
+    def kept():
+        return {name: open(posixpath.join(folder, name)).read() for name in os.listdir(folder)} if os.path.isdir(folder) else {}
+
+    def once(wanted):
+        deadline = time.time() + 20
+        while kept() != wanted:
+            assert time.time() < deadline, kept()
+            time.sleep(0.05)
+
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("hello\r")
+    term.until("heard: hello")
+    term.gone("esc stops")
+    term.keys("!touch made")
+    last = term.leave_with("\x11")
+    session = re.search(r"resume (s-\S+)", last)[1]
+    file = session + ".md"
+    assert kept() == {file: "!touch made"} and (WINDOWS or os.stat(folder).st_mode & 0o777 == 0o700) and is_private(posixpath.join(folder, file)), kept()
+    ended(root)
+    term = Screen(env, root, "resume", session)
+    term.until("your draft is back")
+    term.until("▌ !touch made")
+    assert not os.path.exists(posixpath.join(root, "made"))
+    # A pause writes it again; another session has a draft of its own; what is sent is gone.
+    once({file: "!touch made"})
+    term.keys("\x03/new\r")
+    term.gone("heard: hello")
+    once({})
+    term.keys("for later")
+    once_there = time.time() + 20
+    while list(kept().values()) != ["for later"]:
+        assert time.time() < once_there, kept()
+        time.sleep(0.05)
+    term.keys("\r")
+    term.until("heard: for later")
+    once({})
+    term.leave_with("/exit\r")
+    ended(root)
+    term = Screen(env, root, "--ephemeral")
+    term.until("▌ ")
+    term.keys("nowhere")
+    term.until("▌ nowhere")
+    term.leave_with("\x11")
+    assert kept() == {}
+
+
 def written(run, env, root):
     """Commands from Markdown files: in the list, run, shown as typed, and in each client."""
     lay(root, {
@@ -7790,7 +7841,7 @@ def written(run, env, root):
     assert program.leave() == 0
 
 
-PARTS = {part.__name__: part for part in (shell, screen, written, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, written, drafts, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

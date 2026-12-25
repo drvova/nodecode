@@ -185,17 +185,23 @@ add_file :: proc(e: ^Editor, name: string, over := 0) {
 // whole is what is sent: the text with its pastes in place, and the images it
 // still names, in the order they came.
 whole :: proc(e: ^Editor) -> (text: string, pictures: []client.Picture) {
-	text = said(e)
 	shown := make([dynamic]client.Picture, context.temp_allocator)
 	for picture, i in e.pictures {
-		if strings.contains(text, fmt.tprintf("[Image #%d]", i + 1)) {
+		if strings.contains(said(e), fmt.tprintf("[Image #%d]", i + 1)) {
 			append(&shown, picture)
 		}
 	}
+	return strings.trim_space(unfolded(e)), shown[:]
+}
+
+// unfolded is the text with the pastes in the places of their chips.
+@(private)
+unfolded :: proc(e: ^Editor) -> string {
+	text := said(e)
 	for full, i in e.pastes {
 		text, _ = strings.replace(text, paste_chip(e, i), full, -1, context.temp_allocator)
 	}
-	return strings.trim_space(text), shown[:]
+	return text
 }
 
 // chips are where the pastes, the images and the picked files stand in the text.

@@ -235,7 +235,9 @@ keep on this machine: keys and endpoints, the model in use, rules, memories,
 skills and conversations. `import OWNER/REPO` links a repository's skills. It
 changes nothing of theirs, and nothing of yours without `--overwrite`.
 
-What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
+What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. What you typed and did
+not send is in `~/.nodecode/odin/drafts/`, a file for each session that only you can read,
+until you send it, clear it or 30 days have gone. The verbs of `profile` also
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
 `~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in

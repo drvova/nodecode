@@ -614,6 +614,14 @@ question waits.
 Ctrl+P opens one menu of commands, sessions, models and themes. A name that
 begins with what is typed comes first.
 
+**Drafts.** What is in the composer is written to `odin/drafts/SESSION.md` two seconds after
+it last changed, on leaving the session, on quitting and when the organism goes; it is read
+and removed as the session is entered (`src/tui/drafts.odin`). A shell takes away only the
+file it wrote or read itself, told by its time, and leaves one alone that was there when its
+composer already had words. Images are not kept, nor more than 256 KB, nor anything with
+`--ephemeral`; after 30 days a file is removed. A new session that nothing was sent in has
+an id that no list shows, so its draft can only be found as a file.
+
 **What a command takes.** `ARGUMENTS` in `src/tui/complete.odin` says for each command where
 its words come from: what the shell has, a file, or a list of the gateway's, which is asked
 for once as the first word begins; an answer that comes after is dropped by the number of its

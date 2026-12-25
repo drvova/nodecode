@@ -164,6 +164,7 @@ App :: struct {
 	commands:        [dynamic]Suggestion,
 	// Files with the name of another command.
 	unused:          [dynamic]Suggestion,
+	draft_file:      Draft_File,
 	words:           Words,
 	// The person went to one of the suggestions.
 	picked:          bool,
@@ -260,9 +261,13 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 		return
 	}
 	defer sys.give_terminal_back()
+	if !app.ephemeral {
+		sweep_drafts(app.home)
+	}
 	enter(app, state)
 	send(app, .Prompts, "list_prompts")
 	loop(app)
+	save_draft(app)
 	sys.give_terminal_back()
 	if app.next == "" {
 		write(parting(&app.transcript, app.screen.width, app.screen.height))
@@ -331,6 +336,9 @@ loop :: proc(app: ^App) {
 			sooner(&wait, left)
 		}
 		if left := seek_mentions(app, now); left >= 0 {
+			sooner(&wait, left)
+		}
+		if left := pulse_draft(app, now); left >= 0 {
 			sooner(&wait, left)
 		}
 		if app.toast != "" && !app.toast_held {
@@ -461,6 +469,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		send(app, .State, "get_state")
 		return
 	case .Lost:
+		save_draft(app)
 		app.lost = true
 		// Its answer may never come.
 		release(app, begun = false)
@@ -654,10 +663,14 @@ change_draft :: proc(app: ^App, to: string) {
 // the one that is left, unless it is to go along.
 @(private)
 enter :: proc(app: ^App, state: wire.Value, with_draft := false) {
-	if !with_draft {
+	if with_draft {
+		drop_draft(app)
+	} else {
+		save_draft(app)
 		change_draft(app, app.link.session)
 	}
 	keep(&app.session, app.link.session)
+	find_draft(app)
 	keep(&app.title, "")
 	keep(&app.running, "")
 	keep(&app.own, "")
@@ -1516,6 +1529,7 @@ submit :: proc(app: ^App, queue := false) {
 	// A blank ahead of the mark makes it a prompt.
 	here := said(&app.editor)[0] == '!' && len(text) > 1
 	empty(&app.editor)
+	drop_draft(app)
 	keep(&app.toast, "")
 	app.quiet, app.chosen = false, 0
 	forget_files(&app.files)
