@@ -92,6 +92,14 @@ word, sign or inner blank never passes, and a file with mixed line endings, or o
 no UTF-8, is only matched exactly. An edit that misses is answered with the lines where the
 old text stands several times, or with the nearest place, twelve lines at most.
 
+**A file that changed meanwhile** (`src/organism/seen.odin`). The seat remembers, in
+memory, what the last 500 files held as `nc.read_file` read them or `nc.write_file` and
+`nc.edit` left them. `nc.write_file` does not replace one that holds something else by
+then: it fails with the difference, 40 lines at most, and a second try goes through. A file
+the session never saw is written as ever, and undo, redo and a move in the tree empty the
+memory. Over 256 KB the difference is not told, over 16 MB nothing is remembered. What a
+shell command read does not count as seen.
+
 **What is too long** (`src/organism/kept_output.odin`). The model reads 32,000 bytes of
 an output, three quarters from its head. The whole of a longer one is written to
 `~/.nodecode/odin/outputs/SESSION/EVAL-N.txt`, which only the account can read, and the

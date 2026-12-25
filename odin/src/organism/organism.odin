@@ -130,6 +130,9 @@ Seat :: struct {
 	// What they did, likewise, and how much of it is only counted.
 	steps:    [dynamic]Step,
 	unlisted: int,
+	// The files its code saw, by their key, and how often it looked at any.
+	seen:     map[string]Seen,
+	looks:    int,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -279,9 +282,12 @@ sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = 
 	return seat
 }
 
-// restore replaces the state evaluated code reads. It copies what it is given.
+// restore replaces the state evaluated code reads, as the session is read anew
+// after a move in its tree. That may have changed files too, so none counts as
+// seen. It copies what it is given.
 restore :: proc(seat: ^Seat, state: map[string]string) {
 	sync.guard(&seat.lock)
+	forget_all_seen(seat)
 	for key, value in seat.state {
 		delete(key)
 		delete(value)
@@ -309,6 +315,8 @@ leave :: proc(seat: ^Seat) -> bool {
 	}
 	delete(seat.past)
 	seat.past = nil
+	delete(seat.seen)
+	seat.seen = nil
 	return true
 }
 

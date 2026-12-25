@@ -1687,8 +1687,10 @@ def rpc(run, env, root):
     assert run("rpc", session, "--cursor", "five").returncode == 2
     assert run("rpc", "s-NOSUCH00").returncode == 1
 
-    # What the model reads of the files it works on.
-    program = Program(env, root, "rpc")
+    # What the model reads of the files it works on. Of a home nothing would be put back.
+    place = posixpath.join(root, "place")
+    os.mkdir(place)
+    program = Program(env, place, "rpc")
     program.until(lambda m: True)
 
     def told(code, **more):
@@ -1696,7 +1698,7 @@ def rpc(run, env, root):
         program.until(fact("turn.completed"))
         return Provider.asked[-1]["messages"][-1]["content"]
 
-    path = posixpath.join(root, "kept.txt")
+    path = posixpath.join(place, "kept.txt")
     with open(path, "w", newline="") as f:
         f.write("if a {\r\n    if b {\r\n        c()\r\n    }\r\n}\r\n")
     said = told('nc.edit("kept.txt", nc.text("old"), nc.text("new"))', strings={"old": "if b {\n    c()\n}", "new": "if b {\n    d()\n}"})
@@ -1711,6 +1713,20 @@ def rpc(run, env, root):
     assert said.startswith("7\n") and kept and os.path.getsize(kept[1]) == 3000000, (said[:300], kept)
     said = told(r"""nc.print(nc.sh("printf '\\033[32m10%%\\r100%%\\033[0m\\n'; yes same | head -n 9"))""")
     assert said == "100%\nsame\n[the same line 8 more times]\n\n", said
+    # What another wrote since is not lost at the first try. An undo puts files back
+    # itself, so what follows it is not held up.
+    told('nc.write_file("notes", "one\\n")')
+    told('nc.write_file("notes", "two\\n")')
+    with open(posixpath.join(place, "notes"), "w") as f:
+        f.write("theirs\n")
+    write = 'nc.write_file("notes", "three\\n")'
+    assert "notes changed since you last saw it (+1 -1), so it was not written. What changed:\n@@ -1 +1 @@\n-two\n+theirs\n" in told(write)
+    assert told(write) == "[done, nothing printed]"
+    program.say(type="navigate_checkpoint", command_id="back", direction="undo")
+    program.until(result("back"))
+    with open(posixpath.join(place, "notes")) as f:
+        assert f.read() == "theirs\n"
+    assert told(write) == "[done, nothing printed]"
     assert program.leave() == 0
 
 

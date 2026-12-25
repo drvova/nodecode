@@ -105,6 +105,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
 			did(e, {kind = .Read, what = path})
+			saw(e, target, string(data))
 			return owned(e, string(data))
 		},
 		write_file = proc "c" (call: rawptr, path, text: string) {
@@ -122,12 +123,18 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				}
 			}
 			created := !os.exists(target)
-			old, _ := os.read_entire_file(target, context.allocator)
+			old, unread := os.read_entire_file(target, context.allocator)
 			defer delete(old)
+			if unread == nil && string(old) != text {
+				if why := changed_unseen(e, path, target, string(old)); why != "" {
+					failed(e, "%s", why)
+				}
+			}
 			if problem := write_through(target, text); problem != "" {
 				failed(e, "%s", problem)
 			}
 			did_write(e, path, string(old), text, created)
+			saw(e, target, text)
 		},
 		edit = proc "c" (call: rawptr, path, old, new: string) {
 			e := entered(call)
@@ -152,6 +159,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				say(e, fmt.tprintf("edit %s: matched at line %d but for %s", path, line, but_for))
 			}
 			did_write(e, path, text, edited)
+			saw(e, target, edited)
 		},
 		state_get = proc "c" (call: rawptr, key: string, found: ^bool) -> string {
 			e := entered(call)

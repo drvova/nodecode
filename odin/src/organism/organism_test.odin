@@ -422,3 +422,74 @@ only_what_the_model_reads_is_cleaned :: proc(t: ^testing.T) {
 	kept, _ := os.read_entire_file(fmt.tprintf("%s/odin/outputs/none/3-1.txt", b.root), context.allocator)
 	testing.expect(t, strings.has_prefix(string(kept), "\x1b[1m\r0\n1\n"))
 }
+
+@(test)
+a_file_that_changed_since_it_was_seen_is_not_overwritten :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	path := fmt.tprintf("%s/a.txt", b.root)
+	from_outside :: proc(path, text: string) {
+		_ = os.write_entire_file(path, text)
+	}
+	holds :: proc(b: Bench, path, wanted: string, loc := #caller_location) {
+		data, _ := os.read_entire_file(path, context.temp_allocator)
+		testing.expect_value(b.t, string(data), wanted, loc = loc)
+	}
+	write :: `nc.write_file("a.txt", "mine\n")`
+
+	// Never seen, and only seen in part.
+	from_outside(path, "1\n2\n3\n")
+	says(b, {run = `_ = nc.sh("head -n 1 a.txt"); ` + write}, "done")
+	// Its own, and touched but the same.
+	says(b, {run = write}, "done")
+	from_outside(path, "mine\n")
+	says(b, {run = `nc.write_file("a.txt", "1\n2\n3\n")`}, "done")
+
+	says(b, {run = `_ = nc.read_file("a.txt")`}, "done")
+	from_outside(path, "1\nx\ny\n3\n")
+	says(b, {run = write}, "ERROR: a.txt changed since you last saw it (+2 -1), so it was not written. What changed:\n@@ -1 +1 @@\n 1\n-2\n+x\n+y\n 3\nWrite it again to replace it, or edit the new text.")
+	holds(b, path, "1\nx\ny\n3\n")
+	says(b, {run = write}, "done")
+	holds(b, path, "mine\n")
+
+	// After an edit it is the whole of the new text that is known.
+	from_outside(path, "theirs\nmine\n")
+	says(b, {run = `nc.edit("a.txt", "mine", "ours")`}, "done")
+	says(b, {run = write}, "done")
+	// By another way to the same file.
+	when ODIN_OS == .Windows {
+		from_outside(path, "theirs\n")
+		says(b, {run = `nc.write_file("A.TXT", "mine\n")`}, "changed since you last saw it")
+	} else {
+		says(b, {run = `nc.sh("ln -s a.txt link; echo theirs >a.txt"); nc.write_file("link", "x")`}, "link changed since you last saw it")
+	}
+	// One that is gone is made again.
+	from_outside(path, "theirs\n")
+	os.remove(path)
+	says(b, {run = write}, "done")
+	// The session moved in its tree.
+	from_outside(path, "undone\n")
+	restore(b.seat, nil)
+	says(b, {run = write}, "done")
+
+	long := strings.repeat("a line\n", 40_000)
+	says(b, {run = `nc.write_file("a.txt", strings.repeat("a line\n", 40_000))`}, "done")
+	from_outside(path, fmt.tprintf("%smore\n", long))
+	says(b, {run = write}, "a.txt changed since you last saw it, so it was not written. Write it again")
+	says(b, {run = write}, "done")
+	// The most of a difference.
+	from_outside(path, strings.repeat("a line\n", 300))
+	said := says(b, {run = write}, "(+300 -1)")
+	testing.expect_value(t, strings.count(said, "\n"), 42)
+
+	// The one that was not used for longest goes first.
+	says(b, {run = `nc.write_file("first", "1"); nc.write_file("second", "1"); for i in 0 ..< 497 { nc.write_file(fmt.tprintf("n%d", i), "1") }; _ = nc.read_file("first"); nc.write_file("last", "1")`}, "done")
+	testing.expect_value(t, len(b.seat.seen), 500)
+	from_outside(path, "theirs\n")
+	from_outside(fmt.tprintf("%s/first", b.root), "theirs\n")
+	from_outside(fmt.tprintf("%s/second", b.root), "theirs\n")
+	says(b, {run = `nc.write_file("first", "x")`}, "first changed since")
+	says(b, {run = `nc.write_file("second", "x")`}, "second changed since")
+	says(b, {run = write}, "done")
+}
