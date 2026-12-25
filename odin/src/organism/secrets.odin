@@ -97,11 +97,16 @@ hidden :: proc(text: string) -> string {
 	copied := 0
 	// The password of the address that is being read.
 	from, to: int
-	for at := 0; at < len(text) - 1; {
-		found := values.first[u16(text[at]) << 8 | u16(text[at + 1])]
-		if found == 0 && (at != from || to == 0) {
-			at += 1
-			continue
+	scan: for at := 0; at < len(text) - 1; {
+		found: u16
+		#no_bounds_check for {
+			found = values.first[u16(text[at]) << 8 | u16(text[at + 1])]
+			if found != 0 || at == from && to > 0 {
+				break
+			}
+			if at += 1; at == len(text) - 1 {
+				break scan
+			}
 		}
 		what, size := secret_at(text, at, found)
 		if size == 0 && at == from && to > 0 {
@@ -201,8 +206,9 @@ secret_at :: proc(text: string, at: int, found: u16) -> (what: string, size: int
 	}
 	if len(rest) >= LEAST_SECRET {
 		begins := eight(rest)
-		for i := found; i != 0 && i != SHAPED; i = values.next[i - 1] {
-			if values.begins[i - 1] == begins {
+		all, next := raw_data(values.begins), raw_data(values.next)
+		for i := found; i != 0 && i != SHAPED; i = next[i - 1] {
+			if all[i - 1] == begins {
 				if s := values.list[i - 1]; strings.has_prefix(rest, s.value) {
 					return s.name, len(s.value)
 				}
