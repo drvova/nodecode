@@ -138,6 +138,12 @@ prompt_for :: proc(g: ^Gateway, cell: string, arguments: []string) -> (turn, pro
 session_json :: proc(live: ^Live) -> string {
 	past := live.past
 	target := history.picked(past)
+	head: string
+	{
+		// Never with live.lock held: a session tells of what it records with its own.
+		sync.guard(&past.lock)
+		head = strings.clone(past.head)
+	}
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "id", past.id)
@@ -147,10 +153,7 @@ session_json :: proc(live: ^Live) -> string {
 	wire.str_member(&b, "cell", past.cell)
 	sync.guard(&live.lock)
 	fmt.sbprintf(&b, `,"apart":%v,"working":%v,"waiting":%d`, past.apart || history.is_fork(past.id), live.working, len(live.queue))
-	{
-		sync.guard(&past.lock)
-		wire.str_member(&b, "turn", past.head)
-	}
+	wire.str_member(&b, "turn", head)
 	wire.str_member(&b, "provider", target.provider if target.provider != "" else live.base.provider)
 	wire.str_member(&b, "model", target.model if target.model != "" else live.base.model)
 	strings.write_byte(&b, '}')

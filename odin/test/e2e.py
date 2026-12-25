@@ -911,7 +911,8 @@ def editor(run, env, root):
     assert text(said, "user_message_chunk").startswith("hello") and text(said).startswith("heard: hello"), said
     assert options(done)["model"]["currentValue"] == "fake/m", done
     assert options(ask(13, "session/resume", sessionId=other, cwd=root, mcpServers=[])[0])["effort"]["currentValue"] == "high"
-    assert program.leave() == 0
+    code = program.leave()
+    assert code == 0, hex(code)
 
 
 def service(run, env, root):
@@ -3256,8 +3257,13 @@ def questions(run, env, root):
     term.until("Completed in")
     term.keys("/cells\r")
     term.until("off · Lights up.")
+    term.keys("lamp")
+    term.gone("off · Refuses risky")
     term.keys("\r")
     term.until("on · Lights up.")
+    # The first Escape takes back what was looked for.
+    term.keys(ESC)
+    term.until("off · Refuses risky")
     term.keys(ESC)
     term.gone("on · Lights up.")
     term.keys("/lam")
@@ -4340,7 +4346,7 @@ def main():
         drive(PARTS[sys.argv[2]])
         return
     # Side by side: each has its own home, provider and organism.
-    started = {name: subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
+    started = {name: subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace") for name in PARTS}
     failed = False
     deadline = time.time() + LONGEST + 10
     for name, process in started.items():
