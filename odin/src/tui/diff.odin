@@ -141,7 +141,7 @@ Diff_Line :: struct {
 	was:     int,
 	text:    string,
 	changed: [][2]int,
-	// Of a new file, where a ground under every line would tell nothing.
+	// Of a new file, or one that is only read, where a ground under every line would tell nothing.
 	fresh:   bool,
 }
 
@@ -195,7 +195,7 @@ lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", 
 	if line.sign == ' ' {
 		comment := false
 		for span in colored(tabs(line.text, TAB), language, p, &comment) {
-			append(&body, Span{span.text, muted if span.style == p[.Foreground] else span.style})
+			append(&body, Span{span.text, muted if span.style == p[.Foreground] && !line.fresh else span.style})
 		}
 	} else {
 		ground = {} if line.fresh else tint(p, tone)

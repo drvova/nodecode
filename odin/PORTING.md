@@ -418,7 +418,12 @@ during those turns. It is not the files as they are now. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text. `/annotate` opens the last answer in the same sheet, a line
 for each that was written but for fences and blank ones; a comment there quotes the
-beginning of its line.
+beginning of its line. Left and Right go to the answers before and after, one for each
+prompt, and what was said of any of them is sent together, by the prompt it answered.
+`/annotate PATH` opens a text file of the machine the terminal is on, by its path in the
+session's folder: up to 1 MB and 20,000 lines of UTF-8. A character that would steer
+the terminal shows as a mark (`␛`). The file is read once, and the prompt says so if it
+changed by the time the comments are sent.
 
 **How an answer looks.** One row stands between two blocks, lists close together with
 their numbers counted on, ranks of headings are told by colour and by bold, italics

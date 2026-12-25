@@ -1063,7 +1063,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
 	{text = "/review", about = "Read what this session changed, and comment on its lines"},
 	{text = "/plan", about = "Read the plan, and comment on its steps"},
-	{text = "/annotate", about = "Read the last answer, and comment on its lines"},
+	{text = "/annotate", about = "Comment on the lines of an answer, or of a file: /annotate [PATH]"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
 	{text = "/copy", about = "Copy the last answer, or its last code block: /copy [code]"},
@@ -1257,7 +1257,11 @@ line :: proc(app: ^App, text: string) {
 		open_plan(app)
 		return
 	case "annotate":
-		open_annotate(app)
+		if args == "" {
+			open_annotate(app)
+		} else {
+			open_file(app, args)
+		}
 		return
 	case "review":
 		open_review(app)

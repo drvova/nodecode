@@ -803,6 +803,104 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 }
 
 @(test)
+answers_before_the_last_are_commented_on_together :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer free(app)
+	defer discard_all(app)
+	for word in ([]string{"one", "two", "three"}) {
+		add(&app.transcript, .User, word, fmt.tprintf("prompt %s", word))
+		add(&app.transcript, .Answer, word, "looking")
+		add(&app.transcript, .Answer, word, fmt.tprintf("answer %s\nmore", word))
+	}
+	open_annotate(app)
+	v := app.dialog.review
+	standing :: proc(t: ^testing.T, v: ^Review, at: int, text: string, loc := #caller_location) {
+		testing.expect_value(t, v.at, at, loc)
+		testing.expect_value(t, v.lines[v.chosen].text, text, loc)
+	}
+	note :: proc(app: ^App, text: string) {
+		review_key(app, {code = .Enter})
+		insert(&app.dialog.look, text)
+		// While it is written they go through it.
+		review_key(app, {code = .Left})
+		review_key(app, {code = .Enter})
+	}
+	standing(t, v, 2, "answer three")
+	review_key(app, {code = .Right})
+	standing(t, v, 2, "answer three")
+	note(app, "good")
+	standing(t, v, 2, "answer three")
+	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"answer three\": good")
+	for _ in 0 ..< 3 {
+		review_key(app, {code = .Left})
+	}
+	standing(t, v, 0, "answer one")
+	review_key(app, {code = .End})
+	standing(t, v, 0, "more")
+	note(app, "less")
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "My comments on your answers.\n\nYour answer to \"prompt one\":\n- \"more\": less\n\nYour answer to \"prompt three\":\n- \"answer three\": good")
+	close_editor(&app.editor)
+}
+
+@(test)
+a_text_file_is_commented_on_and_nothing_else_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-annotate-*", context.allocator)
+	defer os.remove_all(root)
+	put :: proc(root, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", root, name), text) == nil)
+	}
+	put(root, "a b.md", "one\r\n\x1b[31mred\x1b[0m \x07\u009b\n\tthree")
+	put(root, "a.png", "\x89PNG\x00")
+	put(root, "latin", "caf\xe9")
+	put(root, "big.log", strings.repeat("x", 2 << 20))
+	put(root, "long", strings.repeat("\n", 20_001))
+	put(root, "most", strings.repeat("\n", 20_000))
+	put(root, "empty", "")
+	for c in ([][2]string{
+		{"a.png", "a.png is not text"},
+		{"latin", "latin is not text"},
+		{"big.log", "big.log is too large to annotate (1 MB at most)"},
+		{"long", "long is too large to annotate (20,000 lines at most)"},
+		{"x.md", "there is no x.md"},
+		{"empty", "empty is empty"},
+		{".", ". is a folder"},
+		{"most", ""},
+		{fmt.tprintf("%s/a b.md", root), ""},
+	}) {
+		v: Review
+		testing.expect_value(t, read_file(&v, root, c[0]), c[1])
+		virtual.arena_destroy(&v.memory)
+	}
+	v := new(Review)
+	defer virtual.arena_destroy(&v.memory)
+	v.of, v.whole = .Text_File, true
+	testing.expect_value(t, read_file(v, root, "a b.md"), "")
+	testing.expect_value(t, len(v.lines), 3)
+	testing.expect_value(t, v.lines[0].code.text, "one")
+	app := new(App)
+	app.dialog.review = v
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	testing.expect_value(t, shown(line_rows(app, 1, v.lines[1], 60)), "     2   ␛[31mred␛[0m ␇�\n")
+	v.lines[2].note = "why"
+	testing.expect_value(t, review_draft(v), "My comments on a b.md:\n- a b.md:3 `three`: why")
+	put(root, "a b.md", "zero\none")
+	testing.expect_value(t, review_draft(v), "My comments on a b.md:\n- a b.md:3 `three`: why\na b.md has changed since I read it: find the lines by their text.")
+	os.remove(fmt.tprintf("%s/a b.md", root))
+	testing.expect(t, strings.has_suffix(review_draft(v), "\na b.md is gone since I read it."))
+}
+
+@(private)
+discard_all :: proc(app: ^App) {
+	for row in app.rows {
+		discard(row)
+	}
+	delete(app.rows)
+}
+
+@(test)
 what_is_on_the_screen_has_names :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	for count in ([]int{0, 1, 26, 27, 200, 5000}) {

@@ -833,7 +833,11 @@ def plan(run, env, root):
 
     # So is a line of the last answer.
     term.keys("/annotate\r")
-    term.until("Last answer")
+    term.until("Answer 2 of 2 · My comments on your plan:")
+    term.keys(LEFT)
+    term.until("Answer 1 of 2 · eval: ")
+    term.keys("\x1b[C")
+    term.until("Answer 2 of 2 · ")
     term.keys("\r")
     term.until('Comment on "heard: - step 3')
     term.keys("why half\r")
@@ -843,6 +847,22 @@ def plan(run, env, root):
     assert '- "heard: - step 3, `Sow`: only half": why half' in term.text(), term.text()
     term.keys("\x03")
     term.gone("why half")
+
+    # And one of a file here.
+    with open(posixpath.join(work, "a note.md"), "w") as f:
+        f.write("first\n\x1b[2Jsecond\n")
+    term.keys("/annotate no.md\r")
+    term.until("there is no no.md")
+    term.keys("/annotate a note.md\r")
+    term.until("␛[2Jsecond")
+    term.keys(DOWN, "\r")
+    term.until("Comment on a note.md:2")
+    term.keys("a third\r")
+    term.until("✎  a third")
+    term.keys(ESC)
+    term.until("- a note.md:2 `␛[2Jsecond`: a third")
+    term.keys("\x03")
+    term.gone("a third")
 
     # The log has the plan and the wait.
     term.keys("\x04")

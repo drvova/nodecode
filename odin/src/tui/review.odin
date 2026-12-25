@@ -1,13 +1,16 @@
 package tui
 
+import "../sys"
 import "core:fmt"
 import "core:mem/virtual"
+import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:unicode/utf8"
 
 // /review: what the session's turns changed, file by file and in the order it
-// was done, as the host saw it. /plan: the steps of the plan. /annotate: the last
-// answer. A comment stands under its line, and all of them go to the composer when
+// was done, as the host saw it. /plan: the steps of the plan. /annotate: the
+// answers, one at a time, or a text file. A comment stands under its line, and all of them go to the composer when
 // the sheet closes, however it does.
 
 @(private)
@@ -31,6 +34,7 @@ Review_Of :: enum {
 	Changes,
 	Plan,
 	Answer,
+	Text_File,
 }
 
 @(private)
@@ -68,6 +72,11 @@ Review :: struct {
 	// The look is the comment on it.
 	writing:     bool,
 	of:          Review_Of,
+	// Answer: which one is shown. Each is a file of its lines, named by the first
+	// words of its prompt.
+	at:          int,
+	// Text_File: where it is, and its bytes when it was read.
+	place, read: string,
 }
 
 @(private)
@@ -108,32 +117,160 @@ open_plan :: proc(app: ^App, step := 0) {
 	app.dialog.kind, app.dialog.review = .Review, v
 }
 
+// open_annotate opens the last answer, and with it those before.
 @(private)
 open_annotate :: proc(app: ^App) {
 	close_dialog(app)
-	#reverse for row in app.rows {
-		if row.kind != .Answer {
-			continue
-		}
-		v := new(Review)
-		v.of, v.whole = .Answer, true
-		read_answer(v, strings.to_string(row.text))
-		if len(v.lines) > 0 {
-			app.dialog.kind, app.dialog.review = .Review, v
+	v := new(Review)
+	v.of, v.whole = .Answer, true
+	arena := virtual.arena_allocator(&v.memory)
+	names := make([dynamic]string, arena)
+	prompt := ""
+	said: ^Row
+	take_answer :: proc(v: ^Review, names: ^[dynamic]string, said: ^Row, prompt: string) {
+		if said == nil {
 			return
 		}
+		before := len(v.lines)
+		read_answer(v, strings.to_string(said.text), len(names))
+		if len(v.lines) > before {
+			append(names, strings.clone(prompt, names.allocator))
+		}
+	}
+	for row in app.rows {
+		#partial switch row.kind {
+		case .User, .Note:
+			// The last thing said of a turn is its answer.
+			take_answer(v, &names, said, prompt)
+			said = nil
+			if row.kind == .User {
+				prompt = one_line(strings.to_string(row.text))
+			}
+		case .Answer:
+			said = row
+		}
+	}
+	take_answer(v, &names, said, prompt)
+	v.files = names[:]
+	if len(v.files) == 0 {
 		virtual.arena_destroy(&v.memory)
 		free(v)
+		notice(app, "there is no answer to comment on yet")
+		return
 	}
-	notice(app, "there is no answer to comment on yet")
+	app.dialog.kind, app.dialog.review = .Review, v
+	to_answer(v, len(v.files) - 1)
+}
+
+// to_answer shows one of the answers. What is said of the others stays.
+@(private)
+to_answer :: proc(v: ^Review, at: int) {
+	if at < 0 || at >= len(v.files) {
+		return
+	}
+	v.at = at
+	stand_on_line(v, 0, 1)
+	v.top = v.chosen
+}
+
+MOST_ANNOTATED, MOST_ANNOTATED_LINES :: 1 << 20, 20_000
+
+// open_file opens a text file of this machine, as a path in the session's folder,
+// a whole one, or one from ~/.
+@(private)
+open_file :: proc(app: ^App, path: string) {
+	close_dialog(app)
+	v := new(Review)
+	v.of, v.whole = .Text_File, true
+	if problem := read_file(v, app.where_ if app.where_ != "" else app.folder, path); problem != "" {
+		virtual.arena_destroy(&v.memory)
+		free(v)
+		notice(app, problem, bad = true)
+		return
+	}
+	app.dialog.kind, app.dialog.review = .Review, v
+}
+
+@(private)
+read_file :: proc(v: ^Review, folder, path: string) -> (problem: string) {
+	place := sys.slashes(path)
+	if path == "~" || strings.has_prefix(path, "~/") {
+		place = fmt.tprintf("%s%s", sys.own_home(), path[1:])
+	} else if !sys.is_absolute(path) {
+		place = fmt.tprintf("%s/%s", folder, place)
+	}
+	info, err := os.stat(place, context.temp_allocator)
+	switch {
+	case err == .Not_Exist:
+		return fmt.tprintf("there is no %s", path)
+	case err != nil:
+		return fmt.tprintf("%s cannot be read: %v", path, err)
+	case info.type == .Directory:
+		return fmt.tprintf("%s is a folder", path)
+	case info.type != .Regular:
+		return fmt.tprintf("%s is no file", path)
+	case info.size > MOST_ANNOTATED:
+		return fmt.tprintf("%s is too large to annotate (1 MB at most)", path)
+	}
+	context.allocator = virtual.arena_allocator(&v.memory)
+	data, read_err := os.read_entire_file(place, context.allocator)
+	if read_err != nil {
+		return fmt.tprintf("%s cannot be read: %v", path, read_err)
+	}
+	text := string(data)
+	if strings.index_byte(text, 0) >= 0 || !utf8.valid_string(text) {
+		return fmt.tprintf("%s is not text", path)
+	}
+	count := strings.count(strings.trim_suffix(text, "\n"), "\n") + 1
+	switch {
+	case text == "":
+		return fmt.tprintf("%s is empty", path)
+	case count > MOST_ANNOTATED_LINES:
+		return fmt.tprintf("%s is too large to annotate (20,000 lines at most)", path)
+	}
+	v.place, v.read = strings.clone(place), text
+	v.files = make([]string, 1)
+	v.files[0] = strings.clone(path)
+	v.lines = make([]Review_Line, count)
+	rest := text
+	for &line, i in v.lines {
+		said, _, more := strings.partition(rest, "\n")
+		rest = more
+		line = {kind = .Code, code = {sign = ' ', number = i + 1, was = i + 1, text = marked(strings.trim_suffix(said, "\r")), fresh = true}}
+	}
+	return
+}
+
+// marked is a line with a sign for each character that would steer the terminal.
+@(private)
+marked :: proc(text: string) -> string {
+	steers :: proc(r: rune) -> bool {
+		return r != '\t' && (r < ' ' || r >= 0x7f && r < 0xa0)
+	}
+	if strings.index_proc(text, steers) < 0 {
+		return text
+	}
+	b := strings.builder_make()
+	for r in text {
+		switch {
+		case !steers(r):
+			strings.write_rune(&b, r)
+		case r < ' ':
+			// Unicode has a picture for each of them: ␛.
+			strings.write_rune(&b, 0x2400 + r)
+		case:
+			strings.write_rune(&b, '␡' if r == 0x7f else '\ufffd')
+		}
+	}
+	return strings.to_string(b)
 }
 
 // read_answer has a line for each of the text that says something: not the
 // blank ones, a code block's fences, or the rule under a table's head.
 @(private)
-read_answer :: proc(v: ^Review, text: string) {
+read_answer :: proc(v: ^Review, text: string, answer := 0) {
 	context.allocator = virtual.arena_allocator(&v.memory)
-	lines := make([dynamic]Review_Line)
+	lines := make([dynamic]Review_Line, context.temp_allocator)
 	fence := ""
 	apart := false
 	source := strings.clone(tabs(text, 4))
@@ -146,17 +283,19 @@ read_answer :: proc(v: ^Review, text: string) {
 		} else if bare == "" {
 			apart = true
 		} else if fence != "" || !is_table_rule(line) {
-			append(&lines, Review_Line{kind = .Said, text = line, literal = fence != "", apart = apart && len(lines) > 0})
+			append(&lines, Review_Line{kind = .Said, file = answer, text = line, literal = fence != "", apart = apart && len(lines) > 0})
 			apart = false
 		}
 	}
-	v.lines = lines[:]
+	v.lines = slice.concatenate([][]Review_Line{v.lines, lines[:]})
 }
+
+@(private)
+QUOTE :: 60
 
 // quoted_line is a line of an answer, short enough to tell which one it is.
 @(private)
 quoted_line :: proc(line: Review_Line) -> string {
-	QUOTE :: 60
 	return fmt.tprintf("\"%s\"", fitted(strings.trim_space(line.text), QUOTE))
 }
 
@@ -306,13 +445,42 @@ close_review :: proc(app: ^App) {
 @(private)
 review_draft :: proc(v: ^Review) -> string {
 	b := strings.builder_make(context.temp_allocator)
+	// Of answers: whether more than one has comments, and which the last said was.
+	several, answer := false, -1
+	if v.of == .Answer {
+		for line in v.lines {
+			if line.note != "" {
+				several ||= answer >= 0 && line.file != answer
+				answer = line.file
+			}
+		}
+		// The last one needs no name.
+		answer = -1 if several || answer != len(v.files) - 1 else answer
+	}
 	for line, i in v.lines {
 		if line.note == "" {
 			continue
 		}
 		if strings.builder_len(b) == 0 {
-			ABOUT := [Review_Of]string{.Changes = "changes", .Plan = "plan", .Answer = "answer"}
-			fmt.sbprintf(&b, "My comments on your %s:", ABOUT[v.of])
+			switch v.of {
+			case .Changes:
+				strings.write_string(&b, "My comments on your changes:")
+			case .Plan:
+				strings.write_string(&b, "My comments on your plan:")
+			case .Answer:
+				if several {
+					strings.write_string(&b, "My comments on your answers.")
+				} else if answer >= 0 || len(v.files) == 0 {
+					strings.write_string(&b, "My comments on your answer:")
+					answer = line.file
+				}
+			case .Text_File:
+				fmt.sbprintf(&b, "My comments on %s:", v.files[0])
+			}
+		}
+		if v.of == .Answer && line.file != answer {
+			answer = line.file
+			fmt.sbprintf(&b, "%sYour answer to \"%s\":" if several else "%sMy comments on your answer to \"%s\":", "\n\n" if several else "", fitted(v.files[answer], QUOTE))
 		}
 		strings.write_byte(&b, '\n')
 		#partial switch v.of {
@@ -331,6 +499,14 @@ review_draft :: proc(v: ^Review) -> string {
 		// The number of a line that is gone is the one it had.
 		fmt.sbprintf(&b, "- %s:%d%s `%s`: %s", file, line.code.number, " (removed)" if line.code.sign == '-' else "", strings.trim_space(line.code.text), line.note)
 	}
+	if v.of == .Text_File && strings.builder_len(b) > 0 {
+		data, err := os.read_entire_file(v.place, context.temp_allocator)
+		if err != nil {
+			fmt.sbprintf(&b, "\n%s is gone since I read it.", v.files[0])
+		} else if string(data) != v.read {
+			fmt.sbprintf(&b, "\n%s has changed since I read it: find the lines by their text.", v.files[0])
+		}
+	}
 	return strings.to_string(b)
 }
 
@@ -342,6 +518,9 @@ can_comment :: proc(kind: Review_Kind) -> bool {
 
 @(private)
 in_review :: proc(v: ^Review, line: Review_Line) -> bool {
+	if v.of == .Answer {
+		return line.file == v.at
+	}
 	return v.whole || line.turn == v.last_turn
 }
 
@@ -433,10 +612,13 @@ review_key :: proc(app: ^App, key: Key) {
 		review_move(app, -1)
 	case .Down:
 		review_move(app, 1)
-	case .Left:
-		review_file(v, -1)
-	case .Right:
-		review_file(v, 1)
+	case .Left, .Right:
+		step := -1 if key.code == .Left else 1
+		if v.of == .Answer {
+			to_answer(v, v.at + step)
+		} else {
+			review_file(v, step)
+		}
 	case .Page_Up:
 		review_move(app, -page)
 	case .Page_Down:
@@ -516,9 +698,15 @@ counted :: proc(p: ^Palette, added, removed: int) -> []Span {
 draw_review :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
 	context.allocator = context.temp_allocator
-	title := "Changes" if v.of == .Changes else "Last answer"
-	if v.of == .Plan {
+	title := "Changes"
+	switch v.of {
+	case .Changes:
+	case .Plan:
 		title = fmt.tprintf("Plan · %d of %d done", app.plan.done, len(app.plan.steps))
+	case .Answer:
+		title = fmt.tprintf("Answer %d of %d · %s", v.at + 1, len(v.files), v.files[v.at])
+	case .Text_File:
+		title = v.files[0]
 	}
 	roomy := s.height >= ROOMY
 	b := draw_box(app, 0, s.height, title, roomy)
@@ -574,6 +762,9 @@ draw_review :: proc(app: ^App) {
 	append(&hints, Hint{sign = "↑↓", does = "step" if v.of == .Plan else "line"})
 	if v.of == .Changes {
 		append(&hints, Hint{sign = "←→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"), hint(SWITCH_LAYOUT, "stacked" if v.side > 0 else "side by side"))
+	}
+	if v.of == .Answer && len(v.files) > 1 {
+		append(&hints, Hint{sign = "←→", does = "answer"})
 	}
 	append(&hints, hint(escape, "close" if tally(v, true).notes == 0 else "comments to the message"))
 	draw_hints(app, b, hints[:])
