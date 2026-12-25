@@ -1,6 +1,6 @@
 # The cells that come with nodecode
 
-Thirteen cells are in the program and off until you turn one on, with `/cells NAME on` in
+Fourteen cells are in the program and off until you turn one on, with `/cells NAME on` in
 a session or `nodecode-odin cells NAME on` in a shell. `/cells` lists them, and
 `/cells NAME off` turns one off again. Settings are in `~/.nodecode/config.jsonc` under
 `cells.NAME`. A cell that is turned on is written to `~/.nodecode/odin/cells/NAME`, where
@@ -120,6 +120,26 @@ names folders where it stays `risky`.
 - Where nobody can answer, nothing that would be asked about runs.
 
 It helps against mistakes and is no wall: whoever wants past it, gets past it.
+
+## inspect
+
+**inspect** has a fresh session, which knows nothing of yours, read a change and tell what
+is wrong with it. Turn it on with `/cells inspect on`.
+
+- `/inspect` reads what is not committed, or else what your branch has that the default
+  branch does not. `/inspect NAME` reads a branch, a commit or a path. Words after that
+  direct it: `/inspect src the parser alone`. The word `security` has it look at input,
+  paths, commands and secrets.
+- What it finds comes as a list, P0 (breaks or leaks now) to P3 (small). `/inspect last`
+  tells how each shows, and how sure it is.
+- `/inspect fix` gives the list to your model, which checks each before it changes
+  anything; `/inspect fix 1 3` gives only those. Before that your model hears nothing.
+- `/inspect stop` ends it.
+
+The session that reads can run no command and write no file. It sees the files of the
+repository, without those that git ignores. It costs one reading of the change by the
+model that you use, or by `cells.inspect.provider` and `model`. With `"after_turns": true`
+each turn that changed files is read as it ends, and only P0 and P1 are told.
 
 ## mcp
 

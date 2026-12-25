@@ -413,6 +413,38 @@ its session, for the mode and for what is allowed. Both are in memory alone.
 - **There are no rules for the commands of Windows** (`del`, `format`), as in Lisp.
   `nc.sh` runs a POSIX shell there too.
 
+## inspect
+
+`cells/inspect` is not in the Lisp. `/inspect` begins a session apart, which reads one
+change and reports what is wrong with it. Its model has one tool, `inspect`, whose
+`action` is `diff`, `read`, `search` or `report`.
+
+**A reader only reads.** `on_call` refuses it, and any fork of it, every call but its own
+tool's, since the change may be a stranger's and nobody looks on. The tool answers in no
+other session. `read` and `search` go by the real path: nothing outside the repository,
+nothing in `.git` and nothing that git ignores. For a branch or a commit they read the
+files as they are there, and not those on the disk.
+
+**git writes nothing and runs nothing of the config's** (`git.odin`): no external
+difference, text conversion, pager, hook or file monitor, and the index is left as it is.
+New files that git was not told of are part of what is not committed.
+
+**The task** has the difference behind a fence, with a number drawn after it was written.
+Past 60 KB the rest of the files are named, and the reader asks for each. Over 200 files
+or 400 KB nothing is begun, and the person is told to name a part.
+
+**A run is one per repository.** The cell's thread looks at it each second for the row,
+the time and the end. Past `seconds` the tool answers nothing but a report, and once that
+long again went by, at most a minute, the turn is stopped. What was found is kept until
+the next is told, in memory: a restart forgets it.
+
+**`after_turns`** keeps a digest of the repository from the start of a turn, and compares
+it at the end. What an earlier turn did and nobody read, because another came at once, is
+read with the next. The result is a notice and never a prompt. A cell's notice goes to
+every screen, so it names the repository.
+
+There is no setting for the effort: a cell cannot say one for a session that it begins.
+
 ## mcp
 
 `cells/mcp` uses the tools of MCP servers: programs, spoken to over their input and

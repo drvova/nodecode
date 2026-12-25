@@ -45,6 +45,7 @@ BUNDLED := [?]Bundled {
 	{name = "experience", files = #load_directory("../../cells/experience")},
 	{name = "goal", files = #load_directory("../../cells/goal")},
 	{name = "guard", files = #load_directory("../../cells/guard")},
+	{name = "inspect", files = #load_directory("../../cells/inspect")},
 	{name = "mcp", files = #load_directory("../../cells/mcp")},
 	{name = "prs", files = #load_directory("../../cells/prs")},
 	{name = "qa", files = #load_directory("../../cells/qa")},
