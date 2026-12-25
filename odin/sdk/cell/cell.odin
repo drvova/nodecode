@@ -23,11 +23,13 @@ Problem :: struct {
 	text: string,
 }
 
+@(require_results)
 wrong :: proc(format: string, args: ..any) -> Answer {
 	return Problem{fmt.tprintf(format, ..args)}
 }
 
 // answer is what was said, unless there is a problem.
+@(require_results)
 answer :: proc(said, problem: string) -> Answer {
 	return Problem{problem} if problem != "" else said
 }
@@ -414,7 +416,25 @@ halt :: proc(stop: proc(), served: bool) {
 
 // What follows is how the source that nodecode writes calls the parts.
 
+// try_out takes the place of serve while the examples of cell.json are tried: no
+// job and no loop runs, and each answer has a mark ahead, - for a problem.
+try_out :: proc(start: proc()) {
+	trying = true
+	if start != nil {
+		start()
+	}
+	reached(&begun)
+	reached(&over)
+}
+
+@(private)
+trying: bool
+
 tell_tool :: proc(a: Answer) {
+	if trying {
+		mark(a)
+		return
+	}
 	switch said in a {
 	case string:
 		nc.result(said)
@@ -423,7 +443,21 @@ tell_tool :: proc(a: Answer) {
 	}
 }
 
+@(private)
+mark :: proc(a: Answer) {
+	switch said in a {
+	case string:
+		nc.result(fmt.tprintf("+%s", said))
+	case Problem:
+		nc.result(fmt.tprintf("-%s", said.text))
+	}
+}
+
 tell_command :: proc(a: Answer) {
+	if trying {
+		mark(a)
+		return
+	}
 	switch said in a {
 	case string:
 		nc.result(said)

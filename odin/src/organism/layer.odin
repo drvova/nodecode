@@ -282,20 +282,17 @@ compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []strin
 
 // build compiles a folder of sources, nc_glue.odin among them, to a library.
 @(private)
-build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS) -> (problem: string) {
-	r := proc_run.run(
-		{
-			argv = {
-				o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors",
-				fmt.tprintf("-out:%s", library),
-				fmt.tprintf("-collection:nodecode=%s", o.sdk),
-				fmt.tprintf("-collection:cells=%s", o.cells_folder),
-				fmt.tprintf("-collection:declared=%s", o.declared),
-			},
-			timeout = COMPILE_LIMIT,
-		},
-		context.temp_allocator,
+build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, checks: []string = nil) -> (problem: string) {
+	argv := make([dynamic]string, context.temp_allocator)
+	append(&argv, o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors")
+	append(&argv, ..checks)
+	append(&argv,
+		fmt.tprintf("-out:%s", library),
+		fmt.tprintf("-collection:nodecode=%s", o.sdk),
+		fmt.tprintf("-collection:cells=%s", o.cells_folder),
+		fmt.tprintf("-collection:declared=%s", o.declared),
 	)
+	r := proc_run.run({argv = argv[:], timeout = COMPILE_LIMIT}, context.temp_allocator)
 	when ODIN_OS == .Windows {
 		// The linker leaves these beside a library, for programs linked to it.
 		for suffix in ([]string{".lib", ".exp"}) {

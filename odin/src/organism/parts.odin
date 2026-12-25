@@ -353,11 +353,6 @@ serves :: proc(names: []string) -> bool {
 // unfilled compares the parts with what the cell's files declare.
 @(private)
 unfilled :: proc(c: ^Cell, declared: []string) -> (problem: string) {
-	for p in c.parts {
-		if !slice.contains(declared, p.name) {
-			return fmt.aprintf("cell.json lists %s, and no Odin file here has it:\n%s :: %s", said_of(p), p.name, p.form)
-		}
-	}
 	manifest := c.manifest
 	old := wire.at(manifest, "on") == nil && wire.at(manifest, "every") == nil
 	for name in declared {
@@ -379,7 +374,17 @@ unfilled :: proc(c: ^Cell, declared: []string) -> (problem: string) {
 			return fmt.aprintf("%s is no part that cell.json lists, so nothing would call it", name)
 		}
 	}
-	return ""
+	missing := make([dynamic]Part)
+	for p in c.parts {
+		if !slice.contains(declared, p.name) {
+			append(&missing, p)
+			if problem == "" {
+				problem = fmt.aprintf("cell.json lists %s, and no Odin file here has it:\n%s :: %s", said_of(p), p.name, p.form)
+			}
+		}
+	}
+	c.missing = missing[:]
+	return
 }
 
 @(private)
@@ -440,8 +445,12 @@ import cell "cells:%s"
 		sdk.halt(%s, %v)
 		return
 	}}
+	if name == "examples" {{
+		sdk.try_out(%s)
+		return
+	}}
 %s	switch name {{
-`, has(c, ON_STOP), serving, "\tsdk.started()\n" if serving else "")
+`, has(c, ON_STOP), serving, has(c, ON_START), "\tsdk.started()\n" if serving else "")
 	tool: string
 	for p in c.parts {
 		if tool != "" && tool != p.tool {

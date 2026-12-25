@@ -224,8 +224,10 @@ door_open :: proc(call: own.Door_Open) -> cell.Answer { return fmt.tprintf("%s %
 door_lock_all :: proc() -> cell.Answer { return "locked" }
 `
 	o, seat, problem := launch(t, root, "door", MANIFEST, SOURCE, `{}`)
-	testing.expect(t, strings.contains(problem, "cell.json lists the action look of the tool door, and no Odin file here has it:\ndoor_look :: proc(call: own.Door_Look) -> cell.Answer"), problem)
+	testing.expect(t, strings.contains(problem, "door.odin now has door_look\nstill to be written, where unimplemented() stands: door_look."), problem)
 	path := fmt.tprintf("%s/door/door.odin", o.cells_folder)
+	written, _ := os.read_entire_file(path, context.allocator)
+	testing.expect_value(t, string(written), SOURCE + "\ndoor_look :: proc(call: own.Door_Look) -> cell.Answer {\n\tunimplemented()\n}\n")
 	_ = os.write_entire_file(path, SOURCE + "door_look :: proc(call: own.Door_Look) -> string { return \"\" }\n")
 	_, problem = cell_on(o, "door")
 	testing.expect(t, strings.contains(problem, "cell.json gives the parts these forms:") && strings.contains(problem, "\ndoor_look :: proc(call: own.Door_Look) -> cell.Answer"), problem)
@@ -249,6 +251,98 @@ door_lock_all :: proc() -> cell.Answer { return "locked" }
 		answer, _ := use(seat, "door", each[0])
 		testing.expect_value(t, answer, each[1])
 	}
+	stop_cells(o)
+}
+
+// The author gives cell.json alone; the rest is written, asked for and tried.
+@(test)
+a_cell_is_held_to_its_examples :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-examples-*", context.allocator)
+	defer os.remove_all(root)
+	MANIFEST :: `{"name":"till","description":"Counts money.","tools":{"till":{"description":"A till.","actions":{
+  "add":{"cents":{"type":"integer","required":true}},"total":{}}}},"commands":{"till":"What is in it"},"on":["start","stop","call"],
+"examples":[
+  {"tool":"till","call":{"action":"add","cents":5},"answer":"5"},
+  {"tool":"till","call":{"action":"add","cents":7},"answer":"12"},
+  {"tool":"till","call":{"action":"add","cents":-1},"wrong":"less than nothing"},
+  {"tool":"till","call":{"action":"total"},"answer":"12"},
+  {"on":"call","call":{"tool":"eval","arguments":{"run":"rob()"}},"answer":"no robbing"},
+  {"on":"call","call":{"tool":"eval","arguments":{"run":"x"}},"answer":""}
+]}`
+	o, _, _ := create(root)
+	start_cells(o, {request = alone})
+	folder := fmt.tprintf("%s/till", o.cells_folder)
+	path := fmt.tprintf("%s/till.odin", folder)
+	os.make_directory(folder)
+	_ = os.write_entire_file(fmt.tprintf("%s/cell.json", folder), MANIFEST)
+	_, problem := cell_on(o, "till")
+	testing.expect(t, strings.contains(problem, "till.odin now has till_add, till_total, command_till, on_start, on_stop, on_call"), problem)
+	written, _ := os.read_entire_file(path, context.allocator)
+	testing.expect(t, strings.has_prefix(string(written), "// Counts money.\npackage till\n\nimport own \"declared:till\"\nimport \"nodecode:cell\"\n\ntill_add :: proc(call: own.Till_Add) -> cell.Answer {\n\tunimplemented()\n}\n"), string(written))
+	// What was written stands as it is, and is not written twice.
+	_, problem = cell_on(o, "till")
+	again, _ := os.read_entire_file(path, context.allocator)
+	testing.expect(t, string(again) == string(written) && strings.contains(problem, "still to be written, where unimplemented() stands: till_add, till_total, command_till, on_start, on_stop, on_call."), problem)
+
+	HEAD :: `package till
+import own "declared:till"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "nodecode:cell"
+import "nodecode:nc"
+total: int
+kept: string
+on_start :: proc() {
+	kept = strings.clone(fmt.tprintf("%s/total", nc.data()))
+	nc.notice(nc.session())
+}
+on_stop :: proc() {}
+command_till :: proc(args: string) -> cell.Answer { return fmt.tprintf("%d %v", total, os.exists(kept)) }
+till_total :: proc() -> cell.Answer { return fmt.tprint(total) }
+`
+	CALL :: "on_call :: proc(call: cell.Call) -> string { return \"no robbing\" if strings.contains(call.arguments, \"rob\") else \"\" }\n"
+	ADD :: `till_add :: proc(call: own.Till_Add) -> cell.Answer {
+	if call.cents < 0 { return cell.wrong("%d is less than nothing", call.cents) }
+	total += call.cents
+	_ = os.write_entire_file(kept, fmt.tprint(total))
+	return fmt.tprint(total)
+}
+`
+	turn :: proc(t: ^testing.T, o: ^Organism, path, source: string) -> string {
+		_ = os.write_entire_file(path, source)
+		said, problem := cell_on(o, "till")
+		return problem if problem != "" else said
+	}
+	// Each compiles, and is wrong.
+	set, _ := strings.replace_all(ADD, "total +=", "total =")
+	said := turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, set))
+	testing.expect(t, strings.contains(said, "2 of its 6 examples in cell.json are not met:\ntill {\"action\":\"add\",\"cents\":7}\n  is to answer \"12\", and it answered \"7\"") && !strings.contains(said, "goes on"), said)
+	said = turn(t, o, path, fmt.tprintf("%s%son_call :: proc(call: cell.Call) -> string {{ return \"\" }}\n", HEAD, ADD))
+	testing.expect(t, strings.contains(said, "1 of its 6 examples") && strings.contains(said, "is to answer \"no robbing\", and it let the call run"), said)
+	crash, _ := strings.replace_all(ADD, "total += call.cents", "assert(call.cents < 6)")
+	said = turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, crash))
+	testing.expect(t, strings.contains(said, "it failed: ") && strings.contains(said, "till.odin("), said)
+	// And these the compiler knows.
+	dropped, _ := strings.replace_all(ADD, "{ return cell.wrong(\"%d is less than nothing\", call.cents) }", "{ cell.wrong(\"less\") }")
+	said = turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, dropped))
+	testing.expect(t, strings.contains(said, "requires that its results must be handled"), said)
+	unused, _ := strings.replace_all(ADD, "	total +=", "	after := total + call.cents\n	total +=")
+	said = turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, unused))
+	testing.expect(t, strings.contains(said, "'after' declared but not used"), said)
+
+	said = turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, ADD))
+	testing.expect_value(t, said, "till is on\nWhat it does was not checked for command_till: no example in cell.json says what they are to answer")
+	// What the examples did is not there: neither the variables nor the data.
+	seat := sit(o, root)
+	answer, _ := call(seat, "command_till", "")
+	testing.expect_value(t, answer, "0 false")
+	// One that no longer does what it is to does not take its place.
+	said = turn(t, o, path, fmt.tprintf("%s%s%s", HEAD, CALL, set))
+	testing.expect(t, strings.contains(said, "The one that ran goes on"), said)
+	answer, _ = use(seat, "till", `{"action":"add","cents":3}`)
+	testing.expect_value(t, answer, "3")
 	stop_cells(o)
 }
 
@@ -310,7 +404,7 @@ command_wait :: proc(args: string) -> cell.Answer {
 
 	testing.expect_value(t, ask(seat, "command_socket", site, "/socket"), "true hi;false 4004 no;false")
 	testing.expect(t, strings.contains(ask(seat, "command_socket", site, "/a"), "it answered 200"))
-	refused_ := eval(seat, {run = fmt.tprintf(`nc.socket_open("http://127.0.0.1:%d/open")`, port_of(site))})
+	refused_ := eval(seat, {run = fmt.tprintf(`_, _ = nc.socket_open("http://127.0.0.1:%d/open")`, port_of(site))})
 	testing.expect(t, strings.contains(refused_, "only a cell can hold a WebSocket"), refused_)
 
 	// Turned off, a cell's sockets end, whoever waits in them.
@@ -335,7 +429,7 @@ command_wait :: proc(args: string) -> cell.Answer {
 
 	// An evaluation that is stopped does not wait for its answer.
 	started = time.tick_now()
-	stopped := eval(seat, {run = fmt.tprintf(`nc.http("http://127.0.0.1:%d/silent", seconds = 60)`, port_of(site)), yield_ms = 200})
+	stopped := eval(seat, {run = fmt.tprintf(`_ = nc.http("http://127.0.0.1:%d/silent", seconds = 60)`, port_of(site)), yield_ms = 200})
 	testing.expect(t, strings.contains(stopped, "running in the background"), stopped)
 	testing.expect(t, interrupt(seat, 1) || interrupt(seat, 2) || interrupt(seat, 3))
 	testing.expect(t, time.tick_since(started) < 10 * time.Second)

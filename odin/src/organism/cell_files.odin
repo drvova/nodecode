@@ -85,10 +85,11 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 	}
 	sources, _ := sources_of(c.folder)
 	declares := make([dynamic]string, context.temp_allocator)
+	unwritten := make([dynamic]string)
 	imported := make([dynamic]string, context.temp_allocator)
 	declared := make([dynamic]string, context.temp_allocator)
 	for source in sources {
-		if c.problem = survey(source, &declares, &imported, &declared); c.problem != "" {
+		if c.problem = survey(source, &declares, &unwritten, &imported, &declared); c.problem != "" {
 			return
 		}
 	}
@@ -108,15 +109,22 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 	if c.problem = unfilled(c, declares[:]); c.problem != "" {
 		return
 	}
+	left := make([dynamic]string)
 	names := make([dynamic]string)
 	for p in c.parts {
+		if slice.contains(unwritten[:], p.name) {
+			append(&left, p.name)
+		}
 		called := fmt.aprintf("%s%s", TOOL_PREFIX, p.tool) if p.tool != "" else p.name
 		if !slice.contains(names[:], called) {
 			append(&names, called)
 		}
 	}
-	c.names = names[:]
+	c.names, c.unwritten = names[:], left[:]
 	if c.declared, c.problem = generated(c); c.problem != "" {
+		return
+	}
+	if c.examples, c.problem = examples_of(c); c.problem != "" {
 		return
 	}
 	digest: string
@@ -199,13 +207,44 @@ sources_of :: proc(folder: string) -> (paths: []string, problem: string) {
 	return found[:], ""
 }
 
-// survey adds the names a source file declares, and the cells it imports.
+// survey adds the names a source file declares, those of them that are still to
+// be written, and the cells it imports.
 @(private)
-survey :: proc(path: string, names, imported, declared: ^[dynamic]string) -> (problem: string) {
+survey :: proc(path: string, names, unwritten, imported, declared: ^[dynamic]string) -> (problem: string) {
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
 		return fmt.aprintf("%s cannot be read: %v", path, err)
 	}
+	file: ast.File
+	if file, problem = parsed(path, string(data)); problem != "" {
+		return
+	}
+	for d in file.imports {
+		said := strings.trim(d.relpath.text, "\"`")
+		if strings.has_prefix(said, "declared:") {
+			append(declared, strings.clone(said[len("declared:"):]))
+		}
+		if strings.has_prefix(said, "cells:") {
+			other, _, _ := strings.partition(said[len("cells:"):], "/")
+			append(imported, other)
+		}
+	}
+	for decl in file.decls {
+		d := decl.derived.(^ast.Value_Decl) or_continue
+		for each in d.names {
+			if ident, is_ident := each.derived.(^ast.Ident); is_ident {
+				append(names, strings.clone(ident.name))
+				if has_no_body(d) {
+					append(unwritten, strings.clone(ident.name))
+				}
+			}
+		}
+	}
+	return ""
+}
+
+@(private)
+parsed :: proc(path, source: string) -> (file: ast.File, problem: string) {
 	first: Parse_Problem
 	context.user_ptr = &first
 	p := parser.default_parser()
@@ -215,28 +254,9 @@ survey :: proc(path: string, names, imported, declared: ^[dynamic]string) -> (pr
 		}
 	}
 	p.warn = quiet
-	file := ast.File{src = string(data), fullpath = path}
+	file = {src = source, fullpath = path}
 	if !parser.parse_file(&p, &file) || first.text != "" {
-		return first.text if first.text != "" else fmt.aprintf("%s does not parse", path)
+		problem = first.text if first.text != "" else fmt.aprintf("%s does not parse", path)
 	}
-	for decl in file.decls {
-		#partial switch d in decl.derived {
-		case ^ast.Import_Decl:
-			said := strings.trim(d.relpath.text, "\"`")
-			if strings.has_prefix(said, "declared:") {
-				append(declared, strings.clone(said[len("declared:"):]))
-			}
-			if strings.has_prefix(said, "cells:") {
-				other, _, _ := strings.partition(said[len("cells:"):], "/")
-				append(imported, other)
-			}
-		case ^ast.Value_Decl:
-			for each in d.names {
-				if ident, is_ident := each.derived.(^ast.Ident); is_ident {
-					append(names, strings.clone(ident.name))
-				}
-			}
-		}
-	}
-	return ""
+	return
 }

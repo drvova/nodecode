@@ -93,7 +93,7 @@ under_way :: proc(g: ^Goal, turn: cell.Turn, session: string) -> bool {
 		if g.given == {} {
 			// A process before this one was at it. Opening the session takes it up,
 			// and a judge has its time anew.
-			nc.session_about(session)
+			_ = nc.session_about(session)
 			g.given, g.judge.began = time.tick_now(), time.to_unix_seconds(time.now())
 		}
 		return true

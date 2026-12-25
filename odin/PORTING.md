@@ -170,11 +170,21 @@ the config by a file or a variable, and no other cell or definition can read it.
 command, an event (`on`) and a job (`every`) each have one procedure, whose name and form
 follow from the list. A part without its procedure, a procedure of such a name that is not
 listed, and one of another form stop the build, with the name and form that is needed. So
-nothing is left out in silence. The glue between the two is written anew at each build and
+nothing is left out in silence. In a cell made here nodecode writes the missing procedures
+itself, each with `unimplemented()` for a body, and does not turn the cell on while one is
+left. The glue between the two is written anew at each build and
 is no part of the cell. `sdk/cell` (`nodecode:cell`) holds what the parts are given and
 answer with, and runs the jobs: they take turns on one thread, and end with the cell. A
 tool with actions is one tool to the model, with all their fields and, at each, which
 actions it is for; what a call says is checked against the fields of its action alone.
+
+**`examples` say what a cell is to answer**, and are tried each time it is turned on by hand or
+installed, before it takes the place of the one that runs; not when nodecode starts. They
+run against a second copy of the library, with an empty data folder and no session, and the
+parts that have none are named. A cell's code is still trusted: what an example does over
+the network or to a file elsewhere is done. Cells are also built with the compiler's checks
+for unused and hidden variables, and the procedures of `nc` that may say that something
+failed have `@(require_results)`.
 
 **A cell may work in sessions of its own.** `nc.session_begin` makes one, new or a fork of
 another at some turn, and `nc.session_prompt` gives it a prompt with a limit on its time.

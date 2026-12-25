@@ -115,7 +115,7 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	write(o, "weather/cell.json", WEATHER)
 	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), `{"cells": {"weather": {"units": "f"}}}`)
 	said, problem = cell_on(o, "weather")
-	testing.expect(t, problem == "" && said == "weather is on", problem, said)
+	testing.expect(t, problem == "" && said == "weather is on\nWhat it does was not checked for tool_weather, command_weather, on_call: no example in cell.json says what they are to answer", problem, said)
 
 	said, _ = call(seat, "command_weather", "")
 	testing.expect_value(t, said, "f")

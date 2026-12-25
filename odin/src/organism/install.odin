@@ -76,7 +76,7 @@ add :: proc(o: ^Organism, name, commit: string) -> (said, problem: string) {
 		if problem = set_off(o, name, false); problem != "" {
 			return
 		}
-		if problem = turn_on(o, name); problem != "" {
+		if problem = turn_on(o, name, trying = true); problem != "" {
 			seal(o, fmt.tprintf("%s added", name))
 			return "", fmt.aprintf("%s is installed and not on: %s", name, problem)
 		}

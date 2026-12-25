@@ -36,6 +36,12 @@ Cell :: struct {
 	// cell.json.
 	manifest:            wire.Value,
 	parts:               []Part,
+	// Those of them that no file has, and those whose body is still to be written.
+	missing:             []Part,
+	unwritten:           []string,
+	examples:            []Example,
+	// The data folder of a copy that is only there to try the examples.
+	tried_in:            string,
 	// What the host calls it by: a tool of actions is one name here.
 	names:               []string,
 	// Everything its library was built from.
@@ -89,6 +95,11 @@ set_off :: proc(o: ^Organism, name: string, off: bool) -> (problem: string) {
 	return write_atomically(off_file(o), strings.to_string(b))
 }
 
+// What the compiler looks for in a cell besides: a value that is worked out and
+// never used, and a name that hides another, are most often mistakes.
+@(private, rodata)
+CELL_CHECKS := []string{"-vet-unused-variables", "-vet-shadowing"}
+
 // ready builds a cell's library, unless that was done before, and loads a copy:
 // a library that comes round under its own name would keep its variables.
 @(private)
@@ -112,7 +123,7 @@ ready :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 		}
 		building := library_path(o)
 		defer os.remove(building)
-		if problem = build(o, work, building, forms(c)); problem != "" {
+		if problem = build(o, work, building, forms(c), CELL_CHECKS); problem != "" {
 			return
 		}
 		if problem = trial(building); problem != "" {
@@ -166,7 +177,7 @@ offering :: proc(o: ^Organism, name: string) -> ^Cell {
 // turn_on builds the cell as its files are now and puts it in the place of the
 // one that ran, which goes on when the new one cannot. The caller holds the lock.
 @(private)
-turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
+turn_on :: proc(o: ^Organism, name: string, trying := false) -> (problem: string) {
 	c := read_cell(o, name)
 	old := cell_named(o, name)
 	problem = c.problem
@@ -195,8 +206,14 @@ turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
 	if problem == "" {
 		problem = put_declared(o, c)
 	}
+	if problem == "" && len(c.unwritten) > 0 {
+		problem = fmt.aprintf("still to be written, where unimplemented() stands: %s. The types they take are in %s", strings.join(c.unwritten, ", ", context.temp_allocator), declared_file(o, name))
+	}
 	if problem == "" {
 		problem = ready(o, c)
+	}
+	if problem == "" && trying {
+		problem = tried(o, c)
 	}
 	if problem != "" {
 		if old == nil || old.state != .On {
@@ -237,7 +254,7 @@ turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
 		}
 	}
 	for other in above {
-		if why := turn_on(o, other); why != "" {
+		if why := turn_on(o, other, trying); why != "" {
 			problem = fmt.aprintf("%s is on, but %s, which is built on it, is not renewed: %s", name, other, why)
 		}
 	}
@@ -249,9 +266,19 @@ data_of :: proc(o: ^Organism, name: string) -> string {
 	return fmt.aprintf("%s/odin/data/%s", o.root, name)
 }
 
-// halt stops a cell's code. Its library stays: a thread may still lead into it.
+// halt stops a cell that is on.
 @(private)
 halt :: proc(o: ^Organism, c: ^Cell) {
+	let_down(c)
+	c.state = .Off
+	if o.service.stopped != nil {
+		o.service.stopped(o.service.data, c.name)
+	}
+}
+
+// let_down stops a cell's code. Its library stays: a thread may still lead into it.
+@(private)
+let_down :: proc(c: ^Cell) {
 	if serves(c.names) || slice.contains(c.names, ON_STOP) {
 		if said, ok := called(c.seat, c.module, c, "stop", "", STOP_LIMIT); !ok {
 			fmt.eprintfln("nodecode: the cell %s did not stop well: %s", c.name, said)
@@ -267,10 +294,6 @@ halt :: proc(o: ^Organism, c: ^Cell) {
 			break
 		}
 		time.sleep(10 * time.Millisecond)
-	}
-	c.state = .Off
-	if o.service.stopped != nil {
-		o.service.stopped(o.service.data, c.name)
 	}
 }
 
@@ -360,16 +383,29 @@ cell_on :: proc(o: ^Organism, name: string) -> (said, problem: string) {
 		if !slice.contains(cell_names(o), name) {
 			return "", fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
 		}
-		if problem = turn_on(o, name); problem == "" {
+		wrote: string
+		mine := made(o, name)
+		if mine {
+			c := read_cell(o, name)
+			defer drop_cell(c)
+			if wrote, problem = write_missing(c); problem != "" {
+				return
+			}
+		}
+		if problem = turn_on(o, name, trying = true); problem == "" {
 			problem = set_off(o, name, false)
 		}
 		if problem != "" {
-			return "", fmt.aprintf("%s: %s", name, problem)
+			return "", fmt.aprintf("%s: %s%s%s", name, wrote, "\n" if wrote != "" else "", problem)
 		}
-		if made(o, name) {
+		unsaid: string
+		if mine {
 			vcs.commit(cell_named(o, name).folder, "turned on")
+			if parts := without_example(cell_named(o, name)); parts != "" && bundled_named(name) == nil {
+				unsaid = fmt.tprintf("What it does was not checked for %s: no example in cell.json says what they are to answer", parts)
+			}
 		}
-		said = fmt.aprintf("%s is on%s", name, with_line(seal(o, fmt.tprintf("%s turned on", name))))
+		said = fmt.aprintf("%s is on%s%s", name, with_line(unsaid), with_line(seal(o, fmt.tprintf("%s turned on", name))))
 		sync.atomic_add(&o.gone, 1)
 	}
 	tell(o)
@@ -483,7 +519,7 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	strings.write_string(&b, ",\n  \"description\": ")
 	wire.quote(&b, strings.trim_space(about))
 	word, _ := strings.replace_all(name, "-", "_", context.temp_allocator)
-	fmt.sbprintf(&b, ",\n  \"depends_on\": [],\n  \"settings\": {{}},\n  \"tools\": {{}},\n  \"commands\": {{\"%s\": \"Says where it keeps its files\"}},\n  \"on\": [],\n  \"every\": {{}}\n}}\n", word)
+	fmt.sbprintf(&b, ",\n  \"depends_on\": [],\n  \"settings\": {{}},\n  \"tools\": {{}},\n  \"commands\": {{\"%s\": \"Says where it keeps its files\"}},\n  \"on\": [],\n  \"every\": {{}},\n  \"examples\": []\n}}\n", word)
 	source := fmt.tprintf("// %s\npackage %s\n\nimport \"nodecode:cell\"\nimport \"nodecode:nc\"\n\ncommand_%s :: proc(args: string) -> cell.Answer {{\n\treturn nc.data()\n}}\n", strings.trim_space(about), word, word)
 	if problem = write_atomically(fmt.tprintf("%s/cell.json", folder), strings.to_string(b)); problem == "" {
 		problem = write_atomically(fmt.tprintf("%s/%s.odin", folder, word), source)
@@ -498,7 +534,7 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	c := read_cell(o, name)
 	c.state = .Off
 	put_cell(o, c)
-	return fmt.aprintf("%s has cell.json and %s.odin. Write them, then nc.cell_on(\"%s\"). nc.help(\"cells\") says what a cell can do.%s", folder, word, name, with_line(warning)), ""
+	return fmt.aprintf("%s has cell.json and %s.odin. List its parts and examples in cell.json, then nc.cell_on(\"%s\") writes the form of each part for you to fill in. nc.help(\"cells\") says what a cell can do.%s", folder, word, name, with_line(warning)), ""
 }
 
 // cell_port begins one from the folder of a cell of the Lisp build: what it

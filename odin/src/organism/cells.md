@@ -7,7 +7,7 @@ nc.cell_port(folder, name)   begins one from the folder of a cell of the Lisp bu
 
 The files are in ~/.nodecode/odin/cells/NAME, under git, and committed as you turn it on. Edit them with nc.write_file and nc.edit. The package may have any name and any number of files and folders. Import what it uses: "nodecode:cell" for what its parts are given and answer with, "nodecode:nc", "nodecode:wire" for JSON, "nodecode:files" to put a file you wrote in place of another at once, "core:...", and another cell as "cells:OTHER", which depends_on must then name.
 
-cell.json lists the parts, and the code has one procedure for each. nodecode writes the types, checks what comes, and calls them. A part without its procedure, or one of these names that cell.json does not list, stops the cell from being turned on, and you are told the name and form it needs.
+cell.json lists the parts, and the code has one procedure for each. Write cell.json first, with its examples, and turn the cell on: nodecode writes the types, and into your file every procedure that is missing, by its name and form, with unimplemented() for a body. Say there what it does. The cell is not turned on while one is left, nor with one of these names that cell.json does not list. What comes is checked, and the procedure called, for you.
 
 {
   "name": "weather",
@@ -27,8 +27,18 @@ cell.json lists the parts, and the code has one procedure for each. nodecode wri
     }
   }},
   "on": ["start", "turn"],
-  "every": {"look": "10m"}
+  "every": {"look": "10m"},
+  "examples": [
+    {"tool": "weather", "call": {"action": "watch", "city": "Oslo"}, "answer": "Oslo for 3 days"},
+    {"tool": "weather", "call": {"action": "list"}, "answer": "Oslo"},
+    {"tool": "weather", "call": {"action": "watch", "city": "?"}, "wrong": "no city"},
+    {"command": "weather", "args": "", "answer": "1 city"}
+  ]
 }
+
+examples say what the parts are to answer. Take them from what the operator asked for, before you write the code, not from what the code answers. Give each action, tool and command one, and one that is to go wrong. answer is a text the answer has in it, "" for an empty one; wrong is a text of the problem. {"on": "call", "call": {"tool": "eval", "arguments": {"run": "..."}}, "answer": "why not"} is one for on_call, "" when it lets the call run.
+Each time the cell is turned on they are tried in their order, with a copy of it that starts afresh: on_start runs, on_run and every do not, nc.data() is an empty folder, and there is no session. One that is not met stops the cell from being turned on, the one that ran goes on, and you are told what was answered. Then mend the code, or the example if that was wrong. All else in them is real, a request over the network and a file elsewhere too: leave out what does harm, or what answers otherwise each time. You are told which parts have no example.
+The compiler refuses a variable that is never used or hides another, and an answer thrown away that may say that something failed: take it, or write _ = .
 
 import own "declared:weather"    the cell's own name
 import "nodecode:cell"
