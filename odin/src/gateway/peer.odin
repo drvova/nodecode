@@ -1,5 +1,6 @@
 package gateway
 
+import "../http"
 import "../sys"
 import "base:runtime"
 import "core:strings"
@@ -27,6 +28,8 @@ Peer :: struct {
 	outbox:   [dynamic]string,
 	behind:   int,
 	over:     bool,
+	// The sessions it asked something beside, whose threads have yet to tell it.
+	beside:   [dynamic]^Live,
 }
 
 @(private)
@@ -65,6 +68,15 @@ peer_read :: proc(peer: ^Peer) {
 	sys.hang_up(peer.fd)
 	thread.join(writer)
 	thread.destroy(writer)
+	{
+		sync.guard(&peer.lock)
+		for live in peer.beside {
+			http.stop(&live.beside)
+		}
+		for len(peer.beside) > 0 {
+			sync.cond_wait(&peer.more, &peer.lock)
+		}
+	}
 	sys.close(peer.fd)
 	delete(lines.buffer)
 	g := peer.g
@@ -82,6 +94,7 @@ peer_read :: proc(peer: ^Peer) {
 	}
 	delete(peer.outbox)
 	delete(peer.follows)
+	delete(peer.beside)
 	free(peer)
 	nudge(g)
 }

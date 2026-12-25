@@ -76,6 +76,7 @@ In the shell:
   /models [TEXT]       list the models there is a key for, or look among them;
                        PROVIDER/MODEL chooses one, here and for new sessions
   /effort [RUNG]       how hard the model is to think; also /think
+  /btw QUESTION        ask beside the conversation, which keeps nothing of it
   /export [PATH]       write the session to a Markdown file
   /context             how full the model's window is
   /evict [PERCENT]     take the oldest finished turns out of it; 50 if not said
@@ -303,6 +304,9 @@ main :: proc() {
 	enter(&shell, greeting, !piped)
 	on_interrupt(&shell)
 	if piped {
+		if strings.has_prefix(prompt, "/btw ") {
+			os.exit(0 if ask_beside(&shell, strings.trim_space(prompt)) else 1)
+		}
 		os.exit(0 if turn(&shell, prompt) else 1)
 	}
 	run_shell(&shell)

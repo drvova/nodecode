@@ -257,6 +257,19 @@ turn :: proc(shell: ^Shell, prompt: string) -> bool {
 	return !shell.failed
 }
 
+// ask_beside has a piped question answered beside the conversation it goes to.
+@(private)
+ask_beside :: proc(shell: ^Shell, line: string) -> bool {
+	response, problem := client.ask(shell.link, "slash", shell.link.session, {"line", line})
+	if problem != "" {
+		sync.guard(&shell.lock)
+		note(shell, problem)
+		return false
+	}
+	fmt.println(plain(wire.str(response, "text")))
+	return true
+}
+
 // attend waits for something to change. While something is asked it looks for
 // the person's answer too. The caller holds the lock.
 @(private)

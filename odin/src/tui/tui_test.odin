@@ -965,3 +965,28 @@ the_models_used_last_come_first :: proc(t: ^testing.T) {
 	insert(&d.look, "b/")
 	testing.expect(t, slice.equal(fitting(d), []int{4, 5, 6}))
 }
+
+@(test)
+an_answer_beside_stays_within_its_dialog :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	d := &app.dialog
+	d.kind, d.loading, d.id, d.title = .Beside, true, strings.clone("one"), strings.repeat("what goes on here ", 40)
+	// What was asked before, and closed, answers late.
+	beside_answered(app, "none", "late")
+	testing.expect(t, d.loading && d.detail == "")
+	for width in ([]int{24, 40, 100}) {
+		d.loading = true
+		beside_answered(app, "one", "It is **done**.\n\n```odin\nx := 1\n```\n\n- one two three four five six seven")
+		testing.expect(t, !d.loading && !d.bad)
+		told := beside_told(app, width, 12, true)
+		testing.expect_value(t, len(told), 5)
+		testing.expect(t, strings.has_suffix(plain_text(told[3]), "…"), plain_text(told[3]))
+		for lines in ([][]Line{told, beside_lines(app, width)}) {
+			for line in lines {
+				testing.expectf(t, spans_width(line.spans) <= width, "%d: %s", width, plain_text(line))
+			}
+		}
+	}
+}

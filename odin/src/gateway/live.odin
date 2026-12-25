@@ -66,6 +66,9 @@ Live :: struct {
 	used_at:      time.Tick,
 	// Ends the request that names the session.
 	naming:       http.Cancel,
+	// Ends the request beside the conversation, and whether there is one.
+	beside:       http.Cancel,
+	asked_beside: bool,
 	// How the last turn ended. Guarded by work.
 	ending:       engine.Ending,
 	problem:      string,
@@ -228,7 +231,7 @@ drop :: proc(data: rawptr, first, last: int, keep: []int, note: string) -> (told
 quiet :: proc(live: ^Live) -> bool {
 	running, _ := organism.background(live.seat)
 	sync.guard(&live.lock)
-	return !live.working && running == 0
+	return !live.working && !live.asked_beside && running == 0
 }
 
 // run_session is a session's thread: it takes up a turn that was cut off, then

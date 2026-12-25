@@ -1,5 +1,6 @@
 package tui
 
+import "../client"
 import "../gateway"
 import "../home"
 import "../profiles"
@@ -43,6 +44,8 @@ Dialog_Kind :: enum {
 	Review,
 	// What a command answered, where that is more than a line.
 	Answer,
+	// What the person asked beside the conversation: see beside.odin.
+	Beside,
 	// What the organism asks the person. Its look is not typed in: a number chooses.
 	Question,
 	Local,
@@ -104,10 +107,13 @@ Dialog :: struct {
 	// Themes: the one to go back to.
 	theme:   string,
 	// Question: which, all it says, and when it came up under the person's hands.
+	// Beside: which, the question, the answer or why there is none, and since when.
 	id, session, title, detail: string,
 	// What the title goes on with.
 	beside:  string,
 	expires, came: time.Tick,
+	// Beside: the detail is why there is no answer.
+	bad:     bool,
 }
 
 // What a dialog is headed by, what its search asks for if it has one, what
@@ -140,6 +146,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.Settings = {},
 	.Review   = {},
 	.Answer   = {"Answer", "Search", "copy", false, ""},
+	.Beside   = {"By the way · beside the conversation", "", "copy", false, ""},
 	.Question = {"Question", "", "answer", false, ""},
 	.Local    = {},
 	.Execs    = {"Execs · %d", "", "open", false, ""},
@@ -377,6 +384,10 @@ close_dialog :: proc(app: ^App) {
 		// One was only looked at.
 		keep(&app.theme, d.theme)
 		repaint(app)
+	}
+	if d.kind == .Beside && d.loading {
+		// Nobody waits for it any more.
+		client.send(app.link, client.command("stop_beside", d.session))
 	}
 	if d.local != nil {
 		close_local(d.local)
@@ -653,6 +664,9 @@ dialog_move :: proc(app: ^App, by: int) {
 	if d.kind == .Local || d.kind == .Exec {
 		d.top = max(d.top - by, 0)
 		return
+	} else if d.kind == .Beside {
+		d.top = clamp(d.top + by, 0, max(int) / 2)
+		return
 	}
 	// One step past an end comes round; a page stops there.
 	if abs(by) == 1 && count > 0 {
@@ -776,6 +790,14 @@ dialog_choose :: proc(app: ^App) {
 			close_dialog(app)
 			paste(&app.editor, draft)
 			changed(app)
+		}
+		return
+	}
+	if d.kind == .Beside {
+		if !d.loading && !d.bad {
+			copy_text(d.detail)
+			close_dialog(app)
+			notice(app, "copied")
 		}
 		return
 	}
@@ -1001,6 +1023,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 
 	d.at = clamp(d.at, 0, max(len(shown) - 1, 0))
 	list, names, spare := dialog_rows(app, shown, width)
+	laid := beside_lines(app, width - 2) if d.kind == .Beside else nil
 	chosen := 0
 	for entry, i in list {
 		if entry.n == d.at {
@@ -1008,7 +1031,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 			break
 		}
 	}
-	count := len(lines) if streams else len(list)
+	count := len(lines) if streams else len(laid) if d.kind == .Beside else len(list)
 	// The box keeps its size whichever item is unfolded.
 	needs := count + spare
 
@@ -1079,6 +1102,16 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		}
 		draw_scroll(app, right - 1, row, rows, from, count)
 		draw_hints(app, b, dialog_hints(app, false))
+		return y
+	}
+
+	if d.kind == .Beside {
+		d.top = clamp(d.top, 0, max(count - rows, 0))
+		for text_line, i in laid[d.top:min(d.top + rows, count)] {
+			draw_line(app, text_line, x, row + i, width - 2)
+		}
+		draw_scroll(app, right - 1, row, rows, d.top, count)
+		draw_hints(app, b, dialog_hints(app, count > rows))
 		return y
 	}
 
@@ -1173,6 +1206,8 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 		return told[:min(len(told), max(rows, 0))]
 	case .Exec:
 		return exec_told(app, width)
+	case .Beside:
+		return beside_told(app, width, rows, roomy)
 	case .Question:
 		told := make([dynamic]Line)
 		append(&told, ..wrap(one(tabs(strings.trim_space(d.title)), {fg = p[.Foreground].fg, bold = true}), width))
@@ -1526,6 +1561,19 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 		return hints[:]
 	case .Local:
 		append(&hints, hint({code = .Enter}, "to the composer") if d.local.ended else hint(stop, "stop"), hint(escape, "close"))
+		return hints[:]
+	}
+	if d.kind == .Beside {
+		if over {
+			append(&hints, Hint{sign = "↑↓", does = "scroll"})
+		}
+		if !d.loading && !d.bad {
+			append(&hints, hint({code = .Enter}, enter))
+		}
+		if d.full || over {
+			of(&hints, k.actions[.Toggle_Dialog_Fullscreen], "restore" if d.full else "full screen")
+		}
+		append(&hints, hint(escape, "stop" if d.loading else "close"))
 		return hints[:]
 	}
 	if d.naming != "" {

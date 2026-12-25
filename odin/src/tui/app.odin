@@ -58,6 +58,8 @@ Asked :: enum {
 	// Of one setting, and of all.
 	Setting,
 	Reset,
+	// A question beside the conversation.
+	Beside,
 }
 
 @(private)
@@ -73,7 +75,7 @@ Waiting :: struct {
 	// Prompt: the draft, should it be refused. Line: the line. Setting: which.
 	// Reset: what to say once it is done.
 	text:    string,
-	// Prompt: what asks for it as a turn of its own.
+	// Prompt: what asks for it as a turn of its own. Beside: the dialog's id.
 	request: string,
 }
 
@@ -272,7 +274,8 @@ loop :: proc(app: ^App) {
 		}
 		since := time.tick_diff(drawn, now)
 		dirty |= glinting(app)
-		if (dirty && since >= FRAME) || (app.busy && since >= SPIN) {
+		works := app.busy || app.dialog.kind == .Beside && app.dialog.loading
+		if (dirty && since >= FRAME) || (works && since >= SPIN) {
 			draw(app)
 			write(flush(&app.screen))
 			say_title(app)
@@ -287,7 +290,7 @@ loop :: proc(app: ^App) {
 		if dirty {
 			sooner(&wait, FRAME - since)
 		}
-		if app.busy {
+		if works {
 			sooner(&wait, SPIN - since)
 		}
 		if app.dialog.kind == .Question {
@@ -429,6 +432,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		return
 	case .Lost:
 		app.lost = true
+		beside_answered(app, app.dialog.id, "the organism went before it answered", bad = true)
 		clear_board(app)
 		notice(app, "the organism went; looking for it", bad = true)
 		return
@@ -624,7 +628,9 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 		if kind == .Prompt {
 			set_text(&app.editor, text)
 		}
-		if kind != .State {
+		if kind == .Beside {
+			beside_answered(app, request, "the organism is not there; try again in a moment", bad = true)
+		} else if kind != .State {
 			notice(app, "the organism is not there; try again in a moment", bad = true)
 		}
 		return
@@ -667,6 +673,9 @@ on_reply :: proc(app: ^App, id, text: string) {
 			return
 		case .Way_Back, .Go_Back:
 			went_back(app, message, false)
+			return
+		case .Beside:
+			beside_answered(app, waited.request, message, bad = true)
 			return
 		}
 		notice(app, message, bad = true)
@@ -771,6 +780,10 @@ on_reply :: proc(app: ^App, id, text: string) {
 	case .Setting, .Reset:
 		setting_changed(app, waited.kind, waited.text, response, "")
 		// The model a new session starts on may be another.
+		send(app, .State, "get_state")
+	case .Beside:
+		beside_answered(app, waited.request, wire.str(response, "text"))
+		// It was paid for.
 		send(app, .State, "get_state")
 	case .Answer:
 	}
@@ -1031,6 +1044,7 @@ GUIDE := []Guide_Part{
 		{command = "/history", action = .History_Dialog},
 		{command = "/editor", action = .Open_Editor},
 		{command = "/questions"},
+		{command = "/btw"},
 		{command = "/retry", action = .Retry},
 	}},
 	{"Changes and plan", {
@@ -1157,6 +1171,9 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "review":
 		open_review(app)
+		return
+	case "btw":
+		ask_beside(app, args)
 		return
 	case "questions":
 		open_dialog(app, .Question)
@@ -1375,10 +1392,11 @@ draft_of :: proc(prompt: string) -> string {
 	return fmt.tprintf(" %s", prompt) if strings.has_prefix(prompt, "!") else prompt
 }
 
-// is_slash_line: a path that begins a prompt is no command.
+// is_slash_line: a path that begins a prompt is no command, nor is more than a
+// line, but for a question.
 @(private)
 is_slash_line :: proc(text: string) -> bool {
-	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") {
+	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") && !strings.has_prefix(text, BTW) {
 		return false
 	}
 	name, _, _ := strings.partition(text[1:], " ")

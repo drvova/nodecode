@@ -57,6 +57,10 @@ class Server(http.server.ThreadingHTTPServer):
             super().handle_error(request, address)
 
 
+# How the harness opens what is asked with /btw.
+BESIDE = "The person asks this beside the conversation"
+
+
 class Provider(http.server.BaseHTTPRequestHandler):
     """Answers by the last user text: a tool call for `eval: ...`, else an echo."""
 
@@ -141,7 +145,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
         else:
             self.event(choices=[{"delta": {"content": "heard: " + text}}])
-            self.event(choices=[{"delta": {}, "finish_reason": "stop"}])
+            # Only what is asked with /btw is counted.
+            counted = {"usage": {"prompt_tokens": 700, "completion_tokens": 7}} if BESIDE in content else {}
+            self.event(choices=[{"delta": {}, "finish_reason": "stop"}], **counted)
         self.wfile.write(b"data: [DONE]\n\n")
 
 
@@ -820,6 +826,11 @@ def pages(run, env, root):
     asked = len(Provider.asked)
     term.keys("is it lit\r")
     term.until("this session has spent $0.99 of the $0.50 allowed")
+    term.keys("/btw and now?\r")
+    shown = term.until("No answer: this session has spent $0.99")
+    assert "raise it with /settings limits" in shown.split("No answer:")[1], shown
+    term.keys(ESC)
+    term.gone("No answer")
     assert len(Provider.asked) == asked, Provider.asked[asked:]
     term.keys("/settings limits\r")
     term.until("A session may spend")
@@ -1080,6 +1091,36 @@ def aside(run, env, root):
     # That turn's notice too, which a program of its own writes down.
     term.until(lambda _: "Ready for input" in open(notices, encoding="utf-8").read().split("Shall it rain?")[1])
 
+    # A question beside the turn, in a dialog of its own that leaves nothing behind.
+    term.gone("esc stops")
+    term.keys(evaluate('// Take a while\nnc.sh("sleep 8")') + "\r")
+    term.until("Take a while")
+    term.keys("/btw\r")
+    term.until("type what to ask beside")
+    term.keys("where are we?\r")
+    shown = term.until("heard: where are we?")
+    assert "By the way" in shown and "Take a while" in shown and shown.count("where are we?") == 2, shown
+    assert "copy" in shown and "close" in shown, shown
+    term.keys(ESC)
+    term.gone("By the way")
+    term.keys("/btw slow and steady\r")
+    shown = term.until("answering · ")
+    assert "stop" in shown and "slow and steady" in shown, shown
+    term.keys(ESC)
+    shown = term.gone("By the way")
+    assert "slow and steady" not in shown and "esc stops" in shown, shown
+    # A tool is not to be had there, which is said; narrow as the window may be.
+    term.resize(40, 20)
+    term.until("esc stops")
+    term.keys("/btw eval: {}\r")
+    term.until("✕ No answer: the model gave no")
+    term.keys(ESC)
+    term.gone("By the way")
+    term.resize(100, 30)
+    term.until("heard: ", 30)
+    term.gone("esc stops")
+    assert "where are we?" not in term.text() and BESIDE not in json.dumps(Provider.asked[-1]), term.text()
+
     # An editor that fails leaves the draft, and without the section nothing pops up.
     term.keys("\x04")
     term.leave()
@@ -1331,6 +1372,37 @@ def rpc(run, env, root):
     assert kinds == ["turn.started", "turn.input_committed", "turn.assistant_message_completed"], kinds
     sequences = [m["sequence"] for m in [first, *before, done] if m["sequence"]]
     assert sequences == list(range(1, len(sequences) + 1)), sequences
+
+    # What is asked beside the running turn is answered ahead of its end, while other
+    # commands are, and the conversation has nothing of it.
+    program.say(type="start_turn", command_id="work", request={"prompt": evaluate('nc.sh("sleep 3")')})
+    program.until(fact("turn.tool_call_started"))
+    program.say(type="slash", command_id="beside", line="/btw what is\nthat for?")
+    answer, before = program.until(result("beside"))
+    assert not any(fact("turn.completed")(m) for m in before), before
+    assert answer["payload"]["result"]["response"]["text"] == "heard: that for?", answer
+    beside, turn = Provider.asked[-1], Provider.asked[-2]
+    assert BESIDE in beside["messages"][-1]["content"], beside["messages"][-1]
+    # All that was sent for the turn, so that the provider has it cached; the call without a result is not there.
+    assert beside["tools"] == turn["tools"] and beside["messages"][:-1] == turn["messages"], (beside, turn)
+    for line, text in (("/btw", "takes a question"), ("/btw eval: {}", "it called a tool")):
+        program.say(type="slash", command_id=line, line=line)
+        refused = program.until(result(line))[0]["payload"]["result"]
+        assert refused["status"] == "rejected" and text in refused["message"], refused
+    # One at a time, which can be stopped without the turn.
+    program.say(type="slash", command_id="long", line="/btw slow")
+    program.say(type="slash", command_id="second", line="/btw too many")
+    assert program.until(result("second"))[0]["payload"]["result"]["code"] == "already_asked"
+    program.say(type="stop_beside", command_id="stop")
+    assert program.until(result("long"))[0]["payload"]["result"]["code"] == "stopped"
+    program.until(fact("turn.completed"))
+    assert Provider.asked[-1]["messages"][-1]["role"] == "tool" and BESIDE not in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    # At rest too, and it is counted as spent.
+    program.say(type="slash", command_id="rest", line="/btw at rest")
+    assert program.until(result("rest"))[0]["payload"]["result"]["response"]["text"] == "heard: at rest"
+    program.say(type="slash", command_id="usage", line="/usage")
+    spent = program.until(result("usage"))[0]["payload"]["result"]["response"]["text"]
+    assert spent.startswith("This session: 1400 tokens in,") and " 14 out" in spent.split("\n")[0], spent
 
     # One runs, one waits, one is taken back, one cuts in.
     program.say(type="start_turn", command_id="slow", request={"prompt": "slow"})
@@ -1594,6 +1666,10 @@ def shell(run, env, root):
     # One turn from a pipe: the answer alone on stdout.
     once = run(stdin="hello")
     assert (once.returncode, once.stdout.strip()) == (0, "heard: hello"), once
+
+    # A question goes beside the session, and gives its answer alone.
+    once = run(stdin="/btw hello\n")
+    assert (once.returncode, once.stdout) == (0, "heard: hello\n") and BESIDE in json.dumps(Provider.asked[-1]), once
 
     define = json.dumps({
         "define": 'command_greet :: proc(args: string) -> string { return fmt.tprintf("hello, %s", args) }',

@@ -137,7 +137,8 @@ its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
 `preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
-`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link` and `slash`. `organism` takes a `line` such as
+`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
+`stop_beside`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
 questions to a person says so with `"answers": true` in
@@ -319,6 +320,16 @@ session. `/retry`, or F5, asks again what the last turn failed at or was stopped
 images and all, of the model chosen now; what that turn did stays. Shift+Tab goes
 through the levels of thinking. A draft that Ctrl+C cleared is there again with Up,
 but for its images.
+
+**Beside the turn.** `/btw QUESTION` asks something without a turn for it, also while
+one runs. The model gets what its next request would carry, so the provider reads it
+from its cache, but for a round whose results are not all there; it is told to call
+nothing, and a call is not carried out. The answer comes up in a dialog over the
+transcript with the question at its head; Esc stops it or closes it, and nothing of it
+is in the conversation. Its cost is a `side_call.usage` in the log, which `/usage` and
+`limits` count. A session answers one at a time. On the wire it is a `slash` whose
+result comes once the model has answered, or a `stop_beside`; a prompt on standard
+input that begins with `/btw ` is answered so too, and a chat has no such command.
 
 **Review.** `/review`, Alt+R or a click on what a turn says it changed opens a
 sheet of the changes the host recorded, by file and in the order they were made:

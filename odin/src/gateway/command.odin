@@ -20,8 +20,8 @@ import "core:time"
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
 // select_model, select_effort, organism, usage, overview, list_generations,
 // way_back, go_back, list_settings, change_setting, reset_settings, list_cells,
-// add_cell, web, link, channels, channel_form, channel_setup and slash are this
-// port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
+// add_cell, web, link, channels, channel_form, channel_setup, slash and
+// stop_beside are this port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
 
 @(private)
 Status :: enum {
@@ -35,6 +35,12 @@ Status :: enum {
 Answer :: struct {
 	status:                  Status,
 	code, message, response: string,
+}
+
+// About is which command a result is of.
+@(private)
+About :: struct {
+	command, correlation, session, kind: string,
 }
 
 @(private)
@@ -93,6 +99,10 @@ obey :: proc(peer: ^Peer, line: string) {
 		return
 	}
 	id := wire.str(command, "command_id")
+	correlation := wire.str(command, "correlation_id")
+	if correlation == "" {
+		correlation = id
+	}
 	session := wire.str(command, "session_id")
 	if session == "" {
 		session = wire.str(command, "request", "session_id")
@@ -154,7 +164,7 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
 	case "answer_question":
 		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort", "list_turns", "export":
+	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "stop_beside", "select_model", "select_effort", "list_turns", "export":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
 			break
@@ -165,18 +175,29 @@ obey :: proc(peer: ^Peer, line: string) {
 			break
 		}
 		defer let_go(live)
+		if question, is_beside := beside_question(kind, command); is_beside {
+			if answer = ask_beside(peer, {id, correlation, session, kind}, question); answer.status == .accepted {
+				// Its result comes with the model's answer.
+				return
+			}
+			break
+		}
 		answer = obeyed(live, kind, command, id)
 	case:
 		send(peer, refusal(fmt.tprintf("%s is not a command", kind)))
 		return
 	}
+	tell_result(peer, {id, correlation, session, kind}, answer)
+}
+
+@(private)
+tell_result :: proc(peer: ^Peer, about: About, answer: Answer) {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `{"type":"gateway_turn_command_result","result":{`)
-	correlation := wire.str(command, "correlation_id")
-	wire.str_member(&b, "command_id", id)
-	wire.str_member(&b, "correlation_id", correlation if correlation != "" else id)
-	wire.str_member(&b, "session_id", session)
-	wire.str_member(&b, "command", kind)
+	wire.str_member(&b, "command_id", about.command)
+	wire.str_member(&b, "correlation_id", about.correlation)
+	wire.str_member(&b, "session_id", about.session)
+	wire.str_member(&b, "command", about.kind)
 	wire.str_member(&b, "status", fmt.tprint(answer.status))
 	wire.str_member(&b, "code", answer.code)
 	wire.str_member(&b, "message", answer.message)
@@ -231,6 +252,8 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 		return list_turns(live)
 	case "export":
 		return export_session(live)
+	case "stop_beside":
+		return stop_beside(live)
 	case "slash":
 		return slash(live, wire.str(command, "line"))
 	}

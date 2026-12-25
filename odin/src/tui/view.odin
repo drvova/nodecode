@@ -481,7 +481,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 			return
 		}
 		if app.dialog.kind != .None && !inside {
-			if app.dialog.kind == .Local || app.dialog.kind == .Exec {
+			if app.dialog.kind == .Local || app.dialog.kind == .Exec || app.dialog.kind == .Beside {
 				dialog_move(app, by * WHEEL)
 			} else if app.dialog.at + by >= 0 && app.dialog.at + by < len(fitting(&app.dialog)) {
 				dialog_move(app, by)

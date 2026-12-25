@@ -234,7 +234,7 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 	close(g)
 }
 
-// busy says whether a turn or background work runs. The caller holds the lock. A prompt
+// busy says whether a turn, a /btw or background work runs. The caller holds the lock. A prompt
 // that comes right after stays in the log, and the next gateway takes it up.
 @(private)
 busy :: proc(g: ^Gateway) -> bool {
@@ -293,5 +293,6 @@ halt :: proc(live: ^Live) {
 	sync.guard(&live.lock)
 	http.stop(&live.cancel)
 	http.stop(&live.naming)
+	http.stop(&live.beside)
 	sync.cond_broadcast(&live.changed)
 }
