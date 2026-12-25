@@ -2542,7 +2542,17 @@ def prs(run, env, root):
 
     # What is prepared is on top of main, in a clone that cannot push and whose checks do not see the token.
     term.say("/prs prep 1")
-    term.until("prs: a/b#1 rebased onto main in ", 60)
+    try:
+        term.until("prs: a/b#1 rebased onto main in ", 60)
+    except AssertionError:
+        if WINDOWS:
+            print(subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object {$_.Name -match 'git|sh|nodecode|conhost'} | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate) $($_.CommandLine)\" }"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout)
+        for folder, _, files in os.walk(posixpath.join(root, ".nodecode/odin/data/prs/clones")):
+            if "objects" not in folder and "hooks" not in folder:
+                print(folder, files)
+        with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
+            print(f.read()[-3000:])
+        raise
     term.say("/prs prep")
     report = term.until("      broke")
     assert "branch pr-1" in report and "b.txt | 1 +" in report and "pass  test -f b.txt" in report and "FAIL  echo broke; false (exit 1," in report, report
