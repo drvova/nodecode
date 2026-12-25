@@ -40,6 +40,7 @@ foreign sqlite {
 	open_v2 :: proc(path: cstring, db: ^Db, flags: c.int, vfs: cstring) -> c.int ---
 	close_v2 :: proc(db: Db) -> c.int ---
 	errmsg :: proc(db: Db) -> cstring ---
+	extended_errcode :: proc(db: Db) -> c.int ---
 	busy_timeout :: proc(db: Db, ms: c.int) -> c.int ---
 	exec :: proc(db: Db, sql: cstring, callback, data: rawptr, error: ^cstring) -> c.int ---
 	prepare_v2 :: proc(db: Db, sql: cstring, bytes: c.int, stmt: ^Stmt, tail: ^cstring) -> c.int ---

@@ -77,7 +77,7 @@ open :: proc(path: string) -> (s: ^Store, problem: string) {
 		}
 	}
 	if open_v2(name, &s.db, OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX, nil) != OK {
-		problem = fmt.aprintf("%s cannot be opened: %s", path, errmsg(s.db))
+		problem = fmt.aprintf("%s cannot be opened: %s", path, trouble(s))
 		close(s)
 		return nil, problem
 	}
@@ -105,7 +105,7 @@ look :: proc(path: string) -> (s: ^Store, problem: string) {
 	s = new(Store)
 	s.locks = sys.NONE
 	if open_v2(strings.clone_to_cstring(path, context.temp_allocator), &s.db, OPEN_READONLY | OPEN_FULLMUTEX, nil) != OK {
-		problem = fmt.aprintf("cannot be opened: %s", errmsg(s.db))
+		problem = fmt.aprintf("cannot be opened: %s", trouble(s))
 		close(s)
 		return nil, problem
 	}
@@ -138,10 +138,18 @@ close :: proc(s: ^Store) {
 	free(s)
 }
 
+// trouble is what SQLite says went wrong, with its number where that tells more
+// than the words: a disk I/O error is one of some thirty.
+@(private)
+trouble :: proc(s: ^Store) -> string {
+	code := extended_errcode(s.db)
+	return fmt.tprintf("%s (%d)", errmsg(s.db), code) if code > 0xff else string(errmsg(s.db))
+}
+
 @(private)
 script :: proc(s: ^Store, sql: cstring) -> (problem: string) {
 	if exec(s.db, sql, nil, nil, nil) != OK {
-		problem = fmt.aprintf("%s", errmsg(s.db))
+		problem = fmt.aprintf("%s", trouble(s))
 		// Outside a transaction this only fails.
 		exec(s.db, "rollback", nil, nil, nil)
 	}
@@ -167,7 +175,7 @@ append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: strin
 		stmt, problem = prepared(s, "insert into events (session, turn, kind, at, text, payload) values (?, nullif(?, ''), ?, ?, ?, ?)",
 			event.session, event.turn, event.kind, event.at, event.text, event.payload if event.payload != "" else "{}")
 		if problem == "" && step(stmt) != DONE {
-			problem = fmt.aprintf("%s", errmsg(s.db))
+			problem = fmt.aprintf("%s", trouble(s))
 		}
 		finalize(stmt)
 		if problem != "" {
@@ -185,7 +193,7 @@ append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: strin
 @(private)
 prepared :: proc(s: ^Store, sql: string, args: ..Arg) -> (stmt: Stmt, problem: string) {
 	if prepare_v2(s.db, strings.clone_to_cstring(sql, context.temp_allocator), -1, &stmt, nil) != OK {
-		return nil, fmt.aprintf("%s", errmsg(s.db))
+		return nil, fmt.aprintf("%s", trouble(s))
 	}
 	for arg, i in args {
 		code: c.int
@@ -198,7 +206,7 @@ prepared :: proc(s: ^Store, sql: string, args: ..Arg) -> (stmt: Stmt, problem: s
 			code = bind_text(stmt, c.int(i + 1), raw_data(value) if len(value) > 0 else &empty[0], c.int(len(value)), TRANSIENT)
 		}
 		if code != OK {
-			problem = fmt.aprintf("%s", errmsg(s.db))
+			problem = fmt.aprintf("%s", trouble(s))
 			finalize(stmt)
 			return nil, problem
 		}
@@ -228,7 +236,7 @@ rows :: proc(s: ^Store, sql: string, args: ..Arg) -> (found: [][]string, problem
 		case DONE:
 			return out[:], ""
 		case:
-			return nil, fmt.aprintf("%s", errmsg(s.db))
+			return nil, fmt.aprintf("%s", trouble(s))
 		}
 	}
 }
@@ -247,7 +255,7 @@ number :: proc(s: ^Store, sql: string, args: ..Arg) -> (value: int, problem: str
 	case DONE:
 		return 0, ""
 	}
-	return 0, fmt.aprintf("%s", errmsg(s.db))
+	return 0, fmt.aprintf("%s", trouble(s))
 }
 
 // EVENT_COLUMNS is what events reads, for a query that names the table e.
@@ -276,7 +284,7 @@ events :: proc(s: ^Store, sql: string, args: ..Arg) -> (found: []Event, problem:
 		case DONE:
 			return out[:], ""
 		case:
-			return nil, fmt.aprintf("%s", errmsg(s.db))
+			return nil, fmt.aprintf("%s", trouble(s))
 		}
 	}
 }
