@@ -182,6 +182,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 	// The model was told that its window is nearly full, and has this round to
 	// make room itself.
 	warned := false
+	rounds: Rounds
 	for {
 		free_all(context.temp_allocator)
 		if observer.barred != nil {
@@ -275,11 +276,13 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		}
 		told := warned
 		warned = false
+		same := 0
 		for call, i in answer.message.calls {
 			last := i == len(answer.message.calls) - 1
 			text: string
 			images: []Image
 			steps: string
+			began := time.tick_now()
 			switch {
 			case http.is_stopped(s.cancel):
 				text = "[not run: the operator stopped the turn]"
@@ -292,20 +295,30 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			if s.seat != nil {
 				images = organism.looked(s.seat)
 				steps = organism.stepped(s.seat)
+			}
+			round_call(&rounds, call, text, images, steps, time.tick_since(began))
+			if s.seat != nil {
 				if ended := organism.finished(s.seat) if last else ""; ended != "" {
 					text = fmt.aprintf("%s\n\n%s", text, ended)
+					rounds.exempt = true
 				}
 				if last && !http.is_stopped(s.cancel) {
 					if news := news(s, "round", observer); news != "" {
 						text = fmt.aprintf("%s\n\n%s", text, news)
+						rounds.exempt = true
 					}
 				}
 			}
 			result := Message{role = .Tool, call_id = call.id, text = text, images = images, steps = steps}
+			if last {
+				if same = round_over(&rounds); same == SAME_TOLD {
+					result.text = fmt.aprintf("%s\n\n%s", text, SAME_TEXT)
+				}
+			}
 			if last && p.window > 0 && !told {
 				if occupied := occupancy(s, system) + weight(result); f64(occupied) > EVICT_AT * f64(p.window) {
 					warned = true
-					result.text = fmt.aprintf("%s\n\n[context: ~%d of %d tokens are in use. Take out what you no longer need: nc.window() lists it, nc.window_drop(first, last, note = \"what to remember\") drops it. If you do not, the oldest history leaves after your next round.]", text, occupied, p.window)
+					result.text = fmt.aprintf("%s\n\n[context: ~%d of %d tokens are in use. Take out what you no longer need: nc.window() lists it, nc.window_drop(first, last, note = \"what to remember\") drops it. If you do not, the oldest history leaves after your next round.]", result.text, occupied, p.window)
 				}
 			}
 			if observer.result != nil {
@@ -320,6 +333,9 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		}
 		if s.steered != nil && sync.atomic_load(s.steered) {
 			return .Completed, ""
+		}
+		if same >= SAME_ENDS {
+			return .Failed, fmt.aprintf("stopped: the same call was made %d times with the same result", same)
 		}
 	}
 }

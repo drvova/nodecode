@@ -14,9 +14,8 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-// Provider answers one scripted reply to each request in turn, and keeps what
+// Fake answers one scripted reply to each request in turn, and keeps what
 // it was asked.
-@(private = "file")
 Fake :: struct {
 	listener: net.TCP_Socket,
 	replies:  []string,
@@ -25,7 +24,6 @@ Fake :: struct {
 	url:      string,
 }
 
-@(private = "file")
 fake_start :: proc(f: ^Fake, replies: ..string) {
 	f.replies = slice.clone(replies)
 	f.listener, _ = net.listen_tcp({net.IP4_Loopback, 0})
@@ -62,13 +60,11 @@ fake_start :: proc(f: ^Fake, replies: ..string) {
 	}, context)
 }
 
-@(private = "file")
 fake_stop :: proc(f: ^Fake) {
 	thread.join(f.th)
 	net.close(f.listener)
 }
 
-@(private = "file")
 ok_stream :: proc(events: ..string) -> string {
 	b := strings.builder_make()
 	strings.write_string(&b, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
@@ -93,7 +89,6 @@ echo :: proc(seat: ^organism.Seat, input: organism.Input) -> string {
 	return fmt.aprintf("ran %s", input.run)
 }
 
-@(private = "file")
 session :: proc(dialect: home.Dialect, url: string) -> Session {
 	path: string
 	switch dialect {

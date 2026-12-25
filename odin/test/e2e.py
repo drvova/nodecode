@@ -142,6 +142,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             time.sleep(5)
             return
         asks = re.search(r"(?:call (\w+)|\b(eval)): ?(.*)", text, re.S) if last["role"] == "user" else None
+        prompt = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
+        if "over and over" in prompt:
+            asks = [None, "eval", None, json.dumps({"run": "nc.print(1)"})]
         if asks:
             call = {"index": 0, "id": "c1", "function": {"name": asks[1] or asks[2], "arguments": asks[3].strip()}}
             self.event(choices=[{"delta": {"tool_calls": [call]}}])
@@ -6429,6 +6432,19 @@ def context_looked_into(run, env, root):
     term.tty.wait()
 
 
+def holds(run, env, root):
+    """What would break a turn: the same call again and again."""
+    term = Terminal(env, root)
+    term.until("› ")
+    before = len(Provider.asked)
+    term.say("over and over")
+    term.until("stopped: the same call was made 6 times with the same result")
+    term.until("› ")
+    asked = Provider.asked[before:]
+    results = [m["content"] for m in asked[-1]["messages"] if m["role"] == "tool"]
+    assert len(asked) == 6 and [("the third time in a row" in r) for r in results] == [False, False, True, False, False], results
+
+
 def questions(run, env, root):
     """Evaluated code asks the person, and a pipe has nobody to ask."""
     ask = evaluate('said, ok := nc.ask("Send it?", "yes", "not now", detail = "to everyone"); nc.print(said, ok)')
@@ -7592,7 +7608,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

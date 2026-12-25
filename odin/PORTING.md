@@ -286,6 +286,13 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 
 ## Turns that hold
 
+**The same call again and again.** A round is compared with the one before: its calls and
+their results, without the number of an evaluation in the background. The third in a row
+that is the same has a line behind its result that says so, and the sixth ends the turn as
+failed, so `/retry` goes on. A round that took over five seconds, slept, asked the person or
+heard something new counts as another. The coding agents that do the turns themselves have
+loops of their own.
+
 **`/evict results`** takes the text of old results out of what the model is sent, and
 leaves every prompt, answer and call. It takes those over 4,000 bytes in turns that are
 over, but for the last one unless there is no other. It is the edit that `nc.window_drop`
