@@ -1,3 +1,4 @@
+#+build linux
 package cron
 
 import "core:testing"

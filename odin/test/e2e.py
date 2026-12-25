@@ -4,6 +4,7 @@
 usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
 """
 import base64
+import concurrent.futures
 import faulthandler
 import hashlib
 import http.client
@@ -2540,7 +2541,7 @@ def prs(run, env, root):
 
     # What is prepared is on top of main, in a clone that cannot push and whose checks do not see the token.
     term.say("/prs prep 1")
-    term.until("prs: a/b#1 rebased onto main in ")
+    term.until("prs: a/b#1 rebased onto main in ", 60)
     term.say("/prs prep")
     report = term.until("      broke")
     assert "branch pr-1" in report and "b.txt | 1 +" in report and "pass  test -f b.txt" in report and "FAIL  echo broke; false (exit 1," in report, report
@@ -4330,16 +4331,16 @@ def questions(run, env, root):
     term.until("lamp")
     term.until("Completed in")
     term.keys("/cells\r")
-    term.until("off · Lights up.")
+    term.until("type to look")
     term.keys("lamp")
-    term.gone("off · Refuses risky")
+    term.until("off · Lights up.")
     term.keys("\r")
     term.until("on · Lights up.")
     # The first Escape takes back what was looked for.
     term.keys(ESC)
-    term.until("off · Refuses risky")
+    term.until("type to look")
     term.keys(ESC)
-    term.gone("on · Lights up.")
+    term.gone("type to look")
     term.keys("/lam")
     term.until("/lamp")
     os.kill(term.tty.pid, signal.SIGTERM)
@@ -5413,34 +5414,42 @@ if WINDOWS:
 LONGEST = 480
 
 
+def played(name):
+    """Runs one part as a process of its own, and answers what it said and whether it passed."""
+    process = subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        said = process.communicate(timeout=LONGEST + 10)[0]
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            said = process.communicate(timeout=5)[0]
+        except subprocess.TimeoutExpired as still:
+            # What it started holds its output open.
+            said = still.stdout
+        return (said or b"").decode(errors="replace") + f"\nit took over {LONGEST} s", False
+    return said.decode(errors="replace"), process.returncode == 0
+
+
 def main():
     if len(sys.argv) > 2:
         # One that hangs says where it stands, and ends.
         faulthandler.dump_traceback_later(LONGEST, exit=True)
         drive(PARTS[sys.argv[2]])
         return
-    # Side by side: each has its own home, provider and organism.
-    started = {name: subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace") for name in PARTS}
+    # A pipe of Windows is no UTF-8 otherwise.
+    sys.stdout.reconfigure(encoding="utf-8")
+    # Side by side: each has its own home, provider and organism. They wait more than
+    # they work, but with all at once the limits inside them are missed.
     failed = False
-    deadline = time.time() + LONGEST + 10
-    for name, process in started.items():
-        try:
-            said = process.communicate(timeout=max(1, deadline - time.time()))[0]
-        except subprocess.TimeoutExpired:
-            process.kill()
-            try:
-                said = process.communicate(timeout=5)[0]
-            except subprocess.TimeoutExpired as still:
-                # What it started holds its output open.
-                said = (still.stdout or b"").decode()
-            process.returncode = process.returncode or 1
-            said += f"\nit took over {LONGEST} s"
-        if process.returncode:
-            failed = True
-            print(f"e2e: {name} failed\n{said}")
-        for line in said.splitlines():
-            if not process.returncode and line.startswith("e2e:"):
-                print(line)
+    with concurrent.futures.ThreadPoolExecutor(3 * os.cpu_count()) as pool:
+        for name, (said, passed) in zip(PARTS, pool.map(played, PARTS)):
+            if not passed:
+                failed = True
+                print(f"e2e: {name} failed\n{said}")
+                continue
+            for line in said.splitlines():
+                if line.startswith("e2e:"):
+                    print(line)
     if failed:
         sys.exit(1)
     print("e2e: all passed")
