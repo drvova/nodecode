@@ -39,13 +39,22 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 			fact(&facts, "Default model", trouble, "/models", .bad)
 		}
 	}
-	if g.warning != "" {
-		fact(&facts, "Start", g.warning, kind = .bad)
+	rows := organism.cells(g.body)
+	warnings := g.warning
+	warned: for line in strings.split_lines_iterator(&warnings) {
+		for row in rows {
+			// The cell's own row says it.
+			if first, _, _ := strings.partition(row.problem, "\n"); first != "" && strings.contains(line, first) {
+				continue warned
+			}
+		}
+		if line != "" {
+			fact(&facts, "Start", line, kind = .bad)
+		}
 	}
 	if said := release.standing(&g.releases); said != "" {
 		fact(&facts, "Update", said, kind = .bad)
 	}
-	rows := organism.cells(g.body)
 	on := 0
 	for row in rows {
 		if row.state == "on" {

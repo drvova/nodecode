@@ -616,3 +616,30 @@ a_mermaid_block_is_drawn_or_left_as_it_is :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, strings.contains(laid(&p, strings.to_string(many)), "graph LR"))
 }
+
+@(test)
+the_chosen_item_is_said_whole :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	d := &app.dialog
+	d.kind = .Cells
+	offer(d, "a", "a", "one two three four five six seven")
+	offer(d, "b", "b", "short")
+	offer(d, "c", "c", "one two three four five six seven eight nine")
+	is :: proc(t: ^testing.T, app: ^App, wanted: []string, rest: int, loc := #caller_location) {
+		rows, _, spare := dialog_rows(app, {0, 1, 2}, 33)
+		testing.expect_value(t, len(rows), len(wanted), loc)
+		testing.expect_value(t, spare, rest, loc)
+		for row, i in rows[:min(len(rows), len(wanted))] {
+			testing.expect_value(t, row.about, wanted[i], loc)
+		}
+	}
+	last := d.items[2].about
+	is(t, app, {"one two three four five", "six seven", "short", last}, 0)
+	// The box is as high wherever one stands.
+	d.at = 1
+	is(t, app, {d.items[0].about, "short", last}, 1)
+	// What went wrong is always said whole.
+	d.items[0].bad = true
+	is(t, app, {"one two three four five", "six seven", "short", last}, 1)
+}

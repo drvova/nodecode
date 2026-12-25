@@ -117,8 +117,8 @@ DIALOGS := [Dialog_Kind]struct {
 } {
 	.None     = {},
 	.Menu     = {"Menu", "Search commands, sessions, models and themes", "go", false, ""},
-	.Help     = {"Shortcuts (%d)", "Type to search shortcuts…", "to composer", false, ""},
-	.History  = {"History (%d)", "Type to search prompts…", "to composer", false, ""},
+	.Help     = {"Shortcuts · %d", "Search shortcuts", "to composer", false, ""},
+	.History  = {"History · %d", "Search prompts", "to composer", false, ""},
 	.Sessions = {"Sessions", "Search names and folders", "open", false, ""},
 	.Tree     = {"Session tree", "Search checkpoints", "go there", false, ""},
 	.Models   = {"Models", "Search models", "select", true, ""},
@@ -139,9 +139,9 @@ DIALOGS := [Dialog_Kind]struct {
 	.Answer   = {"Answer", "Search", "copy", false, ""},
 	.Question = {"Question", "", "answer", false, ""},
 	.Local    = {},
-	.Execs    = {"Execs (%d)", "", "open", false, ""},
+	.Execs    = {"Execs · %d", "", "open", false, ""},
 	.Exec     = {},
-	.Find     = {"Find", "Type to find in the conversation…", "", false, ""},
+	.Find     = {"Find", "Find in the conversation", "", false, ""},
 }
 
 // The lead of a turn in the tree is the time in so many bytes, then its marks.
@@ -529,10 +529,7 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 @(private)
 fitting :: proc(d: ^Dialog) -> []int {
 	found := make([dynamic]int, context.temp_allocator)
-	words := strings.fields(strings.to_lower(said(&d.look), context.temp_allocator), context.temp_allocator)
-	if d.naming != "" {
-		words = nil
-	}
+	words := sought_words(d)
 	provider := providers_of(d)[d.tab - 1] if d.kind == .Models && d.tab > 0 && len(d.items) > 0 else ""
 	next: for item, i in d.items {
 		if provider != "" && item.group != provider {
@@ -901,6 +898,8 @@ Shown :: struct {
 	n:     int,
 	// Without them the item is drawn as its kind is.
 	spans: []Span,
+	// What is said of the item, as far as it has room beside it.
+	about: string,
 }
 
 // Beside the sessions or the themes there is one of them, where both have room.
@@ -958,7 +957,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	chrome += len(told)
 
 	d.at = clamp(d.at, 0, max(len(shown) - 1, 0))
-	list := dialog_rows(app, shown)
+	list, names, spare := dialog_rows(app, shown, width)
 	chosen := 0
 	for entry, i in list {
 		if entry.n == d.at {
@@ -967,13 +966,15 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		}
 	}
 	count := len(lines) if streams else len(list)
+	// The box keeps its size whichever item is unfolded.
+	needs := count + spare
 
 	// How things stand is to be seen at once, where there is room.
 	most := reach if whole || d.full || d.kind == .Status || d.kind == .Question else min(max(s.height / 2, chrome + 3), reach)
 	rows := max(reach - chrome, 1)
 	if !whole && !d.full {
 		least := PREVIEWED - chrome if aside else 1
-		rows = clamp(max(min(count, most - chrome), least), 1, rows)
+		rows = clamp(max(min(needs, most - chrome), least), 1, rows)
 	}
 	d.rows = rows
 	y := max(bottom - rows - chrome, 0)
@@ -1009,7 +1010,13 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		row += 1 + gap
 	}
 	if searches {
-		draw_search(app, x, row, right, "The new name" if d.naming != "" else about.look)
+		end := right
+		if len(d.look.text) > 0 && d.naming == "" && d.kind != .Rename {
+			found := fmt.tprintf("%d found", len(shown))
+			end = max(right - width_of(found) - 2, x + 1)
+			put(s, end + 2, row, found, muted, right)
+		}
+		draw_search(app, x, row, end, "The new name" if d.naming != "" else about.look)
 		row += 1 + gap
 	}
 	for text_line in told {
@@ -1043,23 +1050,24 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	if first := slice.linear_search_proc(d.items[:], proc(item: Item) -> bool {return !item.still}) or_else 0; d.kind == .Status && d.at <= first {
 		d.top = 0
 	}
-	d.top = clamp(max(d.top, chosen - rows + 1), 0, max(count - rows, 0))
+	last := chosen
+	for last + 1 < len(list) && list[last + 1].n < 0 && list[last + 1].about != "" {
+		last += 1
+	}
+	d.top = clamp(clamp(d.top, last - rows + 1, max(chosen, last - rows + 1)), 0, max(count - rows, 0))
 	if count == 0 && d.kind != .Context && d.kind != .Rename {
 		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", muted, right)
 	}
-	end := right - (2 if count > rows else 0)
-	names := 0
-	for entry in list {
-		if entry.n >= 0 && entry.spans == nil && d.items[shown[entry.n]].about != "" {
-			names = max(names, spans_width(item_name(app, d.items[shown[entry.n]], false)))
-		}
-	}
-	names = min(names, width * (3 if d.kind == .Tree || d.kind == .History || d.kind == .Sessions || d.kind == .Menu else 2) / 4)
+	end := right - (2 if needs > rows else 0)
+	words := sought_words(d)
 	for entry, i in list[d.top:min(d.top + rows, len(list))] {
 		if entry.spans != nil {
 			draw_spans(app, x, row + i, end, entry.spans)
 		} else if entry.n >= 0 {
-			draw_item(app, d.items[shown[entry.n]], shown[entry.n], entry.n == d.at, x, row + i, end, names)
+			draw_item(app, d.items[shown[entry.n]], entry.about, shown[entry.n], entry.n == d.at, x, row + i, end, names)
+		}
+		if entry.n >= 0 || entry.about != "" {
+			underline(app, x, row + i, end, words)
 		}
 		if entry.n >= 0 {
 			append(&app.view.regions, Region{x, row + i, end - x, 1, .Dialog_Row, entry.n, {}})
@@ -1148,28 +1156,129 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 }
 
 // dialog_rows has a heading over the items of each group, and a row of rest
-// between two groups.
+// between two groups. What is said of the chosen item, or of one that went wrong,
+// goes on in the rows after it where one is too short. names is the width of the
+// labels, and spare how many rows more the longest would take.
 @(private)
-dialog_rows :: proc(app: ^App, shown: []int) -> []Shown {
+dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, names, spare: int) {
+	UNFOLDS :: 4
+	// Narrower than this it would only be a ragged column.
+	READABLE :: 24
 	d, p := &app.dialog, &app.palette
 	context.allocator = context.temp_allocator
 	list := make([dynamic]Shown)
+	for item in shown {
+		if d.items[item].about != "" {
+			names = max(names, spans_width(item_name(app, d.items[item], false)))
+		}
+	}
+	names = min(names, width * (3 if d.kind == .Tree || d.kind == .History || d.kind == .Sessions || d.kind == .Menu else 2) / 4)
 	group := ""
+	longest, unfolded := 0, 0
 	for item, i in shown {
 		// A model has its provider's name.
 		if over := d.items[item].group; over != group && d.kind != .Models {
 			group = over
 			if len(list) > 0 {
-				append(&list, Shown{-1, nil})
+				append(&list, Shown{n = -1})
 			}
-			append(&list, Shown{-1, one(over, {fg = p[.Muted].fg, bold = true})})
+			append(&list, Shown{n = -1, spans = one(over, {fg = p[.Muted].fg, bold = true})})
 		}
 		if d.items[item].heading && len(list) > 0 {
-			append(&list, Shown{-1, nil})
+			append(&list, Shown{n = -1})
 		}
-		append(&list, Shown{i, nil})
+		said := &d.items[item]
+		append(&list, Shown{n = i, about = said.about})
+		from := item_inset(d, said^) + names + 2
+		// The scroll bar's columns are kept free.
+		room := width - 2 - from - (width_of(said.aside) + 2 if said.aside != "" else 0)
+		if room < READABLE || width_of(said.about) <= room {
+			continue
+		}
+		style := Style{fg = p[.Danger if said.bad else .Muted].fg}
+		lines := wrap(one(said.about, style), room)
+		more := min(len(lines), UNFOLDS) - 1
+		if !said.bad {
+			longest = max(longest, more)
+		}
+		if !said.bad && i != d.at {
+			continue
+		}
+		if !said.bad {
+			unfolded = more
+		}
+		list[len(list) - 1].about = words_of(lines[0])
+		for line, n in lines[1:][:more] {
+			text := words_of(line)
+			if n == more - 1 && len(lines) > UNFOLDS {
+				text = fitted(fmt.tprintf("%s …", text), room)
+			}
+			spans := make([]Span, 2)
+			spans[0], spans[1] = Span{strings.repeat(" ", from), {}}, Span{text, style}
+			append(&list, Shown{-1, spans, text})
+		}
 	}
-	return list[:]
+	return list[:], names, longest - unfolded
+}
+
+@(private)
+words_of :: proc(line: Line) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for span in line.spans {
+		strings.write_string(&b, span.text)
+	}
+	return strings.to_string(b)
+}
+
+// item_inset is where the label of an item begins, after its marks.
+@(private)
+item_inset :: proc(d: ^Dialog, item: Item) -> int {
+	at := 4 if DIALOGS[d.kind].marks || d.kind == .Sessions else 2
+	if d.kind == .Question {
+		return at + 3
+	}
+	return at + width_of(item.lead) + 2 if item.lead != "" && d.kind != .Sessions else at
+}
+
+// sought_words are those that an item is looked for by.
+@(private)
+sought_words :: proc(d: ^Dialog) -> []string {
+	if d.naming != "" {
+		return nil
+	}
+	return strings.fields(strings.to_lower(said(&d.look), context.temp_allocator), context.temp_allocator)
+}
+
+// underline marks the words where they stand in a row.
+@(private)
+underline :: proc(app: ^App, x, y, end: int, words: []string) {
+	s := &app.screen
+	if len(words) == 0 || y < 0 || y >= s.height {
+		return
+	}
+	cells := s.cells[y * s.width + x:][:max(min(end, s.width) - x, 0)]
+	text := strings.builder_make(context.temp_allocator)
+	// The cell that each byte of the text is of.
+	of := make([dynamic]int, context.temp_allocator)
+	for &cell, i in cells {
+		strings.write_string(&text, strings.to_lower(string(cell.glyph[:cell.len]), context.temp_allocator))
+		for len(of) < strings.builder_len(text) {
+			append(&of, i)
+		}
+	}
+	for word in words {
+		row, from := strings.to_string(text), 0
+		for {
+			at := strings.index(row[from:], word)
+			if at < 0 {
+				break
+			}
+			from += at + len(word)
+			for i in of[from - len(word)] ..= of[from - 1] {
+				cells[i].style.underline = true
+			}
+		}
+	}
 }
 
 // item_name is an item's label, with what is said of the item right after it.
@@ -1192,7 +1301,7 @@ item_name :: proc(app: ^App, item: Item, here: bool) -> []Span {
 }
 
 @(private)
-draw_item :: proc(app: ^App, item: Item, n: int, here: bool, x, y, end, names: int) {
+draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y, end, names: int) {
 	s, d, p := &app.screen, &app.dialog, &app.palette
 	muted, accent := Style{fg = p[.Muted].fg}, Style{fg = p[.Accent].fg}
 	if here && d.kind == .Tree {
@@ -1235,7 +1344,7 @@ draw_item :: proc(app: ^App, item: Item, n: int, here: bool, x, y, end, names: i
 	stop := min(at + names, tail) if item.about != "" else tail
 	draw_name(app, at, y, stop, item_name(app, item, here))
 	if from := at + names + 2; item.about != "" && from < tail {
-		put(s, from, y, fitted(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
+		put(s, from, y, fitted(about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
 	}
 }
 

@@ -269,6 +269,8 @@ generations. Other terminals were studied for ideas, none for its looks.
   (`●` running, `✓` done, `✕` failed, `■` stopped).
 - What opens over the conversation takes the prompt's place, raised, along its bar; a
   page has the whole screen. The title is first, the keys that act are last.
+- In a list the chosen item is said whole, over as many rows as it takes up to four,
+  and so is what went wrong. A search underlines what it found.
 - No meaning is in a colour alone: a sign or a word goes with it.
 
 The themes are the Lisp shell's, Tungstene first, and Limestone for a light terminal

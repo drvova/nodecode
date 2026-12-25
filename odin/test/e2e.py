@@ -908,8 +908,8 @@ def aside(run, env, root):
     term.until("ERROR: run.odin")
     term.gone("esc stops")
     term.keys("/execs\r")
-    shown = term.until("Execs (2)")
-    assert "Fall over" in shown.split("Execs (2)")[1].split("Count up")[0], shown
+    shown = term.until("Execs · 2")
+    assert "Fall over" in shown.split("Execs · 2")[1].split("Count up")[0], shown
     assert "exec 2 · failed" in shown and "exec 1 · stopped" in shown, shown
     term.keys("\r")
     shown = term.until("error: ")
