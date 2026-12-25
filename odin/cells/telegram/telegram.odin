@@ -1,16 +1,16 @@
-// telegram carries messages between a bot's chats and nodecode, by the Bot API
+// Answers in Telegram, through a bot of your own.
+//
+// It carries messages between the bot's chats and nodecode, by the Bot API
 // (https://core.telegram.org/bots/api). One thread asks for updates, which
 // Telegram holds back until there are some; another sends.
 package telegram
 
-import own "declared:telegram"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
-import "core:thread"
-import "core:time"
 import "core:unicode/utf8"
 import "nodecode:cell"
+import "nodecode:chat"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -21,24 +21,40 @@ POLL :: 50
 PLAIN :: 4096
 RICH :: 30_000
 
-sender: ^thread.Thread
+@(channel = "token")
+SETUP :: "In Telegram, write /newbot to @BotFather. It asks for a name and answers with a token.\nIn a group the bot hears only what mentions it or replies to it. For more, turn its privacy off with /setprivacy there, and see require_mention in cells.md."
+
+Settings :: struct {
+	token: string `secret:"yes" required:"yes" env:"TELEGRAM_BOT_TOKEN" doc:"the bot's token, from @BotFather"`,
+	api:   string `default:"https://api.telegram.org" doc:"the Bot API's address, for who runs a server of it"`,
+}
+
 id, username: string
 
-on_run :: proc() {
-	if !introduce() {
-		return
+@(on = "run")
+run :: proc() {
+	chat.carry({meet, listen, show, deliver})
+}
+
+meet :: proc() -> chat.Refusal {
+	me, refused := call({"getMe", "{}"})
+	if refused.text == "" {
+		id, username = chat.kept(text_of(me, "id")), chat.kept(wire.str(me, "username"))
 	}
-	sender = thread.create_and_start(send_all, context)
-	// After the thread, which outlives a turn of this loop.
+	// Of all else it may think better.
+	refused.final = refused.code == 401 || refused.code == 404
+	return refused
+}
+
+listen :: proc() {
 	context.allocator = context.temp_allocator
 	offset, failures := 0, 0
 	for !cell.ending() {
 		free_all(context.temp_allocator)
-		updates, problem := call("getUpdates", fmt.tprintf(`{{"offset":%d,"timeout":%d,"allowed_updates":["message"]}}`, offset, POLL))
-		if problem.text != "" {
-			failures += 1
-			nc.channel_state(problem.text, false)
-			rest(problem, failures)
+		updates, refused := call({"getUpdates", fmt.tprintf(`{{"offset":%d,"timeout":%d,"allowed_updates":["message"]}}`, offset, POLL)})
+		if refused.text != "" {
+			nc.channel_state(refused.text, false)
+			chat.wait(&failures, refused)
 			continue
 		}
 		nc.channel_state(fmt.tprintf("connected as @%s", username), true)
@@ -53,41 +69,15 @@ on_run :: proc() {
 	}
 }
 
-on_stop :: proc() {
-	if sender != nil {
-		thread.join(sender)
-	}
+Request :: struct {
+	method, body: string,
 }
 
-// introduce learns who the bot is, for as long as it takes. It is false when the
-// token opens nothing.
-introduce :: proc() -> bool {
-	for failures := 1; !cell.ending(); failures += 1 {
-		me, problem := call("getMe", "{}")
-		if problem.text == "" {
-			id, username = strings.clone(text_of(me, "id")), strings.clone(wire.str(me, "username"))
-			return true
-		}
-		nc.channel_state(problem.text, false)
-		if problem.code == 401 || problem.code == 404 {
-			return false
-		}
-		rest(problem, failures)
-	}
-	return false
-}
-
-Problem :: struct {
-	text:        string,
-	// Telegram's, which are HTTP's; 0 when it was not reached.
-	code, after: int,
-}
-
-call :: proc(method, body: string) -> (result: wire.Value, problem: Problem) {
+call :: proc(request: Request) -> (result: wire.Value, refused: chat.Refusal) {
 	context.allocator = context.temp_allocator
 	// Read anew, so that a token replaced in its file is the one that is used.
-	settings := own.settings()
-	r := nc.http(fmt.tprintf("%s/bot%s/%s", strings.trim_right(settings.api, "/"), settings.token, method), "POST", {{"content-type", "application/json"}}, body, POLL + 20)
+	settings := cell.settings(Settings)
+	r := nc.http(fmt.tprintf("%s/bot%s/%s", strings.trim_right(settings.api, "/"), settings.token, request.method), "POST", {{"content-type", "application/json"}}, request.body, POLL + 20)
 	if r.status == 0 {
 		return nil, {text = fmt.tprintf("Telegram is not reached: %s", r.failure)}
 	}
@@ -95,23 +85,19 @@ call :: proc(method, body: string) -> (result: wire.Value, problem: Problem) {
 	if wire.at(answer, "ok").(bool) or_else false {
 		return wire.at(answer, "result"), {}
 	}
-	problem.code, problem.after = r.status, wire.integer(answer, "parameters", "retry_after")
+	refused.code, refused.after = r.status, wire.number(answer, "parameters", "retry_after")
+	// 409 ends with the other program, and 429 with time.
+	refused.final = r.status >= 400 && r.status < 429 && r.status != 409
 	switch r.status {
 	case 401, 404:
-		problem.text = "Telegram does not know the token; set it up again with one from @BotFather"
+		refused.text = "Telegram does not know the token; set it up again with one from @BotFather"
 	case 409:
-		problem.text = fmt.tprintf("another program answers for this bot, and only one can: %s", wire.str(answer, "description"))
+		refused.text = fmt.tprintf("another program answers for this bot, and only one can: %s", wire.str(answer, "description"))
 	case:
 		said := wire.str(answer, "description")
-		problem.text = fmt.tprintf("Telegram said %d: %s", r.status, said if said != "" else "nothing more")
+		refused.text = fmt.tprintf("Telegram said %d: %s", r.status, said if said != "" else "nothing more")
 	}
 	return
-}
-
-// rest waits before the next try, longer each time, or as long as Telegram asks.
-rest :: proc(problem: Problem, failures: int) {
-	seconds := problem.after if problem.after > 0 else min(1 << uint(min(failures - 1, 5)), 30)
-	cell.sleep(time.Duration(seconds) * time.Second)
 }
 
 // text_of is an id as text. Telegram's are numbers.
@@ -198,24 +184,8 @@ without_mention :: proc(text, name: string) -> (rest: string, mentioned: bool) {
 	return rest, false
 }
 
-send_all :: proc() {
-	// It never ends, and would keep every message.
-	context.allocator = context.temp_allocator
-	for !cell.ending() {
-		free_all(context.temp_allocator)
-		o, found := nc.outgoing()
-		if !found {
-			continue
-		}
-		to := address(o)
-		if o.id == "" {
-			call("sendChatAction", fmt.tprintf(`{{%s,"action":"typing"}}`, to))
-			continue
-		}
-		if problem, done := deliver(o, to); done {
-			nc.delivered(o.id, problem)
-		}
-	}
+show :: proc(o: nc.Outgoing) {
+	call({"sendChatAction", fmt.tprintf(`{{%s,"action":"typing"}}`, address(o))})
 }
 
 // address is where a message goes, as the members of a request.
@@ -224,20 +194,19 @@ address :: proc(o: nc.Outgoing) -> string {
 	return fmt.tprintf(`"chat_id":%s%s`, chat, fmt.tprintf(`,"message_thread_id":%s`, topic) if topic != "" else "")
 }
 
-// deliver sends a text whole. It is not done when nodecode stops meanwhile: then
-// it is sent anew. problem is why it can never be.
-deliver :: proc(o: nc.Outgoing, to: string) -> (problem: string, done: bool) {
+deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
+	to := address(o)
 	reply := ""
 	if _, is_number := strconv.parse_int(o.reply_to, 10); is_number {
 		reply = fmt.tprintf(`,"reply_parameters":{{"message_id":%s,"allow_sending_without_reply":true}}`, o.reply_to)
 	}
 	for piece in nc.pieces(o.text, RICH) {
-		rich := post("sendRichMessage", fmt.tprintf(`{{%s,"rich_message":{{"markdown":%s}}%s}}`, to, cell.quoted(as_rich(piece)), reply)) or_return
+		_, rich := chat.insist(call, Request{"sendRichMessage", fmt.tprintf(`{{%s,"rich_message":{{"markdown":%s}}%s}}`, to, cell.quoted(as_rich(piece)), reply)}) or_return
 		if rich.text != "" {
 			// It is more than this says, or a server from before rich messages: the
 			// words themselves always go.
 			for plain in nc.pieces(piece, PLAIN) {
-				refused := post("sendMessage", fmt.tprintf(`{{%s,"text":%s%s}}`, to, cell.quoted(plain), reply)) or_return
+				_, refused := chat.insist(call, Request{"sendMessage", fmt.tprintf(`{{%s,"text":%s%s}}`, to, cell.quoted(plain), reply)}) or_return
 				if refused.text != "" {
 					return refused.text, true
 				}
@@ -247,23 +216,6 @@ deliver :: proc(o: nc.Outgoing, to: string) -> (problem: string, done: bool) {
 		reply = ""
 	}
 	return "", true
-}
-
-// post tries until Telegram takes a message, or says that it never will.
-post :: proc(method, body: string) -> (refused: Problem, done: bool) {
-	for failures := 1; !cell.ending(); failures += 1 {
-		_, problem := call(method, body)
-		switch problem.code {
-		case 0:
-			if problem.text == "" {
-				return {}, true
-			}
-		case 400 ..< 409, 410 ..< 429:
-			return problem, true
-		}
-		rest(problem, failures)
-	}
-	return {}, false
 }
 
 // as_rich has Telegram's rich Markdown say what plain Markdown does. There a tag

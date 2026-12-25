@@ -1,10 +1,11 @@
-// discord carries messages between a bot's channels and nodecode. They come over
+// Answers in Discord, through a bot of your own.
+//
+// It carries messages between the bot's channels and nodecode. They come over
 // Discord's gateway, a WebSocket (https://discord.com/developers/docs/events/gateway),
 // and answers go by its HTTP API. One thread listens, one keeps the socket
 // alive, and one sends.
 package discord
 
-import own "declared:discord"
 import "base:runtime"
 import "core:fmt"
 import "core:strconv"
@@ -13,6 +14,7 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:chat"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -24,7 +26,17 @@ MESSAGES :: 1 << 9 | 1 << 12
 // be given this one.
 CONTENT :: 1 << 15
 
-sender, pulse: ^thread.Thread
+@(channel = "token")
+SETUP ::
+	"1. On https://discord.com/developers/applications make a New Application.\n" +
+	"2. On its Bot page, turn on Message Content Intent, and press Reset Token for the token.\n" +
+	"3. On its OAuth2 page, tick the scope bot, then View Channels, Send Messages, Send Messages in Threads and Read Message History. Open the address it makes, and add the bot to a server of yours: Discord lets it write privately only with people it shares one with."
+
+Settings :: struct {
+	token: string `secret:"yes" required:"yes" env:"DISCORD_BOT_TOKEN" doc:"the bot's token, from the Bot page of its application"`,
+	api:   string `default:"https://discord.com/api/v10" doc:"the API's address"`,
+}
+
 id, username: string
 
 // The connection, which the listening thread changes and the pulse uses.
@@ -36,35 +48,46 @@ interval: int
 seen: int
 answered: bool
 
-on_run :: proc() {
-	if !introduce() {
-		return
+@(on = "run")
+run :: proc() {
+	chat.carry({meet, listen, show, deliver})
+}
+
+meet :: proc() -> chat.Refusal {
+	me, refused := call({"GET", "/users/@me", ""})
+	if refused.text == "" {
+		id, username = chat.kept(wire.str(me, "id")), chat.kept(wire.str(me, "username"))
 	}
-	pulse = thread.create_and_start(keep_alive, context)
-	sender = thread.create_and_start(send_all, context)
-	// After the threads, which outlive a turn of this loop.
+	// Of all else it may think better.
+	refused.final = refused.code == 401
+	return refused
+}
+
+listen :: proc() {
+	pulse := thread.create_and_start(keep_alive, context)
+	defer thread.destroy(pulse)
+	// After the thread, which outlives a turn of this loop.
 	context.allocator = context.temp_allocator
-	defer free_all(context.temp_allocator)
 	session: Session
 	intents := MESSAGES | CONTENT
-	for failures := 1; !cell.ending(); failures += 1 {
+	for failures := 0; !cell.ending(); {
 		free_all(context.temp_allocator)
 		if session.id == "" {
-			at, problem := call("GET", "/gateway")
-			if problem.text != "" {
-				nc.channel_state(problem.text, false)
-				rest(problem, failures)
+			at, refused := call({"GET", "/gateway", ""})
+			if refused.text != "" {
+				nc.channel_state(refused.text, false)
+				chat.wait(&failures, refused)
 				continue
 			}
-			session.address = kept(wire.str(at, "url"))
+			session.address = chat.kept(wire.str(at, "url"))
 		}
 		began := time.tick_now()
-		why, was_well := listen(&session, intents)
+		why, was_well := hold(&session, intents)
 		if cell.ending() {
 			return
 		}
 		if time.tick_since(began) > time.Minute {
-			failures = 1
+			failures = 0
 		}
 		code, _, words := strings.partition(why, " ")
 		switch code {
@@ -88,40 +111,11 @@ on_run :: proc() {
 		if !was_well {
 			nc.channel_state(fmt.tprintf("Discord is not reached: %s", words if words != "" else why), false)
 		}
-		rest({}, failures)
-	}
-}
-
-on_stop :: proc() {
-	for t in ([]^thread.Thread{sender, pulse}) {
-		if t != nil {
-			thread.join(t)
-		}
+		chat.wait(&failures)
 	}
 }
 
 UNKNOWN_TOKEN :: "Discord does not know the token; set it up again with one from the Bot page of its application"
-
-kept :: proc(text: string) -> string {
-	return strings.clone(text, runtime.heap_allocator())
-}
-
-introduce :: proc() -> bool {
-	context.allocator = context.temp_allocator
-	for failures := 1; !cell.ending(); failures += 1 {
-		me, problem := call("GET", "/users/@me")
-		if problem.text == "" {
-			id, username = kept(wire.str(me, "id")), kept(wire.str(me, "username"))
-			return true
-		}
-		nc.channel_state(problem.text, false)
-		if problem.code == 401 {
-			return false
-		}
-		rest(problem, failures)
-	}
-	return false
-}
 
 // Session is one that can be gone on with after its connection broke, so that
 // nothing written meanwhile is missed.
@@ -129,9 +123,9 @@ Session :: struct {
 	id, address: string,
 }
 
-// listen holds one connection. was_well is whether it came to stand, and why is
+// hold listens on one connection. was_well is whether it came to stand, and why is
 // what ended it.
-listen :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool) {
+hold :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool) {
 	s, problem := nc.socket_open(fmt.tprintf("%s/?v=10&encoding=json", strings.trim_right(session.address, "/")))
 	if s == 0 {
 		session^ = {}
@@ -165,7 +159,7 @@ listen :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool)
 		switch wire.integer(event, "op") {
 		case 10:
 			// Hello: how often it wants to hear from the bot, who is to say who it is.
-			token := cell.quoted(own.settings().token)
+			token := cell.quoted(cell.settings(Settings).token)
 			first: string
 			if session.id != "" {
 				first = fmt.tprintf(`{{"op":6,"d":{{"token":%s,"session_id":%s,"seq":%d}}}}`, token, cell.quoted(session.id), seen)
@@ -190,7 +184,7 @@ listen :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool)
 		case 0:
 			switch wire.str(event, "t") {
 			case "READY":
-				session.id, session.address = kept(wire.str(event, "d", "session_id")), kept(wire.str(event, "d", "resume_gateway_url"))
+				session.id, session.address = chat.kept(wire.str(event, "d", "session_id")), chat.kept(wire.str(event, "d", "resume_gateway_url"))
 				was_well = true
 				nc.channel_state(fmt.tprintf("connected as %s%s", username, "" if intents & CONTENT != 0 else "; in servers it reads only what mentions it, as Message Content Intent is off on the Bot page of its application"), true)
 			case "RESUMED":
@@ -257,25 +251,22 @@ beat :: proc(s: nc.Socket) {
 	nc.socket_send(s, fmt.tprintf(`{{"op":1,"d":%s}}`, fmt.tprint(number) if number >= 0 else "null"))
 }
 
-Problem :: struct {
-	text:  string,
-	// Discord's, which is HTTP's; 0 when it was not reached.
-	code:  int,
-	after: f64,
+Request :: struct {
+	method, path, body: string,
 }
 
-call :: proc(method, path: string, body := "") -> (result: wire.Value, problem: Problem) {
-	settings := own.settings()
+call :: proc(request: Request) -> (result: wire.Value, refused: chat.Refusal) {
+	settings := cell.settings(Settings)
 	r := nc.http(
-		fmt.tprintf("%s%s", strings.trim_right(settings.api, "/"), path),
-		method,
+		fmt.tprintf("%s%s", strings.trim_right(settings.api, "/"), request.path),
+		request.method,
 		{
 			{"authorization", fmt.tprintf("Bot %s", settings.token)},
 			// Discord turns away who does not name itself like this.
 			{"user-agent", "DiscordBot (https://nodecode.ai, 1)"},
 			{"content-type", "application/json"},
 		},
-		body,
+		request.body,
 	)
 	if r.status == 0 {
 		return nil, {text = fmt.tprintf("Discord is not reached: %s", r.failure)}
@@ -285,26 +276,12 @@ call :: proc(method, path: string, body := "") -> (result: wire.Value, problem: 
 		return result, {}
 	}
 	said := wire.str(result, "message")
-	problem = {UNKNOWN_TOKEN if r.status == 401 else fmt.tprintf("Discord said %d: %s", r.status, said if said != "" else "nothing more"), r.status, wire.number(result, "retry_after")}
-	return nil, problem
-}
-
-// rest waits before the next try, longer each time, or as long as Discord asks.
-rest :: proc(problem: Problem, failures: int) {
-	seconds := problem.after if problem.after > 0 else f64(min(1 << uint(clamp(failures - 1, 0, 5)), 30))
-	cell.sleep(time.Duration(seconds * 1000) * time.Millisecond)
-}
-
-// lasting asks until Discord answers, or says that it never will.
-lasting :: proc(method, path: string, body := "") -> (result: wire.Value, refused: Problem, done: bool) {
-	for failures := 1; !cell.ending(); failures += 1 {
-		answer, problem := call(method, path, body)
-		if problem.text == "" || problem.code >= 400 && problem.code < 429 {
-			return answer, problem, true
-		}
-		rest(problem, failures)
+	return nil, {
+		text = UNKNOWN_TOKEN if r.status == 401 else fmt.tprintf("Discord said %d: %s", r.status, said if said != "" else "nothing more"),
+		code = r.status,
+		after = wire.number(result, "retry_after"),
+		final = r.status >= 400 && r.status < 429,
 	}
-	return
 }
 
 hear :: proc(message: wire.Value) -> bool {
@@ -400,13 +377,13 @@ place_of :: proc(room: string) -> (place: nc.Place, parent: string) {
 	channel: wire.Value
 	{
 		context.allocator = context.temp_allocator
-		channel, _, _ = lasting("GET", fmt.tprintf("/channels/%s", room))
+		channel, _, _ = chat.insist(call, Request{"GET", fmt.tprintf("/channels/%s", room), ""})
 	}
 	at := Where{.Group, ""}
 	if kind := wire.integer(channel, "type"); kind >= 10 && kind <= 12 {
-		at = {.Thread, kept(wire.str(channel, "parent_id"))}
+		at = {.Thread, chat.kept(wire.str(channel, "parent_id"))}
 	}
-	places[kept(room)] = at
+	places[chat.kept(room)] = at
 	return at.place, at.parent
 }
 
@@ -414,38 +391,22 @@ own_roles :: proc(guild: string) -> []string {
 	if roles, found := roles_in[guild]; found {
 		return roles
 	}
-	member, refused, done := lasting("GET", fmt.tprintf("/guilds/%s/members/%s", guild, id))
+	member, refused, done := chat.insist(call, Request{"GET", fmt.tprintf("/guilds/%s/members/%s", guild, id), ""})
 	context.allocator = runtime.heap_allocator()
 	roles := make([dynamic]string)
 	for role in wire.array(member, "roles") {
-		append(&roles, kept(role.(string) or_else ""))
+		append(&roles, chat.kept(role.(string) or_else ""))
 	}
 	if done && refused.text == "" {
-		roles_in[kept(guild)] = roles[:]
+		roles_in[chat.kept(guild)] = roles[:]
 	}
 	return roles[:]
 }
 
-send_all :: proc() {
-	context.allocator = context.temp_allocator
-	for !cell.ending() {
-		free_all(context.temp_allocator)
-		o, found := nc.outgoing()
-		if !found {
-			continue
-		}
-		if o.id == "" {
-			call("POST", fmt.tprintf("/channels/%s/typing", o.room), "{}")
-			continue
-		}
-		if problem, done := deliver(o); done {
-			nc.delivered(o.id, problem)
-		}
-	}
+show :: proc(o: nc.Outgoing) {
+	call({"POST", fmt.tprintf("/channels/%s/typing", o.room), "{}"})
 }
 
-// deliver sends a text whole. It is not done when nodecode stops meanwhile: then
-// it is sent anew. problem is why it can never be.
 deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
 	for piece, i in nc.pieces(o.text, LIMIT) {
 		reply := ""
@@ -455,7 +416,7 @@ deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
 		// Of two with one nonce Discord keeps the first, so a try whose answer was
 		// lost does no harm. An answer may call people, never everyone in a server.
 		body := fmt.tprintf(`{{"content":%s,"nonce":"%s.%d","enforce_nonce":true,"allowed_mentions":{{"parse":["users"],"replied_user":true}}%s}}`, cell.quoted(piece), o.id, i, reply)
-		_, refused := lasting("POST", fmt.tprintf("/channels/%s/messages", o.room), body) or_return
+		_, refused := chat.insist(call, Request{"POST", fmt.tprintf("/channels/%s/messages", o.room), body}) or_return
 		if refused.text != "" {
 			return refused.text, true
 		}

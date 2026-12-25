@@ -29,6 +29,7 @@ import "core:time"
 SDK := [?]Inside {
 	{"nc", #load_directory("../../sdk/nc")},
 	{"cell", #load_directory("../../sdk/cell")},
+	{"chat", #load_directory("../../sdk/chat")},
 	{"files", #load_directory("../files")},
 	{"git", #load_directory("../git")},
 	{"programs", #load_directory("../programs")},

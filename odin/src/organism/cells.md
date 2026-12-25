@@ -112,6 +112,7 @@ The package may have any number of files and folders. Import what it uses:
 "nodecode:git"       r, problem := git.find_repository(folder), then git.read_states(r), git.branch_of(r), git.look(r, {"log", "-1"}) and the like, none of which runs a hook or a diff program of the repository's
 "nodecode:files"     files.write(path, text) puts a whole file in place at once, for your account alone unless shared = true; what it answers is the problem
 "nodecode:sys"       sys.program_of("name") finds a program; sys.apart starts a thread
+"nodecode:chat"      for a channel: chat.carry(bot) in its run tries again what failed, and sends on a thread of its own; telegram shows how
 "cells:OTHER"        another cell, which is then turned on first
 
 Inside it, beside the rest of nc:
