@@ -278,7 +278,8 @@ save_theme :: proc(h: home.Home, name: string) -> (problem: string) {
 // palette_named is the palette of a theme: what the person's own file says of
 // it over what the bundled one does. `ground` is the terminal's background,
 // where it said one. A theme that leaves the background to the terminal paints
-// its own after all where the two are not both dark or both light. blue_orange
+// its own after all where the two are not both dark or both light; one that
+// said nothing is taken for dark. blue_orange
 // has what was added and removed in those, not in the theme's colours.
 palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := false) -> (p: Palette, ok: bool) {
 	colors := make(map[string]Color, context.temp_allocator)
@@ -323,7 +324,7 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 	p[.Error_Block].fg = legible(p[.Error_Block].fg, text, p[.Error_Block].bg)
 
 	canvas := p[.Background].bg
-	if transparent && (!ground.set || (luminance(ground) < 0.2) == (luminance(canvas) < 0.2)) {
+	if transparent && (luminance(ground) < 0.2) == (luminance(canvas) < 0.2) {
 		p[.Background].bg = {}
 		if ground.set {
 			canvas = ground
