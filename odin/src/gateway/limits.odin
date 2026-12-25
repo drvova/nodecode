@@ -4,6 +4,7 @@ import "../history"
 import "../home"
 import "../wire"
 import "core:fmt"
+import "core:strings"
 import "core:time"
 
 // The dollars a session, and all of them in a day, may spend at the prices that
@@ -32,6 +33,21 @@ LIMIT_NEAR :: 0.8
 // What a turn that was refused goes on by, and nothing else does.
 @(private)
 THEN_RETRY :: ", then /retry"
+
+@(private)
+RAISE_IT :: "raise it with /settings limits"
+
+// is_limit says of why a turn failed that something was used up: what the person
+// allowed, or what the provider does. Providers say so in words alone.
+is_limit :: proc(detail: string) -> bool {
+	said := strings.to_lower(detail, context.temp_allocator)
+	for words in ([]string{RAISE_IT, "usage limit", "usage_limit", "insufficient_quota", "current quota", "quota exceeded", "credit balance is too low"}) {
+		if strings.contains(said, words) {
+			return true
+		}
+	}
+	return false
+}
 
 // limit_of is a limit in dollars; 0 is none. One that is there and cannot be
 // read is a problem, for who wrote it counts on it.
@@ -80,7 +96,7 @@ over_limit :: proc(live: ^Live) -> (why: string, near: [Limit]string) {
 		}
 		said := fmt.tprintf("%s spent %s of the %s allowed", LIMITS[limit].whose, dollars(cost), dollars(most))
 		if cost >= most {
-			return fmt.tprintf("%s; raise it with /settings limits%s", said, THEN_RETRY), {}
+			return fmt.tprintf("%s; %s%s", said, RAISE_IT, THEN_RETRY), {}
 		}
 		if cost >= most * LIMIT_NEAR {
 			near[limit] = said

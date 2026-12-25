@@ -115,6 +115,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             Provider.was_busy = True
             self.refuse(529, "too many at once", Retry_After="3")
             return
+        if refusal := re.search(r"refuse (\d+) (.*)", str(body["messages"][-1]["content"])):
+            self.refuse(int(refusal[1]), refusal[2])
+            return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
             self.send_response(400)
@@ -7660,6 +7663,77 @@ def drive(part):
                 process.kill()
 
 
+def once(run, env, root):
+    """run: a prompt from the command line, its answer alone on stdout, and how it ended."""
+    settings_file = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(settings_file, "rb") as f:
+        config = f.read()
+
+    def session_of(ran):
+        return re.search(r"session (s-\S+); nodecode-odin run --session \1 goes on with it\n$", ran.stderr)[1]
+
+    def object_of(ran):
+        said = json.loads(ran.stdout)
+        assert list(said) == ["session", "turn", "state", "answer", "reason", "usage", "seconds"] and ran.stdout.count("\n") == 1, ran
+        return said
+
+    ran = run("run", "fix", "the", "failing  test")
+    assert (ran.returncode, ran.stdout) == (0, "heard: fix the failing  test\n"), ran
+    first = session_of(ran)
+    ran = run("run", "review", "this", stdin="a diff\n")
+    assert ran.stdout == "heard: a diff\n" and "review this\n\na diff" in str(Provider.asked[-1]["messages"][-1]["content"]).replace("\\n", "\n"), ran
+    assert run("run", stdin="piped\n").stdout == "heard: piped\n"
+    assert run("run", "--", "-m").stdout == "heard: -m\n"
+    for wrong in ((), ("-m", "nameless", "x"), ("--color", "x"), ("--session", "s-none", "x"), ("-m", "fake/none", "-e", "huge", "x"), ("--seconds", "-1", "x")):
+        ran = run("run", *wrong)
+        assert (ran.returncode, ran.stdout) == (2, "") and ran.stderr.startswith("nodecode: "), ran
+    assert run("walk", "x").returncode == 2
+
+    # A model and an effort of its own, which it keeps; the settings stay.
+    ran = run("run", "-m", "fake/thinker", "-e", "high", "think")
+    assert ran.returncode == 0 and (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high"), ran
+    ran = run("run", "--session", session_of(ran), "--json", "again")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high") and "think" in json.dumps(Provider.asked[-1]["messages"][:-1])
+    said = object_of(ran)
+    assert (ran.returncode, said["state"], said["answer"], said["reason"]) == (0, "completed", "heard: again", "") and said["turn"], said
+    assert run("run", "plain").returncode == 0 and Provider.asked[-1]["model"] == "m"
+    with open(settings_file, "rb") as f:
+        assert f.read() == config
+
+    # What it ran and asked goes to stderr, and a question holds up nothing.
+    ran = run("run", evaluate('said, ok := nc.ask("Send it?"); nc.print(ok)'))
+    assert ran.returncode == 0 and ran.stdout == "heard: false\n" and "it asked, and nobody answered: Send it?" in ran.stderr, ran
+
+    for args, code, state, reason in (
+        (("refuse 400 no such thing",), 1, "failed", "no such thing"),
+        (("refuse 402 You exceeded your current quota",), 3, "failed", "current quota"),
+        (("--seconds", "2", "slow"), 124, "cancelled", "it took longer than 2 seconds"),
+    ):
+        ran = run("run", *args)
+        assert ran.returncode == code and reason in ran.stderr, ran
+        session_of(ran)
+        said = object_of(run("run", "--json", *args))
+        assert said["state"] == state and reason in said["reason"], said
+
+    # Ctrl-C stops the turn; a reader that had enough does too.
+    process = subprocess.Popen([BINARY, "run", "slow"], env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+    assert process.stdout.read(8) == "thinking"
+    if WINDOWS:
+        process.kill()
+        process.communicate()
+    else:
+        process.send_signal(signal.SIGINT)
+        _, told = process.communicate(timeout=10)
+        assert process.returncode == 130 and "it was stopped" in told and "\nsession s-" in told, told
+        many = evaluate("nc.print(1)")
+        process = subprocess.Popen([BINARY, "run", many], env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process.stdout.close()
+        assert process.wait(20) == 0 and "goes on with it" not in process.stderr.read()
+    assert first in run("sessions").stdout
+    ran = run("run", "--ephemeral", "alone")
+    assert ran.stdout == "heard: alone\n" and "session" not in ran.stderr, ran
+
+
 def drafts(run, env, root):
     """What was typed and not sent is there again, and is nowhere once it was sent."""
     folder = posixpath.join(root, ".nodecode/odin/drafts")
@@ -7841,7 +7915,7 @@ def written(run, env, root):
     assert program.leave() == 0
 
 
-PARTS = {part.__name__: part for part in (shell, screen, written, drafts, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, written, drafts, once, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

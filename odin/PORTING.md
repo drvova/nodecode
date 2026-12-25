@@ -136,6 +136,19 @@ A client that finds nobody serving starts `serve --while-used`, a process of its
 own that ends with its last client. The first client does not host it, since its
 leaving would cut the others' turns off.
 
+**`run WORDS`** (`src/app/run.odin`) is a prompt from the command line, for
+scripts too. The answer alone goes to stdout as it comes, and everything else to
+stderr. What is piped in, 10 MB at most, follows the words after an empty line,
+or is the prompt when there are none. `-m` and `-e` choose for its session and
+touch no settings; `--session ID` goes on with one. It exits with 0 when the turn
+completed, 1 when it failed, 2 on wrong use, 3 when a limit of `limits` or of the
+provider was reached, 124 when `--seconds` were over and 130 on Ctrl-C; the last
+two cancel the turn and wait 3 s at most for its end. A provider says only in its
+own words that a quota is used up, so 3 goes by those (`is_limit`). `--json`
+prints one object at the end, also when it failed: `session`, `turn`, `state`,
+`answer`, `reason`, `usage` and `seconds`. A question gets no answer, unless a
+shell open elsewhere gives one, and stderr says that it was asked.
+
 **A session** has a thread that runs its turns one after the other. Prompts that
 come meanwhile wait in the log, so a restart keeps them. A steering prompt goes
 ahead of them, and the turn that runs ends for it at its next round. When a

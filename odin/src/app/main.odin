@@ -31,6 +31,13 @@ With no command, opens the shell, on the full screen; ? shows its keys. With a p
 that one turn, prints the answer and exits. The first of either starts the
 organism all the others share, and it ends with the last of them.
 
+  run WORDS       one prompt: its answer goes to standard output and all else to
+                  standard error. What is piped in follows the words; -- ends the flags
+                    -m, --model PROVIDER/MODEL   -e, --effort LEVEL   for its session alone
+                    --session ID   go on with one      --seconds N   stop it after that
+                    --json         one object at the end, in place of the answer
+                  It exits with 0 done, 1 failed, 2 misused, 3 at a spend or usage limit,
+                  124 out of time, 130 stopped with Ctrl-C
   resume [ID]     go on with a session; without ID, list the ones of this folder
   sessions        list every session, the last used first
   serve           keep the organism running, until Ctrl-C or SIGTERM
@@ -122,6 +129,12 @@ main :: proc() {
 	options: Options
 	// These read the words after them themselves.
 	for word, i in words {
+		if word == "run" {
+			if options = arguments(words[:i]); options.command == "" {
+				run_prompt(options, words[i + 1:])
+			}
+			break
+		}
 		if word == "profile" || word == "profiles" || word == "gateway" || word == "import" || word == "update" {
 			if options = arguments(words[:i]); options.command == "" {
 				manage(options, word, words[i + 1:])
