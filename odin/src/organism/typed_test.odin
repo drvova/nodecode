@@ -290,6 +290,12 @@ a_declaration_that_cannot_serve_is_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.problem, "")
 	testing.expect_value(t, strings.join(c.unwritten, " "), "a")
 	testing.expect_value(t, in_words(c), "Does x\n\nYou can type\n  /x N: Says a\n\nNothing checks\n  /x")
+	// What may be left out may say so, an enum's name too.
+	written(o, "y", "// Does y.\npackage y\nimport \"nodecode:cell\"\n// Says a.\n@(command = \"y\") a :: proc(how: Maybe(enum {On, Off}) = nil) -> cell.Answer { unimplemented() }\n")
+	may := read_cell(o, "y")
+	defer drop_cell(may)
+	testing.expect_value(t, may.problem, "")
+	testing.expect_value(t, usage(may, "y"), "/y [on|off]: Says a")
 }
 
 // The manual's example is a cell as it stands, and does what the manual says of it.

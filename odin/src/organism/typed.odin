@@ -672,7 +672,7 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 		if usual == "" {
 			continue
 		}
-		if _, is_enum := it.schema["enum"]; is_enum {
+		if _, is_enum := it.schema["enum"]; is_enum && usual != "nil" {
 			it.usual = wire.enum_word(usual[strings.last_index_byte(usual, '.') + 1:], context.allocator)
 		} else {
 			it.usual = constant(r, usual)
