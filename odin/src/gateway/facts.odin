@@ -39,6 +39,7 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 	case history.ANSWER:
 		strings.write_string(&b, `"message":{"role":"assistant"`)
 		wire.str_member(&b, "content", event.text)
+		wire.str_member(&b, "model", wire.str(about, "model"))
 		thought := strings.builder_make(context.temp_allocator)
 		for t in wire.array(about, "thinking") {
 			strings.write_string(&thought, wire.str(t, "text"))
@@ -54,7 +55,16 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 	case history.RESULT:
 		wire.str_member(&b, "call-id", wire.str(about, "id"))
 		wire.str_member(&b, "result", event.text)
-		wire.raw_member(&b, "failed", "true" if strings.has_prefix(event.text, "ERROR") else "false")
+		failed := strings.has_prefix(event.text, "ERROR")
+		steps := wire.array(about, "steps")
+		for step in steps {
+			failed ||= wire.str(step, "kind") == "failed"
+		}
+		wire.raw_member(&b, "failed", "true" if failed else "false")
+		if len(steps) > 0 {
+			wire.member(&b, "steps")
+			wire.encode(&b, wire.at(about, "steps"))
+		}
 	case history.FAILED:
 		wire.str_member(&b, "detail", event.text)
 	case history.COMPLETED, history.CANCELLED:

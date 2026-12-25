@@ -46,6 +46,13 @@ Tone :: enum {
 	Punctuation,
 	Added,
 	Removed,
+	// What a file's changes stand on, and in them what came, what went and the
+	// words that differ.
+	Card,
+	Card_Added,
+	Card_Removed,
+	Word_Added,
+	Word_Removed,
 	// An answer's, solved from the accent: see answer_tones.
 	Inline_Strong,
 	Chip,
@@ -126,6 +133,11 @@ TONES := [Tone]Tone_Source{
 	.Punctuation    = {{112, 123, 139}, NO, "syntax-punctuation", "", false},
 	.Added          = {{130, 214, 176}, NO, "success syntax-builtin accent4", "", false},
 	.Removed        = {{255, 126, 126}, NO, "error", "", false},
+	.Card           = {NO, NO, "", "", false},
+	.Card_Added     = {NO, NO, "", "", false},
+	.Card_Removed   = {NO, NO, "", "", false},
+	.Word_Added     = {NO, NO, "", "", false},
+	.Word_Removed   = {NO, NO, "", "", false},
 	.Inline_Strong  = {{253, 179, 118}, NO, "accent1 primary", "", true},
 	.Chip           = {NO, NO, "", "", false},
 	.List_Mark      = {NO, NO, "", "", false},
@@ -313,6 +325,11 @@ palette_named :: proc(h: home.Home, name: string, ground: Color) -> (p: Palette,
 		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg)
 	}
 	p[.Canvas].bg = canvas
+	p[.Card] = {fg = text, bg = blend(text, canvas, 7)}
+	p[.Card_Added] = {fg = text, bg = blend(p[.Success].fg, canvas, 17)}
+	p[.Card_Removed] = {fg = text, bg = blend(p[.Danger].fg, canvas, 17)}
+	p[.Word_Added] = {fg = text, bg = blend(p[.Success].fg, canvas, 38)}
+	p[.Word_Removed] = {fg = text, bg = blend(p[.Danger].fg, canvas, 38)}
 	answer_tones(&p, canvas)
 	return
 }

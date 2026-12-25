@@ -196,3 +196,28 @@ a_kept_file_shows_as_its_declaration :: proc(t: ^testing.T) {
 	testing.expect_value(t, signature("package you; import \"core:fmt\"; \n// Doc: a :: b\ntwice :: proc(n: int) -> int { return n }\n"), "twice :: proc(n: int) -> int")
 	testing.expect_value(t, signature("package you; \nLIMIT :: 3\n"), "LIMIT :: 3")
 }
+
+@(test)
+a_diff_has_the_lines_that_changed :: proc(t: ^testing.T) {
+	Case :: struct {
+		old, new, diff: string,
+		added, removed: int,
+	}
+	for c in ([]Case{
+		{"a\nb\nc\nd\ne\nf\n", "a\nb\nc\nX\ne\nf\n", "@@ -2 +2 @@\n b\n c\n-d\n+X\n e\n f\n", 1, 1},
+		{"a\nc\n", "a\nb\nc\n", "@@ -1 +1 @@\n a\n+b\n c\n", 1, 0},
+		{"", "a\nb", "@@ -1 +1 @@\n+a\n+b\n", 2, 0},
+		{"a\n", "", "@@ -1 +1 @@\n-a\n", 0, 1},
+		{"same\n", "same\n", "", 0, 0},
+		{"return foo", "return food", "@@ -1 +1 @@\n-return foo\n+return food\n", 1, 1},
+		// Two changes far apart are two hunks.
+		{"1\n2\n3\n4\n5\n6\n7\n8\n", "x\n2\n3\n4\n5\n6\n7\ny\n", "@@ -1 +1 @@\n-1\n+x\n 2\n 3\n@@ -6 +6 @@\n 6\n 7\n-8\n+y\n", 2, 2},
+		{"a\x00b\n", "a\x00c\n", "", 0, 0},
+	}) {
+		diff, added, removed := line_diff(c.old, c.new)
+		defer delete(diff)
+		testing.expect_value(t, diff, c.diff)
+		testing.expect_value(t, added, c.added)
+		testing.expect_value(t, removed, c.removed)
+	}
+}

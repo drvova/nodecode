@@ -52,8 +52,12 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			e := entered(call)
 			context = runtime.default_context()
 			show_command(e, command)
+			began := time.tick_now()
 			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), cancel = &e.cancel, on_output = show_output, both = true, data = e})
 			command_over(e)
+			if r.ending != .Not_Started {
+				did_run(e, command, r.exit_code, time.tick_since(began))
+			}
 			entered(call)
 			exit_code^ = i32(r.exit_code)
 			switch r.ending {
@@ -72,6 +76,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			if err != nil {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
+			did(e, {kind = .Read, what = path})
 			return owned(e, string(data))
 		},
 		write_file = proc "c" (call: rawptr, path, text: string) {
@@ -83,9 +88,13 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
 				}
 			}
+			created := !os.exists(target)
+			old, _ := os.read_entire_file(target, context.allocator)
+			defer delete(old)
 			if problem := write_through(target, text); problem != "" {
 				failed(e, "%s", problem)
 			}
+			did_write(e, path, string(old), text, created)
 		},
 		edit = proc "c" (call: rawptr, path, old, new: string) {
 			e := entered(call)
@@ -101,9 +110,11 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "edit %s: the old text occurs %d times, not once", path, count)
 			}
 			at := strings.index(text, old)
-			if problem := write_through(target, strings.concatenate({text[:at], new, text[at + len(old):]})); problem != "" {
+			edited := strings.concatenate({text[:at], new, text[at + len(old):]})
+			if problem := write_through(target, edited); problem != "" {
 				failed(e, "%s", problem)
 			}
+			did_write(e, path, text, edited)
 		},
 		state_get = proc "c" (call: rawptr, key: string, found: ^bool) -> string {
 			e := entered(call)

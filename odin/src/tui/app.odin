@@ -11,6 +11,7 @@ import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
+import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -38,6 +39,8 @@ Asked :: enum {
 	Commands,
 	Prompts,
 	Sessions,
+	// For the first screen.
+	Recent,
 	Turns,
 	Models,
 	Cells,
@@ -79,11 +82,9 @@ Queued :: struct {
 }
 
 @(private)
-Outcome :: enum {
-	None,
-	Completed,
-	Interrupted,
-	Failed,
+Recent :: struct {
+	id, title, at: string,
+	running:       bool,
 }
 
 @(private)
@@ -123,7 +124,6 @@ App :: struct {
 	own:             string,
 	began, heard:    time.Tick,
 	activity:        string,
-	outcome:         Outcome,
 	// What the session had spent when the turn began.
 	before:          Usage,
 	stopping:        bool,
@@ -147,11 +147,16 @@ App :: struct {
 	chosen:          int,
 	// The suggestions were closed for the draft as it is.
 	quiet:           bool,
+	// The draft began as the palette's key, not as a typed slash.
+	opened:          bool,
 	dialog:          Dialog,
 
 	// The first screen: since when it shows, and which tip.
 	home_since:      time.Tick,
 	tip:             int,
+	// The folder's last sessions, and the branch it is on.
+	recent:          [dynamic]Recent,
+	branch:          string,
 
 	// The transcript's view.
 	follow:          bool,
@@ -317,7 +322,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	app := (^App)(data)
 	context.allocator = runtime.heap_allocator()
 	kept := event
-	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at}) {
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.model}) {
 		text^ = strings.clone(text^)
 	}
 	{
@@ -339,7 +344,7 @@ hear :: proc(app: ^App) {
 		if event.session == "" || event.session == app.session {
 			on_news(app, event)
 		}
-		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at}) {
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.model}) {
 			delete(text)
 		}
 	}
@@ -398,7 +403,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		app.stored = true
 		keep(&app.running, event.turn)
 		app.busy, app.stopping = true, false
-		app.began, app.outcome, app.before = app.heard, .None, app.usage
+		app.began, app.before = app.heard, app.usage
 		keep(&app.activity, "")
 		if waited, ours := app.waiting[event.command]; ours && event.command != "" {
 			keep(&app.own, event.turn)
@@ -416,10 +421,6 @@ on_news :: proc(app: ^App, event: client.Event) {
 		}
 	case .Completed, .Failed, .Cancelled:
 		if event.turn == app.running {
-			app.outcome = .Completed if event.kind == .Completed else .Failed if event.kind == .Failed else .Interrupted
-			if event.past {
-				app.outcome = .None
-			}
 			if event.kind == .Cancelled && app.stopping && app.own == event.turn {
 				keep(&app.stopped, event.turn)
 				for row in app.rows {
@@ -537,13 +538,14 @@ enter :: proc(app: ^App, state: wire.Value) {
 	}
 	clear(&app.rows)
 	app.busy, app.stopping, app.entered, app.stored = false, false, false, false
-	app.outcome, app.follow, app.began = .None, true, {}
+	app.follow, app.began = true, {}
 	app.home_since = time.tick_now()
 	app.tip += 1
 	app.view.selected = false
 	forget_files(&app.files)
 	clear_board(app)
 	on_state(app, state)
+	send(app, .Recent, "list_sessions", {"cwd", app.where_})
 	client.follow(app.link, 0)
 }
 
@@ -672,6 +674,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
+	case .Recent:
+		take_recent(app, response)
 	case .Cell:
 		notice(app, wire.str(response, "text"))
 		if app.dialog.kind == .Cells {
@@ -752,6 +756,51 @@ on_questions :: proc(app: ^App, text: string) {
 }
 
 @(private)
+MOST_RECENT :: 3
+
+@(private)
+take_recent :: proc(app: ^App, response: wire.Value) {
+	for past in app.recent {
+		delete(past.id)
+		delete(past.title)
+		delete(past.at)
+	}
+	clear(&app.recent)
+	for entry in wire.array(response, "sessions") {
+		id, title := wire.str(entry, "id"), wire.str(entry, "title")
+		if len(app.recent) == MOST_RECENT || id == app.session || title == "" {
+			continue
+		}
+		append(&app.recent, Recent{strings.clone(id), strings.clone(title), strings.clone(wire.str(entry, "updated_at")), wire.at(entry, "running").(bool) or_else false})
+	}
+}
+
+// branch_of is the branch checked out in a folder or the one it is in, or
+// nothing: read from git's own files, as it is asked for often.
+@(private)
+branch_of :: proc(folder: string) -> string {
+	for at := folder; at != ""; at = at[:max(strings.last_index_byte(at, '/'), 0)] {
+		inside := fmt.tprintf("%s/.git", at)
+		if !os.exists(inside) {
+			continue
+		}
+		if !os.is_directory(inside) {
+			// Of a worktree it is a file that names the place.
+			data, _ := os.read_entire_file(inside, context.temp_allocator)
+			place := strings.trim_space(strings.trim_prefix(string(data), "gitdir:"))
+			inside = place if sys.is_absolute(place) else fmt.tprintf("%s/%s", at, place)
+		}
+		data, _ := os.read_entire_file(fmt.tprintf("%s/HEAD", inside), context.temp_allocator)
+		head := strings.trim_space(string(data))
+		if !strings.has_prefix(head, "ref: refs/heads/") {
+			return ""
+		}
+		return head[len("ref: refs/heads/"):]
+	}
+	return ""
+}
+
+@(private)
 add_queued :: proc(app: ^App, id, text: string, steer: bool) {
 	for queued in app.queue {
 		if queued.id == id {
@@ -770,6 +819,7 @@ add_queued :: proc(app: ^App, id, text: string, steer: bool) {
 @(private)
 on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.where_, wire.str(state, "session", "cwd"))
+	keep(&app.branch, branch_of(app.where_))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))
 	keep(&app.effort, wire.str(state, "target", "effort"))
@@ -1117,7 +1167,7 @@ on_paste :: proc(app: ^App, text: string) {
 // changed is told that the draft is another.
 @(private)
 changed :: proc(app: ^App) {
-	app.quiet, app.chosen, app.at_prompt = false, 0, 0
+	app.quiet, app.opened, app.chosen, app.at_prompt = false, false, 0, 0
 }
 
 @(private)
@@ -1161,6 +1211,11 @@ on_key :: proc(app: ^App, key: Key) {
 		switch {
 		case key.code == .Escape:
 			app.quiet = true
+			if app.opened && said(e) == "/" {
+				// The person never typed it.
+				empty(e)
+				changed(app)
+			}
 			return
 		case key.code == .Up || key == {.Rune, 'p', {.Ctrl}}:
 			app.chosen = (app.chosen + len(suggested.list) - 1) % len(suggested.list)
@@ -1221,6 +1276,7 @@ on_key :: proc(app: ^App, key: Key) {
 	case bare && is(k, key, .Open_Command_Palette):
 		insert(e, "/")
 		changed(app)
+		app.opened = true
 	case is(k, key, .Quit) && (bare || key != {.Rune, 'd', {.Ctrl}}):
 		app.quit = true
 	case is(k, key, .History_Previous):

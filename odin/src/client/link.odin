@@ -78,6 +78,10 @@ Event :: struct {
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
 	call, name:    string,
 	failed:        bool,
+	// Result: what the call did, a JSON list or empty. See organism.stepped.
+	steps:         string,
+	// Answer: the model whose it is.
+	model:         string,
 	wake:          bool,
 	// From a replay of the whole session, so it was there before.
 	past:          bool,
@@ -485,6 +489,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	case "turn.assistant_message_completed":
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
+		event.model = wire.str(payload, "message", "model")
 	case "turn.tool_call_started":
 		event.kind, event.text = .Call, wire.str(payload, "arguments")
 		event.call, event.name = wire.str(payload, "call-id"), wire.str(payload, "tool-name")
@@ -492,6 +497,11 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind, event.text = .Result, wire.str(payload, "result")
 		event.call = wire.str(payload, "call-id")
 		event.failed = wire.at(payload, "failed").(bool) or_else false
+		if steps := wire.at(payload, "steps"); steps != nil {
+			b := strings.builder_make(context.temp_allocator)
+			wire.encode(&b, steps)
+			event.steps = strings.to_string(b)
+		}
 	case "turn.completed":
 		event.kind = .Completed
 	case "turn.failed":

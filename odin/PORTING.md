@@ -247,10 +247,19 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 thread owns the screen and the keyboard. The link's thread leaves what it hears
 in a queue and wakes it.
 
-Its look is the Lisp shell's: the rows, columns, colours and words of the
-transcript, the composer, the footer, the first screen and the dialogs. Where
-the two differ and [Differences](#differences) does not say so, that is a defect.
-To compare, run both in tmux at one size, against one model.
+The dialogs, the header and the themes are the Lisp shell's. The transcript, the
+composer, the footer and the first screen are this shell's own, by these rules:
+
+- A few shades of ground set things apart, not lines. The tones that no theme
+  names are solved from those it does, so that every theme has them.
+- The edge of what is active, or waits for the person, has the accent.
+- No meaning is in a colour alone: a sign or a word goes with it.
+
+What a call did is told by the host, not guessed from its code: each file read,
+written or edited, with its diff, and each command, with its exit and time. The
+steps are kept beside the call's result in the log, where a diff has 80 lines at
+most. The model is not sent them. The Standard viewport folds a turn's steps to
+one line and leaves the changed files standing.
 
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when
@@ -528,11 +537,12 @@ a note rather than guess. No home but the tests' own has been imported yet.
   from then on. How a model wants thinking turned off is learned from its first refusal.
 - **Left opens the list of sessions** over the session. In Lisp a fresh session
   stands behind it.
+- **The full screen has a look of its own**: see [there](#the-full-screen).
 - **The full screen shows no images.** There is no `$` lane, no `sigils.json`, no
   hover, no folding in the lists of sessions and turns, nothing fades in, and
   Ctrl+V pastes images only.
 - **The header has no cost, and the footer no account and no link to the web
-  page.** `/web` gives the link.
+  page.** The model and its effort stand in the composer. `/web` gives the link.
 - **`/tree` lists the start too**, and `/models` is one list with a heading for each
   provider: it has no tabs for the other roles, whose model `/settings` picks, and adds no
   provider or key.
