@@ -288,7 +288,7 @@ generations. Other terminals were studied for ideas, none for its looks.
   and the lineage (`shell.odin`). The prompt keeps its place at the bottom, so that
   nothing that comes and goes moves it.
 - Over the prompt are what completes it, and the dock: the plan, the prompts that
-  wait, what was told, and at last what goes on now, beside the session's title.
+  wait, what was told, and at last what goes on now.
   While there is work a cell divides there.
 - Under the prompt one line says who answers, where, and how full the context is, as
   a row of cells: full (`■`), with room (`□`), and dots for those that never fill,
@@ -410,6 +410,18 @@ answer is one however long it grows, and what a turn took is none.
 counted in what it leaves out, with the key that shows it: `not there · 3 in outputs ·
 Ctrl+O shows them`.
 
+**Mouse.** What a click acts on is lit up under it. A scroll bar comes to where it is
+clicked and can be dragged, and one column beside it is its too; the wheel turns the
+list it is over, not the one the keys are in. A click on a link does what its tag does (see
+below), and one on a notice takes it away (`src/tui/scroll.odin`). It needs a terminal
+that tells where the mouse is with no button down (mode 1003); with others all but the
+lighting up is the same.
+
+**Ticks.** From 60 columns on the column beside the conversation's scroll bar has one
+tick for each prompt, `━`. It is `±` where the turn changed files, and `!` where it did not
+finish. Pointed at, it says the prompt, that in words, and when; a click goes there. Where
+they would fill more than half of the column, those that are only `━` are left out.
+
 **Tags.** Alt+O puts a letter, or two, at each thing in view that a click acts on:
 rows that open, the `copy` of code, changed files, the plan, links. Typing it does
 what the click would, any other key takes the letters away. An `http` link opens in
@@ -518,11 +530,6 @@ dock it is a list, from 24 rows on and on a third of them at most: the last step
 done, then what is to come, and how many more there are. `/plan` or a click on it opens
 the steps, and comments on them go to the composer as those of `/review` do. A finished plan goes with the
 next prompt, an unfinished one after two that said nothing of it; `/plan` still has it.
-
-**Landmarks.** The scroll bar marks where the prompts (`›`), the changed files (`±`)
-and what failed (`!`) are, and a click on a mark goes there. Where two fall on one of
-its rows, a failure is shown before a change, and a change before a prompt. The prompts are left
-out where there are more than a third as many as the bar has rows.
 
 **Diagrams.** A finished `mermaid` block is drawn with box characters if it is a
 flowchart or a sequence diagram. It is all or nothing: a statement that is not understood

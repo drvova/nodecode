@@ -67,8 +67,6 @@ Row :: struct {
 	version:      int,
 	lines:        []Line,
 	laid:         Laid,
-	// Which of the lines its landmark is of.
-	marked:       int,
 	arena:        runtime.Arena,
 }
 
@@ -352,32 +350,6 @@ Placed :: struct {
 	lines: []Line,
 	// Its first line, counted from the transcript's.
 	y:     int,
-	mark:  Landmark,
-	// Where that is, counted as y is.
-	at:    int,
-}
-
-// Landmark is what the scroll bar shows of a place. Where two fall on one of
-// its rows the later of these is shown.
-@(private)
-Landmark :: enum {
-	None,
-	Prompt,
-	Change,
-	Failure,
-}
-
-@(private)
-landmark_of :: proc(row: ^Row) -> Landmark {
-	switch {
-	case row.kind == .Problem || row.failed:
-		return .Failure
-	case changed_files(row):
-		return .Change
-	case row.kind == .User:
-		return .Prompt
-	}
-	return .None
 }
 
 // The text of a block begins here.
@@ -398,7 +370,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 			return
 		}
 		height^ += 1 if gap && len(list) > 0 else 0
-		append(list, Placed{row = row, lines = row.lines, y = height^, mark = landmark_of(row), at = height^ + row.marked})
+		append(list, Placed{row = row, lines = row.lines, y = height^})
 		height^ += len(row.lines)
 	}
 	of_turn :: proc(row: ^Row) -> bool {
@@ -444,7 +416,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 		}
 		if folds {
 			height += 1 if len(list) > 0 else 0
-			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy, width), y = height, mark = .Failure if work.failed > 0 else .None, at = height})
+			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy, width), y = height})
 			height += 1
 		}
 		for row in rows {
@@ -493,7 +465,7 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	if row.laid == now && row.lines != nil {
 		return
 	}
-	row.laid, row.marked = now, 0
+	row.laid = now
 	runtime.arena_free_all(&row.arena)
 	context.allocator = runtime.arena_allocator(&row.arena)
 	p := &t.palette

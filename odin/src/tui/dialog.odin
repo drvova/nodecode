@@ -96,6 +96,8 @@ Dialog :: struct {
 	loading: bool,
 	look:    Editor,
 	at, top: int,
+	// The providers beside the models.
+	rail:    Rail,
 	full:    bool,
 	// Sessions: 0 this folder's, 1 all. Usage: which range. Models: 0 all, or one
 	// provider's.
@@ -761,6 +763,10 @@ dialog_move :: proc(app: ^App, by: int) {
 	} else {
 		d.at = clamp(d.at + by, 0, max(count - 1, 0))
 	}
+	defer if first := slice.linear_search_proc(d.items[:], proc(item: Item) -> bool {return !item.still}) or_else 0; d.kind == .Status && d.at <= first {
+		// What stands over the first is seen again.
+		d.top = 0
+	}
 	if d.kind == .Status || d.kind == .Usage {
 		// On to what can be chosen, and from an end that a page reached, back.
 		step := 1 if by > 0 else -1
@@ -1114,6 +1120,21 @@ RAIL :: 26
 @(private)
 FACTS_FROM :: 70
 
+// nearest_shown is what can be chosen in the rows from top on that is nearest to
+// the one stood on, -1 where there is none. At the end there stays room for what
+// it unfolds.
+@(private)
+nearest_shown :: proc(d: ^Dialog, list: []Shown, shown: []int, stood, rows: int) -> int {
+	UNFOLDS :: 4
+	best, away := -1, max(int)
+	for i in d.top ..< min(d.top + rows - (UNFOLDS if rows > 2 * UNFOLDS else 0), len(list)) {
+		if n := list[i].n; n >= 0 && !d.items[shown[n]].still && abs(i - stood) < away {
+			best, away = n, abs(i - stood)
+		}
+	}
+	return best
+}
+
 // draw_dialog stands at the end of those rows, or as a sheet in all of them,
 // and answers its first.
 @(private)
@@ -1186,6 +1207,22 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		rows = clamp(max(min(needs, most - chrome), least), 1, rows)
 	}
 	d.rows = rows
+	if first, ok := pulled(app, .Dialog); ok {
+		if streams {
+			d.top = max(count - rows - first, 0)
+		} else {
+			d.top = first
+		}
+		if at := nearest_shown(d, list, shown, chosen, rows); at >= 0 && at != d.at {
+			d.at = at
+			if d.kind == .Themes {
+				preview_theme(app)
+				app.view.again = true
+			}
+			// Another is unfolded.
+			return draw_dialog(app, top, bottom, roomy)
+		}
+	}
 	y := max(bottom - rows - chrome, 0)
 	b := draw_box(app, y, bottom - y, title, gap > 0)
 	row := b.y
@@ -1243,7 +1280,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		if d.kind == .Exec && count == 0 {
 			put(s, x, row, "(no output yet)" if d.exec.running else "(no output)", muted)
 		}
-		draw_scroll(app, right - 1, row, rows, from, count)
+		draw_scroll(app, .Dialog, x, right - 1, row, rows, from, count)
 		draw_hints(app, b, dialog_hints(app, false))
 		return y
 	}
@@ -1253,7 +1290,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		for text_line, i in laid[d.top:min(d.top + rows, count)] {
 			draw_line(app, text_line, x, row + i, width - 2)
 		}
-		draw_scroll(app, right - 1, row, rows, d.top, count)
+		draw_scroll(app, .Dialog, x, right - 1, row, rows, d.top, count)
 		draw_hints(app, b, dialog_hints(app, count > rows))
 		return y
 	}
@@ -1265,9 +1302,6 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 			over -= 1
 		}
 		d.top = over
-	}
-	if first := slice.linear_search_proc(d.items[:], proc(item: Item) -> bool {return !item.still}) or_else 0; d.kind == .Status && d.at <= first {
-		d.top = 0
 	}
 	last := chosen
 	for last + 1 < len(list) && list[last + 1].n < 0 && list[last + 1].about != "" {
@@ -1292,7 +1326,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 			append(&app.view.regions, Region{x, row + i, end - x, 1, .Dialog_Row, entry.n, {}})
 		}
 	}
-	draw_scroll(app, right - 1, row, rows, d.top, count)
+	draw_scroll(app, .Dialog, x, right - 1, row, rows, d.top, count)
 	if d.kind == .Question {
 		s.cursor_x, s.cursor_y = x, row + chosen - d.top
 	}
@@ -1706,7 +1740,7 @@ draw_providers :: proc(app: ^App, x, y, rows: int) {
 	names := providers_of(d)
 	entry(app, x, y, 0, len(d.items), "All")
 	room := rows - 1
-	first := clamp(d.tab - room, 0, max(len(names) - room, 0))
+	first := rail_top(app, .Providers, &d.rail, max(d.tab - 1, 0), room, len(names))
 	for name, i in names[first:min(first + room, len(names))] {
 		count := 0
 		for item in d.items {
@@ -1714,7 +1748,7 @@ draw_providers :: proc(app: ^App, x, y, rows: int) {
 		}
 		entry(app, x, y + 1 + i, first + i + 1, count, name)
 	}
-	draw_scroll(app, x + RAIL, y + 1, room, first, len(names))
+	draw_scroll(app, .Providers, x, x + RAIL, y + 1, room, first, len(names))
 }
 
 // dialog_hints are the keys that act. over says that there is more than it shows.

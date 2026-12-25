@@ -34,6 +34,8 @@ keys_are_told_however_the_terminal_says_them :: proc(t: ^testing.T) {
 	reads(t, "\x1b[27;2;13~", Key{code = .Enter, mods = {.Shift}})
 	reads(t, "\x1b[<0;6;5M", Mouse{.Press, 5, 4})
 	reads(t, "\x1b[<65;1;1M", Mouse{.Wheel_Down, 0, 0})
+	reads(t, "\x1b[<35;6;5M", Mouse{.Move, 5, 4})
+	reads(t, "\x1b[<66;1;1M", nil)
 	reads(t, "\x1b[200~two\nlines\x1b[201~", Paste("two\nlines"))
 	reads(t, "\x1b]11;rgb:ffff/0000/8080\x1b\\", Ground(Color{255, 0, 128, true}))
 	// Begun, and nothing yet. Only an escape that nothing follows is the key.

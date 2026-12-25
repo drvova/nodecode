@@ -5,15 +5,15 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
-// The alternate screen, pasted text marked as such, clicks and drags told with
-// cell positions, and keys told apart that would arrive as one (kitty's
+// The alternate screen, pasted text marked as such, clicks, drags
+// and where the mouse is told with cell positions, and keys told apart that would arrive as one (kitty's
 // protocol; a terminal without it ignores the request). Last, a question: what
 // the background is. The terminal's own title is put by first, and cleared for
 // a terminal that cannot.
 @(private)
-ENTER :: "\x1b[22;2t\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[>1u\x1b]11;?\x1b\\"
+ENTER :: "\x1b[22;2t\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[>1u\x1b]11;?\x1b\\"
 @(private)
-LEAVE :: "\x1b]2;\x1b\\\x1b[23;2t\x1b[<1u\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?1049l"
+LEAVE :: "\x1b]2;\x1b\\\x1b[23;2t\x1b[<1u\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?1049l"
 
 // Rung, it wakes the loop: news from the link, or a new size.
 @(private)
@@ -85,6 +85,8 @@ Mouse_Kind :: enum {
 	Press,
 	Drag,
 	Release,
+	// With no button down.
+	Move,
 	Wheel_Up,
 	Wheel_Down,
 }
@@ -319,8 +321,13 @@ mouse_of :: proc(body: string, last: u8) -> Input {
 	button := numbers[0]
 	m := Mouse{x = numbers[1] - 1, y = numbers[2] - 1}
 	switch {
+	case button & 64 != 0 && button & 2 != 0:
+		// Sideways.
+		return nil
 	case button & 64 != 0:
 		m.kind = .Wheel_Down if button & 1 != 0 else .Wheel_Up
+	case button & 35 == 35:
+		m.kind = .Move
 	case button & 3 != 0:
 		return nil
 	case last == 'm':
