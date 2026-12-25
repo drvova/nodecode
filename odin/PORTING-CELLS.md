@@ -368,6 +368,20 @@ line is not looked into, as in Lisp.
 
 **The settings are read at each call**, and the rules made again when they changed.
 
+**The stricter modes** are `strict.odin`, and Lisp has none. `commands` asks before every
+command, `changes` before every `nc.write_file` and `nc.edit` too. All that one call does
+is one question. A line passes unasked when it is one plain command that only reads
+(`only_reads`), or was allowed for the session: by its first word and subcommand, by the
+whole line where a shell would part it or fill something in, and for a file by the real
+path of its folder. A command that starts another, `env` or `timeout`, or that has an
+option before its subcommand is remembered whole. The rules go first and ask each time.
+
+Code asks as a whole when it does not show what it runs: a command made as the code
+runs, `core:os` but for a program whose words are there, any package that reaches the
+system, a foreign procedure, and a procedure kept from an earlier call, whose body is
+not at hand. A kept one that is handed on and not called is not seen. A fork counts to
+its session, for the mode and for what is allowed. Both are in memory alone.
+
 ### Differences
 
 - **Patterns are those of `core:text/regex`**: no lookahead, no lookbehind, no back
@@ -398,6 +412,38 @@ line is not looked into, as in Lisp.
   download and an `sh` that are two calls.
 - **There are no rules for the commands of Windows** (`del`, `format`), as in Lisp.
   `nc.sh` runs a POSIX shell there too.
+
+## inspect
+
+`cells/inspect` is not in the Lisp. `/inspect` begins a session apart, which reads one
+change and reports what is wrong with it. Its model has one tool, `inspect`, whose
+`action` is `diff`, `read`, `search` or `report`.
+
+**A reader only reads.** `on_call` refuses it, and any fork of it, every call but its own
+tool's, since the change may be a stranger's and nobody looks on. The tool answers in no
+other session. `read` and `search` go by the real path: nothing outside the repository,
+nothing in `.git` and nothing that git ignores. For a branch or a commit they read the
+files as they are there, and not those on the disk.
+
+**git writes nothing and runs nothing of the config's** (`git.odin`): no external
+difference, text conversion, pager, hook or file monitor, and the index is left as it is.
+New files that git was not told of are part of what is not committed.
+
+**The task** has the difference behind a fence, with a number drawn after it was written.
+Past 60 KB the rest of the files are named, and the reader asks for each. Over 200 files
+or 400 KB nothing is begun, and the person is told to name a part.
+
+**A run is one per repository.** The cell's thread looks at it each second for the row,
+the time and the end. Past `seconds` the tool answers nothing but a report, and once that
+long again went by, at most a minute, the turn is stopped. What was found is kept until
+the next is told, in memory: a restart forgets it.
+
+**`after_turns`** keeps a digest of the repository from the start of a turn, and compares
+it at the end. What an earlier turn did and nobody read, because another came at once, is
+read with the next. The result is a notice and never a prompt. A cell's notice goes to
+every screen, so it names the repository.
+
+There is no setting for the effort: a cell cannot say one for a session that it begins.
 
 ## mcp
 
@@ -433,6 +479,18 @@ goes only to https or this machine. A program that signs in by itself, such as
 `mcp-remote`, prints an address and answers nothing: a call says so after two seconds
 rather than wait, and `/mcp login` works there as well.
 
+**An entry comes from the config, from `/mcp add` or from a project** (`sources.odin`),
+and one of an earlier place hides those of its name. What is added is in
+`odin/data/mcp/servers.json`, with the names of variables and never a value. The
+`.mcp.json` of a project is read as the session's folder asks, 20 servers and 256 KB at
+most. What a person says to one is kept by a digest of the folder and the entry, so
+another text or another folder is asked about anew; one that was changed since it was
+shown is shown first. Until then nothing in it is filled in. Its programs run in the
+folder, go on while the cell does, and are named to the sessions there alone. In such an
+entry `${VAR}` works in the command and the address too, and `${file:...}` in none.
+
+A server that asks the person something, an elicitation, is told that they declined.
+
 It was run against stand-ins only. On Windows it compiles and was not run here.
 
 ### Differences
@@ -442,8 +500,8 @@ It was run against stand-ins only. On Windows it compiles and was not run here.
 - **The settings are at `cells.mcp`**, not at `mcp`. `import` does not bring them.
 - **`/mcp on` and `off` are kept in the data folder**, since a cell cannot write the
   config. They go before `"enabled"` there.
-- **No adding, removing or trying of servers from a screen**, no log view and no catalog
-  of known ones. They are written in the config.
+- **No log view and no catalog** of known servers.
+- **A project's `.mcp.json`** is not read by the Lisp. The old SSE transport is refused.
 - **An event stream must end with its answer.** The host hands over whole answers only,
   so a server that keeps the stream open after it runs into the timeout. Neither is a
   stream for a server's own messages opened, so a change of tools is heard of over HTTP
@@ -461,10 +519,10 @@ It was run against stand-ins only. On Windows it compiles and was not run here.
 that is not a draft gets one turn in a session of its own, which posts one review with a
 rank, p0 to p3, and sets the label `review:pN`. The model has one tool, `prs`, whose
 `action` is `queue`, `show`, `rank` or `prep`. The operator has `/prs`, `/prs poll` and
-`/prs prep N`.
+`/prs prep N`, and `/prs N`, `take`, `answer` and `green` for one at a time.
 
 **It speaks to GitHub's REST API itself**, as the Lisp cell does, with a token that the
-config names by a file or a variable. `gh` is not run. `git` is, by `prep` alone. With
+config names by a file or a variable. `gh` is not run. `git` is, by `prep` and `green`. With
 no repository in `repos`, the default, and no token, nothing is asked and nothing is
 posted. Naming a repository there is what allows reviews: there is no second question.
 
@@ -492,8 +550,31 @@ its own, one at a time, since checks may outlast a command and a tool. The progr
 in a process group, on Windows a job object, that ends whole with its time or the cell.
 They do not find the token in their environment.
 
+**One at a time** (`here.odin`, `read.odin`) is for the session's own folder. Its
+remote `origin` names the repository, if it is on the host that `api` speaks for, and it
+goes before one that is watched wherever none is given. Only `rank` and `prep`, which
+write or run a stranger's code, want a name where another than the folder's is watched.
+Looking at the checkout does not write its index. `/prs N` and `show` read an issue or a
+pull request there without a token, and at most 100 comments, the newest first. What the
+model gets is without control characters, behind the same fence, and says what was left
+out. `show` with `file` has one file's diff. `/prs answer` asks the GraphQL API, as REST
+does not say which threads are resolved, and leaves out a thread that ends with one's own
+word. All requests of a command are to be done within its 30 seconds.
+
+**`/prs green`** (`green.odin`) waits on the cell's own thread: it asks GitHub every 30
+seconds, after ten minutes every minute, and no model works meanwhile. Checks may take 2
+minutes to begin and an hour to end; once one failed, the rest is waited for 5 minutes.
+Then the session gets one prompt with the last 60 lines of at most three jobs' logs,
+behind the fence. GitHub redirects to another host for them, to which `nc.http` does not
+take the token. When the turn is over the cell pushes what it committed, `HEAD` to the
+same branch and never by force, with the person's own sign-in. Before that, and at each
+look, the branch on `origin` must be where it was left. Checks that were cancelled or
+never had a runner are named, not worked on. `green.json` keeps which sessions had one:
+after a restart it does not go on by itself, and a row says so.
+
 ### Differences
 
+- **`/prs N`, `take`, `answer`, `green` and `show` with `file`** are not in the Lisp.
 - **Nothing merges.** Lisp has `(prs:merge N)` for the operator, and `merge_method`.
 - **A pull request's session reads and ranks its own pull request only**, at the head it
   was shown, and once. In Lisp it may name any that the token reaches.

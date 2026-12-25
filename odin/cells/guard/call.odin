@@ -25,6 +25,13 @@ Call :: struct {
 	lines:    []string,
 	// What a question shows of it.
 	shown:    string,
+	// What the strict modes ask about: each command and each file, as far as the
+	// code says it, whether some of it cannot be told, and the code itself.
+	acts:     []Act,
+	unclear:  bool,
+	// The same, of a file alone.
+	unclear_file: bool,
+	code:     string,
 }
 
 Takes :: enum {
@@ -90,6 +97,8 @@ Reader :: struct {
 	texts:    wire.Value,
 	// The last part of each import's path, by the name it has here.
 	imports:  map[string]string,
+	// The whole of it.
+	paths:    map[string]string,
 	// The values a name is given, nil for one that cannot be told.
 	given:    map[string][dynamic]^ast.Expr,
 	commands: [dynamic][]string,
@@ -98,6 +107,11 @@ Reader :: struct {
 	hidden:   bool,
 	// Every string outside of the commands that could be.
 	literals: [dynamic]string,
+	// For the strict modes, as in Call.
+	acts:     [dynamic]Act,
+	unclear, unclear_file: bool,
+	// The nc.write_file and nc.edit that are called where they are named.
+	writers:  map[^ast.Node]bool,
 }
 
 read_code :: proc(run, define: string, texts: wire.Value) -> Call {
@@ -128,6 +142,7 @@ read_code :: proc(run, define: string, texts: wire.Value) -> Call {
 	} else {
 		// The compiler may still read what this parser does not.
 		read_tokens(&r, source)
+		r.unclear = true
 	}
 	if r.hidden {
 		for text in r.literals {
@@ -141,7 +156,7 @@ read_code :: proc(run, define: string, texts: wire.Value) -> Call {
 	write_texts(&b, texts)
 	text := strings.trim_space(strings.to_string(b))
 	shown := strings.join(r.shown[:], "\n") if len(r.shown) > 0 && !r.hidden else text
-	return {r.commands[:], strings.split_lines(text), shown}
+	return {r.commands[:], strings.split_lines(text), shown, r.acts[:], r.unclear || r.hidden, r.unclear_file, text}
 }
 
 @(private)
@@ -172,7 +187,8 @@ name_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 	case ^ast.Import_Decl:
 		path := strings.trim(n.relpath.text, "\"`")
 		last := path[strings.last_index_any(path, ":/") + 1:]
-		r.imports[n.name.text if n.name.text != "" else last] = last
+		name := n.name.text if n.name.text != "" else last
+		r.imports[name], r.paths[name] = last, path
 	case ^ast.Value_Decl:
 		if len(n.values) > 0 {
 			give_all(r, n.names, n.values)
@@ -224,9 +240,12 @@ find_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 	#partial switch n in node.derived {
 	case ^ast.Import_Decl:
 		return nil
+	case ^ast.Foreign_Import_Decl, ^ast.Foreign_Block_Decl:
+		r.unclear = true
 	case ^ast.Call_Expr:
 		starter, starts := called(r, n)
 		if !starts {
+			note_call(r, n)
 			break
 		}
 		told, others := first_argument(n.args, "desc" if starter.takes == .Process else "command")
@@ -243,6 +262,7 @@ find_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 		if _, starts := named(r, n); starts {
 			r.hidden = true
 		}
+		note_selector(r, n)
 	case ^ast.Basic_Lit, ^ast.Binary_Expr:
 		if text, ok := text_of(r, (^ast.Expr)(node)); ok {
 			append(&r.literals, text)
@@ -320,6 +340,7 @@ run_by :: proc(r: ^Reader, takes: Takes, told: ^ast.Expr) -> bool {
 		line := text_of(r, told) or_return
 		append(&r.commands, cut_commands(line))
 		append(&r.shown, line)
+		append(&r.acts, act_of(line))
 		return true
 	case .Process:
 		words := words_of(r, argv_of(r, told)) or_return
@@ -327,11 +348,13 @@ run_by :: proc(r: ^Reader, takes: Takes, told: ^ast.Expr) -> bool {
 		append(&r.shown, line)
 		if script, found := shell_script(words); found {
 			append(&r.commands, cut_commands(script))
+			append(&r.acts, act_of(script))
 		} else {
 			// No shell reads it, so nothing in it parts commands.
 			one := make([]string, 1)
 			one[0] = one_line(line)
 			append(&r.commands, one)
+			append(&r.acts, Act{line = line, words = words})
 		}
 		return true
 	case .Other:

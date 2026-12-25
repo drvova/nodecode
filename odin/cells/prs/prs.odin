@@ -7,6 +7,7 @@ package prs
 import own "declared:prs"
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
@@ -28,6 +29,7 @@ watching: bool
 
 on_start :: proc() {
 	context.allocator = context.temp_allocator
+	load_greens()
 	problem := load_admissions()
 	if watching = problem == nil; !watching {
 		nc.notice(fmt.tprintf("nothing is watched: %s", problem), .Error, key = "watch")
@@ -60,7 +62,7 @@ on_stop :: proc() {
 		sync.atomic_store(halted, true)
 	}, context)
 	for _ in 0 ..< 80 {
-		if sync.atomic_load(&halted) && !sync.atomic_load(&preparing) {
+		if sync.atomic_load(&halted) && !sync.atomic_load(&preparing) && sync.atomic_load(&questions) == 0 {
 			return
 		}
 		time.sleep(50 * time.Millisecond)
@@ -115,6 +117,7 @@ on_turn :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
 	if turn.cell == "prs" {
 		settle(turn.session)
+		own.again(.green)
 	}
 }
 
@@ -135,15 +138,33 @@ prs_show :: proc(call: own.Prs_Show) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	repo, n, _, problem := meant(call.repo.? or_else "", call.number.? or_else 0)
 	said: string
-	if problem == nil {
+	what := JUDGED
+	switch file := call.file.? or_else ""; {
+	case problem != nil:
+	case file != "":
+		said, problem = one_file(repo, n, file)
+	case begun_by(nc.session()) == "prs":
 		said, problem = show(repo, n, TOOL_DIFF)
+	case:
+		if slice.contains(own.settings().repos, repo) {
+			// Its rank and what overlaps it are known there.
+			said, problem = show(repo, n, TOOL_DIFF)
+			if problem == nil {
+				break
+			}
+		}
+		what = OTHERS
+		text, is_pull, wrong := about(repo, n, {body = 4_000, comments = 6_000, diff = 18_000})
+		if problem == nil || wrong == nil && !is_pull {
+			said, problem = text, wrong
+		}
 	}
-	return told(fenced(said), problem)
+	return told(fenced(clean(said), what), problem)
 }
 
 prs_rank :: proc(call: own.Prs_Rank) -> cell.Answer {
 	context.allocator = context.temp_allocator
-	repo, n, head, problem := meant(call.repo.? or_else "", call.number.? or_else 0)
+	repo, n, head, problem := meant(call.repo.? or_else "", call.number.? or_else 0, certain)
 	said: string
 	if problem == nil {
 		said, problem = rank(repo, n, call, head)
@@ -156,7 +177,7 @@ prs_prep :: proc(call: own.Prs_Prep) -> cell.Answer {
 	if by := begun_by(nc.session()); by != "" {
 		return cell.wrong("prep runs a stranger's code, so it is the operator's: this session was begun by the cell %s, and nobody looks on", by)
 	}
-	repo, problem := named(call.repo.? or_else "")
+	repo, problem := certain(call.repo.? or_else "")
 	said: string
 	if problem == nil {
 		said, problem = prepared(repo, call.number)
@@ -187,24 +208,41 @@ placed :: proc(repo: string, n: int) -> (its_repo: string, its_n: int, head: str
 }
 
 // meant is the pull request that a call is about.
-meant :: proc(given: string, number: int) -> (repo: string, n: int, head: string, problem: Problem) {
+meant :: proc(given: string, number: int, name := named) -> (repo: string, n: int, head: string, problem: Problem) {
 	repo, n, head = placed(given, number) or_return
-	repo = named(repo) or_return
+	repo = name(repo) or_return
 	if n == 0 {
 		problem = "it needs the number of a pull request"
 	}
 	return
 }
 
-// named is a repository as it was given, or the one that is watched.
+// named is a repository as it was given, or that of the session's folder, or the
+// one that is watched.
 named :: proc(given: string) -> (repo: string, problem: Problem) {
 	if repo = given; repo == "" {
+		repo = folder_repo(cell.session().folder)
+	}
+	if repo == "" {
 		repo = only_repo() or_return
 	}
 	if !is_repo(repo) {
 		return "", fmt.tprintf("a repository is owner/name, not %q", repo)
 	}
 	return
+}
+
+// certain is `named` for what writes or runs a stranger's code: it does not guess
+// between the folder's repository and one that is watched.
+certain :: proc(given: string) -> (repo: string, problem: Problem) {
+	repos := own.settings().repos
+	if given == "" && len(repos) > 0 {
+		its := folder_repo(cell.session().folder)
+		if its != "" && (len(repos) > 1 || !strings.equal_fold(repos[0], its)) {
+			return "", fmt.tprintf("name the repository, owner/name: %s is this folder's, and watched are %s", its, strings.join(repos, ", "))
+		}
+	}
+	return named(given)
 }
 
 // only_repo is the one that is watched, for who names none.
@@ -251,9 +289,18 @@ command_prs :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	words := strings.fields(args)
 	verb := words[0] if len(words) > 0 else ""
+	if _, _, is_number := target(verb); is_number && len(words) == 1 {
+		return told_of(verb)
+	}
 	switch verb {
 	case "":
 		return state()
+	case "take":
+		return taken(words[1:])
+	case "green":
+		return greening(words[1:])
+	case "answer":
+		return answering(words[1] if len(words) > 1 else "")
 	case "poll":
 		if len(own.settings().repos) == 0 {
 			return UNWATCHED
@@ -268,7 +315,7 @@ command_prs :: proc(args: string) -> cell.Answer {
 		if !is_number || n < 1 || len(words) > 3 {
 			return "/prs prep N [owner/name]"
 		}
-		repo, problem := named(words[2] if len(words) > 2 else "")
+		repo, problem := certain(words[2] if len(words) > 2 else "")
 		if problem == nil {
 			problem = prepare(repo, n, tell = true)
 		}
@@ -277,7 +324,7 @@ command_prs :: proc(args: string) -> cell.Answer {
 		}
 		return fmt.tprintf("%s is being rebased and checked; a notice says when, and /prs prep how it went", key_of(repo, n))
 	}
-	return "/prs shows what the watch saw last\n/prs poll asks GitHub now\n/prs prep N [owner/name] rebases one in a scratch clone and runs the checks there\n/prs prep shows how that went"
+	return "/prs N shows issue or pull request N of this folder's repository, OWNER/REPO#N that of another\n/prs take N [words] gives it to the model to work on\n/prs answer [N] gives it the open review comments on your own pull request\n/prs green [N] has it fix what the checks say until they pass, and pushes; /prs green off ends that\n/prs shows what the watch saw last\n/prs poll asks GitHub now\n/prs prep N [owner/name] rebases one in a scratch clone and runs the checks there\n/prs prep shows how that went"
 }
 
 UNWATCHED :: "no repository is watched: name one in cells.prs.repos of config.jsonc"

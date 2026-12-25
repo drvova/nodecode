@@ -1,0 +1,44 @@
+{
+  "name": "inspect",
+  "description": "Has a fresh session read a change and report what is wrong with it",
+  "settings": {
+    "provider": {"type": "string", "doc": "who reads, with model; without them the session's own does"},
+    "model": {"type": "string", "doc": "a model of that provider"},
+    "seconds": {"type": "integer", "default": 600, "minimum": 1, "doc": "how long one reading may take"},
+    "after_turns": {"type": "boolean", "default": false, "doc": "reads what each turn changed as it ends, and tells P0 and P1 only; it costs a second reading of every change"}
+  },
+  "commands": {"inspect": "has a fresh session look for faults in what is not committed, or in a branch, a commit or a path; fix [1 3] gives what it found to the model, last shows it, stop ends it"},
+  "tools": {
+    "inspect": {
+      "description": "Only for a session that /inspect began, to read the change it is given and to report on it.",
+      "actions": {
+        "diff": {
+          "file": {"type": "string", "description": "one file's difference; without it, the list of the files"},
+          "from": {"type": "integer", "minimum": 1, "description": "the line of it to go on from"}
+        },
+        "read": {
+          "file": {"type": "string", "required": true, "description": "a file of the repository, as the change leaves it"},
+          "from": {"type": "integer", "minimum": 1, "description": "the first line"},
+          "to": {"type": "integer", "minimum": 1, "description": "the last line"}
+        },
+        "search": {
+          "pattern": {"type": "string", "minLength": 1, "required": true, "description": "an extended regular expression"},
+          "path": {"type": "string", "description": "a folder or a file to look in"}
+        },
+        "report": {
+          "findings": {"type": "array", "required": true, "description": "at most 20; none is a good answer", "items": {"type": "object", "properties": {
+            "file": {"type": "string", "minLength": 1},
+            "line": {"type": "integer", "minimum": 1},
+            "wrong": {"type": "string", "minLength": 1, "description": "what is wrong, in one sentence"},
+            "shows": {"type": "string", "minLength": 1, "description": "how it shows: the input or state, and the wrong result"},
+            "level": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
+            "sure": {"type": "string", "enum": ["high", "medium", "low"]}
+          }, "required": ["file", "line", "wrong", "shows", "level", "sure"], "additionalProperties": false}},
+          "verdict": {"type": "string", "minLength": 1, "required": true, "description": "one line on the whole"}
+        }
+      }
+    }
+  },
+  "on": ["stop", "call", "turn", "news"],
+  "every": {"look": "1s"}
+}

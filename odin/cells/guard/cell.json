@@ -1,6 +1,6 @@
 {
   "name": "guard",
-  "description": "Refuses risky shell commands before they run",
+  "description": "Refuses risky shell commands before they run, or asks you before each",
   "settings": {
     "deny": {
       "type": "array",
@@ -18,9 +18,11 @@
       }
     },
     "allow": {"type": "array", "items": {"type": "string"}, "default": [], "doc": "patterns whose matching text no rule refuses"},
+    "mode": {"type": "string", "enum": ["risky", "commands", "changes"], "default": "risky", "doc": "what is stopped: the risky list alone, or you are asked before every command too, or before every command and every file written"},
+    "folders": {"type": "array", "items": {"type": "string"}, "default": [], "doc": "folders of your own, in which the mode is risky"},
     "ask": {"type": "boolean", "default": false, "doc": "ask Allow once or Deny before refusing; refuse at once when nobody is there to answer"},
     "ask_seconds": {"type": "integer", "default": 120, "doc": "how long a question waits for an answer"}
   },
-  "commands": {"guard": "the rules that stop a command, and whether you are asked"},
+  "commands": {"guard": "its mode, its rules and what you allowed; ask risky|commands|changes sets the mode here, forget takes back what you allowed"},
   "on": ["start", "call"]
 }

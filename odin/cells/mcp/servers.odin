@@ -13,10 +13,13 @@ import "nodecode:files"
 import "nodecode:wire"
 
 State :: enum {
-	// Turned off in the config, or by the operator here.
+	// Turned off in its entry, or by the operator here.
 	Off,
-	// Its entry in the config is wrong; problem says how.
+	// Its entry is wrong; problem says how.
 	Refused,
+	// A project brings it, and the person did not allow it yet, or never will.
+	Not_Allowed,
+	Denied,
 	// Its tools are known from an earlier time. The first call starts it.
 	Idle,
 	Connecting,
@@ -28,7 +31,7 @@ State :: enum {
 }
 
 Server :: struct {
-	// Fixed: another entry in the config makes another Server.
+	// Fixed: another entry makes another Server.
 	spec:                   Spec,
 	source:                 string,
 
@@ -72,27 +75,26 @@ names_of :: proc(value: wire.Value) -> []string {
 	return names[:]
 }
 
-// read_config has the servers be those of the settings as they are now. One
-// whose entry did not change goes on.
+// read_config has the servers be those of the settings, of what was added and of
+// the project that asks, as they are now. One whose entry did not change goes on,
+// and so do those of other projects.
 read_config :: proc(settings: own.Settings) {
 	context.allocator = context.temp_allocator
 	sync.guard(&reading)
-	names := names_of(settings.servers)
-	sources := make([]string, len(names))
-	wanted := make([]^Server, len(names))
-	for name, i in names {
-		b := strings.builder_make()
-		wire.encode(&b, wire.at(settings.servers, name))
-		fmt.sbprint(&b, settings.lazy, settings.inherit_env_allowlist)
-		sources[i] = strings.to_string(b)
+	found := entries(settings.servers)
+	sources := make([]string, len(found))
+	wanted := make([]^Server, len(found))
+	for e, i in found {
+		said := e.said if e.said != "told" else ""
+		sources[i] = fmt.tprint(text_of(e.value), settings.lazy, settings.inherit_env_allowlist, e.origin, e.digest, said)
 		// Who else writes servers holds reading too.
 		for s in servers {
-			if s.spec.name == name && s.source == sources[i] {
+			if s.spec.name == e.name && s.source == sources[i] {
 				wanted[i] = s
 			}
 		}
 	}
-	switches := read_switches()
+	switches := read_kept(SWITCHES)
 	for &s, i in wanted {
 		if s != nil {
 			continue
@@ -100,17 +102,16 @@ read_config :: proc(settings: own.Settings) {
 		context.allocator = runtime.heap_allocator()
 		s = new(Server)
 		s.source = strings.clone(sources[i])
-		b := strings.builder_make()
-		wire.encode(&b, wire.at(settings.servers, names[i]))
-		entry, _ := wire.parse(strings.to_string(b))
-		s.spec = spec_of(strings.clone(names[i]), entry, settings.lazy)
+		s.spec = read_entry(found[i], settings.lazy)
 		inherited := make([]string, len(settings.inherit_env_allowlist))
 		for name, at in settings.inherit_env_allowlist {
 			inherited[at] = strings.clone(name)
 		}
 		s.spec.inherited = inherited
-		on, switched := wire.at(switches, names[i]).(bool)
+		on, switched := wire.at(switches, s.spec.file).(bool)
 		switch {
+		case s.spec.origin == .Project && found[i].said != "allowed":
+			s.state = .Denied if found[i].said == "denied" else .Not_Allowed
 		case s.spec.problem != "":
 			s.state, s.problem = .Refused, strings.clone(s.spec.problem)
 		case !(on if switched else s.spec.enabled):
@@ -122,15 +123,19 @@ read_config :: proc(settings: own.Settings) {
 	}
 
 	sync.guard(&lock)
+	all := make([dynamic]^Server)
+	append(&all, ..wanted)
 	for s in servers {
-		if !slice.contains(wanted, s) {
+		if s.spec.origin == .Project && s.spec.project != asking.project {
+			append(&all, s)
+		} else if !slice.contains(wanted, s) {
 			put_away(end(s))
 			s.state = .Off
 		}
 	}
 	servers.allocator = runtime.heap_allocator()
 	clear(&servers)
-	for s in wanted {
+	for s in all {
 		append(&servers, s)
 		if s.state == .Idle && (len(s.tools) == 0 || !s.spec.lazy) {
 			begin(s)
@@ -138,17 +143,66 @@ read_config :: proc(settings: own.Settings) {
 	}
 }
 
+// read_entry is an entry on the heap. Nothing is filled into one that a person
+// did not allow: it only says what it asks for.
+@(private = "file")
+read_entry :: proc(e: Entry, lazy: bool) -> (s: Spec) {
+	name := strings.clone(e.name)
+	value := e.value
+	problem: Maybe(string)
+	switch {
+	case e.origin != .Project:
+	case e.said != "allowed":
+		s.name = name
+	case:
+		context.allocator = context.temp_allocator
+		value, problem = filled(value)
+	}
+	if problem != nil {
+		s.name, s.problem = name, strings.clone(problem.?)
+	} else if s.name == "" {
+		entry, _ := wire.parse(strings.clone(text_of(value)))
+		s = spec_of(name, entry, lazy)
+	}
+	s.origin, s.file = e.origin, name
+	if e.origin == .Project {
+		s.project = strings.clone(asking.project)
+		s.digest, s.asks = strings.clone(e.digest), strings.clone(asks(e.value))
+		// No name has a dot.
+		s.file = fmt.aprintf("%s.%s", name, digest_of(asking.project, "", "")[:12])
+	}
+	return
+}
+
+// serves_here says whether a server is one for who asks: that of a project serves in
+// its folder alone.
+serves_here :: proc(s: ^Server) -> bool {
+	return s.spec.origin != .Project || s.spec.project == asking.project
+}
+
+// is_held says that a server cannot be called whatever is tried.
+is_held :: proc(s: ^Server) -> bool {
+	#partial switch s.state {
+	case .Off, .Refused, .Not_Allowed, .Denied:
+		return true
+	}
+	return false
+}
+
 // find_server is the one of a name. The caller holds the lock.
 find_server :: proc(name: string) -> (s: ^Server, problem: Maybe(string)) {
 	names := make([dynamic]string, context.temp_allocator)
 	for each in servers {
+		if !serves_here(each) {
+			continue
+		}
 		if each.spec.name == name {
 			return each, nil
 		}
 		append(&names, each.spec.name)
 	}
 	if len(names) == 0 {
-		return nil, "no MCP server is configured; the operator puts them under cells.mcp.servers in config.jsonc"
+		return nil, "no MCP server is configured; the operator adds one with /mcp add"
 	}
 	return nil, fmt.tprintf("there is no MCP server %q; there is %s", name, strings.join(names[:], ", ", context.temp_allocator))
 }
@@ -366,7 +420,9 @@ reached :: proc(name: string, until: time.Tick) -> (s: ^Server, c: ^Connection, 
 		case .Off:
 			return nil, nil, fmt.tprintf("%s is turned off; the operator turns it on with /mcp on %s", name, name)
 		case .Refused:
-			return nil, nil, fmt.tprintf("the entry of %s in config.jsonc is wrong: %s", name, s.problem)
+			return nil, nil, fmt.tprintf("the entry of %s in %s is wrong: %s", name, WRITTEN_IN[s.spec.origin], s.problem)
+		case .Not_Allowed, .Denied:
+			return nil, nil, fmt.tprintf("%s comes with this project and is not allowed; the operator allows it with /mcp allow %s", name, name)
 		case .Ready:
 			c = s.connection
 			if sign_in_stands(c) {
@@ -519,12 +575,12 @@ keep_catalog :: proc(s: Spec, tools: []Tool, instructions: string) {
 	}
 	strings.write_string(&b, "]}")
 	// Without it the next start connects the server, which is no harm.
-	_ = write_private(fmt.tprintf("%s/%s.tools.json", folder, s.name), strings.to_string(b))
+	_ = write_private(fmt.tprintf("%s/%s.tools.json", folder, s.file), strings.to_string(b))
 }
 
 @(private = "file")
 kept_catalog :: proc(s: Spec) -> (tools: []Tool, instructions: string) {
-	data, err := os.read_entire_file(fmt.tprintf("%s/%s.tools.json", folder, s.name), context.allocator)
+	data, err := os.read_entire_file(fmt.tprintf("%s/%s.tools.json", folder, s.file), context.allocator)
 	if err != nil {
 		return
 	}
@@ -556,20 +612,6 @@ write_private :: proc(path, text: string) -> os.Error {
 	return err
 }
 
-// The operator's /mcp on and off, which go before what the config says.
-
-@(private = "file")
-switches_file :: proc() -> string {
-	return fmt.tprintf("%s/switched.json", folder)
-}
-
-@(private = "file")
-read_switches :: proc() -> wire.Value {
-	data, _ := os.read_entire_file(switches_file(), context.temp_allocator)
-	value, _ := wire.parse(string(data), allocator = context.temp_allocator)
-	return value
-}
-
 turn :: proc(name: string, on: bool) -> string {
 	sync.guard(&reading)
 	s: ^Server
@@ -579,23 +621,12 @@ turn :: proc(name: string, on: bool) -> string {
 		if s, problem = find_server(name); problem != nil {
 			return problem.?
 		}
-		if s.state == .Refused {
-			return fmt.tprintf("the entry of %s in config.jsonc is wrong: %s", name, s.problem)
+		if is_held(s) && s.state != .Off {
+			return line_of(s)
 		}
 	}
-	switches := read_switches()
-	b := strings.builder_make(context.temp_allocator)
-	strings.write_byte(&b, '{')
-	for other in names_of(switches) {
-		if other != name {
-			wire.member(&b, other)
-			wire.encode(&b, wire.at(switches, other))
-		}
-	}
-	wire.raw_member(&b, name, "true" if on else "false")
-	strings.write_byte(&b, '}')
-	if err := write_private(switches_file(), strings.to_string(b)); err != nil {
-		return fmt.tprintf("%s cannot be written: %v", switches_file(), err)
+	if problem = write_kept(SWITCHES, with(read_kept(SWITCHES), s.spec.file, on)); problem != nil {
+		return problem.?
 	}
 	sync.guard(&lock)
 	if !on {

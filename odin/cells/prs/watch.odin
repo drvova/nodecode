@@ -84,13 +84,18 @@ put_admission :: proc(a: Admission) {
 
 // settle frees the place of a session's turn.
 settle :: proc(session: string) {
+	found := false
 	{
 		sync.guard(&lock)
 		for _, &each in admissions {
 			if each.session == session {
-				each.open = false
+				each.open, found = false, true
 			}
 		}
+	}
+	if !found {
+		// A turn of /prs green, in a person's own session.
+		return
 	}
 	// It is only for the next start, which looks for itself when this is lost.
 	save_admissions()

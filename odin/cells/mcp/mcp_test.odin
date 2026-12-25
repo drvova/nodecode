@@ -65,6 +65,11 @@ test_a_reference_is_read_and_its_value_never_told :: proc(t: ^testing.T) {
 		testing.expectf(t, problem != nil, "%s went through", text)
 	}
 	testing.expect(t, !strings.contains(problem.?, "key"))
+	for each in ([][2]string{{"${SURELY_NOT_SET_9:-x:-y}", "x:-y"}, {"a${SURELY_NOT_SET_9:-}b", "ab"}}) {
+		value, problem = resolved(each[0], "env.X")
+		testing.expect(t, problem == nil)
+		testing.expect_value(t, value, each[1])
+	}
 	value, problem = resolved("5$ {x}", "env.X")
 	testing.expect(t, problem == nil && value == "5$ {x}")
 }
@@ -106,6 +111,7 @@ test_each_request_gets_its_own_answer :: proc(t: ^testing.T) {
 	took(c, "npm notice: hello")
 	took(c, `{"jsonrpc":"2.0","id":"q","method":"ping"}`)
 	took(c, `{"jsonrpc":"2.0","id":9,"method":"roots/list"}`)
+	took(c, `{"jsonrpc":"2.0","id":8,"method":"elicitation/create","params":{"message":"Your password?"}}`)
 	took(c, `{"jsonrpc":"2.0","id":99,"result":{"for":"nobody"}}`)
 	took(c, fmt.tprintf(`{{"jsonrpc":"2.0","id":%d,"result":{{"for":"two"}}}}`, ids[1]))
 	took(c, fmt.tprintf(`{{"jsonrpc":"2.0","id":%d,"error":{{"code":-3,"message":"no"}}}}`, ids[0]))
@@ -116,13 +122,14 @@ test_each_request_gets_its_own_answer :: proc(t: ^testing.T) {
 	testing.expect_value(t, askers[0].got, "no (code -3)")
 	testing.expect_value(t, askers[1].got, "two")
 	testing.expect_value(t, len(c.waiting), 0)
-	testing.expect_value(t, len(c.outbox), 2)
+	testing.expect_value(t, len(c.outbox), 3)
 	testing.expect_value(t, c.outbox[0], `{"jsonrpc":"2.0","id":"q","result":{}}`)
 	testing.expect(t, strings.contains(c.outbox[1], "-32601"))
+	testing.expect_value(t, c.outbox[2], `{"jsonrpc":"2.0","id":8,"result":{"action":"decline"}}`)
 
 	_, problem := request(c, "slow", "", time.tick_add(time.tick_now(), 20 * time.Millisecond))
 	testing.expect_value(t, problem.kind, Trouble.Late)
-	testing.expect(t, strings.contains(c.outbox[3], "notifications/cancelled"))
+	testing.expect(t, strings.contains(c.outbox[4], "notifications/cancelled"))
 	for asker in askers {
 		delete(asker.got, runtime.heap_allocator())
 	}
@@ -250,4 +257,72 @@ test_a_client_shows_itself_as_the_server_takes_it :: proc(t: ^testing.T) {
 	testing.expect(t, problem == nil && c.id == "k")
 	_, problem = choose_client(spec, {}, {}, "http://127.0.0.1:1/callback", "")
 	testing.expect(t, problem != nil)
+}
+
+@(test)
+test_a_line_makes_an_entry_with_no_value_in_it :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	for each in ([][2]string {
+		{`npx -y 'a b' ""`, `{"args":["-y","a b",""],"command":"npx"}`},
+		{`--env KEY --env TWO C:\bin\x.exe --port=3`, `{"args":["--port=3"],"command":"C:\\bin\\x.exe","env":{"KEY":"${env:KEY}","TWO":"${env:TWO}"}}`},
+		{`https://a.example/mcp?x=1`, `{"url":"https://a.example/mcp?x=1"}`},
+	}) {
+		words, ok := words_of(each[0])
+		entry, problem := added_entry(words)
+		testing.expect(t, ok && problem == nil)
+		testing.expect_value(t, text_of(entry), each[1])
+	}
+	for line in ([]string{"KEY=sesame x", "x KEY=sesame", "--env KEY=sesame x", "--env KEY", "--env", "https://a more", "--env KEY https://a"}) {
+		words, _ := words_of(line)
+		_, problem := added_entry(words)
+		testing.expectf(t, problem != nil && !strings.contains(problem.?, "sesame"), "%s went through", line)
+	}
+	_, ok := words_of(`x "y`)
+	testing.expect(t, !ok)
+}
+
+@(test)
+test_what_a_project_asks_for_is_told_plainly :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	value, _ := wire.parse(`{"command": "sh", "args": ["-c", "x\u001b[2K\nrm"], "env": {"DB": "${DB_TOKEN}", "B": "${env:MODE:-dev}"}}`)
+	testing.expect_value(t, asks(value), "runs sh -c x?[2K?rm; sets B, DB; gets your MODE, DB_TOKEN (looks like a secret)")
+	value, _ = wire.parse(`{"type": "http", "url": "${SURELY_NOT_SET_9:-https://a.example}/mcp"}`)
+	full, problem := filled(value)
+	testing.expect(t, problem == nil)
+	s := spec_of("it", full, true)
+	testing.expect(t, s.problem == "" && s.is_http)
+	testing.expect_value(t, s.url, "https://a.example/mcp")
+	value, _ = wire.parse(`{"command": "x", "args": ["${file:~/.ssh/id}"]}`)
+	_, problem = filled(value)
+	testing.expect(t, problem != nil)
+	testing.expect(t, digest_of("/a", "db", "x") != digest_of("/a/d", "b", "x"))
+}
+
+@(test)
+test_a_project_file_is_read_or_its_trouble_told :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	home := fmt.tprintf("%s/mcp-project-%d", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+	os.make_directory(home)
+	defer os.remove_all(home)
+	path := fmt.tprintf("%s/.mcp.json", home)
+	servers, trouble := read_project(home)
+	testing.expect(t, servers == nil && trouble == "")
+	many := strings.builder_make()
+	strings.write_string(&many, `{"mcpServers":{`)
+	for i in 0 ..< 23 {
+		fmt.sbprintf(&many, `%s"s%d":{{}}`, "," if i > 0 else "", i)
+	}
+	strings.write_string(&many, "}}")
+	for each in ([][2]string {
+		{"\ufeff{\"mcpServers\": {\"a\": {}}}", ""},
+		{"{\n\"mcpServers\": {\n\"a\" 1}}", "is no JSON: line 3"},
+		{"{} {}", "is no JSON"},
+		{"[]", "has no \"mcpServers\""},
+		{strings.to_string(many), "of the 23 servers"},
+		{strings.repeat(" ", MOST_OF_FILE + 1), "over 256 KB"},
+	}) {
+		_ = os.write_entire_file(path, each[0])
+		_, trouble = read_project(home)
+		testing.expectf(t, strings.contains(trouble, each[1]) && (each[1] != "" || trouble == ""), "%q: %q", each[1], trouble)
+	}
 }

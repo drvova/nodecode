@@ -1,6 +1,6 @@
 # The cells that come with nodecode
 
-Thirteen cells are in the program and off until you turn one on, with `/cells NAME on` in
+Fourteen cells are in the program and off until you turn one on, with `/cells NAME on` in
 a session or `nodecode-odin cells NAME on` in a shell. `/cells` lists them, and
 `/cells NAME off` turns one off again. Settings are in `~/.nodecode/config.jsonc` under
 `cells.NAME`. A cell that is turned on is written to `~/.nodecode/odin/cells/NAME`, where
@@ -107,6 +107,40 @@ cells guard on`; `/guard` lists its rules. Your own go in the config:
   "allow": ["^sudo systemctl restart caddy$"] } } }
 ```
 
+It can ask you more often. `/guard ask commands` asks before every command, `/guard ask
+changes` before every command and every file that is written, `/guard ask risky` is the
+list alone; `"mode"` in the config sets it for all sessions, and `"folders": ["~/work"]`
+names folders where it stays `risky`.
+
+- What only reads passes unasked: `ls`, `rg`, `git status`, `git diff` and the like.
+- `Allow for this session` remembers a command by its first two words, `go test`, and a
+  file by its folder. A command with `;`, `&&`, `|` or `>` is remembered as it stands,
+  and one that a rule stops asks each time.
+- `/guard` shows what you allowed, `/guard forget` takes it back, and a restart does too.
+- Where nobody can answer, nothing that would be asked about runs.
+
+It helps against mistakes and is no wall: whoever wants past it, gets past it.
+
+## inspect
+
+**inspect** has a fresh session, which knows nothing of yours, read a change and tell what
+is wrong with it. Turn it on with `/cells inspect on`.
+
+- `/inspect` reads what is not committed, or else what your branch has that the default
+  branch does not. `/inspect NAME` reads a branch, a commit or a path. Words after that
+  direct it: `/inspect src the parser alone`. The word `security` has it look at input,
+  paths, commands and secrets.
+- What it finds comes as a list, P0 (breaks or leaks now) to P3 (small). `/inspect last`
+  tells how each shows, and how sure it is.
+- `/inspect fix` gives the list to your model, which checks each before it changes
+  anything; `/inspect fix 1 3` gives only those. Before that your model hears nothing.
+- `/inspect stop` ends it.
+
+The session that reads can run no command and write no file. It sees the files of the
+repository, without those that git ignores. It costs one reading of the change by the
+model that you use, or by `cells.inspect.provider` and `model`. With `"after_turns": true`
+each turn that changed files is read as it ends, and only P0 and P1 are told.
+
 ## mcp
 
 **mcp** gives the model the tools of MCP servers, programs or addresses. `nodecode-odin
@@ -121,20 +155,45 @@ cells mcp on` turns it on; the servers are in `config.jsonc`:
 `/mcp` tells how they stand, and `/mcp on`, `off`, `restart`, `tools`, `login` or
 `logout NAME` acts on one. `login` opens a browser. **A server's program runs as you.**
 
+`/mcp add NAME COMMAND WORDS` or `/mcp add NAME https://...` adds one without the
+config, and `/mcp remove NAME` takes it out. A secret does not go in that line, which is
+kept in the log: `/mcp add tracker --env TRACKER_KEY npx -y tracker-mcp` takes it from
+the environment that nodecode was started in, each time.
+
+A repository may bring its own in a `.mcp.json` at its top. Nothing of it is started
+before you allow it, for it runs programs. `/mcp` shows what each would run and which of
+your variables it is given; `/mcp allow NAME` holds in that folder, for the entry as it
+is written now, and `/mcp deny NAME` silences it. It serves the sessions in that folder.
+
 ## prs
 
 **prs** reviews the pull requests of GitHub repositories. Each push to somebody else's
 ready pull request gets one turn, which posts one review, a comment and never an
 approval, and labels it `review:p0` (merge now) to `review:p3`. It posts as you, without
 asking, for the repositories that you name. It may close one as a duplicate, as done
-already, or as not reproducible, with a citation that it checks first. It never pushes
-or merges.
+already, or as not reproducible, with a citation that it checks first. This watch never
+pushes, and nothing merges.
 
     "cells": {"prs": {"repos": ["owner/name"], "token_file": "~/.keys/github", "checks": ["make test"]}}
 
 `gh auth token > ~/.keys/github` writes the token. `nodecode-odin cells prs on` turns it
 on. `/prs` lists what it saw, `/prs poll` asks GitHub now, and `/prs prep N` rebases one
 in a scratch clone and runs your checks there, which needs `git` and runs its code.
+
+It also helps with one issue or pull request at a time, in the repository that the
+session's folder is a clone of. Nothing has to be watched for that, and what is public
+needs no token. `OWNER/REPO#N` names one elsewhere.
+
+- `/prs N` shows it: its text, and for a pull request the checks and what reviewers said.
+- `/prs take N [words]` gives that to the model to work on.
+- `/prs answer [N]` gives it the open review comments on your own pull request, without
+  N that of the branch that is checked out. It changes what is right and drafts an
+  answer to the rest. It posts nothing.
+- `/prs green [N]` works on your own pull request until its checks pass. When some fail,
+  the model gets the ends of their logs, fixes the cause and commits, and the cell pushes
+  to `origin`, at most 5 times. It asks before it begins, never pushes by force or to the
+  default branch, and stops when somebody else pushes or the same failure comes back.
+  Waiting costs no model. `/prs green off` ends it.
 
 ## qa
 

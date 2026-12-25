@@ -6,7 +6,7 @@
     "inherit_env_allowlist": {"type": "array", "items": {"type": "string"}, "doc": "the variables a program gets from nodecode, in place of PATH, HOME and their like"},
     "lazy": {"type": "boolean", "default": true, "doc": "start a server at its first call once its tools are known, not with nodecode"}
   },
-  "commands": {"mcp": "the MCP servers and how they stand; on, off, restart, tools, login or logout NAME"},
+  "commands": {"mcp": "the MCP servers and how they stand; add, remove, on, off, restart, tools, login, logout, allow or deny NAME"},
   "tools": {
     "mcp": {
       "description": "Uses the operator's MCP servers, which the system prompt names with their tools. call runs a tool. list gives a server's own instructions and its tools' schemas: read it before the first call to a server; without a server it tells how all stand. restart reconnects one. After an ERROR that says a server is down or needs a sign-in, tell the operator instead of trying again.",

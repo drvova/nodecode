@@ -44,19 +44,20 @@ words_of :: proc(words: []string) -> [^]cstring {
 	return raw_data(list)
 }
 
-child_start :: proc(argv, environment: []string, log: string) -> (c: Child, problem: Maybe(string)) {
+child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: Child, problem: Maybe(string)) {
 	folders := ""
 	for each in environment {
 		if strings.has_prefix(each, "PATH=") {
 			folders = each[len("PATH="):]
 		}
 	}
-	program := program_of(argv[0], folders)
+	program := program_of(fmt.tprintf("%s/%s", dir, argv[0]) if dir != "" && strings.contains_rune(argv[0], '/') && !os.is_absolute_path(argv[0]) else argv[0], folders)
 	if program == "" {
 		return {}, fmt.tprintf("there is no program %s", argv[0])
 	}
 	path := strings.clone_to_cstring(program, context.temp_allocator)
 	words, variables := words_of(argv), words_of(environment)
+	at := strings.clone_to_cstring(dir if dir != "" else ".", context.temp_allocator)
 	errors := posix.open(strings.clone_to_cstring(log, context.temp_allocator), {.WRONLY, .APPEND, .CREAT, .CLOEXEC}, posix.mode_t{.IRUSR, .IWUSR})
 	if errors == -1 {
 		return {}, fmt.tprintf("%s cannot be written: %s", log, posix.strerror())
@@ -81,6 +82,7 @@ child_start :: proc(argv, environment: []string, log: string) -> (c: Child, prob
 		posix.dup2(errors, posix.STDERR_FILENO)
 		// Not every descriptor of the host's closes by itself.
 		linux.syscall(linux.SYS_close_range, uintptr(3), uintptr(max(u32)), uintptr(0))
+		posix.chdir(at)
 		posix.execve(path, words, variables)
 		message := "it cannot be run\n"
 		posix.write(posix.STDERR_FILENO, raw_data(message), len(message))

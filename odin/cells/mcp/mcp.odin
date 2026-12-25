@@ -42,26 +42,43 @@ on_stop :: proc() {
 // interrupts, and it must not have the lock then. What is parked keeps its
 // memory, the temporary too, so a job may point into it.
 Job :: struct($T: typeid) {
-	settings: own.Settings,
+	asking:   Asking,
 	given:    T,
 	work:     proc(given: T) -> cell.Answer,
-	// Its text is on the heap.
+	// Its text is on the heap, and what there is to tell beside it.
 	answer:   cell.Answer,
+	news:     []string,
 	over:     sync.Sema,
 }
 
-// aside has the servers be those of the config, and does a job.
+// aside has the servers be those there are for the session that asks, and does a
+// job.
 @(private = "file")
 aside :: proc(given: $T, work: proc(given: T) -> cell.Answer) -> cell.Answer {
-	job := Job(T){settings = own.settings(), given = given, work = work}
+	from := cell.session()
+	job := Job(T) {
+		asking = {project = project_of(from.folder), attended = from.cell == "" && !from.apart && !from.room, settings = own.settings()},
+		given = given,
+		work = work,
+	}
 	spawn(&job, proc(data: rawptr) {
 		job := (^Job(T))(data)
 		context.allocator = context.temp_allocator
-		read_config(job.settings)
+		asking = job.asking
+		read_config(asking.settings)
 		job.answer = moved(job.work(job.given), runtime.heap_allocator())
+		job.news = make([]string, len(asking.news), runtime.heap_allocator())
+		for each, i in asking.news {
+			job.news[i] = strings.clone(each.text, runtime.heap_allocator())
+		}
 		sync.sema_post(&job.over)
 	})
 	sync.sema_wait(&job.over)
+	for text in job.news {
+		nc.notice(text)
+		delete(text, runtime.heap_allocator())
+	}
+	delete(job.news, runtime.heap_allocator())
 	defer switch said in job.answer {
 	case string:
 		delete(said, runtime.heap_allocator())
@@ -103,13 +120,22 @@ mcp_restart :: proc(call: own.Mcp_Restart) -> cell.Answer {
 }
 
 command_mcp :: proc(args: string) -> cell.Answer {
-	USAGE :: "/mcp tells how the servers stand; /mcp on, off, restart, tools, login or logout NAME"
+	USAGE :: "/mcp tells how the servers stand; /mcp on, off, restart, tools, login or logout NAME; " + ADD_USAGE + "; /mcp remove NAME; /mcp allow or deny NAME for one that a project brings"
 	words := strings.fields(args, context.temp_allocator)
 	if len(words) == 0 {
 		return aside(words, proc(words: []string) -> cell.Answer {return status()})
 	}
 	switch words[0] {
-	case "on", "off", "restart", "tools", "login", "logout":
+	case "add":
+		whole, ok := words_of(args)
+		if !ok {
+			return "a quote in that is not closed"
+		}
+		if len(whole) < 3 {
+			return ADD_USAGE
+		}
+		return aside(whole, proc(words: []string) -> cell.Answer {return add(words[1], words[2:])})
+	case "on", "off", "restart", "tools", "login", "logout", "remove", "allow", "deny":
 	case:
 		return USAGE
 	}
@@ -127,6 +153,10 @@ command_mcp :: proc(args: string) -> cell.Answer {
 			return login(name, words[2] if len(words) == 3 else "")
 		case "logout":
 			return logout(name)
+		case "remove":
+			return remove(name)
+		case "allow", "deny":
+			return permit(name, words[0] == "allow")
 		}
 		return turn(name, words[0] == "on")
 	})
@@ -140,7 +170,7 @@ MOST_NAMES :: 2400
 on_prompt :: proc(prompt: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, prompt)
-	list := roll()
+	list, _ := aside(0, proc(_: int) -> cell.Answer {return roll()}).(string)
 	if list != "" {
 		strings.write_string(&b, "\n\n# MCP servers\nTheir tools are called with the mcp tool. Before the first call to a server read its schemas and instructions with the action list.\n")
 		strings.write_string(&b, list)
@@ -153,7 +183,7 @@ roll :: proc() -> string {
 	b := strings.builder_make(context.temp_allocator)
 	room := MOST_NAMES
 	for s in servers {
-		if s.state == .Off || s.state == .Refused {
+		if is_held(s) || !serves_here(s) {
 			continue
 		}
 		line := strings.builder_make(context.temp_allocator)
@@ -237,7 +267,7 @@ restart :: proc(name: string) -> cell.Answer {
 		if problem != nil {
 			return cell.Problem{problem.?}
 		}
-		if s.state == .Off || s.state == .Refused {
+		if is_held(s) {
 			return cell.Problem{line_of(s)}
 		}
 		begin(s)
@@ -275,7 +305,11 @@ line_of :: proc(s: ^Server) -> string {
 	case .Off:
 		how = "off"
 	case .Refused:
-		how = fmt.tprintf("its entry in config.jsonc is wrong: %s", s.problem)
+		how = fmt.tprintf("its entry in %s is wrong: %s", WRITTEN_IN[s.spec.origin], s.problem)
+	case .Not_Allowed:
+		return fmt.tprintf("%s: not allowed yet. It %s. /mcp allow %s starts it", s.spec.name, s.spec.asks, s.spec.name)
+	case .Denied:
+		return fmt.tprintf("%s: silenced in this project; /mcp allow %s starts it after all", s.spec.name, s.spec.name)
 	case .Idle:
 		how = fmt.tprintf("%s; its first call starts it", count)
 	case .Connecting:
@@ -288,17 +322,19 @@ line_of :: proc(s: ^Server) -> string {
 		how = fmt.tprintf("down: %s", s.problem)
 	}
 	reach := shown(s.spec.url) if s.spec.is_http else s.spec.command
-	return fmt.tprintf("%s%s: %s", s.spec.name, fmt.tprintf(" (%s)", reach) if s.state != .Refused else "", how)
+	return fmt.tprintf("%s%s: %s", s.spec.name, fmt.tprintf(" (%s%s)", reach, ", of this project" if s.spec.origin == .Project else "") if s.state != .Refused else "", how)
 }
 
 status :: proc() -> string {
 	sync.guard(&lock)
 	b := strings.builder_make(context.temp_allocator)
 	for s in servers {
-		fmt.sbprintf(&b, "%s\n", line_of(s))
+		if serves_here(s) {
+			fmt.sbprintf(&b, "%s\n", line_of(s))
+		}
 	}
-	if len(servers) == 0 {
-		return "no MCP server is configured. In config.jsonc, under \"cells\": {\"mcp\": {\"servers\": {\"NAME\": {\"command\": \"npx\", \"args\": [\"-y\", \"PACKAGE\"]}, \"OTHER\": {\"url\": \"https://...\"}}}}"
+	if strings.builder_len(b) == 0 {
+		return "no MCP server is configured. " + ADD_USAGE + ". Or in config.jsonc, under \"cells\": {\"mcp\": {\"servers\": {\"NAME\": {\"command\": \"npx\", \"args\": [\"-y\", \"PACKAGE\"]}, \"OTHER\": {\"url\": \"https://...\"}}}}"
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
 }
