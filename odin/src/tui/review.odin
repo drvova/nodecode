@@ -155,15 +155,16 @@ open_annotate :: proc(app: ^App) {
 	v.of, v.whole = .Answer, true
 	arena := virtual.arena_allocator(&v.memory)
 	names := make([dynamic]string, arena)
+	lines := make([dynamic]Review_Line, context.temp_allocator)
 	prompt := ""
 	said: ^Row
-	take_answer :: proc(v: ^Review, names: ^[dynamic]string, said: ^Row, prompt: string) {
+	take_answer :: proc(v: ^Review, lines: ^[dynamic]Review_Line, names: ^[dynamic]string, said: ^Row, prompt: string) {
 		if said == nil {
 			return
 		}
-		before := len(v.lines)
-		read_answer(v, strings.to_string(said.text), len(names))
-		if len(v.lines) > before {
+		before := len(lines)
+		read_answer(v, lines, strings.to_string(said.text), len(names))
+		if len(lines) > before {
 			append(names, strings.clone(prompt, names.allocator))
 		}
 	}
@@ -171,7 +172,7 @@ open_annotate :: proc(app: ^App) {
 		#partial switch row.kind {
 		case .User, .Note:
 			// The last thing said of a turn is its answer.
-			take_answer(v, &names, said, prompt)
+			take_answer(v, &lines, &names, said, prompt)
 			said = nil
 			if row.kind == .User {
 				prompt = one_line(strings.to_string(row.text))
@@ -180,8 +181,8 @@ open_annotate :: proc(app: ^App) {
 			said = row
 		}
 	}
-	take_answer(v, &names, said, prompt)
-	v.files = names[:]
+	take_answer(v, &lines, &names, said, prompt)
+	v.files, v.lines = names[:], slice.clone(lines[:], arena)
 	if len(v.files) == 0 {
 		virtual.arena_destroy(&v.memory)
 		free(v)
@@ -296,11 +297,12 @@ marked :: proc(text: string) -> string {
 }
 
 // read_answer has a line for each of the text that says something: not the
-// blank ones, a code block's fences, or the rule under a table's head.
+// blank ones, a code block's fences, or the rule under a table's head. Their text
+// is the review's.
 @(private)
-read_answer :: proc(v: ^Review, text: string, answer := 0) {
+read_answer :: proc(v: ^Review, lines: ^[dynamic]Review_Line, text: string, answer := 0) {
 	context.allocator = virtual.arena_allocator(&v.memory)
-	lines := make([dynamic]Review_Line, context.temp_allocator)
+	first := len(lines)
 	fence := ""
 	apart := false
 	source := strings.clone(tabs(text, 4))
@@ -313,11 +315,10 @@ read_answer :: proc(v: ^Review, text: string, answer := 0) {
 		} else if bare == "" {
 			apart = true
 		} else if fence != "" || !is_table_rule(line) {
-			append(&lines, Review_Line{kind = .Said, file = answer, text = line, literal = fence != "", apart = apart && len(lines) > 0})
+			append(lines, Review_Line{kind = .Said, file = answer, text = line, literal = fence != "", apart = apart && len(lines) > first})
 			apart = false
 		}
 	}
-	v.lines = slice.concatenate([][]Review_Line{v.lines, lines[:]})
 }
 
 @(private)

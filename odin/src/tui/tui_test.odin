@@ -794,7 +794,9 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 	defer free(v)
 	defer virtual.arena_destroy(&v.memory)
 	v.of = .Answer
-	read_answer(v, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	lines := make([dynamic]Review_Line, context.temp_allocator)
+	read_answer(v, &lines, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	v.lines = lines[:]
 	said := make([dynamic]string, context.temp_allocator)
 	for line in v.lines {
 		append(&said, fmt.tprintf("%s%s%s", "^" if line.apart else "", "=" if line.literal else "", line.text))
@@ -986,6 +988,26 @@ answers_before_the_last_are_commented_on_together :: proc(t: ^testing.T) {
 	close_dialog(app)
 	testing.expect_value(t, said(&app.editor), "My comments on your answers.\n\nYour answer to \"prompt one\":\n- \"more\": less\n\nYour answer to \"prompt three\":\n- \"answer three\": good")
 	close_editor(&app.editor)
+}
+
+@(test)
+the_answers_of_a_long_session_open_at_once :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer discard_all(app)
+	TURNS, LINES :: 600, 40
+	answer := strings.repeat("a line of it\n", LINES)
+	for i in 0 ..< TURNS {
+		add(&app.transcript, .User, fmt.tprint(i), "go on")
+		add(&app.transcript, .Answer, fmt.tprint(i), answer)
+	}
+	open_annotate(app)
+	v := app.dialog.review
+	testing.expect_value(t, len(v.lines), TURNS * LINES)
+	// Not once more for each answer.
+	room := uint(len(v.lines) * size_of(Review_Line) * 4)
+	testing.expect(t, v.memory.total_used < room, fmt.tprintf("%d MB for what fits in %d", v.memory.total_used >> 20, room >> 20))
+	close_dialog(app)
 }
 
 @(test)
