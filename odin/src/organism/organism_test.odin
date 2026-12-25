@@ -6,6 +6,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:time"
 
@@ -132,6 +133,20 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 }
 
 @(test)
+a_stop_does_not_wait_for_the_compiler_or_for_another_that_compiles :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	stopped := true
+	b.seat = sit(b.o, b.root, stopped = &stopped)
+	says(b, {define = "f :: 1", run = `nc.print("ran")`}, "nothing ran", "stopped")
+	sync.lock(&b.o.lock)
+	says(b, {run = `nc.print("ran")`}, "nothing ran", "stopped")
+	sync.unlock(&b.o.lock)
+	testing.expect_value(t, len(definitions(b.o)), 0)
+}
+
+@(test)
 the_helpers_work_in_the_sessions_folder :: proc(t: ^testing.T) {
 	context.allocator = runtime.heap_allocator()
 	b := bench(t)
@@ -141,8 +156,15 @@ the_helpers_work_in_the_sessions_folder :: proc(t: ^testing.T) {
 	says(b, {run = `nc.edit("d/f.txt", "absent", "x")`}, "occurs 0 times")
 	says(b, {run = `nc.print(nc.sh("cat d/f.txt; exit 4"))`}, "LINE\n[exit 4]")
 	says(b, {run = `nc.text("other")`}, `no "other"`)
+	says(b, {run = `nc.print(nc.sh("echo a; sleep 30", seconds = 1))`}, "a\n[killed: not over after 1 s]\n[exit 124]")
+	says(b, {run = `nc.write_file("/dev/null", "x"); nc.print(len(nc.read_file("/dev/null")))`}, "0\n")
 	when ODIN_OS != .Windows {
 		// An edit keeps the mode, and writes through a link instead of replacing it.
+		// What is no file is not waited on, nor put away for one.
+		says(b, {run = `nc.sh("mkfifo d/pipe"); _ = nc.read_file("d/pipe")`, yield_ms = 5000}, "ERROR: d/pipe cannot be read: it is a named pipe")
+		says(b, {run = `nc.write_file("d/pipe", "x")`, yield_ms = 5000}, "ERROR: d/pipe cannot be written: it is a named pipe")
+		says(b, {run = `nc.print(nc.sh("test -p d/pipe && echo still"))`}, "still")
+		says(b, {run = `_ = nc.read_file("/dev/zero")`, yield_ms = 5000}, "it is a device")
 		says(b, {run = `nc.sh("chmod 750 d/f.txt; ln -s f.txt d/l"); nc.edit("d/l", "LINE", "twice"); nc.print(nc.sh("stat -c %a d/f.txt; test -L d/l && cat d/f.txt"))`}, "750", "twice")
 	}
 	says(b, {run = `nc.state_set("k", "v")`}, "done")

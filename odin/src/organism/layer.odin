@@ -257,7 +257,7 @@ import nc_host "nodecode:nc"
 // compile builds the files, and the body to run if there is one, as a shared
 // library at `library`.
 @(private)
-compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []string, library: string) -> (problem: string) {
+compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []string, library: string, cancel: ^bool = nil) -> (problem: string) {
 	work, err := os.make_directory_temp(o.cache, "build-*", context.temp_allocator)
 	if err != nil {
 		return fmt.aprintf("no folder to build in: %v", err)
@@ -277,12 +277,12 @@ compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []strin
 	if !written {
 		return fmt.aprintf("%s cannot be written", work)
 	}
-	return build(o, work, library)
+	return build(o, work, library, cancel = cancel)
 }
 
 // build compiles a folder of sources, nc_glue.odin among them, to a library.
 @(private)
-build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, checks: []string = nil) -> (problem: string) {
+build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, checks: []string = nil, cancel: ^bool = nil) -> (problem: string) {
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors")
 	append(&argv, ..checks)
@@ -292,7 +292,7 @@ build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, 
 		fmt.tprintf("-collection:cells=%s", o.cells_folder),
 		fmt.tprintf("-collection:declared=%s", o.declared),
 	)
-	r := proc_run.run({argv = argv[:], timeout = COMPILE_LIMIT}, context.temp_allocator)
+	r := proc_run.run({argv = argv[:], timeout = COMPILE_LIMIT, cancel = cancel}, context.temp_allocator)
 	when ODIN_OS == .Windows {
 		// The linker leaves these beside a library, for programs linked to it.
 		for suffix in ([]string{".lib", ".exp"}) {
@@ -301,6 +301,9 @@ build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, 
 	}
 	if r.ending == .Exited && r.exit_code == 0 && os.exists(library) {
 		return ""
+	}
+	if r.ending == .Cancelled {
+		return strings.clone(STOPPED_EARLY)
 	}
 	if r.ending != .Exited {
 		return fmt.aprintf("the compiler did not finish: %v", r.ending)

@@ -48,12 +48,12 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			}
 			return text
 		},
-		sh = proc "c" (call: rawptr, command, directory: string, exit_code: ^i32) -> string {
+		sh = proc "c" (call: rawptr, command, directory: string, seconds: i32, exit_code: ^i32) -> string {
 			e := entered(call)
 			context = runtime.default_context()
 			show_command(e, command)
 			began := time.tick_now()
-			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), cancel = &e.cancel, on_output = show_output, both = true, data = e})
+			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, data = e})
 			command_over(e)
 			if r.ending != .Not_Started {
 				did_run(e, command, r.exit_code, time.tick_since(began))
@@ -65,14 +65,25 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "no process could be started for: %s", command)
 			case .Output_Limit:
 				failed(e, "the command printed over %d bytes and was killed; send its output to a file", proc_run.OUTPUT_LIMIT)
-			case .Exited, .Timed_Out, .Cancelled:
+			case .Timed_Out:
+				defer delete(r.output)
+				exit_code^ = TIMED_OUT
+				line := "\n" if r.output != "" && !strings.has_suffix(r.output, "\n") else ""
+				return owned(e, fmt.aprintf("%s%s[killed: not over after %d s]\n", r.output, line, seconds))
+			case .Exited, .Cancelled:
 			}
 			return owned(e, r.output)
 		},
 		read_file = proc "c" (call: rawptr, path: string) -> string {
 			e := entered(call)
 			context = runtime.default_context()
-			data, err := os.read_entire_file(resolved(e.seat, path), context.allocator)
+			target := resolved(e.seat, path)
+			if is_nowhere(target) {
+				return ""
+			} else if what := no_file(target); what != "" {
+				failed(e, "%s cannot be read: it is %s", path, what)
+			}
+			data, err := os.read_entire_file(target, context.allocator)
 			if err != nil {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
@@ -83,6 +94,11 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			e := entered(call)
 			context = runtime.default_context()
 			target := resolved(e.seat, path)
+			if is_nowhere(target) {
+				return
+			} else if what := no_file(target); what != "" {
+				failed(e, "%s cannot be written: it is %s", path, what)
+			}
 			if slash := strings.last_index_byte(target, '/'); slash > 0 && !os.is_directory(target[:slash]) {
 				if err := sys.make_folders(target[:slash]); err != nil {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
@@ -100,6 +116,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			e := entered(call)
 			context = runtime.default_context()
 			target := resolved(e.seat, path)
+			if what := no_file(target); what != "" {
+				failed(e, "%s cannot be read: it is %s", path, what)
+			}
 			data, err := os.read_entire_file(target, context.allocator)
 			if err != nil {
 				failed(e, "%s cannot be read: %v", path, err)
@@ -191,6 +210,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			e := entered(call)
 			context = runtime.default_context()
 			target := resolved(e.seat, path)
+			if what := no_file(target); what != "" {
+				failed(e, "%s cannot be read: it is %s", path, what)
+			}
 			data, err := os.read_entire_file(target, context.allocator)
 			if err != nil {
 				failed(e, "%s cannot be read: %v", path, err)
@@ -307,6 +329,40 @@ resolved :: proc(seat: ^Seat, path: string) -> string {
 		return fmt.aprintf("%s%s", sys.own_home(), path[1:])
 	}
 	return fmt.aprintf("%s/%s", seat.folder, sys.slashes(path))
+}
+
+// What a command that had its seconds ends with, as timeout(1) has it.
+@(private)
+TIMED_OUT :: 124
+
+// is_nowhere is whether a path is the one that has nothing and takes all.
+@(private)
+is_nowhere :: proc(path: string) -> bool {
+	when ODIN_OS == .Windows {
+		if strings.equal_fold(path[strings.last_index_byte(path, '/') + 1:], "nul") {
+			return true
+		}
+	}
+	return path == "/dev/null"
+}
+
+// no_file is what a path leads to that is no file: reading it may never end, no
+// stop reaches a thread that does, and a file written would take its place.
+@(private)
+no_file :: proc(path: string) -> string {
+	info, err := os.stat(path, context.temp_allocator)
+	if err != nil {
+		return ""
+	}
+	#partial switch info.type {
+	case .Named_Pipe:
+		return "a named pipe"
+	case .Socket:
+		return "a socket"
+	case .Block_Device, .Character_Device:
+		return "a device"
+	}
+	return ""
 }
 
 // write_through replaces the file a link leads to, never the link.
