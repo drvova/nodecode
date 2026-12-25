@@ -90,7 +90,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.Tree     = {"Session tree", "Search checkpoints", "navigate", false, ""},
 	.Models   = {"Models", "Search models", "select", true, ""},
 	.Effort   = {"Reasoning effort", "", "select", true, ""},
-	.Themes   = {"Themes", "Search themes", "keep", true, ""},
+	.Themes   = {"Themes", "Search themes", "select", false, ""},
 	.Cells    = {"Cells", "Search cells", "on or off", true, ""},
 	.Viewport = {"Viewport", "", "select", true, "Ctrl+O switches them too"},
 	.Evict    = {"Evict context", "", "evict", false, "Drop the oldest turns from what the model is sent; the transcript keeps them"},
@@ -102,6 +102,10 @@ DIALOGS := [Dialog_Kind]struct {
 	.Question = {"", "", "answer", false, ""},
 	.Local    = {},
 }
+
+// The lead of a turn in the tree is the time in so many bytes, then its marks.
+@(private)
+TREE_CLOCK :: 7
 
 @(private)
 open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
@@ -321,9 +325,9 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		clear_items(d)
 		turns := wire.array(response, "turns")
 		// Where a branch begins, and whether a turn is one's last.
-		MARKS :: 7
+		MARKS :: 5
 		start := offer(d, "0", "The start", "")
-		start.lead = fmt.aprintf("%*s", 7 + MARKS, "")
+		start.lead = fmt.aprintf("%*s", TREE_CLOCK + MARKS, "")
 		at_start := true
 		depths, follows := make([]int, len(turns) + 1, context.temp_allocator), make([]bool, len(turns) + 1, context.temp_allocator)
 		lines := 0
@@ -342,8 +346,8 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 				strings.write_string(&marks, "  ")
 			}
 			strings.write_string(&marks, "╰─" if branches && depths[number] > 0 else "")
-			strings.write_string(&marks, "◉  HEAD " if head else "●" if shown && state == "completed" else "◦")
-			for width_of(strings.to_string(marks)) < MARKS {
+			strings.write_string(&marks, "◉" if head else "●" if shown && state == "completed" else "◦")
+			for width_of(strings.to_string(marks)) < (1 if head else MARKS) {
 				strings.write_byte(&marks, ' ')
 			}
 			item := offer(d, fmt.tprint(number), wire.str(turn, "prompt"), "", here = head)

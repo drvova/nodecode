@@ -393,7 +393,7 @@ def screen(run, env, root):
 
     # What a turn ran is one line once it is over, which a click opens.
     term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
-    shown = term.until(lambda text: "▸ Ran 1 command\n" in text and "heard: 1" in text)
+    shown = term.until(lambda text: "▸ Ran 1 command\n" in text and "heard: 1" in text and "1 running" not in text)
     assert "Say one\n" not in shown.split("▸ Ran 1 command")[1], shown
     row = [line.strip().startswith("▸ Ran 1 command") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
@@ -2607,8 +2607,14 @@ def cron(run, env, root):
         return out.stdout
 
     def stored():
-        with open(kept, encoding="utf-8") as f:
-            return {job["id"]: job for job in json.load(f)["jobs"]}
+        while True:
+            try:
+                with open(kept, encoding="utf-8") as f:
+                    return {job["id"]: job for job in json.load(f)["jobs"]}
+            except PermissionError:
+                # Windows refuses a file for the moment another takes its place.
+                assert WINDOWS
+                time.sleep(0.01)
 
     def until(true, what):
         deadline = time.time() + 30

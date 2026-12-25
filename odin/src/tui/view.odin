@@ -137,7 +137,7 @@ draw_header :: proc(app: ^App, x, y, width: int) {
 	switch {
 	case input == 0:
 	case app.developer:
-		append(&parts, Span{fmt.tprintf("↑ %s%s", short_count(input), fmt.tprintf(" (cache %s)", hit_rate(u)) if u.cache_read > 0 else ""), muted}, Span{fmt.tprintf("↓ %s", short_count(u.output)), muted})
+		append(&parts, Span{fmt.tprintf("↑ %s%s", short_count(input - u.cache_read), fmt.tprintf(" (cache %s)", hit_rate(u)) if u.cache_read > 0 else ""), muted}, Span{fmt.tprintf("↓ %s", short_count(u.output)), muted})
 	case u.cache_read > 0:
 		append(&parts, Span{fmt.tprintf("cache %s", hit_rate(u)), muted})
 	}
@@ -145,7 +145,7 @@ draw_header :: proc(app: ^App, x, y, width: int) {
 	for part, i in parts {
 		wide += width_of(part.text) + (3 if i > 0 else 0)
 	}
-	if wide > width / 2 {
+	if width - wide - 2 < 8 {
 		clear(&parts)
 		wide = 0
 	}
@@ -157,11 +157,11 @@ draw_header :: proc(app: ^App, x, y, width: int) {
 		at = put(s, at, y, part.text, part.style)
 	}
 	room := width - wide - 2
-	at = put(s, x, y, fitted(app.title, room), p[.Session_Title])
+	title := app.title
 	if app.developer {
-		at = put(s, at, y, " · " if app.title != "" else "", muted, x + room)
-		put(s, at, y, app.session, p[.Session_Title], x + room)
+		title = fmt.tprintf("%s · %s", title, app.session) if title != "" else app.session
 	}
+	put(s, x, y, fitted(title, room), p[.Session_Title])
 }
 
 // hit_rate is the share of what was sent that the provider had kept, finer
@@ -371,6 +371,9 @@ placed_all :: proc(app: ^App, width: int) -> (placed: []Placed, total: int) {
 		total += 1 if total > 0 else 0
 		with_turn[len(placed)] = {lines = lines, y = total}
 		return with_turn, total + len(lines)
+	} else if total > 0 {
+		// A row of rest, so that the end moves less when a turn begins.
+		total += 1
 	}
 	return
 }
@@ -723,7 +726,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	x := 4 if s.width >= 24 else 1
 	right := s.width - x
 	width := right - x
-	gap := 1 if roomy && bottom - top >= 16 else 0
+	gap := 1 if roomy && bottom - top >= ROOMY else 0
 	about := &DIALOGS[d.kind]
 
 	lines: []string
@@ -811,7 +814,6 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		}
 	} else {
 		accent := p[.Dialog_Accent]
-		accent.bold = true
 		at := put(s, x, row, fitted(title, width), accent)
 		if d.kind == .Context {
 			put(s, at + 1, row, short_count(app.tokens), p[.Muted], right)
@@ -875,7 +877,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	bar := 1 if count > d.rows else 0
 	end := right - bar
 	names := 0
-	for entry in list[d.top:min(d.top + d.rows, len(list))] {
+	for entry in list {
 		if entry.heading == "" {
 			item := d.items[shown[entry.n]]
 			names = max(names, width_of(item.label))
@@ -904,7 +906,16 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 			at += 2
 		}
 		if item.lead != "" {
-			at = put(s, at, row + i, item.lead, {fg = p[.Chrome].fg}) + (1 if d.kind == .Tree else 2)
+			quiet := Style{fg = p[.Chrome if here else .Muted].fg}
+			if d.kind == .Tree {
+				at = put(s, at, row + i, item.lead[:TREE_CLOCK], quiet)
+				at = put(s, at, row + i, item.lead[TREE_CLOCK:], {fg = p[.Dialog_Accent].fg}) + 2
+			} else {
+				at = put(s, at, row + i, item.lead, quiet) + 2
+			}
+		}
+		if d.kind == .Tree && item.here {
+			at = put(s, at, row + i, " HEAD ", {fg = p[.Canvas].bg, bg = p[.Dialog_Accent].fg, bold = true}) + 2
 		}
 		tail := end
 		if item.aside != "" {
@@ -914,7 +925,9 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		}
 		label := p[.Dialog_Accent if here else .Foreground]
 		label.bg = {}
-		label.bold = here
+		if d.kind == .Tree {
+			label = {fg = p[.Title if here else .Foreground].fg, bold = here}
+		}
 		put(s, at, row + i, cut_to(item.label, min(names if item.about != "" else max(int), tail - at)), label, tail)
 		if from := at + names + 2; item.about != "" && from < tail {
 			put(s, from, row + i, cut_to(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
@@ -1181,7 +1194,7 @@ open_row :: proc(app: ^App, at: int) {
 		row := part.row
 		if part.fold {
 			row.unfolded = !row.unfolded
-		} else if row != nil && row.kind == .Call {
+		} else if row != nil && (row.kind == .Call || row.kind == .Thought) {
 			row.detail = .Usual if row.detail == .Whole else .Whole
 		} else {
 			return

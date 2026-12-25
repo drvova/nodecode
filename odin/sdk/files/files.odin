@@ -7,7 +7,7 @@ import "core:time"
 // replace puts a file, written beside another, in its place at once: who reads
 // sees the old or the new, whole. Windows refuses while any program has the old
 // one open, be it for a moment to read or to scan it, so there it tries again
-// for two seconds.
+// for two seconds; and there who opens it in the moment of the change is refused.
 replace :: proc(beside, path: string) -> (err: os.Error) {
 	started := time.tick_now()
 	for {

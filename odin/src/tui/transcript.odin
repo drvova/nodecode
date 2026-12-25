@@ -364,9 +364,7 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 			lines[0].aside = row.clock
 		}
 	case .Thought:
-		style := p[.Muted]
-		style.italic = true
-		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), style), width - 1, inset, inset))
+		lay_thought(t, row, &lines, width)
 	case .Call:
 		lay_call(t, row, &lines, width)
 	case .Note:
@@ -388,6 +386,39 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		append(&lines, Line{spans = with(one("×  ", p[.Danger]), {strings.to_string(b), p[.Muted]})})
 	}
 	row.lines = lines[:]
+}
+
+// lay_thought: its one line, unless it was opened, and with the calls' code the
+// end of it while it is thought.
+@(private)
+lay_thought :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
+	TAIL :: 4
+	p := &t.palette
+	quiet, name := p[.Muted], p[.Thought]
+	quiet.italic = true
+	name.italic, name.bold = true, true
+	inset := one("   ", {})
+	thought := tabs(strings.trim_space(strings.to_string(row.text)))
+	whole := wrap(one(thought, quiet), width - 1, inset, inset)
+	thinking := row.live && row.took == 0
+	switch {
+	case row.detail == .Whole:
+		append(lines, ..whole)
+	case !t.developer:
+		line, _, _ := strings.partition(thought, "\n")
+		if thinking {
+			line = thought[strings.last_index_byte(thought, '\n') + 1:]
+		}
+		// The row keeps its lines, and what fitted cuts is the frame's.
+		said := strings.clone(fitted(line, max(width - INDENT - 7, 8)))
+		append(lines, Line{spans = with(with(inset, {"Think", name}), {fmt.aprintf(" %s", said), quiet})})
+	case thinking:
+		append(lines, Line{spans = with(inset, {"Thinking…", name})})
+		append(lines, ..whole[max(len(whole) - TAIL, 0):])
+	case:
+		head := with(inset, {"Thought", name})
+		append(lines, Line{spans = with(head, {fmt.aprintf(" for %s", span_of(row.took)), quiet}) if row.took > 0 else head})
+	}
 }
 
 // lay_call shows a call by its name, and once it is clicked its code and its
@@ -435,7 +466,7 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 				append(&status, Span{fmt.aprintf(" · %s", span_of(row.took)), p[.Muted]})
 			}
 			if row.failed {
-				append(&status, Span{" ✕", p[.Danger]})
+				append(&status, Span{" failed", p[.Danger]})
 			}
 		}
 		if n := len(lines); n > 0 && len(status) > 0 {
