@@ -342,6 +342,14 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		live.past.next = prompt.origin
 		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
+	{
+		// Whoever stopped the turn did not stop what follows it: the cells' turn,
+		// and an undo, which has files to put back.
+		sync.guard(&live.lock)
+		if !sync.atomic_load(&live.g.stopping) {
+			http.ready(&live.cancel)
+		}
+	}
 	// A key may have expired, or the settings been put right since.
 	live.stale = ending == .Failed
 	live.ending, live.problem = ending, problem
