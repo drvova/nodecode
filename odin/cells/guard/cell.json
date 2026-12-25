@@ -1,0 +1,25 @@
+{
+  "name": "guard",
+  "description": "Refuses risky shell commands before they run",
+  "settings": {
+    "deny": {
+      "type": "array",
+      "default": [],
+      "doc": "rules of your own. A gated one reads the commands a call runs, any other the whole call",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "doc": "its name in a refusal"},
+          "pattern": {"type": "string", "doc": "a regular expression, matched a line at a time, case ignored"},
+          "reason": {"type": "string", "doc": "what a refusal says of it"},
+          "gated": {"type": "boolean", "default": false}
+        }
+      }
+    },
+    "allow": {"type": "array", "items": {"type": "string"}, "default": [], "doc": "patterns whose matching text no rule refuses"},
+    "ask": {"type": "boolean", "default": false, "doc": "ask Allow once or Deny before refusing; refuse at once when nobody is there to answer"},
+    "ask_seconds": {"type": "integer", "default": 120, "doc": "how long a question waits for an answer"}
+  },
+  "commands": {"guard": "the rules that stop a command, and whether you are asked"}
+}
