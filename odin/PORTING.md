@@ -286,6 +286,12 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 
 ## Turns that hold
 
+**An answer that reaches the output limit goes on**, at most twice in a row. The harness
+asks for the rest, or for less thinking where nothing else was written. What it asks is kept
+with the answer it follows (`onward` in its event) and goes behind it in each request, so it
+is no prompt: `/undo`, `/retry` and the title know only the person's. A call that was cut is
+not run, and counts as one of the two.
+
 **Secrets do not reach the model** (`src/organism/secrets.odin`). In every result a mark
 such as `[secret OPENAI_API_KEY]` or `[secret: a private key]` takes the place of: the value
 of a variable whose name has KEY, TOKEN, SECRET, PASSWORD, PASSWD or CREDENTIAL for a word;

@@ -53,6 +53,9 @@ Message :: struct {
 	roomed:   bool,
 	// What stands for the dropped messages that were ahead of this one.
 	ahead:    string,
+	// Assistant: it ended at the output limit, and what it was told then. That is
+	// the harness's, no prompt of a person's, and goes behind it in each request.
+	onward:   string,
 	// Assistant: who answered.
 	provider, model: string,
 	// Assistant: what its thinking is bound to (see thinking_prefix).
@@ -66,6 +69,20 @@ Message :: struct {
 	instructions, aside: string,
 	// Where the log keeps it. Grows along the history.
 	seq:      int,
+}
+
+// answer_of is what a turn's answer says so far: a message, behind the ones that
+// ended at the output limit just before it.
+answer_of :: proc(messages: []Message) -> string {
+	first := len(messages) - 1
+	for first > 0 && messages[first - 1].onward != "" {
+		first -= 1
+	}
+	parts := make([dynamic]string, context.temp_allocator)
+	for m in messages[max(first, 0):] {
+		append(&parts, m.text)
+	}
+	return strings.concatenate(parts[:])
 }
 
 Usage :: struct {

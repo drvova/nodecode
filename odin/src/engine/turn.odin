@@ -60,6 +60,14 @@ Ending :: enum {
 }
 
 MAX_TOO_LONG :: 3
+// How often in a row an answer that reached the output limit is gone on with.
+MAX_ONWARD :: 2
+@(private)
+GO_ON :: "Your answer reached the output limit. Go on exactly where it stopped, without repeating anything."
+@(private)
+THINK_LESS :: "Your thinking used up the output limit. Think less now, and take only the next step."
+@(private)
+CUT_THERE :: "the answer reached the output limit and was cut there"
 
 // run_turn gives the model a prompt and works until it stops calling the tool.
 // `aside` is told to the model ahead of the prompt.
@@ -185,6 +193,8 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 	// make room itself.
 	warned := false
 	rounds: Rounds
+	// Answers in a row that reached the output limit.
+	cuts := 0
 	for {
 		free_all(context.temp_allocator)
 		if observer.barred != nil {
@@ -261,6 +271,12 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		}
 		answer.message.usage = answer.usage
 		answer.message.provider, answer.message.model = p.id, p.model
+		cuts = cuts + 1 if answer.finish == .Length else 0
+		goes_on := cuts > 0 && cuts <= MAX_ONWARD && p.dialect != .Acp
+		steered := s.steered != nil && sync.atomic_load(s.steered)
+		if goes_on && !steered && len(answer.message.calls) == 0 {
+			answer.message.onward = GO_ON if strings.trim_space(answer.message.text) != "" else THINK_LESS
+		}
 		if problem = add(s, answer.message); problem != "" {
 			return .Failed, problem
 		}
@@ -271,8 +287,12 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			return .Cancelled, ""
 		}
 		if len(answer.message.calls) == 0 {
-			if answer.finish == .Length {
-				return .Failed, "the answer reached the output limit and was cut there"
+			switch {
+			case answer.message.onward != "":
+				tell_cut(observer)
+				continue
+			case cuts > 0 && !steered:
+				return .Failed, CUT_THERE
 			}
 			return .Completed, ""
 		}
@@ -339,9 +359,21 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		if s.steered != nil && sync.atomic_load(s.steered) {
 			return .Completed, ""
 		}
+		if goes_on {
+			tell_cut(observer)
+		} else if cuts > 0 {
+			return .Failed, CUT_THERE
+		}
 		if same >= SAME_ENDS {
 			return .Failed, fmt.aprintf("stopped: the same call was made %d times with the same result", same)
 		}
+	}
+}
+
+@(private)
+tell_cut :: proc(observer: Observer) {
+	if observer.notice != nil {
+		observer.notice(observer.data, "cut at the output limit; going on")
 	}
 }
 

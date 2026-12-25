@@ -145,7 +145,12 @@ class Provider(http.server.BaseHTTPRequestHandler):
         prompt = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
         if "over and over" in prompt:
             asks = [None, "eval", None, json.dumps({"run": "nc.print(1)"})]
-        if asks:
+        if "in two parts" in text:
+            # The last prompt is the harness's, which is no turn.
+            self.event(choices=[{"delta": {"content": "The first half "}, "finish_reason": "length"}])
+        elif "Go on exactly where it stopped" in text:
+            self.event(choices=[{"delta": {"content": "and the second."}, "finish_reason": "stop"}])
+        elif asks:
             call = {"index": 0, "id": "c1", "function": {"name": asks[1] or asks[2], "arguments": asks[3].strip()}}
             self.event(choices=[{"delta": {"tool_calls": [call]}}])
             self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
@@ -6461,9 +6466,19 @@ def holds(run, env, root):
     folder = posixpath.join(root, ".nodecode/odin")
     log = b"".join(open(posixpath.join(folder, name), "rb").read() for name in os.listdir(folder) if name.startswith("history.db"))
     assert b"[secret SHOP_API_KEY]" in log and b"swordfish-and-more" not in log
+    # An answer that reached the output limit goes on, as one turn.
+    term.say("tell it in two parts")
+    term.until("The first half")
+    term.until("cut at the output limit; going on")
+    term.until("and the second.")
+    term.until("› ")
+    assert "Go on exactly" not in term.seen
+    term.say("/undo")
+    term.until("› ")
     term.say("mine is swordfish-and-more")
     term.until("heard: mine is swordfish-and-more")
     term.until("› ")
+    assert "two parts" not in json.dumps(Provider.asked[-1])
 
 
 def questions(run, env, root):

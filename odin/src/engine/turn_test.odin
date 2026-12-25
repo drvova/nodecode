@@ -1,6 +1,7 @@
 package engine
 
 import "../organism"
+import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
@@ -110,4 +111,97 @@ a_round_is_the_same_only_when_nothing_was_worth_waiting_for :: proc(t: ^testing.
 	// Digits anywhere else count.
 	testing.expect_value(t, round(&r, call, "eval 1"), 1)
 	testing.expect_value(t, round(&r, call, "eval 2"), 1)
+}
+
+// Heard is what an observer was told.
+Heard :: struct {
+	notices: [dynamic]string,
+	barred:  int,
+}
+
+hearing :: proc(h: ^Heard) -> Observer {
+	return {data = h, notice = proc(data: rawptr, text: string) {
+		append(&(^Heard)(data).notices, strings.clone(text))
+	}}
+}
+
+@(test)
+an_answer_cut_at_the_output_limit_goes_on :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	THOUGHT :: `{"choices":[{"delta":{"reasoning_content":"hm"},"finish_reason":"length"}]}`
+	{
+		f: Fake
+		fake_start(&f, saying("one ", "length"), ok_stream(THOUGHT), saying("two"), saying("again"))
+		s := session(.Openai_Completions, f.url)
+		h: Heard
+		ending, problem := run_turn(&s, "go", "", hearing(&h))
+		testing.expect_value(t, ending, Ending.Completed)
+		testing.expect_value(t, problem, "")
+		testing.expect_value(t, len(h.notices), 2)
+		testing.expect_value(t, h.notices[0], "cut at the output limit; going on")
+		testing.expect_value(t, len(s.messages), 4)
+		testing.expect_value(t, answer_of(s.messages[:]), "one two")
+		// It is no prompt: the last one is still the person's.
+		testing.expect_value(t, last_prompt(&s), 0)
+		run_turn(&s, "next", "", {})
+		fake_stop(&f)
+		sent, _ := wire.parse(f.asked[3])
+		said := make([dynamic]string)
+		for m in wire.array(sent, "messages")[1:] {
+			append(&said, fmt.aprintf("%s: %s", wire.str(m, "role"), wire.str(m, "content")))
+		}
+		testing.expect_value(t, strings.join(said[:], "\n"), "user: go\nassistant: one \nuser: " + GO_ON + "\nuser: " + THINK_LESS + "\nassistant: two\nuser: next")
+	}
+	{
+		// Twice in a row is the most.
+		f: Fake
+		fake_start(&f, saying("a", "length"), saying("b", "length"), saying("c", "length"))
+		s := session(.Openai_Completions, f.url)
+		h: Heard
+		ending, problem := run_turn(&s, "go", "", hearing(&h))
+		fake_stop(&f)
+		testing.expect_value(t, ending, Ending.Failed)
+		testing.expect_value(t, problem, CUT_THERE)
+		testing.expect_value(t, len(h.notices), 2)
+		testing.expect_value(t, s.messages[3].onward, "")
+	}
+	{
+		// Half a call is never run, and counts too.
+		half := ok_stream(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"eval","arguments":"{\"run\":\"rm"}}]},"finish_reason":"length"}]}`)
+		f: Fake
+		fake_start(&f, half, half, calling("ok"), half, half, half)
+		s := session(.Openai_Completions, f.url)
+		@(static)
+		ran: int
+		ran = 0
+		s.evaluate = proc(seat: ^organism.Seat, input: organism.Input) -> string {
+			ran += 1
+			return input.run
+		}
+		h: Heard
+		ending, problem := run_turn(&s, "go", "", hearing(&h))
+		fake_stop(&f)
+		testing.expect_value(t, ending, Ending.Failed)
+		testing.expect_value(t, problem, CUT_THERE)
+		testing.expect_value(t, ran, 1)
+		testing.expect_value(t, len(h.notices), 4)
+		testing.expect(t, strings.contains(s.messages[2].text, "not run"), s.messages[2].text)
+		testing.expect_value(t, len(f.asked), 6)
+	}
+	{
+		// What bars a request bars this one.
+		f: Fake
+		fake_start(&f, saying("a", "length"))
+		s := session(.Openai_Completions, f.url)
+		h: Heard
+		observer := hearing(&h)
+		observer.barred = proc(data: rawptr) -> string {
+			h := (^Heard)(data)
+			h.barred += 1
+			return "too dear" if h.barred > 1 else ""
+		}
+		_, problem := run_turn(&s, "go", "", observer)
+		fake_stop(&f)
+		testing.expect_value(t, problem, "too dear")
+	}
 }

@@ -84,8 +84,18 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 				m.text = joined({m.ahead, m.text, note})
 			}
 		case .Assistant:
+			if m.text == "" && len(m.calls) == 0 {
+				// It only thought, and an answer of nothing is refused.
+				if m.onward != "" {
+					append(&kept, Message{role = .User, text = m.onward})
+				}
+				continue
+			}
 		}
 		append(&kept, m)
+		if m.onward != "" {
+			append(&kept, Message{role = .User, text = m.onward})
+		}
 	}
 	return kept[:]
 }
@@ -240,7 +250,7 @@ weight :: proc(m: Message) -> int {
 	if m.kept == .Blank {
 		return BLANK_WEIGHT
 	}
-	size := len(m.text) + len(m.aside) + len(m.ahead)
+	size := len(m.text) + len(m.aside) + len(m.ahead) + len(m.onward)
 	for call in m.calls {
 		size += len(call.name) + len(call.arguments)
 	}

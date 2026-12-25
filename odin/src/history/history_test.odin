@@ -489,6 +489,37 @@ results_that_made_room_are_still_out_after_a_restart :: proc(t: ^testing.T) {
 }
 
 @(test)
+an_answer_in_parts_comes_back_whole :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	record_all(t, s, {role = .User, text = "two"}, {role = .Assistant, text = "half ", onward = "Go on."})
+	turn := s.turn
+
+	// Cut off there, the turn is not over.
+	back, _ := open(log, s.id)
+	c := new(engine.Session)
+	_, problem := load(back, c)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, back.turn, turn)
+	testing.expect_value(t, c.messages[len(c.messages) - 1].onward, "Go on.")
+
+	record_all(t, s, {role = .Assistant, text = "done"})
+	finish(s, .Completed, "")
+	o, _ := outcome(log, turn)
+	testing.expect_value(t, o.answer, "half done")
+	p, _ := preview(log, s.id)
+	testing.expect_value(t, p.answer, "half done")
+	testing.expect_value(t, p.turns, 2)
+	all, _ := turns(s)
+	testing.expect_value(t, len(all), 2)
+	_, prompt, _ := undo(s)
+	testing.expect_value(t, prompt, "two")
+	testing.expect_value(t, line(t, s), "one k=")
+}
+
+@(test)
 spending_sums_what_was_asked_since :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	log, s := fresh(t)

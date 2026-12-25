@@ -405,6 +405,7 @@ Stage :: enum {
 }
 
 outcome :: proc(log: ^store.Store, turn: string) -> (o: Outcome, problem: string) {
+	onward: bool
 	found: []store.Event
 	if found, problem = store.events(log, "select " + store.EVENT_COLUMNS + " from events e where turn = ? and kind in ('" + QUEUED + "', '" + WITHDRAWN + "', '" + STARTED + "', '" + ANSWER + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "') order by seq", turn); problem != "" {
 		return
@@ -420,7 +421,10 @@ outcome :: proc(log: ^store.Store, turn: string) -> (o: Outcome, problem: string
 			about, _ := wire.parse(event.payload, false, context.temp_allocator)
 			o.wake = wire.str(about, "wake") != ""
 		case ANSWER:
-			o.answer = event.text
+			// Behind the parts that ended at the output limit.
+			o.answer = strings.concatenate({o.answer, event.text}) if onward else event.text
+			about, _ := wire.parse(event.payload, false, context.temp_allocator)
+			onward = wire.str(about, "onward") != ""
 		case COMPLETED:
 			o.stage = .Completed
 		case FAILED:
