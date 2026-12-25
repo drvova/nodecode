@@ -241,13 +241,13 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	hear(&tr, .Call, `{"run":"// First\none()"}`, "c1")
 	hear(&tr, .Result, "1", "c1")
 	hear(&tr, .Call, `{"run":"// Second\ntwo()"}`, "c1")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌ do\n▌|▸ 2 steps…|▌ ✓ First\n▌ one()\n▌\n▌ 1|▌ ● Second running\n▌ two()|")
+	testing.expect_value(t, lines(&tr, true), "▌\n▌ do\n▌|▸ 2 steps…|│ ✓ First\n│ one()\n│\n│ 1|│ ● Second running\n│ two()|")
 	hear(&tr, .Result, "2", "c1")
 	hear(&tr, .Text, "half an ans")
 	hear(&tr, .Voided, "")
 	hear(&tr, .Text, "all of ")
 	hear(&tr, .Text, "it")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌ do\n▌|▸ 2 steps|▌ ✓ First\n▌ one()\n▌\n▌ 1|▌ ✓ Second\n▌ two()\n▌\n▌ 2|all of it|")
+	testing.expect_value(t, lines(&tr, true), "▌\n▌ do\n▌|▸ 2 steps|│ ✓ First\n│ one()\n│\n│ 1|│ ✓ Second\n│ two()\n│\n│ 2|all of it|")
 	hear(&tr, .Answer, "all of it.")
 	hear(&tr, .Completed, "")
 	testing.expect_value(t, len(tr.rows), 4)
@@ -257,8 +257,8 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	shows := lines(&tr, false)
 	for part in ([]string{
 		"▸ 3 steps · 1 read · 1 edit · 1 failed|✓ Read a\n",
-		"\n▌ ✓ Edited a +1 −1\n▌   7 − is one\n▌   7 + is two\n",
-		"\n▌ ✕ Code failed\n▌\n▌ printed\n▌ ERROR: why",
+		"\n│ ✓ Edited a +1 −1\n│   7 − is one\n│   7 + is two\n",
+		"\n│ ✕ Code failed\n│\n│ printed\n│ ERROR: why",
 	}) {
 		testing.expectf(t, strings.contains(shows, part), "%s in %s", part, shows)
 	}
@@ -480,7 +480,7 @@ diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
 			testing.expectf(t, (p[tone] != usual[tone]) == (tone in DIFFS), "%v of %s", tone, name)
 		}
 		for tone in DIFFS {
-			testing.expectf(t, contrast(p[tone].fg, p[.Band].bg) >= READABLE && contrast(p[tone].fg, p[.Sheet].bg) >= READABLE, "%v of %s", tone, name)
+			testing.expectf(t, contrast(p[tone].fg, p[.Canvas].bg) >= READABLE && contrast(p[tone].fg, p[.Raised].bg) >= READABLE, "%v of %s", tone, name)
 		}
 		testing.expect(t, p[.Added].fg.b > p[.Added].fg.r && p[.Removed].fg.r > p[.Removed].fg.b, name)
 	}

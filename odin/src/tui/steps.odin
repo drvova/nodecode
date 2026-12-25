@@ -156,7 +156,7 @@ EDGED :: 3
 card_rows :: proc(card: Card, made: []Line) {
 	for line in made {
 		line := line
-		line.spans = slice.concatenate([][]Span{one("▌ ", card.edge), line.spans})
+		line.spans = slice.concatenate([][]Span{one("│ ", card.edge), line.spans})
 		line.gutter += 2
 		append(card.lines, line)
 	}
@@ -274,7 +274,7 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 	CHANGED, WRITTEN :: 40, 6
 	p := &t.palette
 	apart(lines)
-	card := Card{lines, width, {fg = p[.Border].fg}}
+	card := Card{lines, width, p[.Border]}
 	fresh := step.kind == .Created
 	muted := Style{fg = p[.Muted].fg}
 
@@ -501,7 +501,7 @@ lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", 
 				append(body, Span{tabs(text, 4), style})
 			}
 		}
-		word := Style{fg = p[.Canvas].bg, bg = style.fg}
+		word := Style{fg = p[.Foreground].fg, bg = blend(style.fg, p[.Canvas].bg, 34)}
 		at := 0
 		for part in line.changed {
 			put_part(&body, line.text[at:part[0]], style)

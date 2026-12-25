@@ -263,9 +263,11 @@ generations. Other terminals were studied for ideas, none for its looks.
 - `▌` stands before what the person says, typed or sent. Code stands along a rail
   that names its language.
 - One accent, for what is alive or can be acted on; the rest is shades of one ink.
-- In the transcript a call, a file's change and the plan are each a card: a coloured
-  edge (`▌`) and what it holds, a row between any two. The first row says how it
-  stands (`●` running, `✓` done, `✕` failed, `■` stopped).
+- What the model does stands along a thin rail (`│`), whose colour says how it goes: a
+  call, a file's change, a step of the plan. The first row says it with a sign too
+  (`●` running, `✓` done, `✕` failed, `■` stopped).
+- What opens over the conversation takes the prompt's place, raised, along its bar; a
+  page has the whole screen. The title is first, the keys that act are last.
 - No meaning is in a colour alone: a sign or a word goes with it.
 
 The themes are the Lisp shell's, Tungstene first, and Limestone for a light terminal
@@ -279,7 +281,7 @@ most. The model is not sent them. A search is a command like any other here, so 
 has no row of its own. The Standard viewport folds a turn's steps to one line and
 leaves the calls standing that changed files; it cuts what is long. Developer, which
 Ctrl+O switches to, shows every step whole, the code of each call and the time of each
-prompt. A click turns one step the other way. On a card the output keeps the line that
+answer. A click turns one step the other way. On a card the output keeps the line that
 says why the call failed, whatever else is cut. A copy leaves the edges out.
 
 What a turn took is under its answer: the time, and the tokens in and out but for those

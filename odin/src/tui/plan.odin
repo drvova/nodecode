@@ -77,24 +77,26 @@ todo_window :: proc(count, done, room: int) -> (first, end, more: int) {
 	return
 }
 
-// lay_todo is a change of the plan, as it stood then.
+// lay_todo is a change of the plan, as it stood then: how far it had come and
+// what was next, and every step only where all is asked for, as the plan itself
+// stands over the prompt.
 @(private)
 lay_todo :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, whole: bool) {
-	LISTED :: 9
 	p := &t.palette
 	apart(lines)
-	card := Card{lines, width, {fg = p[.Border].fg}}
+	card := Card{lines, width, p[.Border]}
 	steps := strings.split(step.what, "\n", context.temp_allocator)
-	card_head(card, with(one("Plan", bold(p[.Foreground])), {fmt.aprintf(" · %d of %d done", step.done, len(steps)), p[.Muted]}))
-	first, end, more := todo_window(len(steps), step.done, LISTED)
+	head := with(one("Plan", bold(p[.Foreground])), {fmt.aprintf(" · %d of %d done", step.done, len(steps)), p[.Muted]})
+	if !whole && step.done < len(steps) {
+		next := todo_item(p, steps[step.done], step.done, step.done)
+		head = with(head, {" · ", p[.Border]})
+		head = with(with(head, next[0]), {strings.clone(fitted(next[1].text, max(width - EDGED - spans_width(head) - 4, 8))), next[1].style})
+	}
+	card_head(card, head)
 	if whole {
-		first, end, more = 0, len(steps), 0
-	}
-	for text, i in steps[first:end] {
-		card_head(card, todo_item(p, text, first + i, step.done))
-	}
-	if more > 0 {
-		card_rows(card, []Line{{spans = one(fmt.aprintf("  … %d more", more), p[.Muted])}})
+		for text, i in steps {
+			card_head(card, todo_item(p, text, i, step.done))
+		}
 	}
 }
 

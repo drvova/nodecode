@@ -14,28 +14,18 @@ Tone :: enum {
 	Background,
 	Foreground,
 	Title,
-	Session_Title,
 	Chrome,
 	Muted,
 	Success,
 	User,
 	Tool,
-	System,
 	Danger,
 	Warning,
 	Warn,
 	Link,
 	User_Block,
-	System_Block,
 	Selection,
-	Composer,
-	Composer_Steer,
-	Dialog_Accent,
-	Panel_Lift,
-	Key_Chip,
-	Toast,
 	Track,
-	Thumb,
 	Keyword,
 	Quoted,
 	Type,
@@ -54,22 +44,13 @@ Tone :: enum {
 	Inline_Code,
 	Address,
 	Rule,
-	// What a chosen tab stands on.
-	Tab,
-	// A sheet's own, its rail of pages, what is stood on in it, its chips, and
-	// what goes back.
-	Sheet,
-	Sheet_Rail,
-	Sheet_Focus,
-	Sheet_Chip,
-	Sheet_Restart,
-	Sheet_Undone,
-	Sheet_Ask,
 	// The ground words are read on, where the background is the terminal's too.
 	Canvas,
-	// What stands out, a frame's rule, and the band over the prompt.
+	// What stands out, what parts others and is no word, and the ground of what
+	// opens over the conversation.
 	Accent,
 	Border,
+	Raised,
 }
 
 Palette :: [Tone]Style
@@ -90,28 +71,18 @@ TONES := [Tone]Tone_Source{
 	.Background     = {NO, {28, 31, 38}, "", "background-void background", false},
 	.Foreground     = {{235, 238, 244}, NO, "foreground", "", false},
 	.Title          = {{242, 244, 248}, NO, "primary foreground", "", true},
-	.Session_Title  = {{246, 192, 117}, NO, "accent1 syntax-keyword foreground", "", false},
 	.Chrome         = {{210, 214, 222}, NO, "secondary foreground", "", false},
 	.Muted          = {{142, 150, 164}, NO, "tertiary secondary", "", false},
 	.Success        = {{130, 214, 176}, NO, "success syntax-builtin accent4", "", false},
 	.User           = {{132, 178, 255}, NO, "user-input accent2", "", false},
 	.Tool           = {{228, 184, 96}, NO, "syntax-string accent1 info", "", false},
-	.System         = {{178, 184, 196}, NO, "secondary foreground", "", false},
 	.Danger         = {{255, 126, 126}, NO, "error", "", false},
 	.Warning        = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
 	.Warn           = {{253, 186, 116}, NO, "info accent1", "", false},
 	.Link           = {{110, 168, 255}, NO, "link", "", false},
 	.User_Block     = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
-	.System_Block   = {{178, 184, 196}, {35, 39, 48}, "secondary foreground", "background-inset background-surface", false},
 	.Selection      = {{242, 244, 248}, {58, 63, 76}, "foreground user-input", "background-selected background-hover", false},
-	.Composer       = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
-	.Composer_Steer = {{235, 238, 244}, {69, 58, 46}, "user-input foreground", "background-selected background-input background-surface", false},
-	.Dialog_Accent  = {{235, 238, 244}, NO, "user-input foreground", "", false},
-	.Panel_Lift     = {NO, {78, 82, 91}, "", "", false},
-	.Key_Chip       = {{242, 244, 248}, {87, 91, 100}, "primary foreground", "background-floating background-elevated background-active", false},
-	.Toast          = {{210, 214, 222}, {45, 49, 58}, "secondary foreground", "", false},
 	.Track          = {NO, {35, 39, 48}, "", "background-surface background-track", false},
-	.Thumb          = {{142, 150, 164}, {58, 63, 76}, "tertiary secondary", "background-thumb background-selected background-hover", false},
 	.Keyword        = {{71, 208, 177}, NO, "syntax-keyword", "", false},
 	.Quoted         = {{110, 168, 255}, NO, "syntax-string", "", false},
 	.Type           = {{90, 175, 255}, NO, "syntax-type", "", false},
@@ -128,17 +99,10 @@ TONES := [Tone]Tone_Source{
 	.Inline_Code    = {NO, NO, "", "", false},
 	.Address        = {NO, NO, "", "", false},
 	.Rule           = {NO, NO, "", "", false},
-	.Tab            = {{28, 31, 38}, {246, 192, 117}, "background-canvas background", "user-input accent2", false},
-	.Sheet          = {{235, 238, 244}, {35, 39, 48}, "foreground", "background-surface background-inset background-input", false},
-	.Sheet_Rail     = {{210, 214, 222}, {30, 33, 41}, "secondary foreground", "background-subtle background-chrome background-surface", false},
-	.Sheet_Focus    = {{235, 238, 244}, {49, 54, 65}, "foreground", "background-active background-hover background-selected", false},
-	.Sheet_Chip     = {{210, 214, 222}, {58, 63, 76}, "secondary foreground", "background-elevated background-badge background-active", false},
-	.Sheet_Restart  = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
-	.Sheet_Undone   = {{142, 150, 164}, NO, "dim tertiary secondary", "", false},
-	.Sheet_Ask      = {{235, 238, 244}, {69, 58, 46}, "foreground", "background-selected background-active", false},
 	.Canvas         = {NO, NO, "", "", false},
 	.Accent         = {{250, 139, 62}, NO, "accent user-input accent2", "", false},
-	.Border         = {{42, 48, 56}, NO, "border", "", false},
+	.Border         = {NO, NO, "", "", false},
+	.Raised         = {NO, NO, "", "", false},
 }
 
 // The default one, and that of a light terminal.
@@ -295,9 +259,7 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 		p[tone] = {fg = first(colors, source.fg_keys, source.fg), bg = first(colors, source.bg_keys, source.bg), bold = source.bold}
 	}
 
-	text, panel := p[.Foreground].fg, p[.Composer].bg
-	p[.Toast].bg = blend(text, panel, 5)
-	p[.Panel_Lift].bg = blend(text, panel, 10)
+	text, panel := p[.Foreground].fg, p[.User_Block].bg
 
 	canvas := p[.Background].bg
 	if transparent && (luminance(ground) < 0.2) == (luminance(canvas) < 0.2) {
@@ -306,16 +268,18 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 			canvas = ground
 		}
 	}
-	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title, .Accent}) {
-		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg)
+	p[.Raised].bg = blend(text, canvas, 6)
+	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Success, .Warn, .Keyword, .Quoted, .Number, .Accent}) {
+		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Raised].bg)
 	}
 	p[.Canvas].bg = canvas
+	p[.Border].fg = blend(p[.Muted].fg, canvas, 50)
 	came, went := p[.Added].fg, p[.Removed].fg
 	if blue_orange {
 		came, went = {70, 150, 255, true}, {240, 140, 40, true}
 	}
-	p[.Added].fg = legible(came, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Band].bg)
-	p[.Removed].fg = legible(went, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Band].bg)
+	p[.Added].fg = legible(came, text, canvas, panel, p[.Raised].bg)
+	p[.Removed].fg = legible(went, text, canvas, panel, p[.Raised].bg)
 	answer_tones(&p, canvas)
 	return
 }
@@ -450,7 +414,6 @@ draw_sample :: proc(app: ^App, left, y, width, height: int) {
 		take(&t, event)
 	}
 	t.rows[1].unfolded = true
-	fill(&app.screen, left, y, width, height, app.palette[.Canvas].bg)
 	placed, _ := lay_out(&t, width - 4, false)
 	for part in placed {
 		for text_line, i in part.lines {

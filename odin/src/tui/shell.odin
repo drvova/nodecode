@@ -23,12 +23,6 @@ PROMPT :: "▌ "
 @(private)
 DIVIDING := [?]string{" · ", " • ", " ● ", "● ●", "• •", "· ·"}
 
-// faint is for what stands beside words and is none.
-@(private)
-faint :: proc(p: ^Palette) -> Style {
-	return {fg = blend(p[.Muted].fg, p[.Canvas].bg, 55)}
-}
-
 // Above the prompt the conversation keeps at least so many rows.
 @(private)
 KEPT :: 3
@@ -286,7 +280,7 @@ draw_standing :: proc(app: ^App, y, width: int) {
 		at := x
 		for part, i in parts {
 			if i > 0 {
-				at = put(s, at, y, DOT, faint(p), width)
+				at = put(s, at, y, DOT, p[.Border], width)
 			}
 			from := at
 			for span in part.spans {
@@ -313,7 +307,7 @@ EVICTS :: 85
 @(private)
 context_cells :: proc(app: ^App, cells: int) -> []Span {
 	p := &app.palette
-	muted, rest := Style{fg = p[.Muted].fg}, faint(p)
+	muted, rest := Style{fg = p[.Muted].fg}, p[.Border]
 	if app.window <= 0 {
 		return one(fmt.tprintf("%s tokens", short_count(app.tokens)), muted)
 	}
@@ -362,20 +356,13 @@ composer_most :: proc(s: ^Screen) -> int {
 	return clamp(s.height * 3 / 10, 5, max(s.height - 10, 5))
 }
 
-// Hint is a key and what it does, at the right end of the prompt.
-@(private)
-Hint :: struct {
-	key:  Key,
-	does: string,
-}
-
 // hints_now is what is worth pressing, or knowing, with the prompt as it is.
 @(private)
 hints_now :: proc(app: ^App) -> (keys: []Hint, words: string) {
 	hints := make([dynamic]Hint, context.temp_allocator)
 	offer :: proc(app: ^App, hints: ^[dynamic]Hint, action: Action, does: string) {
 		if chords := app.keys.actions[action]; len(chords) > 0 {
-			append(hints, Hint{chords[0], does})
+			append(hints, hint(chords[0], does))
 		}
 	}
 	switch {
@@ -405,7 +392,7 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 	s, p := &app.screen, &app.palette
 	e := &app.editor
 	text := said(e)
-	box := Style{fg = p[.Foreground].fg, bg = p[.Composer].bg}
+	box := Style{fg = p[.Foreground].fg, bg = p[.User_Block].bg}
 	muted := Style{fg = p[.Muted].fg, bg = box.bg}
 	at := row_of(rows, e.at)
 	first := clamp(at - most + 1, 0, max(len(rows) - most, 0))
@@ -494,9 +481,7 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 		put(s, right - keys, y + i, key_of(app, item.text), muted)
 		append(&app.view.regions, Region{0, y + i, width, 1, .Suggestion, first + i, {}})
 	}
-	if len(found.list) > shown {
-		draw_bar(app, width - 1, y, shown, len(found.list), first)
-	}
+	draw_scroll(app, width - 1, y, shown, first, len(found.list))
 }
 
 @(private)

@@ -413,12 +413,12 @@ def screen(run, env, root):
     row = [line.strip().startswith("▸ 1 step") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
     term.until("▾ 1 step")
-    term.until("▌ ✓ Say one · ")
+    term.until("│ ✓ Say one · ")
     # It has the code and what it printed, and so has the other viewport.
-    term.until(re.compile(r"✓ Say one .*\n.*▌ nc\.print\(1\) *\n.*▌ *\n.*▌ 1 *\n").search)
+    term.until(re.compile(r"✓ Say one .*\n.*│ nc\.print\(1\) *\n.*│ *\n.*│ 1 *\n").search)
     term.keys("\x0f")
     term.gone("▾ 1 step")
-    term.until("▌ nc.print(1)")
+    term.until("│ nc.print(1)")
     term.keys("\x0f")
     term.until("Standard viewport")
 
@@ -467,7 +467,7 @@ def screen(run, env, root):
     # The changes are read in a sheet, and a comment on a line goes to the composer.
     term.until("1 file changed /review")
     term.keys("\x1br")
-    term.until("Last turn  1")
+    term.until("Last turn 1")
     term.keys(DOWN, DOWN, "\r")
     term.until("Comment on made.txt:2")
     term.keys("say why\r")
@@ -487,7 +487,7 @@ def screen(run, env, root):
     term.keys(ESC)
     term.until("/clear")
     term.keys("sess")
-    term.until(lambda text: "▌command  /sessions" in text)
+    term.until(lambda text: "▌ command  /sessions" in text)
     term.keys("\r")
     term.until("Search names and folders")
     term.keys(ESC)
@@ -497,9 +497,9 @@ def screen(run, env, root):
     term.keys("?")
     term.until("Start here")
     term.keys("sessions")
-    term.until("▌/sessions")
+    term.until("▌ /sessions")
     term.keys("\x7f" * 8, "alt+/")
-    term.until(lambda text: any("▌/find" in row and "Alt+/" in row for row in text.split("\n")))
+    term.until(lambda text: any("▌ /find" in row and "Alt+/" in row for row in text.split("\n")))
     term.keys("\r")
     term.until("/find")
     term.gone("Look and find")
@@ -577,7 +577,7 @@ def screen(run, env, root):
     term.keys("/new\r")
     term.gone("heard:")
     term.keys(LEFT)
-    term.until(re.compile(r"✓ look at .* done +just now").search)
+    term.until(re.compile(r"✓ look at .* just now").search)
     # Beside the list, where the one stood on is.
     shown = term.until("Last reply")
     assert "You asked" in shown and "3 turns" not in shown.split("You asked")[1], shown
@@ -631,7 +631,7 @@ def plan(run, env, root):
     docked = re.compile(r"Plan · 1 of 3 done *\n.*✓ Dig *\n.*▸ Fill *\n.*○ Sow").search
     term.until(docked)
     # The question covers it until it is left for later; the band brings it back.
-    term.until("enter  answer")
+    term.until("enter answer")
     term.keys(ESC)
     term.until(docked)
     paused = re.compile(r"waiting for you · paused at (\S+)")
@@ -643,7 +643,7 @@ def plan(run, env, root):
     row = next(i for i, line in enumerate(rows) if re.search(r" \? \d", line))
     column = rows[row].index(" ? ") + 2
     term.keys(f"\x1b[<0;{column};{row + 1}M", f"\x1b[<0;{column};{row + 1}m")
-    term.until("enter  answer")
+    term.until("enter answer")
     time.sleep(1)
     term.keys("1")
     # The work and the wait are told apart.
@@ -694,11 +694,11 @@ def plan(run, env, root):
     term.keys("\x04")
     session = term.leave().split("nodecode-odin resume ")[1].split()[0]
     term = Screen(env, work, "resume", session)
-    term.until("▸ Plan 2 of 3 · Fill")
+    term.until(docked)
     term.until("for you · 1 file changed")
     term.keys("something else\r")
     term.until("heard: something else")
-    term.gone("Plan 2 of 3")
+    term.until(lambda text: not docked(text))
     term.keys("\x04")
     term.leave()
 
@@ -817,13 +817,13 @@ def pages(run, env, root):
 
     # A model is picked from the list, and that leads back.
     term.keys(ESC)
-    term.until("Search every setting")
+    term.until("General    Agent")
     term.keys("side work")
     term.until("2 settings match")
     term.keys("\r")
     term.until("Search models")
     # Before the list is there, Enter has nothing to choose.
-    term.until("  thinker")
+    term.until("fake/thinker")
     term.keys("thinker\r")
     term.until("thinker on fake")
     assert section("general", "auxiliary_model") == {"provider": "fake", "model": "thinker"}, section("general")
@@ -897,9 +897,9 @@ def aside(run, env, root):
     term.until(lambda _: os.path.exists(posixpath.join(work, "going")), 60)
     term.keys("/execs\r")
     shown = term.until("second\n")
-    assert "Exec 1  running · 3 lines" in shown and "$ echo first" in shown, shown
+    assert "Exec 1 · running · 3 lines" in shown and "$ echo first" in shown, shown
     term.keys("\x18")
-    shown = term.until("Exec 1  stopped")
+    shown = term.until("Exec 1 · stopped")
     assert "second\n" in shown, shown
     term.keys(ESC)
     term.gone("Exec 1")
@@ -913,7 +913,7 @@ def aside(run, env, root):
     assert "exec 2 · failed" in shown and "exec 1 · stopped" in shown, shown
     term.keys("\r")
     shown = term.until("error: ")
-    assert "Exec 2  failed · 1 line" in shown and "so far" in shown and "on purpose" in shown, shown
+    assert "Exec 2 · failed · 1 line" in shown and "so far" in shown and "on purpose" in shown, shown
     term.keys(ESC)
     term.gone("Exec 2")
 

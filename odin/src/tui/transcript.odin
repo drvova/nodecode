@@ -451,8 +451,8 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	p := &t.palette
 	lines := make([dynamic]Line)
 	text := strings.to_string(row.text)
-	// With everything there is, the first line has its time beside it.
-	short := len(row.clock) + 1 if row.clock != "" && t.developer && width > 40 else 0
+	// A prompt has its time beside it, and with everything there is an answer too.
+	short := len(row.clock) + 1 if row.clock != "" && (row.kind == .User || t.developer) && width > 40 else 0
 	switch row.kind {
 	case .User:
 		block := p[.User_Block]
