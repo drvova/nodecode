@@ -7,6 +7,7 @@ import base64
 import concurrent.futures
 import faulthandler
 import hashlib
+import hmac
 import http.client
 import http.server
 import io
@@ -32,6 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 WINDOWS = os.name == "nt"
 if WINDOWS:
@@ -5446,6 +5448,151 @@ def cell_asked_for(run, env, root):
     term.tty.wait()
 
 
+class Ways(http.server.BaseHTTPRequestHandler):
+    """The services that know who asks in a way of their own: each checks that, and answers in its protocol."""
+
+    asked = []
+    traded = []
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, body, kind="application/json"):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def stream(self, *events):
+        self.answer(b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events), "text/event-stream")
+
+    def signed(self, body):
+        """AWS's Signature Version 4, reckoned from what arrived."""
+        said = self.headers["Authorization"]
+        scope, names, signature = re.fullmatch(r"AWS4-HMAC-SHA256 Credential=ID/(\S+), SignedHeaders=(\S+), Signature=(\w+)", said).groups()
+        path = "/".join(urllib.parse.quote(part, safe="") for part in self.path.split("/"))
+        listed = "".join(f"{name}:{self.headers[name]}\n" for name in names.split(";"))
+        request = "\n".join(["POST", path, "", listed, names, hashlib.sha256(body).hexdigest()])
+        text = "\n".join(["AWS4-HMAC-SHA256", self.headers["X-Amz-Date"], scope, hashlib.sha256(request.encode()).hexdigest()])
+        key = b"AWS4SECRET"
+        for word in scope.split("/") + [text]:
+            key = hmac.new(key, word.encode(), hashlib.sha256).digest()
+        return key.hex() == signature
+
+    def frames(self, *events):
+        body = b""
+        for kind, event in events:
+            head = b"".join(bytes([len(n)]) + n + b"\x07" + struct.pack(">H", len(v)) + v for n, v in ((b":message-type", b"event"), (b":event-type", kind.encode())))
+            data = json.dumps(event).encode()
+            frame = struct.pack(">II", 16 + len(head) + len(data), len(head))
+            frame += struct.pack(">I", zlib.crc32(frame)) + head + data
+            body += frame + struct.pack(">I", zlib.crc32(frame))
+        self.answer(body, "application/vnd.amazon.eventstream")
+
+    def do_GET(self):
+        assert self.path == "/listed/models" and self.headers["Authorization"] == "Bearer lk", self.path
+        self.answer(json.dumps({"data": [{"id": "runs", "context_length": 4096}, {"id": "draws", "type": "image"}]}).encode())
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/token":
+            form = urllib.parse.parse_qs(raw.decode())
+            Ways.traded.append("google")
+            assert form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["r/1"], form
+            return self.answer(b'{"access_token":"gt","expires_in":3600}')
+        if self.path == "/api/v4/ai/third_party_agents/direct_access":
+            Ways.traded.append("gitlab")
+            if self.headers["Authorization"] != "Bearer glpat":
+                self.send_response(401)
+                self.end_headers()
+                return
+            return self.answer(b'{"token":"lt","headers":{"X-Gitlab-Realm":"saas"}}')
+        body = json.loads(raw)
+        if "You name conversations." in json.dumps(body):
+            self.send_response(404)
+            self.end_headers()
+            return
+        Ways.asked.append(body)
+        if self.path == "/model/x/converse-stream":
+            assert self.signed(raw), self.headers["Authorization"]
+            last = body["messages"][-1]["content"]
+            if "toolResult" in last[0]:
+                said = last[0]["toolResult"]["content"][0]["text"].strip()
+                return self.frames(("messageStart", {"role": "assistant"}), ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"text": "bedrock heard " + said}}),
+                                   ("messageStop", {"stopReason": "end_turn"}), ("metadata", {"usage": {"inputTokens": 3, "outputTokens": 2}}))
+            return self.frames(
+                ("messageStart", {"role": "assistant"}),
+                ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"reasoningContent": {"text": "hm"}}}),
+                ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"reasoningContent": {"signature": "sig"}}}),
+                ("contentBlockStart", {"contentBlockIndex": 1, "start": {"toolUse": {"toolUseId": "t1", "name": "eval"}}}),
+                ("contentBlockDelta", {"contentBlockIndex": 1, "delta": {"toolUse": {"input": '{"run": "nc.pr'}}}),
+                ("contentBlockDelta", {"contentBlockIndex": 1, "delta": {"toolUse": {"input": 'int(6 * 7)"}'}}}),
+                ("messageStop", {"stopReason": "tool_use"}), ("metadata", {"usage": {"inputTokens": 3, "outputTokens": 2}}))
+        whose = {"/vertex": "Bearer gt", "/lab": "Bearer lt"}[self.path]
+        assert self.headers["Authorization"] == whose and self.headers["x-api-key"] is None, self.headers
+        assert self.path != "/lab" or self.headers["X-Gitlab-Realm"] == "saas"
+        self.stream({"type": "message_start", "message": {"usage": {"input_tokens": 1}}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": self.path + " heard it"}},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}, {"type": "message_stop"})
+
+
+def ways(run, env, root):
+    """Bedrock's signed requests and binary answers, the providers whose keys buy a token, and one that lists its own models."""
+    server = Server(("127.0.0.1", 0), Ways)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{server.server_port}"
+    path = env["NODECODE_MODELS_CATALOG"]
+    with open(path) as f:
+        catalog = json.load(f)
+    row = {"tool_call": True, "reasoning": True, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}]}
+    catalog |= {"amazon-bedrock": {"npm": "@ai-sdk/amazon-bedrock", "models": {"anthropic.claude-x": row}},
+                "google-vertex-anthropic": {"npm": "@ai-sdk/google-vertex/anthropic", "models": {"claude-x": row}},
+                "gitlab": {"npm": "gitlab-ai-provider", "env": ["GITLAB_TOKEN"], "models": {"duo-chat-opus-4-6": {**row, "name": "Claude Opus 4.6"}}}}
+    with open(path, "w") as f:
+        json.dump(catalog, f)
+    card = posixpath.join(root, "my card.json")
+    with open(card, "w") as f:
+        json.dump({"type": "authorized_user", "client_id": "c", "client_secret": "s", "refresh_token": "r/1", "token_uri": at + "/token"}, f)
+
+    def asks(provider, model, endpoint, prompt="hello", **more):
+        own = dict(env, NODECODE_PROVIDER=provider, NODECODE_MODEL=model, NODECODE_ENDPOINT=at + endpoint, NODECODE_REASONING_EFFORT="high", **more)
+        return subprocess.run([BINARY], input=prompt, env=own, cwd=root, text=True, capture_output=True, timeout=60)
+
+    said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_REGION="eu-west-1", AWS_ACCESS_KEY_ID="ID", AWS_SECRET_ACCESS_KEY="SECRET", AWS_SESSION_TOKEN="T/=")
+    assert "bedrock heard 42" in said.stdout, said
+    first, second = Ways.asked
+    assert first["additionalModelRequestFields"]["output_config"] == {"effort": "high"} and "model" not in first, first
+    assert first["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]["type"] == "object", first["toolConfig"]
+    thought, call = second["messages"][-2]["content"]
+    assert thought == {"reasoningContent": {"reasoningText": {"text": "hm", "signature": "sig"}}}, thought
+    assert call == {"toolUse": {"toolUseId": "t1", "name": "eval", "input": {"run": "nc.print(6 * 7)"}}}, call
+
+    said = asks("google-vertex-anthropic", "claude-x", "/vertex", GOOGLE_APPLICATION_CREDENTIALS=card)
+    assert "/vertex heard it" in said.stdout, said
+    body = Ways.asked[-1]
+    assert body["anthropic_version"] == "vertex-2023-10-16" and "model" not in body and "output_config" not in body, body
+
+    said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="glpat", GITLAB_INSTANCE_URL=at)
+    assert "/lab heard it" in said.stdout and Ways.asked[-1]["model"] == "claude-opus-4-6", said
+    said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="bad", GITLAB_INSTANCE_URL=at)
+    assert "answered HTTP 401" in said.stderr and "/lab" not in said.stdout, said
+    # It is not asked again what it will refuse again.
+    assert Ways.traded == ["google", "gitlab", "gitlab"], Ways.traded
+
+    # The key is all it takes to have the models of one that models.dev has none of.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"providers": {', '"providers": {"telnyx": {"sdk": "openai-completions", "base_url": "' + at + '/listed"},'))
+    term = Screen(dict(env, TELNYX_API_KEY="lk"), root)
+    term.until("▌ ")
+    term.keys("/models\r")
+    shown = term.until("telnyx")
+    assert "runs" in shown and "draws" not in shown, shown
+
+
 class Keyed(Provider):
     """A provider that knows some keys, and that lists its models to those alone."""
 
@@ -6778,7 +6925,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

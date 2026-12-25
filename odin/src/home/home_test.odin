@@ -22,7 +22,11 @@ when ODIN_TEST {
 	}
 }
 
-@(private = "file")
+// Held by a test that has the catalog be what it likes.
+@(private)
+catalog_borrowed: sync.Mutex
+
+@(private)
 with :: proc(config: string, auth := "{}") -> Home {
 	h := Home{root = "/nowhere"}
 	h.config, _ = wire.parse(config, true)
@@ -95,12 +99,13 @@ CATALOG :: `{
       "modalities": {"input": ["text", "image"], "output": ["text"]}},
     "small": {"tool_call": true, "reasoning": false, "modalities": {"input": ["text"], "output": ["text"]}},
     "draws": {"tool_call": true, "modalities": {"input": ["text"], "output": ["image"]}}}},
-  "cloud": {"npm": "@ai-sdk/amazon-bedrock", "models": {"huge": {}}}
+  "cloud": {"npm": "@ai-sdk/strange", "models": {"huge": {}}}
 }`
 
 @(test)
 the_catalog_fills_what_the_config_leaves_out :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
+	sync.guard(&catalog_borrowed)
 	{
 		sync.guard(&catalog_lock)
 		root, _ := wire.parse(CATALOG)
@@ -142,7 +147,7 @@ the_catalog_fills_what_the_config_leaves_out :: proc(t: ^testing.T) {
 	_, problem = provider(with("{}"), "relay", "maker/big")
 	testing.expect(t, strings.contains(problem, "RELAY_HOST"), problem)
 	_, problem = provider(h, "cloud", "huge")
-	testing.expect(t, strings.contains(problem, "bedrock"), problem)
+	testing.expect(t, strings.contains(problem, "strange"), problem)
 	_, problem = provider(h, "typo", "big")
 	testing.expect(t, strings.contains(problem, "no provider named typo"), problem)
 

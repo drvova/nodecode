@@ -188,6 +188,7 @@ offers :: proc(g: ^Gateway) -> (found: []home.Offer, problem: string) {
 	context.allocator = context.temp_allocator
 	h: home.Home
 	if h, problem = home.open(g.root); problem == "" {
+		home.keep_listings(h)
 		found = home.offers(h)
 	}
 	return

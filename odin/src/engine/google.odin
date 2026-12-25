@@ -15,8 +15,8 @@ GOOGLE_NO_SIGNATURE :: "skip_thought_signature_validator"
 @(private)
 google_url :: proc(p: home.Provider) -> string {
 	// A tuned model's name brings its collection with it.
-	folder := "" if strings.contains(p.model, "/") else "models/"
-	return fmt.tprintf("%s/%s%s:streamGenerateContent?alt=sse", p.endpoint, folder, p.model)
+	folder := "" if strings.contains(home.asked_name(p), "/") else "models/"
+	return fmt.tprintf("%s/%s%s:streamGenerateContent?alt=sse", p.endpoint, folder, home.asked_name(p))
 }
 
 @(private)

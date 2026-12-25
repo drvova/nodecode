@@ -23,6 +23,8 @@ Dialect :: enum {
 	Openai_Responses,
 	Anthropic,
 	Google,
+	// Amazon Bedrock's own.
+	Converse,
 }
 
 // How closely a model's stream is watched for going in circles.
@@ -36,6 +38,11 @@ Watch :: enum {
 Provider :: struct {
 	id, model: string,
 	dialect:   Dialect,
+	way:       Way,
+	// The model's name in a request, where it is not model.
+	named:     string,
+	// Watsonx: what the work is for, and is said in each request.
+	project:   string,
 	// For google, the base: the model and the method are the request's to add.
 	endpoint:  string,
 	key:       string,

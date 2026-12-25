@@ -16,7 +16,7 @@ import "core:strings"
 responses_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools: []organism.Tool = nil) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
-	wire.str_member(&b, "model", p.model)
+	wire.str_member(&b, "model", home.asked_name(p))
 	wire.raw_member(&b, "store", "false")
 	wire.raw_member(&b, "stream", "true")
 	wire.str_member(&b, "instructions", system)

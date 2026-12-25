@@ -42,8 +42,12 @@ Model :: struct {
 	efforts:          []string,
 	// It calls tools and answers in text alone, so it can run a turn.
 	works:            bool,
+	// Its seller's own list has it, which says little: others are asked first.
+	bare:             bool,
 	// The day it came out, as YYYY-MM-DD.
 	released:         string,
+	// How it is reached, where that is not as its seller's others are.
+	npm, api, shape:  string,
 	price:            Maybe(Price),
 }
 
@@ -60,6 +64,7 @@ Vendor :: struct {
 	// The variables its key and the blanks of its address are read from.
 	env:          []string,
 	models:       []Model,
+	way:          Way,
 }
 
 @(private)
@@ -67,24 +72,10 @@ Catalog :: struct {
 	arena:   virtual.Arena,
 	size:    i64,
 	at:      time.Time,
+	// When the lists of listing.odin were last written.
+	listed:  time.Time,
 	// By id, in its order.
 	vendors: []Vendor,
-}
-
-// PLAIN_ADDRESSES are those of vendors for which the catalog names a package of
-// their own and no address, and that speak openai-completions as well.
-@(private)
-PLAIN_ADDRESSES := [][2]string {
-	{"aihubmix", "https://aihubmix.com/v1"},
-	{"cerebras", "https://api.cerebras.ai/v1"},
-	{"cohere", "https://api.cohere.ai/compatibility/v1"},
-	{"deepinfra", "https://api.deepinfra.com/v1/openai"},
-	{"groq", "https://api.groq.com/openai/v1"},
-	{"mistral", "https://api.mistral.ai/v1"},
-	{"togetherai", "https://api.together.xyz/v1"},
-	{"venice", "https://api.venice.ai/api/v1"},
-	{"vercel", "https://ai-gateway.vercel.sh/v1"},
-	{"xai", "https://api.x.ai/v1"},
 }
 
 // Guards what follows. What is read under it is cloned before it is let go.
@@ -127,7 +118,8 @@ catalog :: proc() -> ^Catalog {
 	if err != nil {
 		return &catalog_read
 	}
-	if info.size == catalog_read.size && info.modification_time == catalog_read.at {
+	listed := listings_changed()
+	if info.size == catalog_read.size && info.modification_time == catalog_read.at && listed == catalog_read.listed {
 		return &catalog_read
 	}
 	reading: virtual.Arena
@@ -140,11 +132,16 @@ catalog :: proc() -> ^Catalog {
 		return &catalog_read
 	}
 	virtual.arena_destroy(&catalog_read.arena)
-	catalog_read = {size = info.size, at = info.modification_time}
+	catalog_read = {size = info.size, at = info.modification_time, listed = listed}
 	context.allocator = virtual.arena_allocator(&catalog_read.arena)
 	vendors := make([dynamic]Vendor, 0, len(wire.object(root)))
 	for id, entry in wire.object(root) {
 		append(&vendors, vendor_of(id, entry))
+	}
+	for k in KNOWN {
+		if k.name != "" && k.id not_in wire.object(root) {
+			append(&vendors, listed_vendor(k))
+		}
 	}
 	slice.sort_by(vendors[:], proc(a, b: Vendor) -> bool {return a.id < b.id})
 	catalog_read.vendors = vendors[:]
@@ -157,11 +154,6 @@ vendor_of :: proc(id: string, entry: wire.Value) -> (v: Vendor) {
 	v.npm = strings.clone(wire.str(entry, "npm"))
 	v.api = strings.clone(wire.str(entry, "api"))
 	v.name, v.doc = strings.clone(wire.str(entry, "name")), strings.clone(wire.str(entry, "doc"))
-	for known in PLAIN_ADDRESSES {
-		if known[0] == id && v.api == "" {
-			v.npm, v.api = LANES[.Openai_Completions].npm[0], known[1]
-		}
-	}
 	names := wire.array(entry, "env")
 	v.env = make([]string, len(names))
 	for name, i in names {
@@ -173,6 +165,7 @@ vendor_of :: proc(id: string, entry: wire.Value) -> (v: Vendor) {
 	}
 	slice.sort_by(rows[:], proc(a, b: Model) -> bool {return a.id < b.id})
 	v.models = rows[:]
+	complete(&v)
 	return
 }
 
@@ -214,6 +207,8 @@ model_of :: proc(id: string, row: wire.Value) -> (m: Model) {
 		m.price = asks
 	}
 	outputs := wire.array(row, "modalities", "output")
+	m.npm, m.api = strings.clone(wire.str(row, "provider", "npm")), strings.clone(wire.str(row, "provider", "api"))
+	m.shape = strings.clone(wire.str(row, "provider", "shape"))
 	m.works = wire.at(row, "tool_call").(json.Boolean) or_else false
 	for kind in outputs {
 		m.works &= wire.str(kind) == "text"
@@ -271,17 +266,18 @@ model_row :: proc(v: ^Vendor, id: string) -> ^Model {
 about :: proc(c: ^Catalog, provider, model: string) -> (row: ^Model, own: bool) {
 	id := model
 	for {
-		if row = model_row(vendor(c, provider), id); row != nil {
-			return row, true
+		mine := model_row(vendor(c, provider), id)
+		if mine != nil && !mine.bare {
+			return mine, true
 		}
 		for &v in c.vendors {
-			if row = model_row(&v, id); row != nil {
+			if row = model_row(&v, id); row != nil && !row.bare {
 				return row, false
 			}
 		}
 		slash := strings.index_byte(id, '/')
 		if slash < 0 {
-			return nil, false
+			return mine, mine != nil
 		}
 		id = id[slash + 1:]
 	}

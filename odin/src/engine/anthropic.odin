@@ -55,45 +55,60 @@ adaptive :: proc(p: home.Provider) -> bool {
 @(private)
 thinking_prefix :: proc(p: home.Provider, system: string, tools: []organism.Tool = nil) -> string {
 	text := strings.join({p.endpoint, p.model, system, offered(tools)}, "\x00", context.temp_allocator)
-	if p.dialect != .Anthropic {
+	if p.dialect != .Anthropic && p.dialect != .Converse {
 		text = strings.join({p.endpoint, p.model}, "\x00", context.temp_allocator)
 	}
 	return string(hex.encode(hash.hash_string(.SHA256, text, context.temp_allocator)))
 }
 
+// claude_thinking says how much a Claude is to think, at an answer of at most so
+// many tokens.
 @(private)
-anthropic_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools: []organism.Tool = nil) -> string {
-	b := strings.builder_make()
-	strings.write_byte(&b, '{')
-	wire.str_member(&b, "model", p.model)
-	wire.member(&b, "max_tokens")
-	most := min(ANTHROPIC_MAX_TOKENS, p.output) if p.output > 0 else ANTHROPIC_MAX_TOKENS
-	fmt.sbprint(&b, most)
-	wire.raw_member(&b, "stream", "true")
+claude_thinking :: proc(b: ^strings.Builder, p: home.Provider, most: int) {
 	effort := p.effort
 	if effort == "off" && adaptive(p) {
 		switch off := thinking_off(p); off {
 		case WEAKEST:
 			effort = weakest(p)
 		case:
-			fmt.sbprintf(&b, `,"thinking":{{"type":"%s"}}`, off)
+			fmt.sbprintf(b, `,"thinking":{{"type":"%s"}}`, off)
 		}
 	}
 	thinks := effort != "" && effort != "off"
 	if thinks && adaptive(p) {
 		// Without display the newest models leave the thinking text out.
-		wire.raw_member(&b, "thinking", `{"type":"adaptive","display":"summarized"}`)
-		wire.member(&b, "output_config")
-		strings.write_byte(&b, '{')
-		wire.str_member(&b, "effort", effort)
-		strings.write_byte(&b, '}')
+		wire.raw_member(b, "thinking", `{"type":"adaptive","display":"summarized"}`)
+		// Vertex refuses to be told how hard.
+		if p.way != .Vertex {
+			wire.member(b, "output_config")
+			strings.write_byte(b, '{')
+			wire.str_member(b, "effort", effort)
+			strings.write_byte(b, '}')
+		}
 	} else if thinks {
 		// The answer needs room beside it, and the API takes no budget under 1024.
 		if budget := min(thinking_budget(effort), most - 1024); budget >= 1024 {
-			wire.member(&b, "thinking")
-			fmt.sbprintf(&b, `{{"type":"enabled","budget_tokens":%d}}`, budget)
+			wire.member(b, "thinking")
+			fmt.sbprintf(b, `{{"type":"enabled","budget_tokens":%d}}`, budget)
 		}
 	}
+}
+
+@(private)
+anthropic_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools: []organism.Tool = nil) -> string {
+	b := strings.builder_make()
+	strings.write_byte(&b, '{')
+	if p.way == .Vertex {
+		// Its address names the model.
+		wire.str_member(&b, "anthropic_version", "vertex-2023-10-16")
+	} else {
+		wire.str_member(&b, "model", home.asked_name(p))
+	}
+	wire.member(&b, "max_tokens")
+	most := min(ANTHROPIC_MAX_TOKENS, p.output) if p.output > 0 else ANTHROPIC_MAX_TOKENS
+	fmt.sbprint(&b, most)
+	wire.raw_member(&b, "stream", "true")
+	claude_thinking(&b, p, most)
 	if len(tools) > 0 {
 		wire.member(&b, "tools")
 		strings.write_byte(&b, '[')
@@ -271,7 +286,7 @@ weakest :: proc(p: home.Provider) -> string {
 // learn_thinking reads such a refusal. false means it was about something else.
 @(private)
 learn_thinking :: proc(p: home.Provider, answer: Attempt) -> bool {
-	if p.dialect != .Anthropic || !adaptive(p) || answer.status != 400 {
+	if (p.dialect != .Anthropic && !(p.dialect == .Converse && is_claude(p))) || !adaptive(p) || answer.status != 400 {
 		return false
 	}
 	next: string = BUDGET

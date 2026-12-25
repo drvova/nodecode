@@ -1,8 +1,10 @@
 package gateway
 
 import "../home"
+import "../sys"
 import "../wire"
 import "core:fmt"
+import "core:os"
 import "core:slice"
 import "core:strings"
 
@@ -50,6 +52,7 @@ logins_answer :: proc(h: home.Home, only, text: string) -> Answer {
 		wire.str_member(&b, "from", l.from)
 		wire.str_member(&b, "page", l.page)
 		wire.raw_member(&b, "in_use", "true" if l.in_use else "false")
+		wire.str_member(&b, "key", l.key)
 		list(&b, "accounts", l.accounts)
 		list(&b, "blanks", l.blanks)
 		strings.write_byte(&b, '}')
@@ -76,7 +79,7 @@ change_login :: proc(g: ^Gateway, kind: string, command: wire.Value) -> Answer {
 	switch kind {
 	case "save_login":
 		key := strings.trim_space(wire.str(command, "key"))
-		if key == "" || strings.contains_any(key, " \t\r\n") {
+		if key == "" || (strings.contains_any(key, " \t\r\n") && !os.is_file(sys.from_home(key))) {
 			return rejected("invalid_request", "a key is one word")
 		}
 		blanks := make([dynamic]home.Blank, context.temp_allocator)
@@ -87,8 +90,8 @@ change_login :: proc(g: ^Gateway, kind: string, command: wire.Value) -> Answer {
 			}
 			append(&blanks, home.Blank{name, value})
 		}
-		if home.refused_key(h, id, key, blanks[:]) {
-			return rejected("refused_key", fmt.tprintf("%s does not know that key; nothing was saved", it.name))
+		if why := home.refused_key(h, id, key, blanks[:]); why != "" {
+			return rejected("refused_key", fmt.tprintf("%s: %s; nothing was saved", it.name, why))
 		}
 		problem = home.save_account(h, id, account, key, blanks[:])
 		said = fmt.tprintf("%s is ready", it.name)
