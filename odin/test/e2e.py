@@ -4834,7 +4834,7 @@ def goal(run, env, root):
     turn('call goal: {"action": "start", "condition": "a key is there", "check": "false"}')
     kept = ended("a key is there", "Stopped")
     assert kept["detail"] == "I have no key" and len(kept["checks"]) == 1 and "turn 2 of 10" in prompts("a key is there")[0], kept
-    completed(until("a key is there", lambda kept: kept["turn"] != kept["checks"][0]["turn"])["turn"])
+    completed(until("a key is there", lambda kept: kept and kept["turn"] != kept["checks"][0]["turn"])["turn"])
 
     # The operator stops one while its judge is at work, whose answer then counts for nothing.
     Worker.works["it is quiet"] = lambda prompt: ""
@@ -4917,7 +4917,7 @@ def goal(run, env, root):
     done = [body["messages"][-1]["content"] for body in Provider.asked if body["messages"][-1]["role"] == "tool" and "staged" in body["messages"][-1]["content"]]
     # Each had what was not committed, and nothing that git ignores.
     assert len(done) == 2 and all("n" in text.split() and "two" in text and "secret" not in text for text in done), done
-    until("it is answered", lambda kept: kept["swept"])
+    until("it is answered", lambda kept: kept.get("swept"))
     with open(repository + "/part/answer") as answer, open(repository + "/part/code") as code:
         assert (answer.read(), code.read()) == ("better\n", "three\n")
     after = stands()
@@ -4934,7 +4934,7 @@ def goal(run, env, root):
     write("part/code", "four\n")
     Worker.go.set()
     told("do not apply to the folder as it now stands")
-    kept = until("it is answered again", lambda kept: kept["swept"])
+    kept = until("it is answered again", lambda kept: kept.get("swept"))
     with open(repository + "/part/answer") as answer, open(posixpath.join(data, kept["id"], "b/part/answer")) as copy:
         assert (answer.read(), copy.read()) == ("the person's\n", "better\n")
     assert kept["end"] == "Failed" and os.path.exists(posixpath.join(data, kept["id"], "b.patch")), kept
