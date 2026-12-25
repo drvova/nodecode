@@ -1,7 +1,5 @@
 package sys
 
-import "core:fmt"
-import "core:os"
 import win "core:sys/windows"
 
 @(private)
@@ -66,19 +64,7 @@ read_keys :: proc(into: []byte) -> (n: int, ok: bool) {
 	if half != 0 {
 		units[0], half, count = half, 0, 1
 	}
-	keylog := os.get_env("NC_KEYLOG", context.temp_allocator)
-	told: [dynamic]u8
-	defer if keylog != "" {
-		append(&told, "|")
-		file, _ := os.open(keylog, {.Write, .Create, .Append})
-		os.write(file, told[:])
-		os.close(file)
-	}
 	for record in records[:came] {
-		if keylog != "" && record.EventType == .KEY_EVENT {
-			key := record.Event.KeyEvent
-			append(&told, fmt.tprintf("%s%xx%d ", "+" if key.bKeyDown else "-", u16(key.uChar.UnicodeChar), key.wRepeatCount))
-		}
 		#partial switch record.EventType {
 		case .WINDOW_BUFFER_SIZE_EVENT:
 			on_resize()

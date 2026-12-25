@@ -678,6 +678,8 @@ def screen(run, env, root):
     term.keys("\x1bk")
     term.gone("Pinned")
     term.keys("\r")
+    # The list shows that answer too.
+    term.gone("Last reply")
     term.until("heard: !important")
 
     # What is written while a session is made goes along; else a draft stays with its own.
@@ -850,7 +852,7 @@ def pages(run, env, root):
         return value
 
     Provider.title = "Lighting it"
-    term = Screen(dict(env, NC_KEYLOG=posixpath.join(root, "keylog")), root, width=110, height=34)
+    term = Screen(env, root, width=110, height=34)
     term.until("▌ ")
     term.keys("please light the lamp in the hall for us\r")
     term.until("heard: please light")
@@ -1006,38 +1008,10 @@ def pages(run, env, root):
     term.gone("Search themes")
     term.keys("/settings general\r")
     term.until(re.compile(r"Diff colours +Standard").search)
-    amiss = []
-    keylog = posixpath.join(root, "keylog")
-    log_size = lambda: os.path.getsize(keylog) if os.path.exists(keylog) else 0
-    for n in range(150):
-        term.keys("\x03")
-        term.gone("Diff colours")
-        term.keys("/themes\r")
-        term.until("✓ Edited src/lexer.odin +1 −1")
-        term.keys(ESC)
-        term.gone("Search themes")
-        term.keys("/settings general\r")
-        term.until(re.compile(r"Diff colours +Standard").search)
-        start = log_size()
-        term.keys(DOWN, DOWN, "\x1b[C")
-        shown = term.until(re.compile(r"Reset to defaults +1 changed").search)
-        saved = section("general")
-        if "diff_colors" not in saved:
-            time.sleep(0.3)
-            term.feed(0.1)
-            amiss.append((n, shown, term.text(), saved, section("general"), open(keylog).read()[start:] if log_size() else ""))
-            term.keys(UP, UP, UP, UP, "\x1b[3~", DOWN, "\x1b[3~", DOWN, "\x1b[3~")
-        else:
-            term.keys("\x1b[3~")
-        term.until(re.compile(r"Reset to defaults +Nothing changed").search)
-    term.keys(UP, UP, UP, UP)
-    for one in amiss[:2]:
-        print("e2e: MISS", repr(one)[:9000])
-    print("e2e: KEYS LOST", len(amiss))
-    print("e2e: REPEATS", sorted(set(re.findall(r"\S+x[2-9]\S*", open(keylog).read()))) if os.path.exists(keylog) else "")
     term.keys(DOWN, DOWN, "\x1b[C")
     term.until(re.compile(r"Reset to defaults +1 changed").search)
-    assert section("general", "diff_colors") == "blue_orange", section("general")
+    # The sheet shows a choice before it is saved.
+    term.until(lambda _: section("general", "diff_colors") == "blue_orange")
     term.keys("\x03")
     term.gone("Diff colours")
     term.keys("\x04")
