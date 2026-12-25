@@ -10,17 +10,23 @@
   "tools": {
     "mcp": {
       "description": "Uses the operator's MCP servers, which the system prompt names with their tools. call runs a tool. list gives a server's own instructions and its tools' schemas: read it before the first call to a server; without a server it tells how all stand. restart reconnects one. After an ERROR that says a server is down or needs a sign-in, tell the operator instead of trying again.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "action": {"type": "string", "enum": ["call", "list", "restart"], "default": "call"},
-          "server": {"type": "string"},
-          "tool": {"type": "string", "description": "for call; for list, only this one"},
+      "fields": {
+        "server": {"type": "string"},
+        "tool": {"type": "string"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 30000, "default": 16000, "description": "bytes of the answer to show"}
+      },
+      "actions": {
+        "call": {
+          "server": {"required": true},
+          "tool": {"required": true},
           "arguments": {"type": "object", "description": "what the tool takes, by its schema"},
           "timeout": {"type": "integer", "minimum": 1, "maximum": 580, "description": "seconds to wait, for a tool known to be slow"},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 30000, "default": 16000, "description": "bytes of the answer to show"}
-        }
+          "limit": {}
+        },
+        "list": {"server": {}, "tool": {"description": "only this one"}, "limit": {}},
+        "restart": {"server": {"required": true}}
       }
     }
-  }
+  },
+  "on": ["start", "stop", "prompt"]
 }

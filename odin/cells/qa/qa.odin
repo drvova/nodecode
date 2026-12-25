@@ -13,61 +13,35 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
 PERIOD :: 7 * 24 * 60 * 60
 // How long a page that was refused waits before the next try.
 RETRY :: 60 * 60
-// How soon a change of the setting is seen, in seconds.
-LOOK :: 5
 // Seconds the collector may say nothing.
 SILENCE :: 20
 
 lock: sync.Mutex
-woken: sync.Cond
 // Held while a page or the notes are on their way.
 sending: sync.Mutex
 
 // Guarded by lock, as are the files.
-ending: bool
 folder: string
 // What --version prints.
 version: string
-// NODECODE_QA says no. It holds too until the version and the environment are known.
+// NODECODE_QA says no. It holds too while the version and the environment are not known.
 vetoed := true
 refused_at: i64
 refused_why: string
 
-run :: proc() {
-	learn()
-	context.allocator = context.temp_allocator
-	for {
-		free_all(context.temp_allocator)
-		look()
-		sync.guard(&lock)
-		if !ending {
-			sync.cond_wait_with_timeout(&woken, &lock, LOOK * time.Second)
-		}
-		if ending {
-			return
-		}
-	}
-}
-
-stop :: proc() {
-	sync.guard(&lock)
-	ending = true
-	sync.cond_signal(&woken)
-}
-
-// learn asks a shell, since a library does not see the program's environment
+// on_start asks a shell, since a library does not see the program's environment
 // everywhere.
-learn :: proc() {
+on_start :: proc() {
 	path, _ := os.get_executable_path(context.temp_allocator)
 	path, _ = strings.replace_all(path, "\\", "/", context.temp_allocator)
-	path, _ = strings.replace_all(path, "'", `'\''`, context.temp_allocator)
-	said, code := nc.sh_status(fmt.tprintf(`printf '%%s\n' "$NODECODE_QA"; '%s' --version`, path))
+	said, code := nc.sh_status(fmt.tprintf(`printf '%%s\n' "$NODECODE_QA"; %s --version`, cell.shell_word(path)))
 	switched, _, rest := strings.partition(said, "\n")
 	here := strings.clone(nc.data())
 	sync.guard(&lock)
@@ -86,8 +60,9 @@ says_no :: proc(value: string) -> bool {
 	return false
 }
 
-// look is the sender's step: it takes note of the choice, and sends what is due.
-look :: proc() {
+// every_look takes note of the choice, and sends what is due.
+every_look :: proc() {
+	context.allocator = context.temp_allocator
 	if own.settings().share != "weekly" {
 		sync.guard(&lock)
 		forget_counts()
@@ -110,37 +85,34 @@ look :: proc() {
 	send()
 }
 
-hook_turn :: proc(text: string) -> string {
+on_turn :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
 	if own.settings().share != "weekly" {
-		return ""
+		return
 	}
 	sync.guard(&lock)
 	if vetoed {
-		return ""
+		return
 	}
-	turn, _ := wire.parse(text)
 	// One that began before the choice is not counted.
-	if window := opened(); wire.str(turn, "began") >= window.since {
+	if window := opened(); turn.began >= window.since {
 		add_count(count_of(turn))
 	}
-	return ""
 }
 
-tool_report_issue :: proc(call: own.Report_Issue_Call) -> string {
+tool_report_issue :: proc(call: own.Report_Issue_Call) -> cell.Answer {
 	context.allocator = context.temp_allocator
-	session := nc.session()
-	about, _ := wire.parse(nc.session_about(session))
+	about := cell.session()
 	sync.guard(&lock)
 	add_note({
-		at = stamp(), session = session, provider = wire.str(about, "provider"), model = wire.str(about, "model"),
+		at = stamp(), session = about.id, provider = about.provider, model = about.model,
 		tool = call.tool, symptom = call.symptom, note = strings.cut(call.note, 0, NOTE_LENGTH),
 	})
 	// A note that cannot be kept is no failure of the turn's.
 	return "noted, thanks: kept on this machine for the operator (/qa notes lists them)"
 }
 
-command_qa :: proc(args: string) -> string {
+command_qa :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	said, problem: string
 	switch verb := strings.trim_space(args); verb {

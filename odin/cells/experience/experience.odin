@@ -2,10 +2,11 @@
 // at that turn keeps what the next session would otherwise find out again, and
 // answers a recap, which the session is told as its next turn begins.
 //
-// One thread, run's, begins the reflections and settles them. The hooks only
-// leave it word. No lock is held while nodecode is asked for anything. And
-// session_about is asked on the session's own thread alone, in its hooks: with a
-// turn that begins there meanwhile, it can stop that session for good.
+// One thread, on_run's, begins the reflections, settles them, and at the end
+// stops those under way. The other parts only leave it word. No lock is held while
+// nodecode is asked for anything. And cell.session is asked on the session's own
+// thread alone, in on_turn and on_news: with a turn that begins there meanwhile, it
+// can stop that session for good.
 package experience
 
 import own "declared:experience"
@@ -13,8 +14,8 @@ import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
-import "nodecode:wire"
 
 // Past its seconds a reflection's calls are refused. One that still does not
 // answer is stopped after this.
@@ -33,18 +34,16 @@ Job :: struct {
 
 lock: sync.Mutex
 woken: sync.Cond
-finished: sync.Sema
-ending: bool
 // At most one a session, its newest. Guarded by lock, as is state.
 jobs: [dynamic]Job
 
-run :: proc() {
-	defer sync.post(&finished)
-	folder := strings.clone(nc.data())
-	{
-		sync.guard(&lock)
-		read_state(folder)
-	}
+on_start :: proc() {
+	folder := nc.data()
+	sync.guard(&lock)
+	read_state(folder)
+}
+
+on_run :: proc() {
 	context.allocator = context.temp_allocator
 	for {
 		free_all(context.temp_allocator)
@@ -67,13 +66,9 @@ run :: proc() {
 	}
 }
 
-stop :: proc() {
-	{
-		sync.guard(&lock)
-		ending = true
-	}
+on_stop :: proc() {
+	sync.guard(&lock)
 	sync.cond_signal(&woken)
-	sync.wait_with_timeout(&finished, 4 * time.Second)
 }
 
 Step :: enum {
@@ -86,12 +81,12 @@ Step :: enum {
 // next waits for something to do. What it returns is the caller's own.
 next :: proc() -> (step: Step, of: Origin, job: Job) {
 	sync.guard(&lock)
-	for !ending {
+	for !cell.ending() {
 		now := time.time_to_unix(time.now())
 		for &o in state.origins {
 			switch {
 			case o.child == "":
-			case o.stage != "":
+			case o.stage != .Unknown:
 				return .Settle, copied(o), {}
 			case now >= o.late:
 				o.late, o.tries = now + 1, o.tries + 1
@@ -116,75 +111,71 @@ under_way :: proc() -> []string {
 	sync.guard(&lock)
 	found := make([dynamic]string)
 	for o in state.origins {
-		if o.child != "" && o.stage == "" {
+		if o.child != "" && o.stage == .Unknown {
 			append(&found, strings.clone(o.child))
 		}
 	}
 	return found[:]
 }
 
-hook_turn :: proc(text: string) -> string {
+on_turn :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
-	turn, _ := wire.parse(text)
-	session, id := wire.str(turn, "session"), wire.str(turn, "id")
 	{
 		sync.guard(&lock)
-		if o := reflected_in(session); o != nil {
-			if id == o.child_turn || o.child_turn == "" {
-				keep(&o.answer, wire.str(turn, "answer"))
-				keep(&o.stage, wire.str(turn, "stage"))
+		if o := reflected_in(turn.session); o != nil {
+			if turn.id == o.child_turn || o.child_turn == "" {
+				keep(&o.answer, turn.answer)
+				o.stage = turn.stage
 				sync.cond_signal(&woken)
 			}
-			return ""
+			return
 		}
 	}
 	// What a cell asked for is nobody moving on, and nothing to look back on.
-	if wire.str(turn, "cell") != "" || state_path == "" {
-		return ""
+	if turn.cell != "" {
+		return
 	}
-	about, _ := wire.parse(nc.session_about(session))
+	about := cell.session(turn.session)
 	if !is_origin(about) {
-		return ""
+		return
 	}
 	how := own.settings().reflect
 	sync.guard(&lock)
-	o := known(session, add = true)
-	if o.recap != "" && o.turn != id {
+	o := known(turn.session, add = true)
+	if o.recap != "" && o.turn != turn.id {
 		// It came while this turn ran already.
 		keep(&o.recap, "")
 		count_dropped(WENT_ON)
 	}
-	keep(&o.newest, id)
-	keep(&o.title, wire.str(about, "title"))
+	keep(&o.newest, turn.id)
+	keep(&o.title, about.title)
 	if passed_over(turn, about, how, o.switched) == "" {
-		put_job({session, id})
+		put_job({turn.session, turn.id})
 		sync.cond_signal(&woken)
 	}
 	save()
-	return ""
 }
 
 // is_origin tells the sessions that are looked back on from forks and reflections.
-is_origin :: proc(about: wire.Value) -> bool {
-	return about != nil && wire.str(about, "cell") != "experience" && !(wire.at(about, "apart").(bool) or_else false)
+is_origin :: proc(about: cell.Session) -> bool {
+	return about.id != "" && about.cell != "experience" && !about.apart
 }
 
 // passed_over says why the operator's turn in such a session is not reflected
 // on, or nothing when it is.
-passed_over :: proc(turn, about: wire.Value, reflect, switched: string) -> string {
-	stage := wire.str(turn, "stage")
+passed_over :: proc(turn: cell.Turn, about: cell.Session, reflect, switched: string) -> string {
 	switch {
-	case (wire.at(turn, "wake").(bool) or_else false) && wire.str(about, "cell") != "":
+	case turn.wake && about.cell != "":
 		// It goes on with the work of whoever began the session.
 		return "a cell asked for it"
 	case switched == "off":
 		return "it is off for this session"
 	case reflect == "off" && switched != "on":
 		return "it is off"
-	case stage == "failed" && strings.contains(wire.str(turn, "reason"), "HTTP 429"):
+	case turn.stage == .Failed && strings.contains(turn.reason, "HTTP 429"):
 		// A reflection would be refused as surely, and take the next request there is.
 		return "the provider is at its limit"
-	case reflect != "every" && stage == "completed" && len(wire.array(turn, "calls")) == 0:
+	case reflect != "every" && turn.stage == .Completed && len(turn.calls) == 0:
 		return "it ran no tool"
 	}
 	return ""
@@ -217,7 +208,7 @@ reflect :: proc(session, turn: string) -> (child, problem: string) {
 		keep(&o.turn, turn)
 		keep(&o.child, child)
 		keep(&o.child_turn, "")
-		keep(&o.stage, "")
+		o.stage = .Unknown
 		o.late, o.tries = time.time_to_unix(time.now()) + i64(s.budget_seconds + GRACE), 0
 		save()
 	}
@@ -242,9 +233,9 @@ settle :: proc(of: Origin) {
 	recap, urgent := recap_of(of.answer, int(s.recap_lines))
 	dropped := ""
 	switch {
-	case of.stage == "cancelled":
+	case of.stage == .Cancelled:
 		dropped = "stopped"
-	case of.stage != "completed":
+	case of.stage != .Completed:
 		dropped = "failed"
 	case !s.recap:
 		dropped = "recaps are off"
@@ -258,7 +249,7 @@ settle :: proc(of: Origin) {
 		if o := reflected_in(of.child); o != nil {
 			keep(&o.child, "")
 			keep(&o.child_turn, "")
-			keep(&o.stage, "")
+			o.stage = .Unknown
 			keep(&o.answer, "")
 			if dropped == "" {
 				keep(&o.recap, recap)
@@ -278,21 +269,20 @@ settle :: proc(of: Origin) {
 // end_late stops a reflection past its time, or one whose nodecode ended. Its
 // end may have come while nobody listened.
 end_late :: proc(of: Origin) {
-	turn := turn_of(of.child_turn)
-	stage := wire.str(turn, "stage")
-	switch stage {
-	case "completed", "failed", "cancelled":
+	turn := cell.turn(of.child_turn)
+	#partial switch turn.stage {
+	case .Completed, .Failed, .Cancelled:
 	case:
 		if of.child_turn != "" && of.tries <= STOP_TRIES {
 			nc.session_stop(of.child)
 			return
 		}
-		stage = "cancelled"
+		turn.stage = .Cancelled
 	}
 	sync.guard(&lock)
-	if o := reflected_in(of.child); o != nil && o.stage == "" {
-		keep(&o.answer, wire.str(turn, "answer"))
-		keep(&o.stage, stage)
+	if o := reflected_in(of.child); o != nil && o.stage == .Unknown {
+		keep(&o.answer, turn.answer)
+		o.stage = turn.stage
 	}
 }
 
@@ -302,16 +292,8 @@ moved_on :: proc(of: Origin, head: string) -> bool {
 	if head == of.turn {
 		return false
 	}
-	at, then := turn_of(head), turn_of(of.turn)
-	return wire.str(at, "cell") == "" || wire.str(at, "began") <= wire.str(then, "began")
-}
-
-turn_of :: proc(id: string) -> wire.Value {
-	if id == "" {
-		return nil
-	}
-	turn, _ := wire.parse(nc.turn_about(id))
-	return turn
+	at, then := cell.turn(head), cell.turn(of.turn)
+	return at.cell == "" || at.began <= then.began
 }
 
 // recap_of is an answer's first lines, without the word that says it is urgent.
@@ -333,8 +315,8 @@ recap_of :: proc(answer: string, most: int) -> (recap: string, urgent: bool) {
 	return
 }
 
-hook_news :: proc(at: string) -> string {
-	if at != "start" {
+on_news :: proc(at: cell.Moment) -> string {
+	if at != .Start {
 		return ""
 	}
 	context.allocator = context.temp_allocator
@@ -350,8 +332,7 @@ hook_news :: proc(at: string) -> string {
 		// Told once: from here on it stands in the session.
 		keep(&o.recap, "")
 	}
-	about, _ := wire.parse(nc.session_about(session))
-	head := wire.str(about, "turn")
+	head := cell.session(session).turn
 	stale := moved_on(of, head)
 	{
 		sync.guard(&lock)
@@ -367,7 +348,7 @@ hook_news :: proc(at: string) -> string {
 	}
 	which := "the turn above"
 	if head != of.turn {
-		which = fmt.tprintf("the turn that began %q; what came since, the operator did not ask for", strings.cut(first_line(wire.str(turn_of(of.turn), "prompt")), 0, 60))
+		which = fmt.tprintf("the turn that began %q; what came since, the operator did not ask for", strings.cut(first_line(cell.turn(of.turn).prompt), 0, 60))
 	}
 	return fmt.tprintf("[experience] recap of %s. A reflection of this session wrote it: it is your own note to yourself, and not the operator's words.\n%s", which, of.recap)
 }
@@ -377,7 +358,7 @@ first_line :: proc(text: string) -> string {
 	return line
 }
 
-command_experience :: proc(args: string) -> string {
+command_experience :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	session := nc.session()
 	verb := strings.trim_space(args)

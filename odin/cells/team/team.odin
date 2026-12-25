@@ -13,50 +13,95 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
-import "nodecode:wire"
 
-// How often the folders of teams at work are looked into.
-POLL :: 2 * time.Second
 // How long, in seconds, one run of a scorer may take for an answer of the cell's.
 VERIFY_SECONDS :: 3600
 
-ended: bool
-minder: ^thread.Thread
+NO_NODE :: cell.Problem{"a node of a team cannot open, watch or stop one"}
+
 // The teams whose best is to be told. Guarded by lock.
 finishing: [dynamic]^Team
+// Posted for each of them, and as the cell ends.
+finished: sync.Sema
+// The turns that ended while the cell did not run are counted.
+caught_up: bool
 
-tool_team :: proc(call: own.Team_Call) -> string {
-	session := nc.session()
-	ready()
-	if call.action != "best" && is_node(session) {
-		return "ERROR: a node of a team cannot open, watch or stop one"
-	}
-	if call.action == "open" {
-		return open(session, call.task.? or_else "", call.score.? or_else "", call.dir.? or_else "")
-	}
-	dir := call.dir.? or_else ""
-	t := team_in(session, dir)
-	if t == nil {
-		return fmt.tprintf("ERROR: there is no team in %q. Give the folder that open answered", dir)
-	}
-	switch call.action {
-	case "stop":
-		return stop_team(t)
-	case "watch":
-		sync.guard(&lock)
-		delete(t.watcher)
-		t.watcher, t.watching = strings.clone(session), true
-		keep(t)
-		sync.cond_broadcast(&changed)
-		return "you are told in a turn of your own when it is done; end yours"
-	}
-	return standing(t, best_line(t))
+on_start :: proc() {
+	load(nc.data())
+	thread.create_and_start(tell_results, context, self_cleanup = true)
 }
 
-command_team :: proc(args: string) -> string {
+// on_stop does not wait for the thread: a scorer may hold it, and is ended with
+// what else the cell left running.
+on_stop :: proc() {
+	sync.sema_post(&finished)
+}
+
+on_call :: proc(call: cell.Call) -> string {
 	session := nc.session()
-	ready()
+	if !is_node(session) {
+		return ""
+	}
+	turn := cell.session(session).turn
+	why, end := charge(session, turn, spend_of(cell.turn(turn)), seconds_now())
+	if end {
+		nc.session_stop(session)
+	}
+	return why
+}
+
+on_news :: proc(at: cell.Moment) -> string {
+	return budget_line(nc.session(), at, seconds_now())
+}
+
+on_turn :: proc(turn: cell.Turn) {
+	settle(turn.session, turn.id, spend_of(turn), turn.cell == "team")
+}
+
+team_open :: proc(call: own.Team_Open) -> cell.Answer {
+	session := nc.session()
+	return NO_NODE if is_node(session) else open(session, call.task, call.score.? or_else "", call.dir.? or_else "")
+}
+
+team_best :: proc(call: own.Team_Best) -> cell.Answer {
+	t := team_in(nc.session(), call.dir)
+	return standing(t, best_line(t)) if t != nil else no_team(call.dir)
+}
+
+team_watch :: proc(call: own.Team_Watch) -> cell.Answer {
+	session := nc.session()
+	if is_node(session) {
+		return NO_NODE
+	}
+	t := team_in(session, call.dir)
+	if t == nil {
+		return no_team(call.dir)
+	}
+	sync.guard(&lock)
+	delete(t.watcher)
+	t.watcher, t.watching = strings.clone(session), true
+	keep(t)
+	own.again(.mind)
+	return "you are told in a turn of your own when it is done; end yours"
+}
+
+team_stop :: proc(call: own.Team_Stop) -> cell.Answer {
+	session := nc.session()
+	if is_node(session) {
+		return NO_NODE
+	}
+	t := team_in(session, call.dir)
+	return stop_team(t) if t != nil else no_team(call.dir)
+}
+
+no_team :: proc(dir: string) -> cell.Answer {
+	return cell.wrong("there is no team in %q. Give the folder that open answered", dir)
+}
+
+command_team :: proc(args: string) -> cell.Answer {
+	session := nc.session()
 	if is_node(session) {
 		return "a node of a team has none of its own"
 	}
@@ -83,54 +128,59 @@ command_team :: proc(args: string) -> string {
 	return strings.to_string(b)
 }
 
-hook_tool :: proc(call: string) -> string {
-	ready()
-	session := nc.session()
-	if !is_node(session) {
-		return ""
+// every_mind looks into the folders of the teams at work, and does what is due.
+every_mind :: proc() {
+	Prompt :: struct {
+		team: ^Team,
+		node: ^Node,
 	}
-	about, _ := wire.parse(nc.session_about(session), false, context.temp_allocator)
-	id := wire.str(about, "turn")
-	turn, _ := wire.parse(nc.turn_about(id), false, context.temp_allocator)
-	why, end := charge(session, id, spend_of(turn), seconds_now())
-	if end {
-		nc.session_stop(session)
+	if !caught_up {
+		catch_up()
+		caught_up = true
 	}
-	return why
+	prompts := make([dynamic]Prompt, context.temp_allocator)
+	late := make([dynamic]^Team, context.temp_allocator)
+	{
+		sync.guard(&lock)
+		for t in teams {
+			step, again := tend(t, t.scored && t.watching && os.exists(fmt.tprintf("%s/SOLVED", t.dir)), seconds_now())
+			for n in again {
+				append(&prompts, Prompt{t, n})
+			}
+			switch step {
+			case .Wait:
+			case .Stop:
+				append(&late, t)
+			case .Done:
+				append(&finishing, t)
+				sync.sema_post(&finished)
+			}
+		}
+	}
+	for p in prompts {
+		if cell.ending() {
+			return
+		}
+		prompt(p.team, p.node, CONTINUE)
+	}
+	for t in late {
+		stop_nodes(t)
+	}
 }
 
-hook_news :: proc(at: string) -> string {
-	ready()
-	return budget_line(nc.session(), at, seconds_now())
-}
-
-hook_turn :: proc(text: string) -> string {
-	ready()
-	if session := nc.session(); is_node(session) {
-		turn, _ := wire.parse(text, false, context.temp_allocator)
-		settle(session, wire.str(turn, "id"), spend_of(turn), wire.str(turn, "cell") == "team")
-	}
-	return ""
-}
-
-// run tells the results. Another thread minds the teams meanwhile, as a scorer
-// may take its time.
-run :: proc() {
-	ready()
-	catch_up()
-	minder = thread.create_and_start(mind, context)
+// tell_results is a thread of its own, since a scorer may take an hour and the
+// teams are minded meanwhile.
+tell_results :: proc() {
 	context.allocator = context.temp_allocator
 	for {
 		free_all(context.temp_allocator)
+		sync.sema_wait(&finished)
+		if cell.ending() {
+			return
+		}
 		t: ^Team
 		{
 			sync.guard(&lock)
-			for len(finishing) == 0 && !sync.atomic_load(&ended) {
-				sync.cond_wait(&changed, &lock)
-			}
-			if sync.atomic_load(&ended) {
-				return
-			}
 			t = pop_front(&finishing)
 		}
 		said := standing(t, best_line(t))
@@ -141,63 +191,6 @@ run :: proc() {
 		sync.guard(&lock)
 		t.watching, t.judged = false, false
 		keep(t)
-	}
-}
-
-stop :: proc() {
-	{
-		sync.guard(&lock)
-		sync.atomic_store(&ended, true)
-		sync.cond_broadcast(&changed)
-	}
-	if minder != nil {
-		thread.join(minder)
-	}
-}
-
-mind :: proc() {
-	Prompt :: struct {
-		team: ^Team,
-		node: ^Node,
-	}
-	for !sync.atomic_load(&ended) {
-		free_all(context.temp_allocator)
-		prompts := make([dynamic]Prompt, context.temp_allocator)
-		late := make([dynamic]^Team, context.temp_allocator)
-		{
-			sync.guard(&lock)
-			sync.cond_wait_with_timeout(&changed, &lock, POLL)
-			for t in teams {
-				step, again := tend(t, t.scored && t.watching && os.exists(fmt.tprintf("%s/SOLVED", t.dir)), seconds_now())
-				for n in again {
-					append(&prompts, Prompt{t, n})
-				}
-				switch step {
-				case .Wait:
-				case .Stop:
-					append(&late, t)
-				case .Done:
-					append(&finishing, t)
-					sync.cond_broadcast(&changed)
-				}
-			}
-		}
-		if sync.atomic_load(&ended) {
-			return
-		}
-		for p in prompts {
-			prompt(p.team, p.node, CONTINUE)
-		}
-		for t in late {
-			stop_nodes(t)
-		}
-	}
-}
-
-// ready reads what is kept, the first time anything is asked.
-ready :: proc() {
-	if !sync.atomic_load(&opened) {
-		load(nc.data())
 	}
 }
 
@@ -222,14 +215,14 @@ catch_up :: proc() {
 		}
 	}
 	for each in turns {
-		turn, _ := wire.parse(nc.turn_about(each.turn), false, context.temp_allocator)
-		switch wire.str(turn, "stage") {
-		case "waiting", "running":
+		turn := cell.turn(each.turn)
+		switch turn.stage {
+		case .Waiting, .Running:
 			// A session takes up its turn when it is opened, and this opens it.
-			nc.session_about(each.session)
-		case "", "withdrawn":
+			cell.session(each.session)
+		case .Unknown, .Withdrawn:
 			forget(each.session, each.turn)
-		case:
+		case .Completed, .Failed, .Cancelled:
 			// Not as one of the cell's own: nobody waits for its id any more.
 			settle(each.session, each.turn, spend_of(turn), false)
 		}
@@ -242,10 +235,10 @@ seconds_now :: proc() -> i64 {
 
 // spend_of is what a turn has spent: what no cache held of its input, and its
 // output, which has the reasoning in it.
-spend_of :: proc(turn: wire.Value) -> (s: Spend) {
-	for round in wire.array(turn, "rounds") {
-		s.input += wire.integer(round, "input") + wire.integer(round, "cache_write")
-		s.output += wire.integer(round, "output")
+spend_of :: proc(turn: cell.Turn) -> (s: Spend) {
+	for round in turn.rounds {
+		s.input += round.input + round.cache_write
+		s.output += round.output
 	}
 	return
 }
@@ -258,8 +251,7 @@ folder_of :: proc(session, dir: string) -> string {
 	if dir == "" || slashpath.is_abs(dir) || len(dir) > 1 && dir[1] == ':' {
 		return slashpath.clean(dir, context.temp_allocator)
 	}
-	about, _ := wire.parse(nc.session_about(session), false, context.temp_allocator)
-	return slashpath.clean(fmt.tprintf("%s/%s", wire.str(about, "folder"), dir), context.temp_allocator)
+	return slashpath.clean(fmt.tprintf("%s/%s", cell.session(session).folder, dir), context.temp_allocator)
 }
 
 team_in :: proc(session, dir: string) -> ^Team {
@@ -269,13 +261,10 @@ team_in :: proc(session, dir: string) -> ^Team {
 }
 
 // open is the tool's: a team of its own for a task, that the session is told of.
-open :: proc(session, task, score, dir: string) -> string {
-	if strings.trim_space(task) == "" {
-		return "ERROR: task is empty"
-	}
+open :: proc(session, task, score, dir: string) -> cell.Answer {
 	scorer := folder_of(session, score) if score != "" else ""
 	if info, err := os.stat(scorer, context.temp_allocator); score != "" && (err != nil || info.type != .Regular) {
-		return fmt.tprintf("ERROR: score names the scorer, an executable file, and there is no %s", scorer)
+		return cell.wrong("score names the scorer, an executable file, and there is no %s", scorer)
 	}
 	place := folder_of(session, dir)
 	if dir == "" {
@@ -288,7 +277,7 @@ open :: proc(session, task, score, dir: string) -> string {
 	}
 	names, problem := begin(session, place, task, scorer, true)
 	if problem != "" {
-		return fmt.tprintf("ERROR: %s", problem)
+		return cell.Problem{problem}
 	}
 	s := own.settings()
 	return fmt.tprintf("a team works in %s: %s, each with %d tokens and %d s from now%s. You are told in a turn of your own when it is done; end yours", place, names, s.budget_tokens, s.budget_seconds, "" if score != "" else ", without a scorer")
@@ -334,6 +323,7 @@ begin :: proc(session, dir, task, score: string, watch: bool) -> (names, problem
 	sync.guard(&lock)
 	t.watching = watch
 	keep(t)
+	own.again(.mind)
 	return partly(names, problem), ""
 }
 
@@ -373,6 +363,7 @@ go_on :: proc(session: string, t: ^Team, task: string) -> (names, problem: strin
 			problem = why
 		}
 	}
+	own.again(.mind)
 	if names = strings.join(all[:], ", ", context.temp_allocator); names != "" {
 		return partly(names, problem), ""
 	}
@@ -388,10 +379,10 @@ partly :: proc(names, problem: string) -> string {
 // them are there before the first one works. Those that cannot be begun have no
 // session, and no part in the team.
 start :: proc(t: ^Team, nodes: []^Node, task: string, count: int) -> (names, problem: string) {
-	about, _ := wire.parse(nc.session_about(t.origin), false, context.temp_allocator)
+	about := cell.session(t.origin)
 	begun := make([dynamic]^Node, context.temp_allocator)
 	for n in nodes {
-		id, why := nc.session_begin(n.name, t.dir, provider = wire.str(about, "provider"), model = wire.str(about, "model"), apart = true)
+		id, why := nc.session_begin(n.name, t.dir, provider = about.provider, model = about.model, apart = true)
 		if why != "" {
 			problem = why
 			continue
@@ -402,7 +393,7 @@ start :: proc(t: ^Team, nodes: []^Node, task: string, count: int) -> (names, pro
 		keep(t)
 		append(&begun, n)
 	}
-	first := first_prompt(task, count, t.scored, wire.str(about, "folder"))
+	first := first_prompt(task, count, t.scored, about.folder)
 	all := make([dynamic]string, context.temp_allocator)
 	for n in begun {
 		if why := prompt(t, n, first); why != "" {
@@ -448,13 +439,12 @@ stop_nodes :: proc(t: ^Team) -> (asked: int) {
 	until := time.tick_add(time.tick_now(), 3 * time.Second)
 	for session in sessions {
 		did := false
-		for time.tick_diff(time.tick_now(), until) > 0 && !sync.atomic_load(&ended) {
-			about, _ := wire.parse(nc.session_about(session), false, context.temp_allocator)
-			if !yes(about, "working") && wire.integer(about, "waiting") == 0 {
+		for time.tick_diff(time.tick_now(), until) > 0 && !cell.ending() {
+			if !cell.busy(cell.session(session)) {
 				break
 			}
 			did |= nc.session_stop(session) != ""
-			time.sleep(50 * time.Millisecond)
+			cell.sleep(50 * time.Millisecond)
 		}
 		asked += 1 if did else 0
 	}
@@ -476,7 +466,7 @@ best_line :: proc(t: ^Team) -> string {
 
 verify :: proc(dir, ref: string) -> (score: f64, met, ok: bool) {
 	// In the foreground it stays in the group that is killed when the cell stops.
-	output, code := nc.sh_status(fmt.tprintf("timeout --foreground %d ./verify parent %s", VERIFY_SECONDS, quoted(ref)), dir)
+	output, code := nc.sh_status(fmt.tprintf("timeout --foreground %d ./verify parent %s", VERIFY_SECONDS, cell.shell_word(ref)), dir)
 	score, ok = verified(output)
 	return score, code == 0, ok
 }

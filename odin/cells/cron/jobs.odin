@@ -102,15 +102,18 @@ book: Book
 // that nothing of what went stays.
 arena: ^virtual.Arena
 loaded: bool
+// The fires that the end of a process cut short are struck out.
+settled: bool
 
-// open_book reads what is stored, once. The caller holds the lock.
+// open_book reads what is stored, once, and anew after a write that failed. The
+// caller holds the lock.
 open_book :: proc() -> (problem: string) {
 	if loaded {
 		return ""
 	}
 	path := book_path()
 	if !os.exists(path) {
-		loaded = true
+		loaded, settled = true, true
 		return ""
 	}
 	data, err := os.read_entire_file(path, context.temp_allocator)
@@ -121,6 +124,16 @@ open_book :: proc() -> (problem: string) {
 		return fmt.tprintf("the jobs in %s are not JSON that reads; put it right, or move it away", path)
 	}
 	loaded = true
+	if !settled {
+		settled = true
+		for &job in book.jobs {
+			if job.fire.began != 0 && job.fire.turn == "" {
+				job.fire = {}
+				note(&job, now_of(), .Not_Fired, "nodecode ended as it fired; it is not fired again")
+			}
+		}
+		store()
+	}
 	return ""
 }
 
@@ -178,7 +191,11 @@ job_of :: proc(id: string) -> ^Job {
 	return nil
 }
 
+// job_named is for who asks by an id. The caller holds the lock.
 job_named :: proc(id: string) -> (job: ^Job, problem: string) {
+	if problem = open_book(); problem != "" {
+		return
+	}
 	if job = job_of(id); job != nil {
 		return
 	}

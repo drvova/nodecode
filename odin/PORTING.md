@@ -152,8 +152,7 @@ is none `nc.ask` returns at once with no answer.
 ## Cells
 
 A cell is a folder under `~/.nodecode/odin/cells/`: an Odin package and a
-`cell.json`. It is compiled to a library of its own, apart from the layer, and
-has a thread for its `run`. `src/organism/cells.md` is the manual, which the
+`cell.json`. It is compiled to a library of its own, apart from the layer. `src/organism/cells.md` is the manual, which the
 agent reads with `nc.help("cells")`.
 
 Turning a cell on again builds its files as they are now. While they do not
@@ -161,16 +160,36 @@ build, the one that ran goes on. The cells and definitions built on it are built
 again after it, since a library holds what it imports.
 
 **What a cell declares** in `cell.json` is written out as an Odin package of its
-own, `declared:NAME`: a struct of its settings and one for the arguments of each
-tool. nodecode checks both against the declaration before the cell's code sees
-them. The declarations are a part of JSON Schema; the model is shown the rest of
+own, `declared:NAME`: a struct of its settings and one for the fields of each
+action of its tools. nodecode checks both against the declaration before the cell's
+code sees them. The declarations are a part of JSON Schema; the model is shown the rest of
 it too, but nodecode does not check it. A secret is named in
 the config by a file or a variable, and no other cell or definition can read it.
+
+**`cell.json` lists the parts, and nodecode connects them.** A tool, an action of one, a
+command, an event (`on`) and a job (`every`) each have one procedure, whose name and form
+follow from the list. A part without its procedure, a procedure of such a name that is not
+listed, and one of another form stop the build, with the name and form that is needed. So
+nothing is left out in silence. In a cell made here nodecode writes the missing procedures
+itself, each with `unimplemented()` for a body, and does not turn the cell on while one is
+left. The glue between the two is written anew at each build and
+is no part of the cell. `sdk/cell` (`nodecode:cell`) holds what the parts are given and
+answer with, and runs the jobs: they take turns on one thread, and end with the cell. A
+tool with actions is one tool to the model, with all their fields and, at each, which
+actions it is for; what a call says is checked against the fields of its action alone.
+
+**`examples` say what a cell is to answer**, and are tried each time it is turned on by hand or
+installed, before it takes the place of the one that runs; not when nodecode starts. They
+run against a second copy of the library, with an empty data folder and no session, and the
+parts that have none are named. A cell's code is still trusted: what an example does over
+the network or to a file elsewhere is done. Cells are also built with the compiler's checks
+for unused and hidden variables, and the procedures of `nc` that may say that something
+failed have `@(require_results)`.
 
 **A cell may work in sessions of its own.** `nc.session_begin` makes one, new or a fork of
 another at some turn, and `nc.session_prompt` gives it a prompt with a limit on its time.
 Such a prompt is recorded with the cell that gave it and is shown as that cell's.
-`hook_turn` hears how every turn ended, and `hook_news` adds to what the model reads next.
+`on_turn` hears how every turn ended, and `on_news` adds to what the model reads next.
 Definitions of the layer cannot begin or prompt sessions, only cells.
 
 **Some come with nodecode**: the channels, and the thirteen of [CELLS.md](CELLS.md). They
@@ -648,9 +667,9 @@ a note rather than guess. No home but the tests' own has been imported yet.
   and one of those is refused before it is installed.
 - **What is shipped cannot be redefined.** In Lisp any function can be, live.
   Here the agent adds definitions and cells. `command_NAME` becomes a slash
-  command, and in a cell `tool_NAME` a tool; `hook_prompt` rewrites the system
-  prompt and `hook_tool` may refuse a call. There are no hooks on the frame, on
-  credentials or on routes.
+  command. A cell may have tools too; it may rewrite the system prompt and refuse a
+  call, and so may the layer, with `hook_prompt` and `hook_tool`. There are no hooks on
+  the frame, on credentials or on routes.
 - **A cell runs in the organism's process**, as in Lisp, and with the same reach.
   A write through a bad pointer in one can harm the rest.
 - **A cell is not tried out first.** There is no trial with a held definition, no

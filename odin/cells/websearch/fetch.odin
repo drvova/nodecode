@@ -9,6 +9,7 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "core:unicode/utf8"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -65,9 +66,9 @@ fetch :: proc(s: own.Settings, url: string, offset, limit: int, reader: string) 
 	}
 	fmt.sbprintf(&b, "\n%s", strings.cut(page.text, offset, end - offset) if total > 0 else "(no text)")
 	if end < total {
-		fmt.sbprintf(&b, "\n\nShowing %d-%d of %d characters; to read on: web_fetch {{\"url\":%s,\"offset\":%d", offset, end, total, quoted(page.url), end)
+		fmt.sbprintf(&b, "\n\nShowing %d-%d of %d characters; to read on: web_fetch {{\"url\":%s,\"offset\":%d", offset, end, total, cell.quoted(page.url), end)
 		if reader != "" {
-			fmt.sbprintf(&b, ",\"reader\":%s", quoted(reader))
+			fmt.sbprintf(&b, ",\"reader\":%s", cell.quoted(reader))
 		}
 		strings.write_byte(&b, '}')
 	}
@@ -333,7 +334,7 @@ pdf_text :: proc(body: string) -> (text: string, problem: Problem) {
 
 @(private)
 read_firecrawl :: proc(s: own.Settings, url: string) -> (r: Reading) {
-	object, problem := api(address(s.firecrawl_api, "/v2/scrape"), s.firecrawl_key.? or_else "", fmt.tprintf(`{{"url":%s,"formats":["markdown"]}}`, quoted(url)), 40)
+	object, problem := api(address(s.firecrawl_api, "/v2/scrape"), s.firecrawl_key.? or_else "", fmt.tprintf(`{{"url":%s,"formats":["markdown"]}}`, cell.quoted(url)), 40)
 	if why, failed := problem.?; failed {
 		return {problem = why}
 	}
@@ -349,7 +350,7 @@ read_firecrawl :: proc(s: own.Settings, url: string) -> (r: Reading) {
 
 @(private)
 read_exa :: proc(s: own.Settings, url: string) -> (r: Reading) {
-	text, problem := exa_tool(s, "web_fetch_exa", fmt.tprintf(`{{"urls":[%s],"maxCharacters":%d}}`, quoted(url), EXA_CHARACTERS), 40)
+	text, problem := exa_tool(s, "web_fetch_exa", fmt.tprintf(`{{"urls":[%s],"maxCharacters":%d}}`, cell.quoted(url), EXA_CHARACTERS), 40)
 	if why, failed := problem.?; failed {
 		return {problem = why}
 	}

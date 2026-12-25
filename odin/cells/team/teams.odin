@@ -1,10 +1,12 @@
 package team
 
+import own "declared:team"
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
+import "nodecode:cell"
 import "nodecode:files"
 import "nodecode:wire"
 
@@ -64,18 +66,11 @@ Team :: struct {
 // Guards the rest. Nothing of nc is called while it is held: a call that is
 // stopped never comes back from there.
 lock: sync.Mutex
-// Signalled when there may be something to do for a team.
-changed: sync.Cond
-// Read atomically without the lock.
-opened: bool
 folder: string
 teams: [dynamic]^Team
 
 load :: proc(data: string) {
 	sync.guard(&lock)
-	if opened {
-		return
-	}
 	folder = strings.clone(data)
 	list, _ := wire.parse(read(fmt.tprintf("%s/teams.json", folder)), false, context.temp_allocator)
 	for each in wire.array(list) {
@@ -84,7 +79,6 @@ load :: proc(data: string) {
 			append(&teams, t)
 		}
 	}
-	sync.atomic_store(&opened, true)
 }
 
 @(private = "file")
@@ -292,7 +286,7 @@ settle :: proc(session, turn: string, spend: Spend, ours: bool) {
 		append(&n.early, strings.clone(turn))
 	}
 	keep(t)
-	sync.cond_broadcast(&changed)
+	own.again(.mind)
 }
 
 // forget takes a turn out that never came to run.
@@ -311,7 +305,6 @@ given :: proc(t: ^Team, n: ^Node, turn: string) {
 		append(&n.open, strings.clone(turn))
 	}
 	keep(t)
-	sync.cond_broadcast(&changed)
 }
 
 @(private = "file")
@@ -326,14 +319,14 @@ take :: proc(from: ^[dynamic]string, id: string) -> bool {
 
 // budget_line is what a session is told of its budget: as a turn begins, and once
 // little is left in every round.
-budget_line :: proc(session, at: string, now: i64) -> string {
+budget_line :: proc(session: string, at: cell.Moment, now: i64) -> string {
 	sync.guard(&lock)
 	t, n := node_of(session)
 	if n == nil {
 		return ""
 	}
 	tokens, seconds := left(t, n, now)
-	if at != "start" && tokens * 5 > t.tokens && seconds * 5 > t.seconds {
+	if at != .Start && tokens * 5 > t.tokens && seconds * 5 > t.seconds {
 		return ""
 	}
 	return fmt.tprintf("Your budget: %d of %d tokens and %d of %d s left.%s", max(0, tokens), t.tokens, max(0, seconds), t.seconds, " It is nearly spent." if tokens * 10 <= t.tokens || seconds * 10 <= t.seconds else "")

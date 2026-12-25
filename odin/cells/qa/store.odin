@@ -7,8 +7,8 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:files"
-import "nodecode:wire"
 
 // The cell's three files, in its own folder. Each procedure is for who holds the
 // lock, and answers in memory of the caller's.
@@ -25,18 +25,12 @@ Window :: struct {
 Count :: struct {
 	stage, ended: string,
 	rounds:       []Round,
-	calls:        []Call,
+	calls:        []cell.Made,
 }
 
 Round :: struct {
 	provider, model:           string,
 	input, output, cache_read: int,
-}
-
-Call :: struct {
-	tool:         string,
-	milliseconds: int,
-	failed:       bool,
 }
 
 Note :: struct {
@@ -85,16 +79,27 @@ forget_counts :: proc() {
 	}
 }
 
-count_of :: proc(turn: wire.Value) -> Count {
-	rounds := make([dynamic]Round)
-	for r in wire.array(turn, "rounds") {
-		append(&rounds, Round{public_name(wire.str(r, "provider")), public_name(wire.str(r, "model")), wire.integer(r, "input"), wire.integer(r, "output"), wire.integer(r, "cache_read")})
+count_of :: proc(turn: cell.Turn) -> Count {
+	c := Count {
+		ended  = turn.ended,
+		rounds = make([]Round, len(turn.rounds)),
+		calls  = make([]cell.Made, len(turn.calls)),
 	}
-	calls := make([dynamic]Call)
-	for c in wire.array(turn, "calls") {
-		append(&calls, Call{public_name(wire.str(c, "tool")), wire.integer(c, "milliseconds"), wire.at(c, "failed").(bool) or_else false})
+	#partial switch turn.stage {
+	case .Completed:
+		c.stage = "completed"
+	case .Cancelled:
+		c.stage = "cancelled"
+	case .Failed:
+		c.stage = "failed"
 	}
-	return {wire.str(turn, "stage"), wire.str(turn, "ended"), rounds[:], calls[:]}
+	for r, i in turn.rounds {
+		c.rounds[i] = {public_name(r.provider), public_name(r.model), r.input, r.output, r.cache_read}
+	}
+	for made, i in turn.calls {
+		c.calls[i] = {public_name(made.tool), made.milliseconds, made.failed}
+	}
+	return c
 }
 
 add_count :: proc(c: Count) {

@@ -92,10 +92,10 @@ what_a_lisp_cell_declares_is_written_and_the_rest_is_listed :: proc(t: ^testing.
 	for part in ([]string {
 		"// What there is.\n@(rodata)\nKINDS := []string{\n\t\"new\",",
 		"MOST :: 9\n",
-		"tool_sell :: proc(call: own.Sell_Call) -> string {\n\treturn sell(call)\n}",
+		"tool_sell :: proc(call: own.Sell_Call) -> cell.Answer {\n\treturn sell(call)\n}",
 		"return find_answer(call)",
-		"tool_odd :: proc(arguments: string)",
-		"command_shop_list :: proc(args: string) -> string {\n\treturn list_shop(args)\n}",
+		"tool_odd :: proc(call: own.Odd_Call) -> cell.Answer",
+		"command_shop_list :: proc(args: string) -> cell.Answer {\n\treturn list_shop(args)\n}",
 	}) {
 		testing.expect(t, strings.contains(source, part), source)
 	}

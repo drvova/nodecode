@@ -6,6 +6,7 @@ import "core:odin/parser"
 import "core:odin/tokenizer"
 import "core:strconv"
 import "core:strings"
+import "nodecode:cell"
 import "nodecode:wire"
 
 // The one tool eval writes files and starts programs alike, so its code is read,
@@ -67,12 +68,11 @@ STARTERS := []Starter {
 	{"windows", "ShellExecuteExW", .Other},
 }
 
-// read_call reads what hook_tool is given: {"tool","arguments"}, the arguments as
-// the JSON text the model sent. Texts that do not read are refused by nodecode.
-read_call :: proc(call: string) -> Call {
-	whole, _ := wire.parse(call)
-	arguments, _ := wire.parse(wire.str(whole, "arguments"))
-	if wire.str(whole, "tool") == "eval" {
+// read_call reads what on_call is given. Arguments that do not read are refused by
+// nodecode.
+read_call :: proc(call: cell.Call) -> Call {
+	arguments, _ := wire.parse(call.arguments)
+	if call.tool == "eval" {
 		return read_code(wire.str(arguments, "run"), wire.str(arguments, "define"), wire.at(arguments, "strings"))
 	}
 	// Another tool runs no code of the model's: only what reads the whole call reads it.

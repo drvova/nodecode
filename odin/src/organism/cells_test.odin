@@ -56,27 +56,42 @@ write :: proc(o: ^Organism, path, text: string) {
 @(private = "file")
 WEATHER :: `{"name":"weather","description":"Says the weather.","depends_on":[],
 "settings":{"units":{"default":"c"},"most":{"default":3}},
-"tools":{"weather":{"description":"The weather.","parameters":{"type":"object"}}}}`
+"tools":{"weather":{"description":"The weather.","parameters":{"type":"object","properties":{"day":{"type":"string"}}}}},
+"commands":{"weather":"Its units"},"on":["start","stop","call","prompt"],"every":{"look":"1h","peek":"20ms"}}`
 
 @(private = "file")
 WEATHER_SOURCE :: `package weather
+import own "declared:weather"
+import "nodecode:cell"
 import "nodecode:nc"
-import "core:time"
+import "core:fmt"
+import "core:sync"
 import "core:thread"
-told: int
+told, peeks: int
 city :: proc() -> string { return "Oslo" }
-command_weather :: proc(args: string) -> string { return nc.setting("units") }
-tool_weather :: proc(arguments: string) -> string { return arguments }
-hook_tool :: proc(call: string) -> string { return "not that" if call == "{\"tool\":\"eval\",\"arguments\":\"bad\"}" else "" }
-hook_prompt :: proc(prompt: string) -> string { return "" }
-run :: proc() {
+command_weather :: proc(args: string) -> cell.Answer {
+	if args == "wait" {
+		seen := sync.atomic_load(&peeks)
+		for sync.atomic_load(&peeks) < seen + 2 && cell.sleep(1e6) {}
+		return "it looked"
+	}
+	return own.settings().units
+}
+tool_weather :: proc(call: own.Weather_Call) -> cell.Answer {
+	day, given := call.day.?
+	return fmt.tprintf("%s %d", day, told) if given else cell.wrong("no %s", "day")
+}
+on_call :: proc(call: cell.Call) -> string { return "not that" if call == {"eval", "bad"} else "" }
+on_prompt :: proc(prompt: string) -> string { return "" }
+on_start :: proc() {
 	told += 1
 	// From a thread of its own, it is still the cell that speaks.
 	t := thread.create_and_start(proc() { nc.row("w", nc.setting("most")) })
 	thread.join(t)
-	for { time.sleep(time.Millisecond) }
 }
-stop :: proc() { nc.notice("stopped after one start" if told == 1 else "kept its variables") }
+every_look :: proc() { told += 10 if told != 1 else 0 }
+every_peek :: proc() { sync.atomic_add(&peeks, 1) }
+on_stop :: proc() { nc.notice("stopped after one start" if told == 1 else "kept its variables") }
 `
 
 @(test)
@@ -91,22 +106,26 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect(t, !defines(o, "command_weather"))
 
 	// One that does not build is told of, and changes nothing.
-	write(o, "weather/weather.odin", "package weather\ncommand_weather :: proc(args: string) -> string { return 1 }\n")
+	write(o, "weather/weather.odin", "package weather\nimport \"nodecode:cell\"\ncommand_weather :: proc(args: string) -> cell.Answer { return 1 }\n")
 	_, problem = cell_on(o, "weather")
-	testing.expect(t, strings.contains(problem, "weather/weather.odin(2:"), problem)
+	testing.expect(t, strings.contains(problem, "weather/weather.odin(3:"), problem)
 	write(o, "weather/weather.odin", WEATHER_SOURCE)
 	_, problem = cell_on(o, "weather")
-	testing.expect(t, strings.contains(problem, "cell.json says nothing of tool_weather"), problem)
+	testing.expect(t, strings.contains(problem, "tool_weather is no part that cell.json lists"), problem)
 	write(o, "weather/cell.json", WEATHER)
 	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), `{"cells": {"weather": {"units": "f"}}}`)
 	said, problem = cell_on(o, "weather")
-	testing.expect(t, problem == "" && said == "weather is on", problem, said)
+	testing.expect(t, problem == "" && said == "weather is on\nWhat it does was not checked for tool_weather, command_weather, on_call: no example in cell.json says what they are to answer", problem, said)
 
 	said, _ = call(seat, "command_weather", "")
 	testing.expect_value(t, said, "f")
-	testing.expect_value(t, tools(o)[0].schema, `{"type":"object"}`)
+	said, _ = call(seat, "command_weather", "wait")
+	testing.expect_value(t, said, "it looked")
+	testing.expect_value(t, tools(o)[0].schema, `{"properties":{"day":{"type":"string"}},"type":"object"}`)
+	said, _ = use(seat, "weather", `{"day":"today"}`)
+	testing.expect_value(t, said, "today 1")
 	said, _ = use(seat, "weather", "{}")
-	testing.expect_value(t, said, "{}")
+	testing.expect_value(t, said, "ERROR: no day")
 	testing.expect_value(t, refused(seat, "eval", "good"), "")
 	testing.expect(t, strings.contains(refused(seat, "eval", "bad"), "not that"))
 	prompt, warnings := hooked(seat, "the prompt")
@@ -122,8 +141,8 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 
 	// Another is built on it, as is a kept definition. It cannot go from under them.
 	os.make_directory(fmt.tprintf("%s/trip", o.cells_folder))
-	write(o, "trip/cell.json", `{"name":"trip","description":"Plans.","depends_on":["weather"]}`)
-	write(o, "trip/trip.odin", "package trip\nimport w \"cells:weather\"\ncommand_trip :: proc(args: string) -> string { return w.city() }\n")
+	write(o, "trip/cell.json", `{"name":"trip","description":"Plans.","depends_on":["weather"],"commands":{"trip":"Where to"}}`)
+	write(o, "trip/trip.odin", "package trip\nimport w \"cells:weather\"\nimport \"nodecode:cell\"\ncommand_trip :: proc(args: string) -> cell.Answer { return w.city() }\n")
 	_, problem = cell_on(o, "trip")
 	testing.expect_value(t, problem, "")
 	kept := eval(seat, {define = "import \"cells:weather\"\nhere :: proc() -> string { return weather.city() }", run = "nc.print(here())"})
@@ -258,8 +277,8 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	o, _ := launch(t, root, &heard)
 	far := fmt.tprintf("%s/far", root)
 	os.make_directory_all(fmt.tprintf("%s/tools/lsp", far))
-	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/cell.json", far), `{"name":"lsp","description":"Checks."}`)
-	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/lsp.odin", far), "package lsp\ncommand_lsp :: proc(args: string) -> string { return \"ok\" }\n")
+	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/cell.json", far), `{"name":"lsp","description":"Checks.","commands":{"lsp":"Checks."}}`)
+	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/lsp.odin", far), "package lsp\nimport \"nodecode:cell\"\ncommand_lsp :: proc(args: string) -> cell.Answer { return \"ok\" }\n")
 	vcs.commit(far, "one")
 	first := vcs.head(far)
 	// As git has a link, which not every system would let this make.

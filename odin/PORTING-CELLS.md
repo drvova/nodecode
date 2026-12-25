@@ -7,7 +7,7 @@ of the same name. The rest of the port is in [PORTING.md](PORTING.md).
 
 `cells/board` lets sessions read each other's posts. A session joins a board by its
 name, with the tool `board` or the operator's `/board NAME`, and is on one at a time.
-What others post there comes with its next model request, through `hook_news`: in the
+What others post there comes with its next model request, through `on_news`: in the
 middle of a turn that runs, or as the next one begins. A post is signed with the id of
 the session that called the tool, or with `operator` for `/board post`, and never by a
 word the model wrote.
@@ -41,7 +41,7 @@ turn reads the number back from `nc.turn_about`, so the count outlasts a restart
 
 The cell in `cells/chrome` lets the model drive the operator's own, signed-in Chrome.
 The work is done by pi-chrome's MV3 extension, which is vendored unchanged from the Lisp
-cell in `browser-extension/`. `run` copies it to `~/.nodecode/chrome-extension/` when
+cell in `browser-extension/`. `on_start` copies it to `~/.nodecode/chrome-extension/` when
 the version there is another, and puts the secret beside it, readable by this account
 only. Both builds share that folder, so an extension that was loaded for the Lisp build
 goes on working.
@@ -90,7 +90,7 @@ more, made by `format.odin`. A screenshot is saved and its path answered.
 
 ## context
 
-One `hook_prompt` that puts one rule behind the system prompt: when to edit the context
+One `on_prompt` that puts one rule behind the system prompt: when to edit the context
 during long work, and when not to. `src/engine/prompt.odin` has the calls (`nc.window`,
 `nc.window_drop`, `nc.recall_entry`) and the engine says so when the window is nearly
 full, but neither says that settled work should go before that. The rule does, and is
@@ -109,7 +109,7 @@ holds, and forks and resumed sessions have it too.
 
 Prompts on a schedule. `cells/cron` keeps its jobs in `jobs.json` in its data folder,
 which is written whole to a file beside it and renamed before anything is done on the
-strength of it. One thread, `run`, sleeps until the next job is due, 20 seconds at most,
+strength of it. One job, `every_tick`, sleeps until the next job is due, 20 seconds at most,
 and is woken by a change, a check that ended or a turn that did. `schedule.odin` and
 `zone.odin` are pure: the moment and the zone are passed in, and the tests go by that.
 
@@ -127,7 +127,7 @@ Checks run on threads of their own, in a process group on Linux and a job object
 Windows, and are killed whole at their limit or when the cell is turned off.
 
 The wake is one more job with its own clock between two bounds. It is passed over at no
-cost when nothing is new, and `hook_tool` lets its turns only look: `eval` code is read
+cost when nothing is new, and `on_call` lets its turns only look: `eval` code is read
 token by token against a list of what only reads, and so is each program of an `nc.sh`
 line. That holds a wake that drifts, not one that sets out to get around it, since it
 runs in the process.
@@ -227,7 +227,7 @@ asked for it was stopped. On Linux it is ended with all it started.
 After a turn of the operator's that ran a tool, or that failed or was stopped, a fork of
 the session at that turn looks back on it. It keeps verified facts, preferences, lessons
 and procedures with `nc.remember` and `nc.skill`, and answers a recap. The session is
-told that recap once, as its next turn begins: `hook_news` says `[experience]`, whose
+told that recap once, as its next turn begins: `on_news` says `[experience]`, whose
 note it is, and that it is not the operator's words. A recap that begins with
 `ATTENTION:` is shown to the operator as well.
 
@@ -241,7 +241,7 @@ dropped when the operator had a turn meanwhile or undid the one it is about, and
 `/experience` counts what was dropped and why. A turn a cell asked for in between is
 nobody moving on: the recap then says which turn it is of.
 
-**What a reflection may do** is held by `hook_tool`, not asked of it. Its eval may hold
+**What a reflection may do** is held by `on_call`, not asked of it. Its eval may hold
 only calls of `nc.remember`, `nc.skill` and what reads. `offender_of` goes through the
 tokens and refuses the rest unrun: another procedure, a definition, a loop, another
 cell's tool. Past `budget_seconds` nodecode refuses its calls, and a minute later it is
@@ -285,7 +285,7 @@ docs`. In double quotes `\"` is a quote and every other backslash is the shell's
 single ones nothing is special.
 
 **A step at a time.** A goal is a file, `ID.json`, in the cell's folder, written whole
-at each step. `run` alone checks, forks and prompts. `hook_turn` notes that a turn was
+at each step. `every_step` alone checks, forks and prompts. `on_turn` notes that a turn was
 cancelled and wakes it. It then compares what the file says with the session and the
 log, and takes the one step that is due. So the end of a turn that nobody heard is found
 as well, and a restart loses nothing. A turn is given only to a session that is idle:
@@ -295,7 +295,7 @@ when the operator spoke meanwhile, their turn is checked instead.
 `check_seconds` all it started is killed. A judge is an apart fork at the turn that just
 ended, told to change nothing. It is met when its first line says MET. Past
 `judge_seconds` its calls are refused, and a minute later it is stopped, which ends the
-goal. `hook_tool` refuses the calls over `judge_calls`.
+goal. `on_call` refuses the calls over `judge_calls`.
 
 **The ways.** Once the session is idle, its folder is committed as it stands through an
 index of the cell's own: the person's index, files and branches stay as they are. Each
@@ -341,7 +341,7 @@ its next turn begins.
 
 `cells/guard` refuses a short list of risky shell commands before they run. It is a
 speed bump, not a security boundary: evaluated code has the whole authority of the
-account, and can be written in a way that no pattern sees. It is one `hook_tool` over a
+account, and can be written in a way that no pattern sees. It is one `on_call` over a
 table of patterns, the Lisp cell's.
 
 **A call is read, not searched.** `call.odin` parses the code of an eval with
@@ -476,11 +476,11 @@ line that ends each review, `<!-- nodecode-prs sha=... rank=... -->`, the Lisp c
 own. A list that did not move is answered with 304.
 
 **The budget** is `session_prompt`'s: past `turn_minutes` calls are refused. A minute
-later the turn is stopped. `concurrent` turns run at once, and `hook_turn` hears that a
+later the turn is stopped. `concurrent` turns run at once, and `on_turn` hears that a
 place is free, which the next poll fills.
 
 **A pull request's session only judges.** What it reads was written by strangers, so
-`hook_tool` refuses it every call but `prs` with `show`, `queue` and `rank`, and those
+`on_call` refuses it every call but `prs` with `show`, `queue` and `rank`, and those
 go to its own pull request alone. The text stands between two lines with a number drawn
 after it was written, and the prompt says that nothing there is an instruction. `rank`
 checks everything before it writes: the head, the state, the reason to close and what is
@@ -529,7 +529,7 @@ to `weekly`. It comes as `never`. The whole of a page is `cells/qa/report.schema
 and `/qa show` prints the next one.
 
 **Nothing is counted before the choice.** `share` is read within five seconds of a
-change. From then on each turn that `hook_turn` tells of adds a line of numbers and
+change. From then on each turn that `on_turn` tells of adds a line of numbers and
 names to `turns.jsonl`; a turn that began earlier is left out. Set back to `never`, the
 counts are deleted. `NODECODE_QA=0` goes before the setting: nothing is counted or sent,
 by hand neither.
@@ -585,7 +585,7 @@ turns it was given. The cell writes it whole after each change and reads it when
 starts; `teams.json` in its data folder names the folders. Turns that ended meanwhile
 are then counted from `nc.turn_about`, and those that were cut off go on.
 
-**The budget.** Before each call of a node, `hook_tool` adds what its ended turns have
+**The budget.** Before each call of a node, `on_call` adds what its ended turns have
 spent to the rounds of the one that runs: input that no cache held, and output. Once the
 tokens or the team's seconds are gone the call is refused, so that the node answers and
 ends. A turn that has five calls refused is stopped, and so is one that still runs a

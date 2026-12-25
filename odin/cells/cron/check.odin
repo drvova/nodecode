@@ -8,6 +8,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 
 // A job's check is a shell command that says whether a fire is worth a turn. Each runs on
@@ -65,13 +66,13 @@ start_check :: proc(job: ^Job) {
 			sync.guard(&lock)
 			check.done = true
 		}
-		sync.sema_post(&news)
+		own.again(.tick)
 	})
 }
 
 @(private)
 settle_checks :: proc(now: i64) {
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		check: ^Check
 		{
 			sync.guard(&lock)
@@ -141,7 +142,7 @@ settle_check :: proc(check: ^Check, printed: string, now: i64) {
 overdue :: proc(check: ^Check, began: time.Tick) -> string {
 	info, err := os.stat(check.output, context.temp_allocator)
 	switch {
-	case sync.atomic_load(&ended):
+	case cell.ending():
 		return "was cut off as the cell was turned off"
 	case time.tick_since(began) > check.limit:
 		return "took longer than check_timeout_seconds"

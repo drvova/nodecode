@@ -10,6 +10,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:wire"
 
 // The bridge is the HTTP server that the extension asks for work: GET /next is
@@ -467,7 +468,7 @@ read_body :: proc(r: Request, socket: net.TCP_Socket) -> (body: wire.Value, text
 
 @(private)
 refusal :: proc(status: int, text: string) -> Answer {
-	return {status = status, body = fmt.tprintf(`{{"ok":false,"error":%s}}`, quoted(text))}
+	return {status = status, body = fmt.tprintf(`{{"ok":false,"error":%s}}`, cell.quoted(text))}
 }
 
 @(private)
@@ -609,7 +610,7 @@ poll :: proc(b: ^Bridge, r: Request, socket: net.TCP_Socket) -> Answer {
 			for p in b.pending {
 				if !p.delivered && !p.settled && remains(p.until) > 0 {
 					p.delivered = true
-					return {status = 200, body = fmt.tprintf(`{{"type":"command","command":{{"id":"%s","action":%s,"params":%s}},"expectedExtensionVersion":"%s"}}`, p.id, quoted(p.action), p.params, b.version)}
+					return {status = 200, body = fmt.tprintf(`{{"type":"command","command":{{"id":"%s","action":%s,"params":%s}},"expectedExtensionVersion":"%s"}}`, p.id, cell.quoted(p.action), p.params, b.version)}
 				}
 			}
 		}
@@ -664,7 +665,7 @@ command :: proc(b: ^Bridge, r: Request, socket: net.TCP_Socket) -> Answer {
 	seconds := wire.number(body, "timeoutMs") / 1000
 	result, failure := send(b, action, json_text(params) if wire.is_object(params) else "{}", clamp(seconds, 0.1, 600) if seconds > 0 else DEFAULT_SECONDS)
 	if trouble, is := failure.?; is {
-		return {status = 504, body = fmt.tprintf(`{{"ok":false,"error":%s,"kind":"%s","detail":%s}}`, quoted(trouble.text), KINDS[trouble.kind], quoted(trouble.text))}
+		return {status = 504, body = fmt.tprintf(`{{"ok":false,"error":%s,"kind":"%s","detail":%s}}`, cell.quoted(trouble.text), KINDS[trouble.kind], cell.quoted(trouble.text))}
 	}
 	return {status = 200, body = fmt.tprintf(`{{"ok":true,"result":%s}}`, json_text(result))}
 }
@@ -692,7 +693,7 @@ status_json :: proc(b: ^Bridge) -> string {
 	}
 	return fmt.tprintf(
 		`{{"url":"http://127.0.0.1:%d","version":"%s","mode":"server","connected":%v,"lastSeenAt":%s,"clientName":%s,"chromeProfiles":%d,"foreignClient":%s,"unauthorizedPollAt":%s,"queuedCommands":%d,"pendingCommands":%d}}`,
-		b.port, b.version, seen && age < 300, moment(b.last_seen), quoted(b.client) if b.client != "" else "null", live_profiles(b),
-		quoted(b.other) if b.other != "" else "null", moment(b.unauthorized_seen), queued, len(b.pending),
+		b.port, b.version, seen && age < 300, moment(b.last_seen), cell.quoted(b.client) if b.client != "" else "null", live_profiles(b),
+		cell.quoted(b.other) if b.other != "" else "null", moment(b.unauthorized_seen), queued, len(b.pending),
 	)
 }

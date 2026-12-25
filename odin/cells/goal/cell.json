@@ -11,18 +11,18 @@
   "tools": {
     "goal": {
       "description": "Keeps this session taking turns until a check passes. start sets its goal, in place of one it had. With check it is done when that command exits 0 in the session's folder; without, a judge decides, a fork of this session that changes nothing. The check runs as each turn ends, this one first. While it fails, the next turn starts by itself: its prompt begins with [goal] and carries what the check said, the cell's words and not the operator's. stop ends a goal that cannot be met without the operator: give the reason, and say in your answer what you need. status tells how it stands.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "action": {"type": "string", "enum": ["start", "status", "stop"]},
-          "condition": {"type": "string", "description": "start: what must hold, in words"},
-          "check": {"type": "string", "description": "start: a shell command that exits 0 once it holds"},
-          "turns": {"type": "integer", "minimum": 1, "description": "start: the most turns it may take"},
-          "ways": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1, "description": "start: over 1, that many forks try it at once, each in a git worktree of the folder, and the best one's changes are applied to the folder"},
-          "reason": {"type": "string", "description": "stop: why"}
+      "actions": {
+        "start": {
+          "condition": {"type": "string", "description": "what must hold, in words"},
+          "check": {"type": "string", "description": "a shell command that exits 0 once it holds"},
+          "turns": {"type": "integer", "minimum": 1, "description": "the most turns it may take"},
+          "ways": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1, "description": "over 1, that many forks try it at once, each in a git worktree of the folder, and the best one's changes are applied to the folder"}
         },
-        "required": ["action"]
+        "status": {},
+        "stop": {"reason": {"type": "string", "minLength": 1, "required": true, "description": "what the operator has to give"}}
       }
     }
-  }
+  },
+  "on": ["start", "call", "news", "turn"],
+  "every": {"step": "30s"}
 }

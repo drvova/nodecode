@@ -8,6 +8,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -107,7 +108,7 @@ dossier :: proc(repo: string, pull: Pull, diff: int) -> (text: string, problem: 
 		fmt.sbprintf(&b, "\noverlaps open PRs: %s", strings.join(shared, "; "))
 	}
 	body := strings.trim_space(pull.body)
-	fmt.sbprintf(&b, "\n\n--- description ---\n%s%s\n\n--- files ---", cut(body, 4000) if body != "" else "(none)", "\n[the rest is cut]" if len(body) > 4000 else "")
+	fmt.sbprintf(&b, "\n\n--- description ---\n%s%s\n\n--- files ---", cell.clip(body, 4000, "") if body != "" else "(none)", "\n[the rest is cut]" if len(body) > 4000 else "")
 	for file in files {
 		fmt.sbprintf(&b, "\n%s +%d -%d  %s", file.status, file.added, file.removed, file.name)
 	}
@@ -116,7 +117,7 @@ dossier :: proc(repo: string, pull: Pull, diff: int) -> (text: string, problem: 
 	for file in files {
 		fmt.sbprintf(&whole, "\n=== %s (%s +%d -%d)\n%s", file.name, file.status, file.added, file.removed, file.patch if file.patch != "" else "(no patch: binary, or too large for the API)")
 	}
-	shown := cut(strings.to_string(whole), diff)
+	shown := cell.clip(strings.to_string(whole), diff, "")
 	strings.write_string(&b, shown)
 	if left := strings.builder_len(whole) - len(shown); left > 0 {
 		fmt.sbprintf(&b, "\n[%d bytes of the diff are cut; prep checks the whole change out]", left)
@@ -188,16 +189,13 @@ fenced :: proc(text: string) -> string {
 // rank is the one write a pull request's session has: a review that comments, at
 // the head that was read, then the label, then a close that was asked for. All
 // that can be refused is, before anything is written.
-rank :: proc(repo: string, n: int, call: own.Prs_Call, shown := "") -> (said: string, problem: Problem) {
+rank :: proc(repo: string, n: int, call: own.Prs_Rank, shown: string) -> (said: string, problem: Problem) {
 	key := key_of(repo, n)
-	given := call.rank.? or_else ""
-	review := strings.trim_space(call.review.? or_else "")
-	switch {
-	case given == "":
-		return "", "rank needs a rank: p0, p1, p2 or p3"
-	case review == "":
+	given, review := call.rank, strings.trim_space(call.review)
+	if review == "" {
 		return "", "review is what the author reads, and it is empty"
-	case call.cite != nil && call.close == nil:
+	}
+	if call.cite != nil && call.close == nil {
 		return "", "cite goes with close"
 	}
 	pull := pull_at(repo, n) or_return
@@ -252,7 +250,7 @@ rank :: proc(repo: string, n: int, call: own.Prs_Call, shown := "") -> (said: st
 	return strings.to_string(b), nil
 }
 
-review_json :: proc(head, rank, review, closing: string, comments: []own.Prs_Call_Comments) -> string {
+review_json :: proc(head, rank, review, closing: string, comments: []own.Prs_Rank_Comments) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "commit_id", head)

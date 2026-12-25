@@ -7,6 +7,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:wire"
 
 // MCP is JSON-RPC 2.0. A Connection is one server reached: a program, whose
@@ -28,8 +29,6 @@ SIGN_IN_WAIT :: 10 * time.Minute
 // one of them does. Nothing of nc is called with it held: that may not return.
 lock: sync.Mutex
 changed: sync.Cond
-// The cell is being turned off.
-ending: bool
 threads: int
 
 Connection :: struct {
@@ -91,7 +90,7 @@ Problem :: struct {
 	text: string,
 }
 
-// spawn runs a body on a thread of its own, which stop waits for.
+// spawn runs a body on a thread of its own, which on_stop waits for.
 spawn :: proc(data: rawptr, body: proc(data: rawptr)) {
 	context.allocator = runtime.heap_allocator()
 	sync.atomic_add(&threads, 1)
@@ -196,7 +195,7 @@ request :: proc(c: ^Connection, method, params: string, until: time.Tick, patien
 		}
 	}
 	signing := false
-	for !w.done && !c.ended && !ending && left_until(until) > 0 {
+	for !w.done && !c.ended && !cell.ending() && left_until(until) > 0 {
 		pause(min(left_until(until), LOOK))
 		if w.done || signing || !sign_in_stands(c) {
 			continue
@@ -216,7 +215,7 @@ request :: proc(c: ^Connection, method, params: string, until: time.Tick, patien
 		answer, _ := wire.parse(w.answer)
 		delete(w.answer, runtime.heap_allocator())
 		return outcome(answer)
-	case ending:
+	case cell.ending():
 		return nil, {.Gone, "the cell is being turned off"}
 	case c.ended:
 		return nil, {.Gone, strings.clone(c.why)}
@@ -434,7 +433,7 @@ shut :: proc(c: ^Connection) {
 		return
 	}
 	for step in 0 ..< 3 {
-		deadline := time.tick_add(time.tick_now(), 300 * time.Millisecond if ending else time.Second)
+		deadline := time.tick_add(time.tick_now(), 300 * time.Millisecond if cell.ending() else time.Second)
 		for !c.ended && left_until(deadline) > 0 {
 			pause(left_until(deadline))
 		}

@@ -2,89 +2,69 @@
 // judge, which is a fork of the session at the turn that just ended. Tried
 // several ways, forks work at it in git worktrees and the best one is kept.
 //
-// hook_turn only notes and wakes. Every check, fork and prompt is `run`'s.
+// on_turn only notes and wakes. Every check, fork and prompt is `every_step`'s.
 package goal
 
 import own "declared:goal"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
-import "nodecode:wire"
 
-stopping: bool
+on_start :: proc() {
+	open(nc.data())
+}
 
-run :: proc() {
-	context.allocator = context.temp_allocator
-	open()
-	for !sync.atomic_load(&stopping) {
-		free_all(context.temp_allocator)
-		went_on, waits := false, false
-		all: []^Goal
-		{
-			sync.guard(&lock)
-			all = make([]^Goal, len(goals))
-			copy(all, goals[:])
+every_step :: proc() {
+	all: []^Goal
+	{
+		sync.guard(&lock)
+		all = slice.clone(goals[:], context.temp_allocator)
+	}
+	went_on := false
+	for g in all {
+		if cell.ending() {
+			return
 		}
-		for g in all {
-			if sync.atomic_load(&stopping) {
-				return
-			}
-			if g.again != {} && time.tick_diff(time.tick_now(), g.again) > 0 {
-				waits = true
-				continue
-			}
-			switch step(g) {
-			case .Idle:
-			case .Went_On:
-				went_on = true
-			case .Later:
-				waits = true
-			}
-		}
-		if went_on {
+		if g.again != {} && time.tick_diff(time.tick_now(), g.again) > 0 {
+			own.again(.step, time.Second)
 			continue
 		}
+		switch step(g) {
+		case .Idle:
+		case .Went_On:
+			went_on = true
+		case .Later:
+			own.again(.step, time.Second)
+		}
+	}
+	if went_on {
+		own.again(.step)
+	} else {
 		prune()
-		sync.sema_wait_with_timeout(&wake, time.Second if waits else 30 * time.Second)
 	}
 }
 
-stop :: proc() {
-	// Without the lock: a thread that was stopped may hold it for ever.
-	sync.atomic_store(&stopping, true)
-	sync.sema_post(&wake)
+goal_start :: proc(call: own.Goal_Start) -> cell.Answer {
+	said, problem := begin(nc.session(), {strings.trim_space(call.condition.? or_else ""), strings.trim_space(call.check.? or_else ""), call.turns.? or_else 0, call.ways})
+	return cell.answer(fmt.tprintf("%s\n%s", said, "the attempts start when this turn ends" if call.ways > 1 else "the check runs when this turn ends"), problem)
 }
 
-tool_goal :: proc(call: own.Goal_Call) -> string {
-	open()
+goal_status :: proc() -> cell.Answer {
 	session := nc.session()
-	switch call.action {
-	case "start":
-		check := strings.trim_space(call.check.? or_else "")
-		said, problem := begin(session, {strings.trim_space(call.condition.? or_else ""), check, call.turns.? or_else 0, call.ways})
-		if problem != "" {
-			return fmt.tprintf("ERROR: %s", problem)
-		}
-		return fmt.tprintf("%s\n%s", said, "the attempts start when this turn ends" if call.ways > 1 else "the check runs when this turn ends")
-	case "stop":
-		reason := strings.trim_space(call.reason.? or_else "")
-		if reason == "" {
-			return "ERROR: say why in reason: what the operator has to give"
-		}
-		g, problem := halt(session, reason)
-		if problem != "" {
-			return fmt.tprintf("ERROR: %s", problem)
-		}
-		return fmt.tprintf("goal stopped: %s\nsay in your answer what you need from the operator", g.condition)
-	}
 	sync.guard(&lock)
 	return standing(session)
 }
 
-command_goal :: proc(args: string) -> string {
-	open()
+goal_stop :: proc(call: own.Goal_Stop) -> cell.Answer {
+	g, problem := halt(nc.session(), strings.trim_space(call.reason))
+	return cell.answer(fmt.tprintf("goal stopped: %s\nsay in your answer what you need from the operator", g.condition), problem)
+}
+
+command_goal :: proc(args: string) -> cell.Answer {
 	session := nc.session()
 	switch strings.to_lower(strings.trim_space(args), context.temp_allocator) {
 	case "":
@@ -93,45 +73,41 @@ command_goal :: proc(args: string) -> string {
 	case "stop", "off", "clear":
 		g, problem := halt(session, "the operator stopped it")
 		if problem != "" {
-			return problem
+			return cell.Problem{problem}
 		}
 		return fmt.tprintf("goal stopped: %s\na turn already running finishes; stop it as you stop any turn%s", g.condition, "\nits attempts are stopped and their copies cleared away" if g.ways > 1 else "")
 	}
 	request, problem := parse_request(args)
 	if problem != "" {
-		return problem
+		return cell.Problem{problem}
 	}
 	said: string
 	if said, problem = begin(session, request); problem != "" {
-		return problem
+		return cell.Problem{problem}
 	}
 	return fmt.tprintf("%s\n%s", said, "the attempts start as soon as the session is idle" if request.ways > 1 else "its first turn starts as soon as the session is idle")
 }
 
-// hook_turn notes that a turn was cancelled, and has `run` look.
-hook_turn :: proc(turn: string) -> string {
-	open()
-	t, _ := wire.parse(turn, false, context.temp_allocator)
-	session := wire.str(t, "session")
+// on_turn notes that a turn was cancelled, and has `every_step` look.
+on_turn :: proc(turn: cell.Turn) {
 	sync.guard(&lock)
 	for g in goals {
 		if g.end != .None && (g.ways == 1 || g.swept) {
 			continue
 		}
-		if g.end == .None && g.session == session && wire.str(t, "stage") == "cancelled" {
-			g.cancelled = kept(g, wire.str(t, "id"))
+		if g.end == .None && g.session == turn.session && turn.stage == .Cancelled {
+			g.cancelled = kept(g, turn.id)
 			save(g)
 		}
-		if g.session == session || g.judge.session == session || g.end != .None {
-			sync.sema_post(&wake)
+		if g.session == turn.session || g.judge.session == turn.session || g.end != .None {
+			own.again(.step)
 		}
 	}
-	return ""
 }
 
-// hook_news tells a session's model once how its goal ended.
-hook_news :: proc(at: string) -> string {
-	if at != "start" || sync.atomic_load(&untold) == 0 {
+// on_news tells a session's model once how its goal ended.
+on_news :: proc(at: cell.Moment) -> string {
+	if at != .Start || sync.atomic_load(&untold) == 0 {
 		return ""
 	}
 	session := nc.session()
@@ -141,14 +117,14 @@ hook_news :: proc(at: string) -> string {
 		if g.session == session && is_news(g) {
 			g.told = true
 			save(g)
-			fmt.sbprintf(&b, "%s[goal] %s\n%s", "\n" if strings.builder_len(b) > 0 else "", clipped(one_line(g.condition), 200), ending(g))
+			fmt.sbprintf(&b, "%s[goal] %s\n%s", "\n" if strings.builder_len(b) > 0 else "", cell.clip(cell.one_line(g.condition), 200), ending(g))
 		}
 	}
 	return strings.to_string(b)
 }
 
-// hook_tool holds a judge to its number of calls.
-hook_tool :: proc(call: string) -> string {
+// on_call holds a judge to its number of calls.
+on_call :: proc(call: cell.Call) -> string {
 	if sync.atomic_load(&judging) == 0 {
 		return ""
 	}
@@ -168,7 +144,7 @@ hook_tool :: proc(call: string) -> string {
 // begin sets a session's goal, in place of one it had, and answers how it stands.
 begin :: proc(session: string, r: Request) -> (said, problem: string) {
 	r := r
-	about, there := about_of(nc.session_about(session))
+	about, there := cell.session(session)
 	if !there {
 		return "", "a goal belongs to a session, and there is none here"
 	}
@@ -198,7 +174,7 @@ begin :: proc(session: string, r: Request) -> (said, problem: string) {
 		top, prefix = strings.trim_right(top, "\r"), strings.trim_right(prefix, "\r\n")
 	}
 	// Set in the middle of a turn, that one counts already.
-	in_turn := turn_of(about.turn).stage == "running"
+	in_turn := cell.turn(about.turn).stage == .Running
 	sync.guard(&lock)
 	if old := running(session); old != nil {
 		if old.keeping {
@@ -234,7 +210,7 @@ put :: proc(g: ^Goal) -> (problem: string) {
 		return
 	}
 	append(&goals, g)
-	sync.sema_post(&wake)
+	own.again(.step)
 	return
 }
 
@@ -248,7 +224,7 @@ halt :: proc(session, reason: string) -> (stopped: Goal, problem: string) {
 		return {}, BUSY
 	}
 	end(g, .Stopped, reason)
-	// `run` may forget the goal as soon as the lock is free.
+	// `every_step` may forget the goal as soon as the lock is free.
 	stopped.ways, stopped.condition = g.ways, strings.clone(g.condition, context.temp_allocator)
 	return
 }

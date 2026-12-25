@@ -311,12 +311,30 @@ setting :: proc(o: ^Organism, c: ^Cell, key: string, running := false) -> (text,
 // unfit says why a tool must not be called with these arguments.
 @(private)
 unfit :: proc(c: ^Cell, tool, arguments: string) -> (why: string) {
-	schema := wire.at(c.manifest, "tools", tool, "parameters")
 	value, ok := wire.parse(arguments if strings.trim_space(arguments) != "" else "{}")
 	if !ok || !wire.is_object(value) {
 		return strings.clone("the arguments must be one JSON object")
 	}
-	return amiss(schema, value, "")
+	said := wire.at(c.manifest, "tools", tool)
+	if wire.at(said, "actions") == nil {
+		return amiss(wire.at(said, "parameters"), value, "")
+	}
+	action := wire.str(value, "action")
+	if !slice.contains(sorted_keys(wire.at(said, "actions")), action) {
+		return amiss(tool_schema(said, context.temp_allocator), value, "")
+	}
+	// What an action does not take is refused, unless it is null.
+	given := wire.object(value)
+	delete_key(&given, "action")
+	for key, member in given {
+		if _, none := member.(json.Null); none {
+			delete_key(&given, key)
+		}
+	}
+	if why = amiss(action_schema(said, action, context.temp_allocator), given, ""); why != "" {
+		why = fmt.aprintf("action %s: %s", action, why)
+	}
+	return
 }
 
 // generated is the source of a cell's declared package.
@@ -324,7 +342,9 @@ unfit :: proc(c: ^Cell, tool, arguments: string) -> (why: string) {
 generated :: proc(c: ^Cell) -> (source, problem: string) {
 	settings, tools := wire.at(c.manifest, "settings"), wire.at(c.manifest, "tools")
 	b := strings.builder_make()
-	fmt.sbprintf(&b, "// Generated from the cell.json of %s as it is turned on. Edit that, not this.\npackage declared\n\nimport \"nodecode:nc\"\nimport \"nodecode:wire\"\n", c.name)
+	// A cell built on this one is one program with both, so each has a name of its own.
+	word, _ := field_name(c.name)
+	fmt.sbprintf(&b, "// Generated from the cell.json of %s as it is turned on. Edit that, not this.\npackage declared_%s\n\nimport \"nodecode:nc\"\nimport \"nodecode:wire\"\n%s", c.name, word, "import \"core:time\"\nimport \"nodecode:cell\"\n" if len(wire.object(c.manifest, "every")) > 0 else "")
 
 	// The settings as one object, of which those with a default are always there.
 	all := make(json.Object, context.temp_allocator)
@@ -348,26 +368,37 @@ generated :: proc(c: ^Cell) -> (source, problem: string) {
 		if problem = write_type(&b, "Settings", all, "settings"); problem != "" {
 			return
 		}
-		strings.write_string(&b, "\n// settings are what they are now: the operator may change one while the cell runs.\nsettings :: proc() -> Settings {\n\tvalue, _ := wire.parse(nc.settings())\n\treturn read_Settings(value)\n}\n")
+		strings.write_string(&b, "\n// settings are what they are now: the operator may change one while the cell runs.\n// They are in the temporary allocator.\nsettings :: proc() -> Settings {\n\tcontext.allocator = context.temp_allocator\n\tvalue, _ := wire.parse(nc.settings())\n\treturn read_Settings(value)\n}\n")
 	}
 	for tool in sorted_keys(tools) {
-		parameters := wire.at(tools, tool, "parameters")
-		if parameters == nil {
-			continue
+		if parameters := wire.at(tools, tool, "parameters"); parameters != nil {
+			if problem = write_type(&b, call_type(tool), parameters, tool); problem != "" {
+				return
+			}
 		}
-		if problem = flaw(parameters, fmt.tprintf("tools.%s.parameters", tool)); problem != "" {
-			return
+		for action in sorted_keys(wire.at(tools, tool, "actions")) {
+			schema := action_schema(wire.at(tools, tool), action, context.temp_allocator)
+			if len(wire.object(schema, "properties")) > 0 {
+				if problem = write_type(&b, call_type(tool, action), schema, fmt.tprintf("%s.%s", tool, action)); problem != "" {
+					return
+				}
+			}
 		}
-		if problem = write_type(&b, call_type(tool), parameters, tool); problem != "" {
-			return
+	}
+	if every := sorted_keys(wire.at(c.manifest, "every")); len(every) > 0 {
+		fmt.sbprintf(&b, "\n// Job is each every_ of cell.json.\nJob :: enum {{\n\t%s,\n}}\n", strings.join(every, ",\n\t", context.temp_allocator))
+		strings.write_string(&b, "\n// again brings a job forward. In its own round it says when the next one is, later\n// than usual too.\nagain :: proc(job: Job, after: time.Duration = 0) {\n\tswitch job {\n")
+		for job in every {
+			fmt.sbprintf(&b, "\tcase .%s:\n\t\tcell.again(\"%s\", after)\n", job, job)
 		}
+		strings.write_string(&b, "\t}\n}\n")
 	}
 	return strings.to_string(b), ""
 }
 
 @(private)
-call_type :: proc(tool: string) -> string {
-	return fmt.tprintf("%s_Call", titled(tool))
+call_type :: proc(tool: string, action := "Call") -> string {
+	return fmt.tprintf("%s_%s", titled(tool), titled(action))
 }
 
 @(private)
@@ -416,7 +447,7 @@ Field :: struct {
 }
 
 // write_type writes a struct for an object's description, and read_NAME, which
-// reads one that amiss found nothing wrong with. An optional member without a
+// reads one that amiss found nothing wrong with, into the temporary allocator. An optional member without a
 // default is a Maybe, unless its type has an empty value of its own that says as much.
 @(private)
 write_type :: proc(b: ^strings.Builder, name: string, schema: wire.Value, about: string) -> (problem: string) {
@@ -490,7 +521,7 @@ write_type :: proc(b: ^strings.Builder, name: string, schema: wire.Value, about:
 		}
 		strings.write_string(b, "); found {\n")
 		if f.kind == "array" {
-			fmt.sbprintf(b, "\t\titems := wire.array(x)\n\t\tit.%s = make(%s, len(items))\n\t\tfor item, i in items {{\n\t\t\tit.%s[i] = %s\n\t\t}}\n", f.name, f.type, f.name, reading(f.of, "item"))
+			fmt.sbprintf(b, "\t\titems := wire.array(x)\n\t\tit.%s = make(%s, len(items), context.temp_allocator)\n\t\tfor item, i in items {{\n\t\t\tit.%s[i] = %s\n\t\t}}\n", f.name, f.type, f.name, reading(f.of, "item"))
 		} else {
 			fmt.sbprintf(b, "\t\tit.%s = %s\n", f.name, reading(f.type, "x"))
 		}

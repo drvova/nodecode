@@ -5,6 +5,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "nodecode:cell"
 import "nodecode:files"
 
 // What is kept between starts. Its texts are the heap's, and every procedure
@@ -26,8 +27,9 @@ Origin :: struct {
 	child, child_turn: string,
 	// The recap that waits for the session's next turn, and the last there was.
 	recap, last:       string,
-	// How the reflection ended, once it has.
-	stage, answer:     string `json:"-"`,
+	// How the reflection ended, once it has, and what it answered.
+	stage:             cell.Stage `json:"-"`,
+	answer:            string `json:"-"`,
 	// When it is stopped, as Unix time. After a restart that is at once.
 	late:              i64 `json:"-"`,
 	tries:             int `json:"-"`,
@@ -46,7 +48,6 @@ state: State
 state_path: string
 
 read_state :: proc(folder: string) {
-	context.allocator = runtime.heap_allocator()
 	state_path = fmt.aprintf("%s/state.json", folder)
 	if data, err := os.read_entire_file(state_path, context.temp_allocator); err == nil {
 		if json.unmarshal(data, &state) != nil {
@@ -58,9 +59,6 @@ read_state :: proc(folder: string) {
 // save replaces the file whole. What cannot be saved is lost with the process
 // and costs a recap, so it stops nothing.
 save :: proc() {
-	if state_path == "" {
-		return
-	}
 	data, err := json.marshal(state, allocator = context.temp_allocator)
 	if err != nil {
 		return
@@ -119,14 +117,14 @@ keep :: proc(text: ^string, now: string) {
 // copied is an entry that outlasts the lock.
 copied :: proc(o: Origin) -> Origin {
 	o := o
-	for text in ([]^string{&o.session, &o.title, &o.switched, &o.newest, &o.turn, &o.child, &o.child_turn, &o.recap, &o.last, &o.stage, &o.answer}) {
+	for text in ([]^string{&o.session, &o.title, &o.switched, &o.newest, &o.turn, &o.child, &o.child_turn, &o.recap, &o.last, &o.answer}) {
 		text^ = strings.clone(text^, context.temp_allocator)
 	}
 	return o
 }
 
 delete_origin :: proc(o: Origin) {
-	for text in ([]string{o.session, o.title, o.switched, o.newest, o.turn, o.child, o.child_turn, o.recap, o.last, o.stage, o.answer}) {
+	for text in ([]string{o.session, o.title, o.switched, o.newest, o.turn, o.child, o.child_turn, o.recap, o.last, o.answer}) {
 		delete(text, runtime.heap_allocator())
 	}
 }

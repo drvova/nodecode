@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
+import "nodecode:cell"
 import "nodecode:wire"
 
 // What the extension answers, as text for the model: the uids and places that the
@@ -77,12 +78,6 @@ json_text :: proc(value: wire.Value) -> string {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	write(&b, value)
-	return strings.to_string(b)
-}
-
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
 	return strings.to_string(b)
 }
 
@@ -212,7 +207,7 @@ format_snapshot :: proc(snapshot: wire.Value, limit := USUAL_LIMIT) -> string {
 	}
 	format_changes(&b, wire.at(snapshot, "diff"))
 	if matches := wire.array(snapshot, "matches"); len(matches) > 0 {
-		fmt.sbprintfln(&b, "\n## Matches for %s", quoted(wire.str(snapshot, "query")))
+		fmt.sbprintfln(&b, "\n## Matches for %s", cell.quoted(wire.str(snapshot, "query")))
 		for m in head(matches, 12) {
 			switch wire.str(m, "kind") {
 			case "text":

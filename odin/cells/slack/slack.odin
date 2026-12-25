@@ -10,28 +10,27 @@ import "base:runtime"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
-import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
 // What one message of Markdown takes.
 LIMIT :: 12_000
 
-ended: bool
 sender: ^thread.Thread
 // The bot's, as a user and as a bot.
 id, bot, username: string
 
-run :: proc() {
+on_run :: proc() {
 	if !introduce() {
 		return
 	}
 	sender = thread.create_and_start(send_all, context)
 	// After the threads, which outlive a turn of this loop.
 	context.allocator = context.temp_allocator
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		free_all(context.temp_allocator)
 		at, problem := call(own.settings().app_token, "apps.connections.open", "{}")
 		if problem.text == "" {
@@ -63,8 +62,7 @@ run :: proc() {
 	}
 }
 
-stop :: proc() {
-	sync.atomic_store(&ended, true)
+on_stop :: proc() {
 	if sender != nil {
 		thread.join(sender)
 	}
@@ -76,7 +74,7 @@ kept :: proc(text: string) -> string {
 
 introduce :: proc() -> bool {
 	context.allocator = context.temp_allocator
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		me, problem := call(own.settings().bot_token, "auth.test", "{}")
 		if problem.text == "" {
 			id, bot, username = kept(wire.str(me, "user_id")), kept(wire.str(me, "bot_id")), kept(wire.str(me, "user"))
@@ -94,7 +92,7 @@ introduce :: proc() -> bool {
 // listen holds one connection, which Slack ends every few hours. over is when
 // there is no use in another.
 listen :: proc(s: nc.Socket) -> (was_well, over: bool) {
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		free_all(context.temp_allocator)
 		message, open := nc.socket_next(s)
 		if !open {
@@ -118,7 +116,7 @@ listen :: proc(s: nc.Socket) -> (was_well, over: bool) {
 				// Not acknowledged, so Slack sends it again.
 				return was_well, true
 			}
-			nc.socket_send(s, fmt.tprintf(`{{"envelope_id":%s}}`, quoted(wire.str(envelope, "envelope_id"))))
+			nc.socket_send(s, fmt.tprintf(`{{"envelope_id":%s}}`, cell.quoted(wire.str(envelope, "envelope_id"))))
 		}
 	}
 	return was_well, true
@@ -166,12 +164,7 @@ call :: proc(token, method, body: string, query := "") -> (result: wire.Value, p
 // rest waits before the next try, longer each time, or as long as Slack asks.
 rest :: proc(problem: Problem, failures: int) {
 	seconds := problem.after if problem.after > 0 else min(1 << uint(clamp(failures - 1, 0, 5)), 30)
-	for _ in 0 ..< seconds * 10 {
-		if sync.atomic_load(&ended) {
-			return
-		}
-		time.sleep(100 * time.Millisecond)
-	}
+	cell.sleep(time.Duration(seconds) * time.Second)
 }
 
 hear :: proc(event: wire.Value) -> bool {
@@ -276,7 +269,7 @@ send_all :: proc() {
 	context.allocator = context.temp_allocator
 	// The message last shown to be worked on.
 	shown := ""
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		free_all(context.temp_allocator)
 		o, found := nc.outgoing()
 		if !found {
@@ -285,7 +278,7 @@ send_all :: proc() {
 		if o.id == "" {
 			if o.reply_to != "" && o.reply_to != shown {
 				channel, _, _ := strings.partition(o.room, ":")
-				call(own.settings().bot_token, "reactions.add", fmt.tprintf(`{{"channel":%s,"timestamp":%s,"name":"eyes"}}`, quoted(channel), quoted(o.reply_to)))
+				call(own.settings().bot_token, "reactions.add", fmt.tprintf(`{{"channel":%s,"timestamp":%s,"name":"eyes"}}`, cell.quoted(channel), cell.quoted(o.reply_to)))
 				delete(shown, runtime.heap_allocator())
 				shown = kept(o.reply_to)
 			}
@@ -301,9 +294,9 @@ send_all :: proc() {
 // it is sent anew. problem is why it can never be.
 deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
 	channel, _, root := strings.partition(o.room, ":")
-	under := fmt.tprintf(`,"thread_ts":%s`, quoted(root)) if root != "" else ""
+	under := fmt.tprintf(`,"thread_ts":%s`, cell.quoted(root)) if root != "" else ""
 	for piece in nc.pieces(o.text, LIMIT) {
-		body := fmt.tprintf(`{{"channel":%s%s,"markdown_text":%s}}`, quoted(channel), under, quoted(piece))
+		body := fmt.tprintf(`{{"channel":%s%s,"markdown_text":%s}}`, cell.quoted(channel), under, cell.quoted(piece))
 		if problem, done = post(body); problem != "" || !done {
 			return
 		}
@@ -312,7 +305,7 @@ deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
 }
 
 post :: proc(body: string) -> (problem: string, done: bool) {
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		_, refused := call(own.settings().bot_token, "chat.postMessage", body)
 		if refused.text == "" || refused.final {
 			return refused.text, true
@@ -320,10 +313,4 @@ post :: proc(body: string) -> (problem: string, done: bool) {
 		rest(refused, failures)
 	}
 	return "", false
-}
-
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
-	return strings.to_string(b)
 }

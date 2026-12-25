@@ -2,6 +2,7 @@ package cron
 
 import "core:testing"
 import "core:time/datetime"
+import "nodecode:cell"
 import "nodecode:wire"
 
 @(private = "file")
@@ -125,7 +126,7 @@ late_fires_keep_their_phase_and_their_grace :: proc(t: ^testing.T) {
 a_wake_backs_off_and_comes_back :: proc(t: ^testing.T) {
 	job := Job{state = .Active, wake = {shortest = 15 * MINUTE, longest = HOUR, gap = 15 * MINUTE, fired = 1000}}
 	defer delete(job.wake.spent)
-	turn, _ := wire.parse(`{"rounds":[{"input":10,"output":5,"cache_read":3,"cache_write":2},{"input":1}]}`, allocator = context.temp_allocator)
+	turn := cell.Turn{rounds = {{input = 10, output = 5, cache_read = 3, cache_write = 2}, {input = 1}}}
 	wake_settled(&job, turn, "", 1060)
 	testing.expect_value(t, job.next, 1000 + 30 * MINUTE)
 	testing.expect_value(t, tokens_used(&job.wake, 1060), 21)

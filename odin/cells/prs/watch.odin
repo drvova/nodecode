@@ -9,6 +9,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:files"
 import "nodecode:nc"
 import "nodecode:wire"
@@ -159,7 +160,7 @@ load_admissions :: proc() -> (problem: Problem) {
 		if open, _ := wire.at(each, "open").(bool); open && goes_on(a.turn) {
 			a.open = true
 			// A turn that was cut off goes on once its session is opened.
-			nc.session_about(a.session)
+			cell.session(a.session)
 		}
 		put_admission(a)
 	}
@@ -167,12 +168,8 @@ load_admissions :: proc() -> (problem: Problem) {
 }
 
 goes_on :: proc(turn: string) -> bool {
-	if turn == "" {
-		return false
-	}
-	about, _ := wire.parse(nc.turn_about(turn))
-	stage := wire.str(about, "stage")
-	return stage == "running" || stage == "waiting"
+	stage := cell.turn(turn).stage
+	return stage == .Running || stage == .Waiting
 }
 
 // end_overdue looks after the turns that should have ended by now.
@@ -213,7 +210,7 @@ end_overdue :: proc() {
 poll :: proc() {
 	repos := own.settings().repos
 	for repo in repos {
-		if sync.atomic_load(&ended) {
+		if cell.ending() {
 			return
 		}
 		problem := "a repository is owner/name"
@@ -269,7 +266,7 @@ poll_repo :: proc(repo: string) -> (problem: Problem) {
 		if pull.draft || pull.author == me || admission_at(key_of(repo, pull.number)).sha == pull.head {
 			continue
 		}
-		if sync.atomic_load(&ended) || len(ranking_sessions()) >= own.settings().concurrent {
+		if cell.ending() || len(ranking_sessions()) >= own.settings().concurrent {
 			break
 		}
 		mark, wrong := mark_at(repo, pull.number, pull.head)
@@ -332,10 +329,8 @@ admit :: proc(repo: string, n: int) -> (problem: Problem) {
 	before := admission_at(key)
 	a := Admission{key = key, repo = repo, n = n, session = before.session, open = true, asked = time.tick_now()}
 	if a.session != "" {
-		about, there := wire.parse(nc.session_about(a.session))
-		waiting := wire.integer(about, "waiting")
-		working, _ := wire.at(about, "working").(bool)
-		if there && (working || waiting > 0) {
+		about, there := cell.session(a.session)
+		if there && cell.busy(about) {
 			// Somebody talks there. The next poll comes back to it.
 			return nil
 		}

@@ -6,10 +6,10 @@ import "core:testing"
 @(test)
 test_the_rule_stands_once_behind_the_prompt :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	once := hook_prompt("You are.")
+	once := on_prompt("You are.")
 	testing.expect(t, strings.has_prefix(once, "You are.\n\n"))
 	testing.expect_value(t, strings.count(once, RULE), 1)
-	testing.expect_value(t, hook_prompt(once), once)
+	testing.expect_value(t, on_prompt(once), once)
 }
 
 @(test)

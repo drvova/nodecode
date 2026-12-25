@@ -2,7 +2,7 @@ package experience
 
 import "core:strings"
 import "core:testing"
-import "nodecode:wire"
+import "nodecode:cell"
 
 @(test)
 test_a_reflection_only_reads_and_keeps :: proc(t: ^testing.T) {
@@ -42,37 +42,36 @@ test_a_reflection_only_reads_and_keeps :: proc(t: ^testing.T) {
 @(test)
 test_which_turns_count :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	RAN :: `{"stage":"completed","calls":[{"tool":"eval"}]}`
-	QUIET :: `{"stage":"completed","calls":[]}`
-	WOKEN :: `{"stage":"completed","wake":true,"calls":[{"tool":"eval"}]}`
+	calls := []cell.Made{{tool = "eval"}}
+	ran, quiet := cell.Turn{stage = .Completed, calls = calls}, cell.Turn{stage = .Completed}
+	woken := cell.Turn{stage = .Completed, wake = true, calls = calls}
 	Case :: struct {
-		turn, cell, reflect, switched: string,
-		counts:                        bool,
+		turn:                  cell.Turn,
+		by, reflect, switched: string,
+		counts:                bool,
 	}
 	for c in ([]Case {
-			{RAN, "", "tools", "", true},
-			{QUIET, "", "tools", "", false},
-			{QUIET, "", "every", "", true},
-			{`{"stage":"failed","reason":"p answered HTTP 500: x"}`, "", "tools", "", true},
-			{`{"stage":"failed","reason":"p answered HTTP 429: x"}`, "", "every", "", false},
-			{`{"stage":"cancelled"}`, "", "tools", "", true},
-			{RAN, "", "off", "", false},
-			{RAN, "", "off", "on", true},
-			{QUIET, "", "off", "on", false},
-			{RAN, "", "every", "off", false},
+			{ran, "", "tools", "", true},
+			{quiet, "", "tools", "", false},
+			{quiet, "", "every", "", true},
+			{{stage = .Failed, reason = "p answered HTTP 500: x"}, "", "tools", "", true},
+			{{stage = .Failed, reason = "p answered HTTP 429: x"}, "", "every", "", false},
+			{{stage = .Cancelled}, "", "tools", "", true},
+			{ran, "", "off", "", false},
+			{ran, "", "off", "on", true},
+			{quiet, "", "off", "on", false},
+			{ran, "", "every", "off", false},
 			// The operator typed in a session that a cell began, and there a wake is the cell's.
-			{RAN, "team", "tools", "", true},
-			{WOKEN, "team", "tools", "", false},
-			{WOKEN, "", "tools", "", true},
+			{ran, "team", "tools", "", true},
+			{woken, "team", "tools", "", false},
+			{woken, "", "tools", "", true},
 		}) {
-		turn, _ := wire.parse(c.turn)
-		about, _ := wire.parse(strings.concatenate({`{"cell":"`, c.cell, `"}`}))
-		why := passed_over(turn, about, c.reflect, c.switched)
+		why := passed_over(c.turn, {cell = c.by}, c.reflect, c.switched)
 		testing.expectf(t, (why == "") == c.counts, "%v: %q", c, why)
 	}
-	for pair in ([][2]string{{`{"cell":"","apart":false}`, "yes"}, {`{"cell":"","apart":true}`, ""}, {`{"cell":"experience","apart":false}`, ""}, {``, ""}}) {
-		about, _ := wire.parse(pair[0])
-		testing.expect_value(t, is_origin(about), pair[1] != "")
+	testing.expect(t, is_origin({id = "s"}))
+	for about in ([]cell.Session{{id = "s", apart = true}, {id = "s", cell = "experience"}, {}}) {
+		testing.expectf(t, !is_origin(about), "%v", about)
 	}
 }
 
@@ -94,12 +93,12 @@ test_a_recap_is_its_first_lines :: proc(t: ^testing.T) {
 @(test)
 test_a_budget_ends_the_calls :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	turn, _ := wire.parse(`{"calls":[{},{}],"rounds":[{"input":10,"output":5,"cache_read":900,"cache_write":1}]}`)
+	turn := cell.Turn{calls = {{}, {}}, rounds = {{input = 10, output = 5, cache_read = 900, cache_write = 1}}}
 	testing.expect_value(t, over_budget(turn, -1, -1), "")
 	testing.expect_value(t, over_budget(turn, 3, 17), "")
 	testing.expect(t, over_budget(turn, 2, -1) != "")
 	testing.expect(t, over_budget(turn, -1, 16) != "")
-	testing.expect(t, over_budget(nil, 0, -1) != "")
+	testing.expect(t, over_budget({}, 0, -1) != "")
 }
 
 @(test)

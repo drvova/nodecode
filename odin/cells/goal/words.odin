@@ -5,7 +5,7 @@ import "core:strconv"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
-import "nodecode:wire"
+import "nodecode:cell"
 
 // What the goal says to a model and to the operator, and how what they say is read.
 
@@ -127,7 +127,7 @@ verdict :: proc(answer: string) -> (met: bool, detail: string) {
 	case has_word(head, "MET"):
 		return true, evidence(head[len("MET"):], under)
 	}
-	return false, fmt.tprintf("the judge answered no MET or NOT MET line: %s", clipped(one_line(answer), 300) if strings.trim_space(answer) != "" else "nothing")
+	return false, fmt.tprintf("the judge answered no MET or NOT MET line: %s", cell.clip(cell.one_line(answer), 300) if strings.trim_space(answer) != "" else "nothing")
 }
 
 // picked reads a picker's answer: the letter among those it was shown that its
@@ -141,13 +141,13 @@ picked :: proc(answer, order: string) -> (letter, why: string) {
 			}
 			if len(word) == 1 {
 				if at := strings.index_byte(order, word[0] &~ 32); at >= 0 {
-					return order[at:at + 1], one_line(under) if under != "" else head
+					return order[at:at + 1], cell.one_line(under) if under != "" else head
 				}
 			}
 			break
 		}
 	}
-	return "", fmt.tprintf("the picker named no attempt of %s: %s", letters(order), clipped(one_line(answer), 300) if strings.trim_space(answer) != "" else "nothing")
+	return "", fmt.tprintf("the picker named no attempt of %s: %s", letters(order), cell.clip(cell.one_line(answer), 300) if strings.trim_space(answer) != "" else "nothing")
 }
 
 // What the line of a verdict may be dressed in.
@@ -185,22 +185,6 @@ letters :: proc(order: string) -> string {
 		}
 	}
 	return strings.to_string(b)
-}
-
-one_line :: proc(text: string) -> string {
-	return strings.join(strings.fields(text, context.temp_allocator), " ", context.temp_allocator)
-}
-
-// clipped is at most `most` bytes of the beginning of a text, and says so.
-clipped :: proc(text: string, most: int, mark := "...") -> string {
-	if len(text) <= most {
-		return text
-	}
-	at := most
-	for at > 0 && text[at] & 0xc0 == 0x80 {
-		at -= 1
-	}
-	return fmt.tprintf("%s%s", text[:at], mark)
 }
 
 // tail is the end of it instead.
@@ -271,7 +255,7 @@ standing :: proc(session: string) -> string {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	if g.end != .None {
-		fmt.sbprintf(&b, "no goal running; the last, \"%s\", ended %s%s%s", clipped(one_line(g.condition), 120), end_name(g.end), ": " if g.detail != "" else "", g.detail)
+		fmt.sbprintf(&b, "no goal running; the last, \"%s\", ended %s%s%s", cell.clip(cell.one_line(g.condition), 120), end_name(g.end), ": " if g.detail != "" else "", g.detail)
 		return strings.to_string(b)
 	}
 	how := fmt.tprintf("%s exits 0", check_name(g)) if g.check != "" else "a judge"
@@ -283,7 +267,7 @@ standing :: proc(session: string) -> string {
 	fmt.sbprintf(&b, "checked %d of %s%s", len(g.checks), counted(g.turns, "turn"), "; the judge is checking" if g.judge.session != "" else "")
 	if len(g.checks) > 0 {
 		last := g.checks[len(g.checks) - 1]
-		fmt.sbprintf(&b, "\nlast check: %s -- %s", "met" if last.met else "not met", clipped(one_line(last.detail), 300))
+		fmt.sbprintf(&b, "\nlast check: %s -- %s", "met" if last.met else "not met", cell.clip(cell.one_line(last.detail), 300))
 	}
 	return strings.to_string(b)
 }
@@ -304,20 +288,4 @@ attempts_line :: proc(g: ^Goal) -> string {
 		}
 	}
 	return strings.to_string(b)
-}
-
-About :: struct {
-	id, folder, turn: string,
-	apart, idle:      bool,
-}
-
-// about_of reads what nodecode says of a session. It is false when it says nothing.
-about_of :: proc(said: string) -> (a: About, there: bool) {
-	if said == "" {
-		return
-	}
-	v, _ := wire.parse(said, false, context.temp_allocator)
-	a = {wire.str(v, "id"), wire.str(v, "folder"), wire.str(v, "turn"), wire.at(v, "apart").(bool) or_else false, false}
-	a.idle = !(wire.at(v, "working").(bool) or_else false) && wire.integer(v, "waiting") == 0
-	return a, a.id != ""
 }

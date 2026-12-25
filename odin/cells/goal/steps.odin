@@ -7,10 +7,10 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
-import "nodecode:wire"
 
-// The steps of a goal, each taken by `run` and by nobody else.
+// The steps of a goal, each taken by `every_step` and by nobody else.
 
 Step :: enum {
 	// It waits for a turn to end, or is over.
@@ -37,12 +37,12 @@ step :: proc(g: ^Goal) -> Step {
 	case g.judge.session != "":
 		return hear_judge(g)
 	}
-	given := turn_of(g.turn)
+	given := cell.turn(g.turn)
 	if g.turn != "" && !checked(g, g.turn) && under_way(g, given, g.session) {
 		return .Idle
 	}
-	about, there := about_of(nc.session_about(g.session))
-	if !there || !about.idle {
+	about, there := cell.session(g.session)
+	if !there || cell.busy(about) {
 		return .Idle
 	}
 	heard: string
@@ -51,17 +51,17 @@ step :: proc(g: ^Goal) -> Step {
 		heard = g.cancelled
 	}
 	// The newest end counts, whether or not an undo has hidden the turn.
-	shown, cancelled := turn_of(about.turn), turn_of(heard)
-	if cancelled.stage != "cancelled" && given.stage == "cancelled" {
+	shown, cancelled := cell.turn(about.turn), cell.turn(heard)
+	if cancelled.stage != .Cancelled && given.stage == .Cancelled {
 		cancelled = given
 	}
-	if cancelled.stage == "cancelled" && cancelled.ended >= shown.ended && !checked(g, cancelled.id) || given.stage == "withdrawn" {
+	if cancelled.stage == .Cancelled && cancelled.ended >= shown.ended && !checked(g, cancelled.id) || given.stage == .Withdrawn {
 		finish(g, .Cancelled, "its turn was cancelled")
 		return .Went_On
 	}
 	if about.turn == "" || about.turn == g.base || checked(g, about.turn) {
-		if g.turn != "" && !checked(g, g.turn) && given.stage != "completed" {
-			if given.stage == "failed" {
+		if g.turn != "" && !checked(g, g.turn) && given.stage != .Completed {
+			if given.stage == .Failed {
 				finish(g, .Failed, fmt.tprintf("its turn failed: %s", given.reason))
 				return .Went_On
 			}
@@ -70,13 +70,13 @@ step :: proc(g: ^Goal) -> Step {
 		}
 		return work(g)
 	}
-	switch shown.stage {
-	case "failed":
+	#partial switch shown.stage {
+	case .Failed:
 		finish(g, .Failed, fmt.tprintf("its turn failed%s%s", ": " if shown.reason != "" else "", shown.reason))
 		return .Went_On
-	case "completed":
+	case .Completed:
 		if g.check == "" {
-			return consult(g, fmt.tprintf("Goal check %d: %s", len(g.checks) + 1, one_line(g.condition)), about.turn, fmt.tprintf(JUDGE, g.condition))
+			return consult(g, fmt.tprintf("Goal check %d: %s", len(g.checks) + 1, cell.one_line(g.condition)), about.turn, fmt.tprintf(JUDGE, g.condition))
 		}
 		met, detail := run_check(g, about.folder)
 		conclude(g, about.turn, met, detail)
@@ -85,35 +85,19 @@ step :: proc(g: ^Goal) -> Step {
 	return .Idle
 }
 
-Turn :: struct {
-	id, stage, answer, reason, ended: string,
-}
-
-turn_of :: proc(id: string) -> (t: Turn) {
-	if id == "" {
-		return
-	}
-	said := nc.turn_about(id)
-	if said == "" {
-		return
-	}
-	v, _ := wire.parse(said, false, context.temp_allocator)
-	return {id, wire.str(v, "stage"), wire.str(v, "answer"), wire.str(v, "reason"), wire.str(v, "ended")}
-}
-
 // under_way says whether a turn that was given is still to end. Its session is
 // looked at only after that.
-under_way :: proc(g: ^Goal, turn: Turn, session: string) -> bool {
-	switch turn.stage {
-	case "running", "waiting":
+under_way :: proc(g: ^Goal, turn: cell.Turn, session: string) -> bool {
+	#partial switch turn.stage {
+	case .Running, .Waiting:
 		if g.given == {} {
 			// A process before this one was at it. Opening the session takes it up,
 			// and a judge has its time anew.
-			nc.session_about(session)
+			_ = nc.session_about(session)
 			g.given, g.judge.began = time.tick_now(), time.to_unix_seconds(time.now())
 		}
 		return true
-	case "":
+	case .Unknown:
 		return g.given != {} && time.tick_since(g.given) < BEGINS
 	}
 	return false
@@ -171,7 +155,7 @@ work :: proc(g: ^Goal) -> Step {
 // conclude keeps what a check said of a turn, and ends the goal when it is met
 // or no turn is left.
 conclude :: proc(g: ^Goal, turn: string, met: bool, said: string) {
-	detail := clipped(said, DETAIL)
+	detail := cell.clip(said, DETAIL)
 	{
 		sync.guard(&lock)
 		if g.end != .None {
@@ -200,7 +184,7 @@ finish :: proc(g: ^Goal, how: End, detail: string) {
 		}
 		said = strings.clone(ending(g), context.temp_allocator)
 	}
-	nc.notice(fmt.tprintf("[goal] %s\n%s", clipped(one_line(g.condition), 200), said))
+	nc.notice(fmt.tprintf("[goal] %s\n%s", cell.clip(cell.one_line(g.condition), 200), said))
 }
 
 run_check :: proc(g: ^Goal, at: string) -> (met: bool, detail: string) {
@@ -246,13 +230,13 @@ answer_of :: proc(g: ^Goal) -> (state, said: string) {
 	if g.judge.turn == "" {
 		return "lost", ""
 	}
-	turn := turn_of(g.judge.turn)
-	switch turn.stage {
-	case "completed":
+	turn := cell.turn(g.judge.turn)
+	#partial switch turn.stage {
+	case .Completed:
 		return "completed", turn.answer
-	case "failed":
+	case .Failed:
 		return "failed", fmt.tprintf("failed: %s", turn.reason)
-	case "cancelled":
+	case .Cancelled:
 		return "failed", "ran past its time and was stopped" if g.judge.late else "was cancelled"
 	}
 	if under_way(g, turn, g.judge.session) {
@@ -260,7 +244,7 @@ answer_of :: proc(g: ^Goal) -> (state, said: string) {
 			g.judge.late = true
 			nc.session_stop(g.judge.session)
 		}
-	} else if about, there := about_of(nc.session_about(g.judge.session)); there && about.idle && turn_of(g.judge.turn).stage == "" {
+	} else if about, there := cell.session(g.judge.session); there && !cell.busy(about) && cell.turn(g.judge.turn).stage == .Unknown {
 		return "lost", ""
 	}
 	return "", ""
@@ -289,7 +273,7 @@ hear_judge :: proc(g: ^Goal) -> Step {
 // that it started is killed.
 //
 // The command writes to a file: nc.sh takes no more than a megabyte, and ends
-// `run` over it. The shell is the leader of a group of its own, which nodecode
+// the cell's thread over it. The shell is the leader of a group of its own, which nodecode
 // kills when the cell is turned off.
 shell :: proc(command, at: string, output_alone := false) -> (said: string, code: int, late: bool) {
 	out, errors, mark := fmt.tprintf("%s/out", folder), fmt.tprintf("%s/errors", folder), fmt.tprintf("%s/late", folder)
@@ -297,8 +281,8 @@ shell :: proc(command, at: string, output_alone := false) -> (said: string, code
 		os.remove(path)
 	}
 	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&b, "me=$$\n( i=0; while [ $i -lt %d ]; do sleep 1; i=$((i+1)); done; : >%s; kill -s KILL -- -$me; kill -s KILL $me ) </dev/null >/dev/null 2>&1 &\nwatch=$!\n", own.settings().check_seconds, quoted(mark))
-	fmt.sbprintf(&b, "sh -c %s </dev/null >%s 2>%s\ncode=$?\nkill $watch 2>/dev/null\nexit $code\n", quoted(command), quoted(out), quoted(errors) if output_alone else "&1")
+	fmt.sbprintf(&b, "me=$$\n( i=0; while [ $i -lt %d ]; do sleep 1; i=$((i+1)); done; : >%s; kill -s KILL -- -$me; kill -s KILL $me ) </dev/null >/dev/null 2>&1 &\nwatch=$!\n", own.settings().check_seconds, cell.shell_word(mark))
+	fmt.sbprintf(&b, "sh -c %s </dev/null >%s 2>%s\ncode=$?\nkill $watch 2>/dev/null\nexit $code\n", cell.shell_word(command), cell.shell_word(out), cell.shell_word(errors) if output_alone else "&1")
 	_, code = nc.sh_status(strings.to_string(b), at)
 	late = os.exists(mark)
 	if code != 0 && output_alone {
@@ -331,10 +315,4 @@ end_of :: proc(path: string) -> string {
 		got += n
 	}
 	return strings.to_valid_utf8(string(data[:got]), "?", context.temp_allocator)
-}
-
-// quoted is a text as one word of the shell's.
-quoted :: proc(text: string) -> string {
-	inside, _ := strings.replace_all(text, "'", `'\''`, context.temp_allocator)
-	return fmt.tprintf("'%s'", inside)
 }

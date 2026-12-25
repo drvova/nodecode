@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -303,7 +304,7 @@ keep_mark :: proc(key, head: string, mark: Mark) {
 	forget_mark(key)
 	sync.guard(&lock)
 	context.allocator = runtime.heap_allocator()
-	marks[kept(key)] = {kept(head), {kept(mark.sha), kept(mark.rank), kept(cut(mark.text, 1500)), kept(mark.url)}}
+	marks[kept(key)] = {kept(head), {kept(mark.sha), kept(mark.rank), kept(cell.clip(mark.text, 1500, "")), kept(mark.url)}}
 }
 
 forget_mark :: proc(key: string) {

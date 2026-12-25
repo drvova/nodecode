@@ -118,12 +118,6 @@ verified :: proc(output: string) -> (score: f64, ok: bool) {
 	return
 }
 
-// quoted is a word as a shell reads it back whole.
-quoted :: proc(word: string) -> string {
-	inner, _ := strings.replace_all(word, "'", `'\''`, context.temp_allocator)
-	return fmt.tprintf("'%s'", inner)
-}
-
 // digest is what a team without a scorer shows: its last findings, and what is in
 // its folder.
 digest :: proc(dir: string) -> string {

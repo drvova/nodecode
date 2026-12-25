@@ -12,6 +12,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -23,7 +24,6 @@ MESSAGES :: 1 << 9 | 1 << 12
 // be given this one.
 CONTENT :: 1 << 15
 
-ended: bool
 sender, pulse: ^thread.Thread
 id, username: string
 
@@ -36,7 +36,7 @@ interval: int
 seen: int
 answered: bool
 
-run :: proc() {
+on_run :: proc() {
 	if !introduce() {
 		return
 	}
@@ -47,7 +47,7 @@ run :: proc() {
 	defer free_all(context.temp_allocator)
 	session: Session
 	intents := MESSAGES | CONTENT
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		free_all(context.temp_allocator)
 		if session.id == "" {
 			at, problem := call("GET", "/gateway")
@@ -60,7 +60,7 @@ run :: proc() {
 		}
 		began := time.tick_now()
 		why, was_well := listen(&session, intents)
-		if sync.atomic_load(&ended) {
+		if cell.ending() {
 			return
 		}
 		if time.tick_since(began) > time.Minute {
@@ -92,8 +92,7 @@ run :: proc() {
 	}
 }
 
-stop :: proc() {
-	sync.atomic_store(&ended, true)
+on_stop :: proc() {
 	for t in ([]^thread.Thread{sender, pulse}) {
 		if t != nil {
 			thread.join(t)
@@ -109,7 +108,7 @@ kept :: proc(text: string) -> string {
 
 introduce :: proc() -> bool {
 	context.allocator = context.temp_allocator
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		me, problem := call("GET", "/users/@me")
 		if problem.text == "" {
 			id, username = kept(wire.str(me, "id")), kept(wire.str(me, "username"))
@@ -152,7 +151,7 @@ listen :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool)
 		}
 		nc.socket_close(s)
 	}
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		free_all(context.temp_allocator)
 		message, open := nc.socket_next(s)
 		if !open {
@@ -166,10 +165,10 @@ listen :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool)
 		switch wire.integer(event, "op") {
 		case 10:
 			// Hello: how often it wants to hear from the bot, who is to say who it is.
-			token := quoted(own.settings().token)
+			token := cell.quoted(own.settings().token)
 			first: string
 			if session.id != "" {
-				first = fmt.tprintf(`{{"op":6,"d":{{"token":%s,"session_id":%s,"seq":%d}}}}`, token, quoted(session.id), seen)
+				first = fmt.tprintf(`{{"op":6,"d":{{"token":%s,"session_id":%s,"seq":%d}}}}`, token, cell.quoted(session.id), seen)
 			} else {
 				first = fmt.tprintf(`{{"op":2,"d":{{"token":%s,"intents":%d,"properties":{{"os":"linux","browser":"nodecode","device":"nodecode"}}}}}}`, token, intents)
 			}
@@ -215,7 +214,7 @@ listen :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool)
 keep_alive :: proc() {
 	due: time.Tick
 	of: nc.Socket
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		time.sleep(100 * time.Millisecond)
 		free_all(context.temp_allocator)
 		s: nc.Socket
@@ -293,17 +292,12 @@ call :: proc(method, path: string, body := "") -> (result: wire.Value, problem: 
 // rest waits before the next try, longer each time, or as long as Discord asks.
 rest :: proc(problem: Problem, failures: int) {
 	seconds := problem.after if problem.after > 0 else f64(min(1 << uint(clamp(failures - 1, 0, 5)), 30))
-	for _ in 0 ..= int(seconds * 10) {
-		if sync.atomic_load(&ended) {
-			return
-		}
-		time.sleep(100 * time.Millisecond)
-	}
+	cell.sleep(time.Duration(seconds * 1000) * time.Millisecond)
 }
 
 // lasting asks until Discord answers, or says that it never will.
 lasting :: proc(method, path: string, body := "") -> (result: wire.Value, refused: Problem, done: bool) {
-	for failures := 1; !sync.atomic_load(&ended); failures += 1 {
+	for failures := 1; !cell.ending(); failures += 1 {
 		answer, problem := call(method, path, body)
 		if problem.text == "" || problem.code >= 400 && problem.code < 429 {
 			return answer, problem, true
@@ -434,7 +428,7 @@ own_roles :: proc(guild: string) -> []string {
 
 send_all :: proc() {
 	context.allocator = context.temp_allocator
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		free_all(context.temp_allocator)
 		o, found := nc.outgoing()
 		if !found {
@@ -456,21 +450,15 @@ deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
 	for piece, i in nc.pieces(o.text, LIMIT) {
 		reply := ""
 		if i == 0 && o.reply_to != "" {
-			reply = fmt.tprintf(`,"message_reference":{{"message_id":%s,"fail_if_not_exists":false}}`, quoted(o.reply_to))
+			reply = fmt.tprintf(`,"message_reference":{{"message_id":%s,"fail_if_not_exists":false}}`, cell.quoted(o.reply_to))
 		}
 		// Of two with one nonce Discord keeps the first, so a try whose answer was
 		// lost does no harm. An answer may call people, never everyone in a server.
-		body := fmt.tprintf(`{{"content":%s,"nonce":"%s.%d","enforce_nonce":true,"allowed_mentions":{{"parse":["users"],"replied_user":true}}%s}}`, quoted(piece), o.id, i, reply)
+		body := fmt.tprintf(`{{"content":%s,"nonce":"%s.%d","enforce_nonce":true,"allowed_mentions":{{"parse":["users"],"replied_user":true}}%s}}`, cell.quoted(piece), o.id, i, reply)
 		_, refused := lasting("POST", fmt.tprintf("/channels/%s/messages", o.room), body) or_return
 		if refused.text != "" {
 			return refused.text, true
 		}
 	}
 	return "", true
-}
-
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
-	return strings.to_string(b)
 }

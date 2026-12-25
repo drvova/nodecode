@@ -1,7 +1,7 @@
 // cron prompts sessions on a schedule. A job is a prompt, a schedule and a session
-// of its own; run is the one thread that fires what is due, hears how it ended and
-// sends the answer to the session that made the job. A check, which may be slow, has a
-// thread for itself.
+// of its own; every_tick fires what is due, hears how it ended and sends the answer
+// to the session that made the job. A check, which may be slow, has a thread for
+// itself.
 package cron
 
 import own "declared:cron"
@@ -11,17 +11,17 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import "core:time/datetime"
+import "nodecode:cell"
 import "nodecode:nc"
-import "nodecode:wire"
 
 // How long a turn whose calls are refused has to answer, before it is stopped.
 GRACE :: 60
-// The clock is looked at again after this: it may be set, or the machine sleep.
+// The clock is looked at again after this, as cell.json has it: it may be set, or
+// the machine sleep.
 LOOK_AGAIN :: 20 * time.Second
 
-ended: bool
-// Something is due, or ended.
-news: sync.Sema
+// The turns that nodecode's end cut off go on.
+resumed: bool
 // It stands on the screen that the jobs cannot be written.
 troubled: bool
 
@@ -30,42 +30,14 @@ Say :: struct {
 	level:     nc.Level,
 }
 
-run :: proc() {
+on_start :: proc() {
 	context.allocator = context.temp_allocator
-	defer free_all(context.temp_allocator)
-	cut := make([dynamic]string)
-	{
-		sync.guard(&lock)
-		if problem := open_book(); problem != "" {
-			nc.notice(problem, .Error, key = "jobs")
-			return
-		}
-		for &job in book.jobs {
-			if job.fire.began == 0 {
-				continue
-			}
-			if job.fire.turn != "" {
-				append(&cut, strings.clone(job.session))
-				continue
-			}
-			job.fire = {}
-			note(&job, now_of(), .Not_Fired, "nodecode ended as it fired; it is not fired again")
-		}
-		store()
-	}
-	for session in cut {
-		// Opening it has its turn taken up.
-		nc.session_about(session)
-	}
-	for !sync.atomic_load(&ended) {
-		free_all(context.temp_allocator)
-		sync.sema_wait_with_timeout(&news, tick())
-	}
+	sync.guard(&lock)
+	// The first round tells what is wrong with it.
+	open_book()
 }
 
-stop :: proc() {
-	sync.atomic_store(&ended, true)
-	sync.sema_post(&news)
+on_stop :: proc() {
 	for _ in 0 ..< 300 {
 		{
 			sync.guard(&lock)
@@ -85,19 +57,14 @@ stop :: proc() {
 	}
 }
 
-hook_turn :: proc(turn: string) -> string {
-	context.allocator = context.temp_allocator
-	defer free_all(context.temp_allocator)
-	about, _ := wire.parse(turn)
-	session := wire.str(about, "session")
+on_turn :: proc(turn: cell.Turn) {
 	sync.guard(&lock)
 	for job in book.jobs {
-		if job.session == session && job.fire.began != 0 {
-			sync.sema_post(&news)
+		if job.session == turn.session && job.fire.began != 0 {
+			own.again(.tick)
 			break
 		}
 	}
-	return ""
 }
 
 now_of :: proc() -> i64 {
@@ -115,16 +82,29 @@ tell :: proc(s: Say) {
 	}
 }
 
-// tick does all that the clock owes, and answers how long there is nothing to do.
-tick :: proc() -> time.Duration {
+// every_tick does all that the clock owes, and says when there is more to do.
+every_tick :: proc() {
+	context.allocator = context.temp_allocator
 	now, zone := now_of(), zone_now()
-	settle_checks(now)
-	settle_fires(now, zone)
-	send_reports()
-	if problem := fire_due(now, zone); problem != "" {
+	problem: string
+	{
+		sync.guard(&lock)
+		problem = open_book()
+	}
+	if problem == "" {
+		if !resumed {
+			resume()
+			resumed = true
+		}
+		settle_checks(now)
+		settle_fires(now, zone)
+		send_reports()
+		problem = fire_due(now, zone)
+	}
+	if problem != "" {
 		tell({problem, "jobs", .Error})
 		troubled = true
-		return LOOK_AGAIN
+		return
 	}
 	if troubled {
 		tell({key = "jobs"})
@@ -132,7 +112,8 @@ tick :: proc() -> time.Duration {
 	}
 	sync.guard(&lock)
 	if len(book.jobs) == 0 {
-		return time.Hour
+		own.again(.tick, time.Hour)
+		return
 	}
 	wait := LOOK_AGAIN
 	for job in book.jobs {
@@ -140,7 +121,25 @@ tick :: proc() -> time.Duration {
 			wait = min(wait, time.diff(time.now(), time.unix(job.next, 0)))
 		}
 	}
-	return max(wait, 10 * time.Millisecond)
+	own.again(.tick, max(wait, 10 * time.Millisecond))
+}
+
+// resume opens the sessions of the fires under way, which has a turn that was cut
+// off taken up.
+@(private)
+resume :: proc() {
+	sessions := make([dynamic]string)
+	{
+		sync.guard(&lock)
+		for job in book.jobs {
+			if job.fire.turn != "" {
+				append(&sessions, strings.clone(job.session))
+			}
+		}
+	}
+	for session in sessions {
+		cell.session(session)
+	}
 }
 
 // Firing.
@@ -159,7 +158,7 @@ PREAMBLE :: `[cron %q, fire %d, %s, schedule %s. This session is the job's own. 
 // fire_due deals with every job whose moment came. problem is why it cannot go on.
 @(private)
 fire_due :: proc(now: i64, zone: ^datetime.TZ_Region) -> (problem: string) {
-	for !sync.atomic_load(&ended) {
+	for !cell.ending() {
 		id: string
 		say: Say
 		fires, wakes: bool
@@ -240,6 +239,7 @@ advance :: proc(job: ^Job, now: i64, zone: ^datetime.TZ_Region) {
 // begin_fire gives a job's session its prompt. The schedule is moved on and the fire
 // is written down before that, so a crash in between loses it and never doubles it.
 begin_fire :: proc(id: string, now: i64, zone: ^datetime.TZ_Region, extra: string, how: How) -> (session, turn, problem: string) {
+	context.allocator = context.temp_allocator
 	job: Job
 	due: i64
 	say: Say
@@ -273,14 +273,18 @@ begin_fire :: proc(id: string, now: i64, zone: ^datetime.TZ_Region, extra: strin
 		return
 	}
 
-	about, _ := wire.parse(nc.session_about(job.session) if job.session != "" else "")
-	stands := wire.str(about, "turn")
+	about: cell.Session
+	there: bool
+	if job.session != "" {
+		about, there = cell.session(job.session)
+	}
+	stands := about.turn
 	session = job.session
-	busy := (wire.at(about, "working").(bool) or_else false) || wire.integer(about, "waiting") > 0
-	if !busy && (about == nil || job.spoiled != "" && stands == job.spoiled) {
+	busy := cell.busy(about)
+	if !busy && (!there || job.spoiled != "" && stands == job.spoiled) {
 		// A fire that failed is left out of what the next one is told: it goes on from
 		// before that, in a fork.
-		from := job.session if about != nil && job.before != "" else ""
+		from := job.session if there && job.before != "" else ""
 		stands = job.before if from != "" else ""
 		session, problem = nc.session_begin(fmt.tprintf("%s · %s", job.name, job.schedule.shown), job.folder, from, stands, job.provider, job.model)
 	}
@@ -338,7 +342,7 @@ begin_fire :: proc(id: string, now: i64, zone: ^datetime.TZ_Region, extra: strin
 		store()
 	}
 	tell(say)
-	sync.sema_post(&news)
+	own.again(.tick)
 	return
 }
 
@@ -372,17 +376,15 @@ settle_fires :: proc(now: i64, zone: ^datetime.TZ_Region) {
 		}
 	}
 	for each in under_way {
-		text := nc.turn_about(each.turn)
-		about, _ := wire.parse(text)
-		stage := wire.str(about, "stage")
-		if text == "" && (sync.atomic_load(&ended) || now - each.since < GRACE) {
+		turn, there := cell.turn(each.turn)
+		if !there && (cell.ending() || now - each.since < GRACE) {
 			// A prompt that was taken is not in the log at once.
 			continue
 		}
-		over := text == "" || stage == "completed" || stage == "failed" || stage == "cancelled" || stage == "withdrawn"
+		over := !there || turn.stage == .Completed || turn.stage == .Failed || turn.stage == .Cancelled || turn.stage == .Withdrawn
 		stops := false
-		if !over && stage == "running" && !each.stopped {
-			began, _ := time.iso8601_to_time_utc(wire.str(about, "began"))
+		if !over && turn.stage == .Running && !each.stopped {
+			began, _ := time.iso8601_to_time_utc(turn.began)
 			stops = now - time.to_unix_seconds(began) > each.limit + GRACE
 		}
 		if !over && !stops {
@@ -398,14 +400,14 @@ settle_fires :: proc(now: i64, zone: ^datetime.TZ_Region) {
 			if stops {
 				job.fire.stopped = true
 			} else {
-				say = settle(job, about, now, zone)
+				say = settle(job, turn, now, zone)
 			}
 			store()
 		}
 		if stops {
 			nc.session_stop(each.session)
 		}
-		if stage == "completed" {
+		if turn.stage == .Completed {
 			// What stood of a failure is over.
 			tell({key = each.id})
 		}
@@ -414,16 +416,15 @@ settle_fires :: proc(now: i64, zone: ^datetime.TZ_Region) {
 }
 
 // settle takes a turn that ended onto its job. The caller stores it.
-settle :: proc(job: ^Job, turn: wire.Value, now: i64, zone: ^datetime.TZ_Region) -> (say: Say) {
+settle :: proc(job: ^Job, turn: cell.Turn, now: i64, zone: ^datetime.TZ_Region) -> (say: Say) {
 	id := job.fire.turn
 	stopped := job.fire.stopped
 	job.fire = {}
-	answer := strings.trim_space(wire.str(turn, "answer"))
-	reason := first_line(wire.str(turn, "reason"))
-	stage := wire.str(turn, "stage")
+	answer := strings.trim_space(turn.answer)
+	reason := first_line(turn.reason)
 	silent := is_silent(answer)
 	switch {
-	case stage == "completed":
+	case turn.stage == .Completed:
 		job.failures, job.spoiled = 0, ""
 		if silent {
 			note(job, now, .Silent, turn = id)
@@ -434,14 +435,14 @@ settle :: proc(job: ^Job, turn: wire.Value, now: i64, zone: ^datetime.TZ_Region)
 		if job.origin != "" && job.origin != job.session {
 			owe(job, fmt.tprintf("[cron %q fired %s, schedule %s; its session is %s]: %s", job.name, local_text(now, zone), job.schedule.shown, job.session, answer))
 		}
-	case stage == "cancelled" && !stopped || stage == "withdrawn":
+	case turn.stage == .Cancelled && !stopped || turn.stage == .Withdrawn:
 		job.spoiled = id
 		note(job, now, .Cancelled, reason, id)
 		say = {fmt.tprintf("cron %s: cancelled%s%s", job.id, ": " if reason != "" else "", reason), "", .Info}
 	case:
 		if stopped {
 			reason = "it did not end within its time, and was stopped"
-		} else if stage == "" {
+		} else if turn.stage == .Unknown {
 			reason = "its turn is not in the log"
 		}
 		job.spoiled = id
@@ -449,7 +450,7 @@ settle :: proc(job: ^Job, turn: wire.Value, now: i64, zone: ^datetime.TZ_Region)
 		say = failed(job, now, zone, reason, "fires")
 	}
 	if is_wake(job) {
-		wake_settled(job, turn, "" if silent || stage != "completed" else answer, now)
+		wake_settled(job, turn, "" if silent || turn.stage != .Completed else answer, now)
 	}
 	return
 }

@@ -6,6 +6,7 @@ import "core:odin/tokenizer"
 import "core:slice"
 import "core:strings"
 import "core:sync"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -29,7 +30,7 @@ A skill or lesson rests on this turn's evidence, and its text carries it: the sh
 // The calls a reflection's code may make.
 ALLOWED := []string{"index", "help", "recall", "recall_entry", "recall_search", "remember", "skill", "print", "printf", "text"}
 
-hook_tool :: proc(call: string) -> string {
+on_call :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
 	session := nc.session()
 	child_turn: string
@@ -41,23 +42,22 @@ hook_tool :: proc(call: string) -> string {
 		}
 		child_turn = strings.clone(o.child_turn)
 	}
-	said, _ := wire.parse(call)
-	if why := refusal(wire.str(said, "tool"), wire.str(said, "arguments")); why != "" {
+	if why := refusal(call.tool, call.arguments); why != "" {
 		return why
 	}
 	s := own.settings()
-	return over_budget(turn_of(child_turn), int(s.budget_calls.? or_else -1), int(s.budget_tokens.? or_else -1))
+	return over_budget(cell.turn(child_turn), s.budget_calls.? or_else -1, s.budget_tokens.? or_else -1)
 }
 
 // over_budget says so once a reflection has made its calls or spent its tokens. -1 is no limit.
-over_budget :: proc(turn: wire.Value, calls, tokens: int) -> string {
+over_budget :: proc(turn: cell.Turn, calls, tokens: int) -> string {
 	OVER :: "this reflection has %s. Answer now, with your recap"
-	if calls >= 0 && len(wire.array(turn, "calls")) >= calls {
+	if calls >= 0 && len(turn.calls) >= calls {
 		return fmt.tprintf(OVER, "made the calls it may make")
 	}
 	spent := 0
-	for round in wire.array(turn, "rounds") {
-		spent += wire.integer(round, "input") + wire.integer(round, "cache_write") + wire.integer(round, "output")
+	for round in turn.rounds {
+		spent += round.input + round.cache_write + round.output
 	}
 	if tokens >= 0 && spent >= tokens {
 		return fmt.tprintf(OVER, "spent the tokens it may spend")

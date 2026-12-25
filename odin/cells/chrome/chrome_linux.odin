@@ -41,7 +41,7 @@ extension_id :: proc(path: string) -> string {
 
 // show_extensions_page opens it in the first Chrome there is.
 show_extensions_page :: proc() {
-	nc.sh_status("for chrome in google-chrome-stable google-chrome chromium chromium-browser; do\n" +
+	nc.sh("for chrome in google-chrome-stable google-chrome chromium chromium-browser; do\n" +
 		"command -v $chrome >/dev/null || continue\n" +
 		"setsid $chrome chrome://extensions </dev/null >/dev/null 2>&1 & break\ndone")
 }

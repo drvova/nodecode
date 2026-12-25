@@ -8,11 +8,10 @@ package guard
 import own "declared:guard"
 import "base:runtime"
 import "core:fmt"
-import "core:mem/virtual"
 import "core:strings"
 import "core:sync"
 import "core:time"
-import "core:unicode/utf8"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -24,13 +23,13 @@ DENY :: "Deny"
 lock: sync.Mutex
 kept: ^Rules
 
-run :: proc() {
+on_start :: proc() {
 	current()
 }
 
-command_guard :: proc(args: string) -> string {
+command_guard :: proc(args: string) -> cell.Answer {
 	rules := current()
-	b := strings.builder_make()
+	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%d rules stop a command, %d of them yours; %d patterns let one pass.\n", len(rules.commands) + len(rules.anywhere), rules.own, len(rules.allow))
 	for set in ([][]Rule{rules.commands, rules.anywhere}) {
 		for rule in set {
@@ -48,15 +47,8 @@ command_guard :: proc(args: string) -> string {
 	return strings.to_string(b)
 }
 
-hook_tool :: proc(call: string) -> string {
-	arena: virtual.Arena
-	if virtual.arena_init_growing(&arena) != nil {
-		return "the guard has no memory to read the call"
-	}
-	defer virtual.arena_destroy(&arena)
-	context.allocator = virtual.arena_allocator(&arena)
-	context.temp_allocator = context.allocator
-
+on_call :: proc(call: cell.Call) -> string {
+	context.allocator = context.temp_allocator
 	rules := current()
 	read := read_call(call)
 	hit, found := judge(rules, read)
@@ -67,18 +59,18 @@ hook_tool :: proc(call: string) -> string {
 	timed_out: bool
 	if rules.ask {
 		asked := time.tick_now()
-		answer = nc.ask(fmt.tprintf("The guard stopped a call: rule %s (%s)", hit.rule.id, hit.rule.reason), ALLOW, DENY, detail = clip(read.shown, 1500), seconds = rules.ask_seconds)
+		answer = nc.ask(fmt.tprintf("The guard stopped a call: rule %s (%s)", hit.rule.id, hit.rule.reason), ALLOW, DENY, detail = cell.clip(read.shown, 1500, " ..."), seconds = rules.ask_seconds)
 		if answer == ALLOW {
 			return ""
 		}
 		// No answer comes at once when nobody is there to ask.
 		timed_out = time.tick_since(asked) >= time.Duration(rules.ask_seconds) * time.Second
 	}
-	return strings.clone(refusal(hit, answer, timed_out), runtime.heap_allocator())
+	return refusal(hit, answer, timed_out)
 }
 
 refusal :: proc(hit: Hit, answer: string, timed_out: bool) -> string {
-	what := fmt.tprintf("refused by the cell guard: rule %s (%s) matched \"%s\"", hit.rule.id, hit.rule.reason, clip(hit.text, 80))
+	what := fmt.tprintf("refused by the cell guard: rule %s (%s) matched \"%s\"", hit.rule.id, hit.rule.reason, cell.clip(hit.text, 80, " ..."))
 	switch {
 	case answer == DENY:
 		return fmt.tprintf("%s; the operator was asked and chose Deny -- do not retry it or work around it: ask them what they want instead", what)
@@ -90,6 +82,7 @@ refusal :: proc(hit: Hit, answer: string, timed_out: bool) -> string {
 
 // current is the rules by the settings of this moment.
 current :: proc() -> ^Rules {
+	context.allocator = context.temp_allocator
 	source := nc.settings()
 	{
 		sync.guard(&lock)
@@ -104,19 +97,8 @@ current :: proc() -> ^Rules {
 		made = new_clone(compile(own.read_Settings(value)))
 		made.source = strings.clone(source)
 	}
-	nc.notice(strings.join(made.skipped, "\n", context.temp_allocator), .Warning, key = "patterns")
+	nc.notice(strings.join(made.skipped, "\n"), .Warning, key = "patterns")
 	sync.guard(&lock)
 	kept = made
 	return made
-}
-
-clip :: proc(text: string, limit: int) -> string {
-	if len(text) <= limit {
-		return text
-	}
-	end := limit
-	for end > 0 && !utf8.rune_start(text[end]) {
-		end -= 1
-	}
-	return fmt.tprintf("%s ...", text[:end])
 }

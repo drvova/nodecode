@@ -71,9 +71,7 @@ test_a_picker_names_one_it_was_shown :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_cuts_fall_between_characters :: proc(t: ^testing.T) {
-	testing.expect_value(t, clipped("aéb", 2), "a...")
+test_the_end_of_a_text_begins_with_a_whole_character :: proc(t: ^testing.T) {
 	testing.expect_value(t, tail("aéb", 2), "...b")
 	testing.expect_value(t, tail("ab", 2), "ab")
-	testing.expect_value(t, quoted("it's"), `'it'\''s'`)
 }

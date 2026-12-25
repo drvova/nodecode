@@ -3,6 +3,7 @@ package guard
 import own "declared:guard"
 import "core:strings"
 import "core:testing"
+import "nodecode:cell"
 import "nodecode:wire"
 
 Case :: struct {
@@ -246,18 +247,18 @@ test_a_bad_pattern_is_skipped_alone :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_what_hook_tool_is_given :: proc(t: ^testing.T) {
+test_what_on_call_is_given :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	rules := with(`{"deny": [{"id": "secret-host", "pattern": "corp\\.internal"}]}`)
-	judged :: proc(rules: ^Rules, call: string) -> string {
+	judged :: proc(rules: ^Rules, call: cell.Call) -> string {
 		hit, _ := judge(rules, read_call(call))
 		return hit.rule.id
 	}
-	testing.expect_value(t, judged(&rules, `{"tool":"eval","arguments":"{\"run\":\"nc.sh(\\\"sudo ls\\\")\"}"}`), "privilege")
-	testing.expect_value(t, judged(&rules, `{"tool":"web","arguments":"{\"run\":\"nc.sh(\\\"sudo ls\\\")\"}"}`), "")
-	testing.expect_value(t, judged(&rules, `{"tool":"web","arguments":"{\"urls\":[\"http://corp.internal/\"]}"}`), "secret-host")
-	testing.expect_value(t, judged(&rules, `{"tool":"eval","arguments":"no json"}`), "")
-	shown := read_call(`{"tool":"eval","arguments":"{\"run\":\"nc.sh(\\\"cd x; sudo ls /root\\\")\"}"}`).shown
+	testing.expect_value(t, judged(&rules, {"eval", `{"run":"nc.sh(\"sudo ls\")"}`}), "privilege")
+	testing.expect_value(t, judged(&rules, {"web", `{"run":"nc.sh(\"sudo ls\")"}`}), "")
+	testing.expect_value(t, judged(&rules, {"web", `{"urls":["http://corp.internal/"]}`}), "secret-host")
+	testing.expect_value(t, judged(&rules, {"eval", `no json`}), "")
+	shown := read_call({"eval", `{"run":"nc.sh(\"cd x; sudo ls /root\")"}`}).shown
 	testing.expect_value(t, shown, "cd x; sudo ls /root")
 }
 
@@ -274,5 +275,8 @@ test_what_the_model_is_told :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(said, c.says) && strings.contains(said, "rule privilege (privilege escalation)"), "%s", said)
 		testing.expect_value(t, strings.contains(said, "asked"), c.answer != "" || c.timed_out)
 	}
-	testing.expect_value(t, clip("aaé", 3), "aa ...")
+	// What is long is cut between characters.
+	long := strings.concatenate({strings.repeat("a", 79), "é"})
+	hit.text = long
+	testing.expect(t, strings.contains(refusal(hit, "", false), strings.concatenate({"\"", long[:79], " ...\""})))
 }

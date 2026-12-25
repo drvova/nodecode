@@ -142,7 +142,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		if e.cell == nil {
 			return "", "only a cell has a folder of its own; keep state with nc.state_set"
 		}
-		return data_of(o, e.cell.name), ""
+		return strings.clone(e.cell.tried_in) if e.cell.tried_in != "" else data_of(o, e.cell.name), ""
 	case .Remember, .Skill:
 		return remember(seat, {
 			name = arguments[0], about = arguments[1], body = arguments[2], label = arguments[3],

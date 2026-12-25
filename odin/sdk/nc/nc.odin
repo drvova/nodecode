@@ -159,6 +159,7 @@ sh :: proc(command: string, directory := "") -> string {
 }
 
 // sh_status is sh with the exit status as a value instead of in the text.
+@(require_results)
 sh_status :: proc(command: string, directory := "") -> (output: string, exit_code: int) {
 	code: i32
 	output = host_api().sh(host_api().call, command, directory, &code)
@@ -167,6 +168,7 @@ sh_status :: proc(command: string, directory := "") -> (output: string, exit_cod
 
 // Relative paths below resolve against the session's folder. A file that
 // cannot be read or written fails the evaluation.
+@(require_results)
 read_file :: proc(path: string) -> string {
 	return host_api().read_file(host_api().call, path)
 }
@@ -183,6 +185,7 @@ edit :: proc(path, old, new: string) {
 // State outlives a module, and is kept with the session: undo takes back what
 // the turn set. A package variable does not last: every evaluation loads the
 // layer afresh, and its variables start over.
+@(require_results)
 state_get :: proc(key: string) -> (value: string, found: bool) #optional_ok {
 	value = host_api().state_get(host_api().call, key, &found)
 	return
@@ -209,16 +212,19 @@ eval_stop :: proc(id: int) -> string {
 // recall lists this session's log, oldest first, each row clipped: the newest
 // `limit` rows before seq `before` whose text has `match`, where % and _ are
 // wildcards. It also has what left the context and what an undo hid.
+@(require_results)
 recall :: proc(match := "", before := 0, limit := 20) -> string {
 	return host_api().recall(host_api().call, .Session, match, i64(before), i32(limit))
 }
 
 // recall_entry reads one entry of the log whole.
+@(require_results)
 recall_entry :: proc(seq: int) -> string {
 	return host_api().recall(host_api().call, .Entry, "", i64(seq), 0)
 }
 
 // recall_search lists the newest rows of every session that have every word.
+@(require_results)
 recall_search :: proc(words: string, limit := 20) -> string {
 	return host_api().recall(host_api().call, .Everywhere, words, 0, i32(limit))
 }
@@ -254,6 +260,7 @@ request :: proc(verb: Verb, arguments: ..string) -> string {
 // ask puts a question to the person and waits for one of the choices. Without
 // choices they are Allow and Deny. answer is empty when nobody answered in time,
 // or no screen that takes answers is open.
+@(require_results)
 ask :: proc(title: string, choices: ..string, detail := "", seconds := 120) -> (answer: string, answered: bool) #optional_ok {
 	arguments := make([dynamic]string, context.temp_allocator)
 	append(&arguments, title, detail, fmt.tprint(seconds))
@@ -283,6 +290,7 @@ fork :: proc(tasks: ..string, seconds := 0, back := 0) -> string {
 }
 
 // session is the id of the session this runs for; empty in a cell's run.
+@(require_results)
 session :: proc() -> string {
 	return request(.Session)
 }
@@ -299,6 +307,7 @@ submit :: proc(prompt: string, session := "") -> string {
 // at `turn`, and answers its id. An empty folder is that one's, or the cell's
 // own. An empty provider and model are what the operator has set. One that is
 // apart is for a task alone: like a fork's, what it defines stays its own.
+@(require_results)
 session_begin :: proc(title: string, folder := "", from := "", turn := "", provider := "", model := "", apart := false) -> (session, problem: string) {
 	return halves(request(.Session_Begin, title, folder, from, turn, provider, model, "yes" if apart else ""))
 }
@@ -306,6 +315,7 @@ session_begin :: proc(title: string, folder := "", from := "", turn := "", provi
 // session_prompt gives a session a prompt and answers its turn's id. It waits
 // for the turn that runs, or cuts in with steer. After `seconds` the turn's
 // calls are refused, so that the model answers with what it has.
+@(require_results)
 session_prompt :: proc(session, prompt: string, steer := false, seconds := 0) -> (turn, problem: string) {
 	return halves(request(.Session_Prompt, session, prompt, "yes" if steer else "", fmt.tprint(seconds)))
 }
@@ -319,12 +329,14 @@ session_stop :: proc(session: string) -> string {
 // "turn","working","waiting","provider","model"}: cell began it, room says that it
 // answers in a chat room, turn is where it stands, waiting counts the prompts behind the one that runs. It is empty when
 // the session cannot be opened.
+@(require_results)
 session_about :: proc(session: string) -> string {
 	return taken(request(.Session_About, session))
 }
 
 // sessions is a list of {"id","folder","title","at","turns","cell","open"}, the
 // last used first.
+@(require_results)
 sessions :: proc(limit := 20) -> string {
 	return taken(request(.Sessions, fmt.tprint(limit)))
 }
@@ -334,6 +346,7 @@ sessions :: proc(limit := 20) -> string {
 // running, completed, failed or cancelled; cell asked for it; rounds have
 // provider, model, milliseconds, input, output, cache_read and cache_write;
 // calls have tool, milliseconds and failed. It is empty for a turn unknown.
+@(require_results)
 turn_about :: proc(turn: string) -> string {
 	return taken(request(.Turn_About, turn))
 }
@@ -366,6 +379,7 @@ row :: proc(key, text: string, session := "") {
 
 // setting is what the config says of a cell's setting, or its default: KEY in
 // the cell itself, CELL.KEY elsewhere.
+@(require_results)
 setting :: proc(key: string) -> string {
 	return request(.Setting, key)
 }
@@ -405,6 +419,7 @@ Response :: struct {
 // http asks an address, http or https, and waits for the whole answer. seconds is
 // how long the peer may say nothing. A GET or HEAD follows redirects, and takes no
 // header but accept and user-agent to another host.
+@(require_results)
 http :: proc(url: string, method := "GET", headers: []Header = nil, body := "", seconds := 60) -> (r: Response) {
 	arguments := make([dynamic]string, context.temp_allocator)
 	append(&arguments, url, method, body, fmt.tprint(seconds))
@@ -431,6 +446,7 @@ http :: proc(url: string, method := "GET", headers: []Header = nil, body := "", 
 	return
 }
 
+@(require_results)
 header :: proc(r: Response, name: string) -> string {
 	for h in r.headers {
 		if h.name == name {
@@ -446,6 +462,7 @@ Socket :: distinct int
 
 // socket_open answers 0 and why when there is none. silence is how many seconds
 // the peer may say nothing before the socket counts as ended.
+@(require_results)
 socket_open :: proc(url: string, headers: []Header = nil, silence := 120) -> (s: Socket, problem: string) {
 	arguments := make([dynamic]string, context.temp_allocator)
 	append(&arguments, url, fmt.tprint(silence))
@@ -459,6 +476,7 @@ socket_open :: proc(url: string, headers: []Header = nil, silence := 120) -> (s:
 
 // socket_next waits for a message. When open is false the socket has ended, and
 // message is the peer's reason: its code, a space and its words, or "0 ".
+@(require_results)
 socket_next :: proc(s: Socket) -> (message: string, open: bool) {
 	said := taken(request(.Socket_Next, fmt.tprint(int(s))))
 	return said[1:], said[0] == '+'
@@ -505,6 +523,7 @@ Heard :: struct {
 
 // hear hands over a message, any that comes. It is false when nodecode is
 // stopping and did not take it: do not tell the chat that it was read.
+@(require_results)
 hear :: proc(h: Heard) -> bool {
 	arguments := make([dynamic]string, context.temp_allocator)
 	yes :: proc(b: bool) -> string {
@@ -528,6 +547,7 @@ Outgoing :: struct {
 
 // outgoing waits for what there is to send. The same message comes until it is
 // said to be delivered.
+@(require_results)
 outgoing :: proc(seconds := 1) -> (o: Outgoing, found: bool) {
 	said := taken(request(.Outgoing, fmt.tprint(seconds)))
 	if said == "" {
@@ -553,6 +573,7 @@ channel_state :: proc(text: string, well: bool) {
 // pieces cuts a text for a chat that takes at most limit characters in one
 // message, where a paragraph, a line or a word ends. A block of code that is
 // cut is closed, and goes on as one.
+@(require_results)
 pieces :: proc(text: string, limit: int) -> []string {
 	FENCE :: "```"
 	// As UTF-16 counts, which no chat counts longer than.
@@ -612,6 +633,7 @@ pieces :: proc(text: string, limit: int) -> []string {
 }
 
 // data is a folder of the calling cell's own, for what it stores.
+@(require_results)
 data :: proc() -> string {
 	return request(.Data)
 }
@@ -634,16 +656,19 @@ forget :: proc(name: string) -> string {
 }
 
 // index lists what is kept, or what of it has the text.
+@(require_results)
 index :: proc(text := "") -> string {
 	return request(.Index, text)
 }
 
 // help reads one memory, skill or definition whole, or a topic of the manual.
+@(require_results)
 help :: proc(name: string) -> string {
 	return request(.Help, name)
 }
 
 // cells lists the cells and how each stands.
+@(require_results)
 cells :: proc() -> string {
 	return request(.Cells)
 }

@@ -84,15 +84,15 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 		return
 	}
 	sources, _ := sources_of(c.folder)
-	names := make([dynamic]string)
+	declares := make([dynamic]string, context.temp_allocator)
+	unwritten := make([dynamic]string)
 	imported := make([dynamic]string, context.temp_allocator)
 	declared := make([dynamic]string, context.temp_allocator)
 	for source in sources {
-		if c.problem = survey(source, &names, &imported, &declared); c.problem != "" {
+		if c.problem = survey(source, &declares, &unwritten, &imported, &declared); c.problem != "" {
 			return
 		}
 	}
-	c.names = names[:]
 	if len(sources) == 0 && c.manifest == nil {
 		c.problem = "it has neither a cell.json nor an Odin file"
 		return
@@ -103,7 +103,28 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 			return
 		}
 	}
+	if c.parts, c.problem = parts_of(c.manifest); c.problem != "" {
+		return
+	}
+	if c.problem = unfilled(c, declares[:]); c.problem != "" {
+		return
+	}
+	left := make([dynamic]string)
+	names := make([dynamic]string)
+	for p in c.parts {
+		if slice.contains(unwritten[:], p.name) {
+			append(&left, p.name)
+		}
+		called := fmt.aprintf("%s%s", TOOL_PREFIX, p.tool) if p.tool != "" else p.name
+		if !slice.contains(names[:], called) {
+			append(&names, called)
+		}
+	}
+	c.names, c.unwritten = names[:], left[:]
 	if c.declared, c.problem = generated(c); c.problem != "" {
+		return
+	}
+	if c.examples, c.problem = examples_of(c); c.problem != "" {
 		return
 	}
 	digest: string
@@ -124,15 +145,6 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 		}
 	}
 	c.key = string(hex.encode(hash.hash_string(.SHA256, strings.to_string(b), context.temp_allocator)))
-	for each in names {
-		if strings.has_prefix(each, TOOL_PREFIX) {
-			tool := wire.at(c.manifest, "tools", each[len(TOOL_PREFIX):])
-			if wire.str(tool, "description") == "" || !wire.is_object(tool, "parameters") {
-				c.problem = fmt.aprintf("cell.json says nothing of %s: tools.%s needs a description and parameters, a JSON schema", each, each[len(TOOL_PREFIX):])
-				return
-			}
-		}
-	}
 	return
 }
 
@@ -195,13 +207,44 @@ sources_of :: proc(folder: string) -> (paths: []string, problem: string) {
 	return found[:], ""
 }
 
-// survey adds what a source file declares for the host, and the cells it imports.
+// survey adds the names a source file declares, those of them that are still to
+// be written, and the cells it imports.
 @(private)
-survey :: proc(path: string, names, imported, declared: ^[dynamic]string) -> (problem: string) {
+survey :: proc(path: string, names, unwritten, imported, declared: ^[dynamic]string) -> (problem: string) {
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
 		return fmt.aprintf("%s cannot be read: %v", path, err)
 	}
+	file: ast.File
+	if file, problem = parsed(path, string(data)); problem != "" {
+		return
+	}
+	for d in file.imports {
+		said := strings.trim(d.relpath.text, "\"`")
+		if strings.has_prefix(said, "declared:") {
+			append(declared, strings.clone(said[len("declared:"):]))
+		}
+		if strings.has_prefix(said, "cells:") {
+			other, _, _ := strings.partition(said[len("cells:"):], "/")
+			append(imported, other)
+		}
+	}
+	for decl in file.decls {
+		d := decl.derived.(^ast.Value_Decl) or_continue
+		for each in d.names {
+			if ident, is_ident := each.derived.(^ast.Ident); is_ident {
+				append(names, strings.clone(ident.name))
+				if has_no_body(d) {
+					append(unwritten, strings.clone(ident.name))
+				}
+			}
+		}
+	}
+	return ""
+}
+
+@(private)
+parsed :: proc(path, source: string) -> (file: ast.File, problem: string) {
 	first: Parse_Problem
 	context.user_ptr = &first
 	p := parser.default_parser()
@@ -211,81 +254,9 @@ survey :: proc(path: string, names, imported, declared: ^[dynamic]string) -> (pr
 		}
 	}
 	p.warn = quiet
-	file := ast.File{src = string(data), fullpath = path}
+	file = {src = source, fullpath = path}
 	if !parser.parse_file(&p, &file) || first.text != "" {
-		return first.text if first.text != "" else fmt.aprintf("%s does not parse", path)
+		problem = first.text if first.text != "" else fmt.aprintf("%s does not parse", path)
 	}
-	for decl in file.decls {
-		#partial switch d in decl.derived {
-		case ^ast.Import_Decl:
-			said := strings.trim(d.relpath.text, "\"`")
-			if strings.has_prefix(said, "declared:") {
-				append(declared, strings.clone(said[len("declared:"):]))
-			}
-			if strings.has_prefix(said, "cells:") {
-				other, _, _ := strings.partition(said[len("cells:"):], "/")
-				append(imported, other)
-			}
-		case ^ast.Value_Decl:
-			for each in d.names {
-				ident, is_ident := each.derived.(^ast.Ident)
-				if !is_ident {
-					continue
-				}
-				switch {
-				case strings.has_prefix(ident.name, COMMAND_PREFIX), strings.has_prefix(ident.name, TOOL_PREFIX), slice.contains(HOOKS[:], ident.name), ident.name == "run", ident.name == "stop":
-					append(names, strings.clone(ident.name))
-				}
-			}
-		}
-	}
-	return ""
-}
-
-// A tool's procedure takes the text of its arguments, or the type generated for them.
-@(private)
-TYPED_CALL :: `import own "declared:%s"
-import nc_wire "nodecode:wire"
-typed :: proc(tool: proc(arguments: $T) -> string, text: string, read: proc(value: nc_wire.Value) -> $U) -> string {{
-	when T == string {{
-		return tool(text)
-	}} else {{
-		value, _ := nc_wire.parse(text)
-		return tool(read(value))
-	}}
-}}
-`
-
-@(private)
-cell_glue :: proc(c: ^Cell) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	has_tool: bool
-	for name in c.names {
-		has_tool ||= strings.has_prefix(name, TOOL_PREFIX)
-	}
-	fmt.sbprintf(&b, `package nc_cell
-import nc_host "nodecode:nc"
-import cell "cells:%s"
-%s@(export) nc_abi := u32(nc_host.ABI_VERSION)
-@(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) {{ context = nc_host.enter(api); defer nc_host.leave(); %s }}
-@(export) nc_call :: proc "c" (api: ^nc_host.Host_Api, name, arg: string) {{
-	context = nc_host.enter(api)
-	defer nc_host.leave()
-	switch name {{
-`, c.name, fmt.tprintf(TYPED_CALL, c.name) if has_tool else "", "cell.run()" if slice.contains(c.names, "run") else "")
-	for name in c.names {
-		switch name {
-		case "run":
-		case "stop":
-			strings.write_string(&b, "\tcase \"stop\": cell.stop()\n")
-		case:
-			if strings.has_prefix(name, TOOL_PREFIX) {
-				fmt.sbprintf(&b, "\tcase \"%s\": nc_host.result(typed(cell.%s, arg, own.read_%s))\n", name, name, call_type(name[len(TOOL_PREFIX):]))
-				continue
-			}
-			fmt.sbprintf(&b, "\tcase \"%s\": nc_host.result(cell.%s(arg))\n", name, name)
-		}
-	}
-	strings.write_string(&b, "\t}\n}\n")
-	return strings.to_string(b)
+	return
 }

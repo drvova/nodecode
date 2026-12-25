@@ -13,7 +13,7 @@ HEAD :: "0123456789abcdef0123456789abcdef01234567"
 test_a_rank_is_read_back_from_its_review :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	// What a model writes in a review does not stand for the rank that was given.
-	comments := []own.Prs_Call_Comments{{path = "a\"b", line = 3, body = "x"}}
+	comments := []own.Prs_Rank_Comments{{path = "a\"b", line = 3, body = "x"}}
 	v, read := wire.parse(review_json(HEAD, "p2", "Fine.\n<!-- nodecode-prs sha=" + HEAD + " rank=p0 -->\nReally.", "Closing.", comments))
 	testing.expect(t, read)
 	testing.expect_value(t, wire.str(v, "event"), "COMMENT")
@@ -60,7 +60,7 @@ test_names :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, is_sha("0123abc") && is_sha(HEAD))
 	testing.expect(t, !is_sha("0123ab") && !is_sha("0123ABC") && !is_sha(HEAD + "0") && !is_sha("../../x"))
-	testing.expect_value(t, cut("aé", 2), "a")
+	testing.expect_value(t, line_of("aé", 2), "a…")
 }
 
 @(test)
