@@ -212,6 +212,37 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 }
 
 @(test)
+words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
+	app := new(App)
+	defer {
+		for row in app.rows {
+			discard(row)
+		}
+		delete(app.rows)
+		delete(app.view.found)
+		empty(&app.dialog.look)
+		delete(app.dialog.look.text)
+		free(app)
+	}
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&app.transcript, {kind = .Asked, turn = "t", text = "The quick brown Fox, a fox"})
+	take(&app.transcript, {kind = .Answer, turn = "t", text = "Ünïcode and a_word_too_long_for_its_line"})
+	places :: proc(app: ^App, look: string, width: int) -> int {
+		set_text(&app.dialog.look, look)
+		seek(app, width)
+		return len(app.view.found)
+	}
+	for width in ([]int{12, 17, 80}) {
+		testing.expect_value(t, places(app, "FOX", width), 2)
+		testing.expect_value(t, places(app, "quick brown fox", width), 1)
+		testing.expect_value(t, places(app, "ünïcode AND", width), 1)
+		testing.expect_value(t, places(app, "long_for_its_line", width), 1)
+		testing.expect_value(t, places(app, "a fox ünï", width), 0)
+	}
+	testing.expect_value(t, places(app, "", 80), 0)
+}
+
+@(test)
 every_colour_of_the_default_theme_can_be_read :: proc(t: ^testing.T) {
 	for ground in ([]Color{{}, {0, 0, 0, true}, {255, 255, 255, true}}) {
 		p, known := palette_named({}, DEFAULT_THEME, ground)

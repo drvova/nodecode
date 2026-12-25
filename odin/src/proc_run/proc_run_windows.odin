@@ -63,7 +63,8 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 			n := max(sys.read(from, chunk[:]), 0)
 			if options.on_output != nil {
 				options.on_output(options.data, chunk[:n])
-			} else {
+			}
+			if options.on_output == nil || options.both {
 				strings.write_bytes(&out, chunk[:n])
 				if strings.builder_len(out) > limit {
 					ending = .Output_Limit
@@ -101,6 +102,20 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 // What a killed process ends with, as a shell elsewhere has it.
 @(private)
 KILLED :: 128 + 9
+
+// attend runs a program on this terminal, as a shell does, and waits for it.
+attend :: proc(argv: []string, directory: string) -> (exit_code: int, started: bool) {
+	child, problem := sys.start(argv, directory, {sys.STDIN, sys.STDOUT, sys.STDERR})
+	if problem != "" {
+		delete(problem)
+		return -1, false
+	}
+	defer sys.let_go(child)
+	win.WaitForSingleObject(child.handle, win.INFINITE)
+	code: win.DWORD
+	win.GetExitCodeProcess(child.handle, &code)
+	return int(code), true
+}
 
 // detach starts a process that outlives this one, and that no signal of this
 // terminal reaches. It gets the three descriptors as its standard ones.

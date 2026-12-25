@@ -1,5 +1,6 @@
 package proc_run
 
+import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -23,6 +24,14 @@ output_and_status_come_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, run({argv = {"ls", "proc_run.odin"}, directory = #directory}, context.temp_allocator).output, "proc_run.odin\n")
 	testing.expect_value(t, run({argv = {"ls"}, directory = "/no/such/folder"}, context.temp_allocator).exit_code, 126)
 	testing.expect_value(t, run({argv = {"sh", "-c", `echo "$NC_ONE" "${NC_TWO-gone}"`}, environment = {"NC_ONE=a \"b\" c\\", "NC_TWO"}}, context.temp_allocator).output, "a \"b\" c\\ gone\n")
+}
+
+@(test)
+a_detached_program_that_is_not_there_is_told :: proc(t: ^testing.T) {
+	nowhere := sys.nowhere()
+	defer sys.close(nowhere)
+	testing.expect(t, !detach({"no-such-program-here"}, ".", nowhere, nowhere, nowhere))
+	testing.expect(t, detach({"sh", "-c", "exit 0"}, ".", nowhere, nowhere, nowhere))
 }
 
 @(test)

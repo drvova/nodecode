@@ -30,6 +30,10 @@ Action :: enum {
 	Open_Command_Palette,
 	Paste_Image,
 	Copy_Selection,
+	Open_Editor,
+	Find,
+	Previous_Prompt,
+	Next_Prompt,
 }
 
 @(private)
@@ -37,7 +41,7 @@ Action_About :: struct {
 	name, chords, about: string,
 }
 
-// The names are keybinds.json's, the Lisp shell's own.
+// The names are keybinds.json's, the Lisp shell's own but for the last four.
 @(private)
 ACTIONS := [Action]Action_About{
 	.Quit                     = {"quit", "ctrl+q ctrl+d", "Quit"},
@@ -60,6 +64,10 @@ ACTIONS := [Action]Action_About{
 	.Open_Command_Palette     = {"open_command_palette", "ctrl+p", "Open command palette"},
 	.Paste_Image              = {"paste_image", "ctrl+v ctrl+alt+v", "Paste image from clipboard"},
 	.Copy_Selection           = {"copy_selection", "ctrl+shift+c", "Copy selection"},
+	.Open_Editor              = {"open_editor", "ctrl+g", "Write the message in $VISUAL or $EDITOR"},
+	.Find                     = {"find", "alt+/", "Find text in the conversation"},
+	.Previous_Prompt          = {"previous_prompt", "alt+pgup", "Jump to the prompt before"},
+	.Next_Prompt              = {"next_prompt", "alt+pgdn", "Jump to the prompt after"},
 }
 
 // Keys is what each chord does.

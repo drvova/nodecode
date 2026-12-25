@@ -16,12 +16,15 @@ LEAVE :: "\x1b[<1u\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?2026l\x1b[?2
 @(private)
 wake: sys.Bell
 
-// take_terminal has the terminal show nodecode. problem when it is none.
+// take_terminal has the terminal show nodecode, or show it again. problem when
+// it is none.
 @(private)
 take_terminal :: proc() -> (problem: string) {
-	rings: bool
-	if wake, rings = sys.make_bell(); !rings {
-		return "the system has no pipe to give"
+	if wake == {} {
+		rings: bool
+		if wake, rings = sys.make_bell(); !rings {
+			return "the system has no pipe to give"
+		}
 	}
 	if problem = sys.take_terminal(LEAVE, proc "c" () {nudge()}); problem == "" {
 		write(ENTER)

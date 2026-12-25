@@ -34,12 +34,13 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `gateway/gateway.lisp`, `gateway/protocol.lisp` and what admits turns | `src/gateway` |
 | `cli/rpc.lisp`, `cli/mcp.lisp`, `cli/acp.lisp` | `src/client` |
 | `cli/entry.lisp` | `src/app` |
-| the shell's half of `src/tui`, themes included | `src/tui` |
+| the shell's half of `src/tui`, themes included | `src/tui`; `/execs` over `src/organism/execs.odin` |
 | `organism/cells.lisp`, `organism/made-cells.lisp`, `organism/generation.lisp` | `src/organism/cells.odin`, `cell_files.odin`, `generations.odin` |
 | `lib/contract.lisp` and `define-section`, for cells | `src/organism/declared.odin`; read from Lisp in `src/port` |
 | the hub | `src/hub`, `src/organism/install.odin` |
 | `organism/knowledge.lisp` | `src/knowledge`, `src/organism/kept.odin` |
 | `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
+| `gateway/notify.lisp` | `src/gateway/notify.odin` |
 | `organism/fork.lisp` | `src/gateway/fork.odin` |
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
 | `gateway/background.lisp` | `src/service`: systemd only |
@@ -559,7 +560,16 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **`/usage` prices a call at what models.dev says for its model**, without the
   dearer rate some have past a length. `/status` stands as it was
   read: Enter on *Refresh snapshots* reads it again.
-- **Without a command yet:** `/setup` and `/execs`.
+- **`/execs` knows an evaluation by nodecode's number for it**, and keeps the last
+  eight that ended for as long as the organism has the session. What `nc.sh` runs is
+  shown as it prints; the code still gets it whole, at the command's end.
+- **`notify` has an `enabled` of its own**, which is true where the section is
+  there, and tells of a question that waits as well as of a turn's end. It does so
+  only where a shell could answer one.
+- **Not in the Lisp shell:** Ctrl+G or `/editor` opens the draft in
+  `$VISUAL` or `$EDITOR`, Alt+/ or `/find` finds text in the conversation as the
+  viewport shows it, and Alt+PgUp and Alt+PgDn go from prompt to prompt.
+- **Without a command yet:** `/setup`.
 - **TLS is 1.3 only**, which is what Odin's client speaks. `src/tls` is
   `core:crypto/tls` as it is in Odin's commit `dfb805bc`, unchanged: that of the
   release `dev-2026-12` refuses a server that names the key exchanges it prefers, as

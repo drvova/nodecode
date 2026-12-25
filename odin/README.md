@@ -123,6 +123,13 @@ over 7 or 30 days. `/settings` has every setting of nodecode, its cells and its
 channels, and writes `config.jsonc` as you change them. `/generations` shows how
 nodecode came to be as it is, and goes back to any point of it.
 
+`/execs` shows what the session's code runs and what it prints as it goes, and
+Ctrl+X there stops it. Ctrl+G opens the draft in `$VISUAL` or `$EDITOR`; one with
+a window of its own must wait for it, as `code --wait` does. Alt+/ finds text in the
+conversation, and Alt+PgUp and Alt+PgDn go from prompt to prompt. With
+`"notify": {}` in `config.jsonc`, or *Desktop notices* in `/settings notify`, a
+desktop notice tells when a turn ends or a question waits.
+
 The full screen has the keys of the Lisp shell, which
 [docs/shell.mdx](../docs/shell.mdx) lists, and `?` shows the ones in use.
 `~/.nodecode/keybinds.json` changes them for both builds. `/themes` picks

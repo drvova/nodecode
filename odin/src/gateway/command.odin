@@ -149,7 +149,7 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
 	case "answer_question":
 		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort", "list_turns", "export":
+	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort", "list_turns", "export":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
 			break
@@ -203,6 +203,8 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 			http.stop(&live.cancel)
 		}
 		return accepted("cancellation requested", turn_member(turn))
+	case "list_execs":
+		return list_execs(live, wire.integer(command, "exec_id"))
 	case "interrupt_exec":
 		exec, found := wire.integer(command, "exec_id")
 		if !found {
@@ -228,6 +230,32 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 		return slash(live, wire.str(command, "line"))
 	}
 	unreachable()
+}
+
+// list_execs tells of a session's evaluations, and of the one with the id all
+// there is to see.
+@(private)
+list_execs :: proc(live: ^Live, id: int) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"execs":[`)
+	for x in organism.execs(live.seat, id) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.raw_member(&b, "exec_id", fmt.tprint(x.id))
+		wire.str_member(&b, "title", title_of(x.code))
+		wire.str_member(&b, "state", x.state)
+		wire.raw_member(&b, "running", "true" if x.running else "false")
+		if x.id == id {
+			wire.str_member(&b, "code", x.code)
+			wire.str_member(&b, "failure", x.failure)
+			wire.str_member(&b, "output", x.output)
+			wire.raw_member(&b, "lines", fmt.tprint(x.lines))
+			wire.raw_member(&b, "hidden", fmt.tprint(x.hidden))
+		}
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("execs", strings.to_string(b))
 }
 
 @(private)

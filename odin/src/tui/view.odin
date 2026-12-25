@@ -57,6 +57,11 @@ View :: struct {
 	pressed, selected:          bool,
 	from, to:                   Spot,
 	bar:                        bool,
+
+	// Where /find has its look, which of them it stands on, and the line the
+	// search goes up from.
+	found:                      [dynamic]Place,
+	at_found, sought:           int,
 }
 
 // The signs a running turn moves through, a step each SPIN, and what it is at.
@@ -103,6 +108,9 @@ draw :: proc(app: ^App) {
 	end: int
 	if is_sheet(app.dialog.kind) {
 		end = bottom
+	} else if app.dialog.kind == .Find {
+		seek(app, inner)
+		end = draw_find(app, bottom, roomy)
 	} else if app.dialog.kind != .None {
 		end = draw_dialog(app, top, bottom, roomy)
 	} else {
@@ -448,6 +456,8 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 				}
 			}
 		}
+	} else if app.dialog.kind == .Find {
+		draw_found(app)
 	} else {
 		draw_pinned(app, placed, x, y, width, height)
 	}
@@ -745,9 +755,13 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		sync.lock(&d.local.lock)
 		lines = d.local.lines[:]
 		title = fmt.tprintf("! %s · %s", d.local.command, local_state(d.local))
+	} else if d.kind == .Exec {
+		lines = d.exec.lines
+		title = fmt.tprintf("Exec %d", d.exec.id)
 	} else {
 		shown = fitting(d)
 	}
+	beside := d.beside
 	defer if d.kind == .Local {
 		sync.unlock(&d.local.lock)
 	}
@@ -755,6 +769,8 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	told: []Line
 	if d.kind == .Context {
 		told = context_lines(app, width)
+	} else if d.kind == .Exec {
+		beside, told = exec_told(app, width)
 	} else if says := fmt.tprintf("%s/%s", app.provider, app.model) if d.kind == .Effort else fmt.tprintf("Now: %s", app.title if app.title != "" else app.session) if d.kind == .Rename else about.about; says != "" && roomy {
 		told = make([]Line, 2, context.temp_allocator)
 		context.allocator = context.temp_allocator
@@ -795,7 +811,8 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		}
 		append(&list, Shown{"", i})
 	}
-	count := len(lines) if d.kind == .Local else len(list)
+	streams := d.kind == .Local || d.kind == .Exec
+	count := len(lines) if streams else len(list)
 
 	chrome := 2 + 4 * gap + len(told) + (1 + gap if searches else 0)
 	reach := bottom - top - gap
@@ -837,8 +854,8 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		if d.kind == .Context {
 			put(s, at + 1, row, short_count(app.tokens), p[.Muted], right)
 		}
-		if d.beside != "" {
-			put(s, at + 2, row, d.beside, p[.Muted], right)
+		if beside != "" {
+			put(s, at + 2, row, beside, p[.Muted], right)
 		}
 	}
 	row += 1 + gap
@@ -866,17 +883,29 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		}
 	}
 	hint_row := bottom - 1 - gap
-	if d.kind == .Local {
+	if streams {
 		// top counts from the end here, which it follows at 0.
 		d.top = clamp(d.top, 0, max(count - d.rows, 0))
 		from := max(count - d.rows - d.top, 0)
 		for text, i in lines[from:min(from + d.rows, count)] {
-			put(s, x, row + i, text, p[.Foreground], right - 1)
+			why := d.kind == .Exec && from + i >= count - d.exec.why
+			put(s, x, row + i, text, p[.Danger if why else .Foreground], right - 1)
+		}
+		if d.kind == .Exec && count == 0 {
+			put(s, x, row, "(no output yet)" if d.exec.running else "(no output)", p[.Muted])
 		}
 		if count > d.rows {
 			draw_bar(app, right - 1, row, d.rows, count, from)
 		}
-		if d.local.ended {
+		if text, bad := said_now(app); d.kind == .Exec && app.toast != "" {
+			put(s, x, hint_row, fitted(text, width), p[.Danger if bad else .Muted])
+			return y - gap + 1 if gap > 0 else y
+		}
+		if d.kind == .Exec {
+			if d.exec.running {
+				keys(app, &hints, hint_row, {.Rune, 'x', {.Ctrl}}, "interrupt")
+			}
+		} else if d.local.ended {
 			keys(app, &hints, hint_row, {code = .Enter}, "to the composer")
 		} else {
 			keys(app, &hints, hint_row, {.Rune, 'x', {.Ctrl}}, "stop")
@@ -981,6 +1010,9 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		if key := app.keys.actions[.Rename]; len(key) > 0 {
 			keys(app, &hints, hint_row, key[0], "rename")
 		}
+	}
+	if d.kind == .Execs && d.at < len(d.items) && d.items[d.at].here {
+		keys(app, &hints, hint_row, {.Rune, 'x', {.Ctrl}}, "interrupt")
 	}
 	if d.kind == .Usage {
 		keys(app, &hints, hint_row, {code = .Tab}, "range")
@@ -1130,7 +1162,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 			return
 		}
 		if app.dialog.kind != .None && !inside {
-			if app.dialog.kind == .Local {
+			if app.dialog.kind == .Local || app.dialog.kind == .Exec {
 				dialog_move(app, by * WHEEL)
 			} else if app.dialog.at + by >= 0 && app.dialog.at + by < len(fitting(&app.dialog)) {
 				dialog_move(app, by)

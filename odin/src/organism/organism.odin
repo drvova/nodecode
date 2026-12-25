@@ -112,6 +112,8 @@ Seat :: struct {
 	folder:   string,
 	state:    map[string]string,
 	evals:    [dynamic]^Eval,
+	// The last of those that were let go, as they ended.
+	past:     [dynamic]Exec,
 	next_id:  int,
 	// Images the running evaluations showed, for the turn to take.
 	looked:   [dynamic]Image,
@@ -140,6 +142,8 @@ Input :: struct {
 Eval :: struct {
 	id:            int,
 	seat:          ^Seat,
+	// What the model wrote, for the person.
+	code:          string,
 	module:        Module,
 	// Empty runs the module's body; else the command or hook to call with arg.
 	name, arg:     string,
@@ -163,6 +167,10 @@ Eval :: struct {
 	lock:          sync.Mutex,
 	output:        strings.Builder,
 	seen:          int,
+	// What the commands that run now have printed. The code gets it once they
+	// end; until then only the person sees it.
+	under_way:     strings.Builder,
+	commands:      int,
 	result:        string,
 	failure:       string,
 	note:          string,
@@ -273,6 +281,11 @@ leave :: proc(seat: ^Seat) -> bool {
 		seat.memory, seat.stopped = {}, nil
 	}
 	restore(seat, nil)
+	for x in seat.past {
+		forget_exec(x)
+	}
+	delete(seat.past)
+	seat.past = nil
 	return true
 }
 
@@ -380,6 +393,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 	}
 	e := new(Eval)
 	e.seat = seat
+	e.code = strings.clone(strings.trim_space(input.run if strings.trim_space(input.run) != "" else input.define))
 	for name, value in wire.object(input.strings) {
 		e.texts[strings.clone(name)] = strings.clone(value.(string) or_else "")
 	}
@@ -614,6 +628,11 @@ finished :: proc(seat: ^Seat) -> string {
 	// One still running may be looking at any of the others.
 	if !running {
 		for e in seat.evals {
+			if len(seat.past) == EXECS_KEPT {
+				forget_exec(seat.past[0])
+				ordered_remove(&seat.past, 0)
+			}
+			append(&seat.past, exec_of(e, true))
 			release(e)
 		}
 		clear(&seat.evals)
@@ -686,10 +705,13 @@ release :: proc(e: ^Eval) {
 	for text in e.owned {
 		delete(text)
 	}
+	delete(e.code)
+	e.code = ""
 	delete(e.owned)
 	e.owned = nil
 	strings.builder_destroy(&e.output)
-	e.output, e.seen = {}, 0
+	strings.builder_destroy(&e.under_way)
+	e.output, e.under_way, e.seen = {}, {}, 0
 }
 
 // call runs a command or hook of the layer, else of a cell. ok is false, with

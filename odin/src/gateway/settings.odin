@@ -85,6 +85,11 @@ own_sections :: proc() -> []Section {
 			{id = "update.channel", label = "Channel", type = .text, usual = "stable", doc = "which line of releases this install follows"},
 			{id = "update.url", label = "Release host", type = .text, kept = true, doc = "https://… or a folder as file:///…; without one, where this install came from"},
 		})},
+		{key = "notify", label = "Notifications", group = "System", guide = "A desktop notice when a turn ends or a question waits. A turn that you stop sends none.", settings = slice.clone([]Setting{
+			{id = "notify.enabled", label = "Desktop notices", type = .toggle, usual = "false", kept = true, doc = "Any setting of this page turns them on, until this turns them off"},
+			{id = "notify.scope", label = "For which turns", type = .choice, options = slice.clone([]string{"attached", "all"}), usual = "attached", doc = "attached is those a shell is open on; all has those of chat rooms and schedules too"},
+			{id = "notify.command", label = "Command", type = .list, doc = "what shows one, with {title} and {body} filled in; without it notify-send, or a toast on Windows and WSL"},
+		})},
 		{key = "link", label = "Link", group = "System", guide = "How this machine's page is reached from other browsers.", settings = slice.clone([]Setting{
 			{id = "link.relay", label = "Relay", type = .text, usual = link.RELAY, doc = "the address this machine keeps its line to"},
 		})},
@@ -238,6 +243,9 @@ look_at :: proc(s: ^Setting, h: home.Home) {
 		s.value = "in config.jsonc" if s.set else ""
 	case:
 		s.set = value != nil
+		if s.id == "notify.enabled" && wire.is_object(h.config, "notify") {
+			s.usual = "true"
+		}
 		s.value = text_of(value) if s.set else s.usual
 		if s.type == .choice && s.options == nil {
 			// The rungs a model has are its own.

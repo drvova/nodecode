@@ -637,6 +637,131 @@ def pages(run, env, root):
     term.leave()
 
 
+def aside(run, env, root):
+    """What goes on beside the conversation: notices, the execs, an editor, and finding a place in it."""
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    notices = posixpath.join(root, ".nodecode/notices")
+    with open(config) as f:
+        text = f.read()
+    notify = {"command": ["sh", "-c", 'echo "$1|$2" >> notices', "sh", "{title}", "{body}"]}
+    with open(config, "w") as f:
+        f.write(text.rstrip()[:-1] + f'"notify": {json.dumps(notify)}}}')
+    work = posixpath.join(root, "work")
+    os.makedirs(work)
+    script = posixpath.join(root, "editor.sh")
+    with open(script, "w", newline="\n") as f:
+        f.write('test -t 0 && test -t 1 || exit 9\ncp "$2" seen\n[ "$1" = fail ] && exit 3\nprintf "one\\ntwo words\\n\\n" > "$2"\n')
+
+    def popped(wanted):
+        term.until(lambda _: os.path.exists(notices) and wanted in open(notices, encoding="utf-8").read())
+
+    term = Screen(dict(env, VISUAL=f"sh '{script}' ok"), work)
+    term.until("sessions")
+    term.keys("/execs\r")
+    term.until("no exec has run here yet")
+
+    # The draft goes out to the editor whole, and what it wrote comes back.
+    term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
+    term.until("[Paste #1]")
+    term.keys("\x07")
+    term.until(lambda text: "one\n" in text and "two words" in text)
+    with open(posixpath.join(work, "seen")) as f:
+        assert f.read().count("many lines") == 11
+    assert not [name for name in os.listdir(posixpath.join(root, ".nodecode/odin")) if name.startswith("prompt-")]
+    term.keys("\r")
+    term.until("heard: two words")
+    popped("Nodecode|Ready for input — work\n")
+
+    # What a command prints is seen while it runs, and it can be stopped.
+    term.keys(evaluate('// Count up\nnc.sh("echo first; echo second; touch going; sleep 30")') + "\r")
+    term.until(lambda _: os.path.exists(posixpath.join(work, "going")), 60)
+    term.keys("/execs\r")
+    shown = term.until("second\n")
+    assert "Exec 1  running · 3 lines" in shown and "$ echo first" in shown, shown
+    term.keys("\x18")
+    shown = term.until("Exec 1  stopped")
+    assert "second\n" in shown, shown
+    term.keys(ESC)
+    term.gone("Exec 1")
+    term.until("heard: [stopped]")
+    term.keys(evaluate('// Fall over\nnc.print("so far"); panic("on purpose")') + "\r")
+    term.until("ERROR: run.odin")
+    term.gone("1 running")
+    term.keys("/execs\r")
+    shown = term.until("Execs (2)")
+    assert "Fall over" in shown.split("Execs (2)")[1].split("Count up")[0], shown
+    assert "exec 2 · failed" in shown and "exec 1 · stopped" in shown, shown
+    term.keys("\r")
+    shown = term.until("error: ")
+    assert "Exec 2  failed · 1 line" in shown and "so far" in shown and "on purpose" in shown, shown
+    term.keys(ESC)
+    term.gone("Exec 2")
+
+    # Every place a word is at, whatever its case, from the last one up.
+    for i in range(12):
+        term.keys(f"prompt {i} of the Needle{i % 6}\r")
+        term.until(f"heard: prompt {i} of")
+        term.gone("1 running")
+    term.keys("\x1b/")
+    term.until("Type to find")
+    term.keys("needle1")
+    term.until("4 of 4")
+    term.keys("\r", "\r", "\r")
+    term.until("1 of 4")
+    term.until("prompt 1 of the")
+    term.keys(DOWN)
+    term.until("2 of 4")
+    term.keys("x")
+    term.until("not there")
+    term.keys(ESC)
+    term.gone("not there")
+    # From prompt to prompt, and past the last to the end.
+    term.keys("\x1b[F")
+    term.until("heard: prompt 11")
+
+    def top(prompt):
+        """The first line under the title is the prompt's."""
+        return lambda text: f"prompt {prompt} of" in next((line for line in text.split("\n")[3:] if line.strip()), "")
+    jumps = 0
+    while not top(3)(term.text()):
+        jumps += 1
+        assert jumps < 12, term.text()
+        before = term.text()
+        term.keys("\x1b[5;3~")
+        term.until(lambda text: text != before)
+    term.keys("\x1b[6;3~")
+    term.until(top(4))
+    for _ in range(9):
+        term.keys("\x1b[6;3~")
+    term.until("heard: prompt 11")
+
+    # A question waits: that is told too, and what it asks.
+    term.keys(evaluate('nc.print(nc.ask("Shall it rain?", "Yes", "No"))') + "\r")
+    term.until("Shall it rain?")
+    popped("Nodecode|A question waits — work: Shall it rain?\n")
+    time.sleep(1.1)
+    term.keys("2")
+    term.until("heard: No")
+
+    # An editor that fails leaves the draft, and without the section nothing pops up.
+    term.keys("\x04")
+    term.leave()
+    with open(config, "w") as f:
+        f.write(text)
+    before = os.path.getsize(notices)
+    term = Screen(dict(env, VISUAL="", EDITOR=f"sh '{script}' fail"), work)
+    term.until("sessions")
+    term.keys("a draft", "\x07")
+    term.until("ended with 3; the draft is as it was")
+    term.until("   a draft")
+    term.keys("\r")
+    term.until("heard: a draft")
+    term.gone("1 running")
+    assert os.path.getsize(notices) == before
+    term.keys("\x04")
+    term.leave()
+
+
 def evaluate(run, **more):
     return "eval: " + json.dumps({"run": run, **more})
 
@@ -5861,7 +5986,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

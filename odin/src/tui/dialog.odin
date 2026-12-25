@@ -7,6 +7,7 @@ import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -42,6 +43,11 @@ Dialog_Kind :: enum {
 	// What the organism asks the person. Its look is not typed in: a number chooses.
 	Question,
 	Local,
+	// What the session's code runs, and one of them: see execs.odin.
+	Execs,
+	Exec,
+	// Its look goes over the transcript: see find.odin.
+	Find,
 }
 
 Item :: struct {
@@ -72,6 +78,9 @@ Dialog :: struct {
 	// F2: the look is the new name of this session.
 	naming:  string,
 	local:   ^Local,
+	exec:    ^Exec_View,
+	// Execs, Exec: when it was last asked how things stand.
+	asked:   time.Tick,
 	selves:  ^Selves,
 	settings: ^Settings,
 	// Models, Themes: the setting it picks for, and goes back to. Without one
@@ -118,6 +127,9 @@ DIALOGS := [Dialog_Kind]struct {
 	.Answer   = {"Answer", "Search", "copy", false, ""},
 	.Question = {"", "", "answer", false, ""},
 	.Local    = {},
+	.Execs    = {"Execs (%d)", "", "open", false, ""},
+	.Exec     = {},
+	.Find     = {"", "Type to find in the conversation…", "", false, ""},
 }
 
 // The lead of a turn in the tree is the time in so many bytes, then its marks.
@@ -183,6 +195,9 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 			root := home.root_of(name, context.temp_allocator)
 			offer(d, name, name, short_path(root), here = root == app.home.root)
 		}
+	case .Find:
+		app.view.sought = app.view.first + app.view.height - 1
+		clear(&app.view.found)
 	case .Rename:
 		d.naming = strings.clone(app.session)
 		set_text(&d.look, app.title)
@@ -321,6 +336,9 @@ close_dialog :: proc(app: ^App) {
 	}
 	if d.local != nil {
 		close_local(d.local)
+	}
+	if d.exec != nil {
+		close_exec(d.exec)
 	}
 	if d.selves != nil {
 		close_selves(d.selves)
@@ -536,6 +554,9 @@ dialog_type :: proc(app: ^App, text: string) {
 		d.at, d.top = 0, 0
 		preview_theme(app)
 	}
+	if d.kind == .Find {
+		find_anew(app)
+	}
 }
 
 @(private)
@@ -551,7 +572,7 @@ preview_theme :: proc(app: ^App) {
 dialog_move :: proc(app: ^App, by: int) {
 	d := &app.dialog
 	count := len(fitting(d))
-	if d.kind == .Local {
+	if d.kind == .Local || d.kind == .Exec {
 		d.top = max(d.top - by, 0)
 		return
 	}
@@ -581,6 +602,9 @@ dialog_move :: proc(app: ^App, by: int) {
 dialog_key :: proc(app: ^App, key: Key) {
 	if is_sheet(app.dialog.kind) {
 		sheet_key(app, key)
+		return
+	} else if app.dialog.kind == .Find {
+		find_key(app, key)
 		return
 	}
 	d := &app.dialog
@@ -625,6 +649,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 		dialog_move(app, max(int) / 2)
 	case d.kind == .Local && ctrl && key.r == 'x':
 		sync.atomic_store(&d.local.stop, true)
+	case (d.kind == .Exec || d.kind == .Execs) && (ctrl && key.r == 'x' || key.code == .Delete):
+		stop_exec(app)
 	case d.kind == .Question:
 		if n := int(key.r - '1'); key.code == .Rune && key.mods == {} && n >= 0 && n < len(d.items) {
 			d.at = n
@@ -723,6 +749,9 @@ dialog_choose :: proc(app: ^App) {
 	}
 	close_dialog(app)
 	#partial switch kind {
+	case .Execs:
+		id, _ := strconv.parse_int(value, 10)
+		open_exec(app, id)
 	case .Help:
 		if value != "" {
 			set_text(&app.editor, value)

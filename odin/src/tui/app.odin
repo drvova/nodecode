@@ -47,6 +47,8 @@ Asked :: enum {
 	Generations,
 	Way_Back,
 	Go_Back,
+	Execs,
+	Stop_Exec,
 	Settings,
 	// Of one setting, and of all.
 	Setting,
@@ -259,6 +261,9 @@ loop :: proc(app: ^App) {
 			// It counts down.
 			dirty |= since >= time.Second
 			sooner(&wait, time.Second - since)
+		}
+		if left := pulse_execs(app, now); left >= 0 {
+			sooner(&wait, left)
 		}
 		if app.toast != "" && !app.toast_held {
 			sooner(&wait, time.tick_diff(now, app.toast_until))
@@ -684,6 +689,12 @@ on_reply :: proc(app: ^App, id, text: string) {
 		went_back(app, wire.str(response, "text"), true)
 		send(app, .State, "get_state")
 		send(app, .Commands, "list_commands")
+	case .Execs:
+		fill_execs(app, waited.text != "", response)
+	case .Stop_Exec:
+		if app.dialog.kind == .Execs || app.dialog.kind == .Exec {
+			ask_execs(app)
+		}
 	case .Settings:
 		if app.dialog.kind == .Settings {
 			fill_settings(app, response)
@@ -806,6 +817,9 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
+	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
+	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
+	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
 	{text = "/questions", about = "Answer what the organism asks"},
 	{text = "/details", about = "Switch between the Standard and Developer viewport"},
 	{text = "/export", about = "Save this session as Markdown: /export [PATH]"},
@@ -819,7 +833,7 @@ ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", 
 // The commands in the order they are looked for; the others follow by name.
 @(private)
 place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
 	for known, i in ORDER {
 		if known == command {
 			return i
@@ -834,7 +848,7 @@ key_of :: proc(app: ^App, command: string) -> string {
 	KEYED := [?]struct {
 		command: string,
 		action:  Action,
-	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/exit", .Quit}}
+	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
 	for keyed in KEYED {
 		if keys := app.keys.actions[keyed.action]; keyed.command == command && len(keys) > 0 {
 			return titled(chord_of(keys[0]))
@@ -888,6 +902,16 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "questions":
 		open_dialog(app, .Question)
+		return
+	case "execs":
+		ask_execs(app, opening = true)
+		return
+	case "editor":
+		write_outside(app)
+		return
+	case "find":
+		open_dialog(app, .Find)
+		dialog_type(app, args)
 		return
 	case "details":
 		switch args {
@@ -1176,6 +1200,14 @@ on_key :: proc(app: ^App, key: Key) {
 			paste_picture(e, picture)
 			changed(app)
 		}
+	case is(k, key, .Open_Editor):
+		write_outside(app)
+	case is(k, key, .Find):
+		open_dialog(app, .Find)
+	case is(k, key, .Previous_Prompt):
+		to_prompt(app, -1)
+	case is(k, key, .Next_Prompt):
+		to_prompt(app, 1)
 	case is(k, key, .Page_Up):
 		scroll(app, -max(app.view.height - 2, 1))
 	case is(k, key, .Page_Down):

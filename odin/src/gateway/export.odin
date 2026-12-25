@@ -131,13 +131,19 @@ call_title :: proc(name, arguments: string) -> (title, kind: string) {
 		kind = "edit"
 	}
 	if source != "" {
-		title, _, _ = strings.partition(source, "\n")
-		if strings.has_prefix(title, "//") {
-			title = strings.trim_left(title, "/")
-		}
-		title = strings.trim_space(title)
+		title = title_of(source)
 	}
 	return
+}
+
+// title_of is code in one line: the note it begins with, else its first.
+@(private)
+title_of :: proc(source: string) -> string {
+	title, _, _ := strings.partition(source, "\n")
+	if strings.has_prefix(title, "//") {
+		title = strings.trim_left(title, "/")
+	}
+	return strings.trim_space(title)
 }
 
 @(private)

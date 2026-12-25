@@ -366,6 +366,7 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		failure := fact(live.past.id, {turn = live.running}, history.FAILED, strings.to_string(b), prompt.origin.command)
 		broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, failure))
 		turn_ended(live.g, live.past.id, live.running, problem)
+		pop_end(live, history.FAILED, problem)
 	}
 	live.running, live.working = "", false
 	live.used_at = time.tick_now()
@@ -428,6 +429,10 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 		facts(&told, live.past.id, event)
 		for text in told {
 			broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, text), event.seq, true)
+		}
+		switch event.kind {
+		case history.COMPLETED, history.FAILED, history.CANCELLED:
+			pop_end(live, event.kind, event.text)
 		}
 	}
 }
