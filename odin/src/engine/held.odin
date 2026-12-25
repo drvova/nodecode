@@ -109,7 +109,7 @@ held_text :: proc(s: ^Session, id: string) -> (text: string, found: bool) {
 			return dropped_text(m), true
 		}
 		parts := make([dynamic]string)
-		append(&parts, m.ahead, m.aside, m.text)
+		append(&parts, m.ahead, m.aside, m.text, m.onward)
 		for call in m.calls {
 			append(&parts, fmt.tprintf("%s:\n%s", call.name, call_text(call)))
 		}

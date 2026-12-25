@@ -62,7 +62,7 @@ exec_of :: proc(e: ^Eval, with_output: bool) -> (x: Exec) {
 	sync.guard(&e.lock)
 	#partial switch state {
 	case .Failed:
-		x.failure = strings.clone(e.failure)
+		x.failure = strings.clone(hidden(e.failure))
 	case .Faulted:
 		x.failure = strings.clone(describe(e))
 	}
@@ -76,7 +76,7 @@ exec_of :: proc(e: ^Eval, with_output: bool) -> (x: Exec) {
 	}
 	strings.write_string(&b, strings.to_string(e.under_way))
 	defer strings.builder_destroy(&b)
-	whole := strings.trim_right(strings.to_string(b), "\r\n")
+	whole := strings.trim_right(hidden(strings.to_string(b)), "\r\n")
 	if whole == "" {
 		return
 	}

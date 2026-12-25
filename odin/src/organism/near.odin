@@ -105,6 +105,14 @@ replaced :: proc(text, old, new: string) -> (edited: string, line: int, but_for:
 	if len(text) > SEARCHED_BYTES || len(wanted) > SEARCHED_LINES {
 		return "", 0, "", strings.clone(missing)
 	}
+	// Its lines are shown cut, so what they hide is hidden first. Where a hidden
+	// one takes several lines, their numbers would be wrong.
+	if safe := hidden(text); raw_data(safe) != raw_data(text) {
+		if strings.count(safe, "\n") != breaks {
+			return "", 0, "", strings.clone(missing)
+		}
+		lines = strings.split(safe, "\n", context.temp_allocator)[:len(lines)]
+	}
 	near, like := nearest(lines, wanted)
 	if !like {
 		return "", 0, "", fmt.aprintf("%s, and nothing in it is like the old text; read the file again", missing)

@@ -1,5 +1,6 @@
 package gateway
 
+import "../engine"
 import "../history"
 import "../home"
 import "../wire"
@@ -169,6 +170,7 @@ select_model :: proc(live: ^Live, provider, model, effort: string) -> Answer {
 	if problem != "" {
 		return rejected("invalid_request", problem)
 	}
+	engine.try_anyway(p.id, p.model)
 	return accepted("model selected", target_member(p))
 }
 
@@ -269,6 +271,7 @@ models_text :: proc(live: ^Live, args: string) -> string {
 		if why != "" {
 			return why
 		}
+		engine.try_anyway(p.id, p.model)
 		h: home.Home
 		if h, why = home.open(live.g.root); why == "" {
 			why = home.choose_default(h, p.id, p.model)

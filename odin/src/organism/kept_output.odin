@@ -1,5 +1,6 @@
 package organism
 
+import "../proc_run"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -37,6 +38,35 @@ keep_output :: proc(e: ^Eval, text: string) -> (path: string) {
 	}
 	sweep_outputs(e.seat.organism.outputs)
 	return
+}
+
+// hide_spilled takes the secrets out of the file of a command that printed too
+// much, and out of both ends of it, where one may be cut in two. It is false when
+// the file could not be read or written again, and is then gone.
+@(private)
+hide_spilled :: proc(path: string, r: ^proc_run.Result) -> (kept: bool) {
+	data, unread := os.read_entire_file(path, context.allocator)
+	defer delete(data)
+	if unread != nil {
+		os.remove(path)
+		return false
+	}
+	safe := hidden(string(data))
+	if raw_data(safe) == raw_data(data) {
+		return true
+	}
+	defer delete(safe)
+	unwritten := os.write_entire_file(path, safe)
+	if unwritten != nil {
+		os.remove(path)
+	}
+	delete(r.output)
+	delete(r.tail)
+	r.output = strings.clone(safe[:boundary(safe, min(proc_run.SPILL_ENDS, len(safe)))])
+	from := boundary(safe, max(len(safe) - proc_run.SPILL_ENDS, len(r.output)))
+	r.tail = strings.clone(safe[from:])
+	r.cut = from - len(r.output)
+	return unwritten == nil
 }
 
 // output_file is a new file for something the evaluation printed, or nil. The

@@ -93,7 +93,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 			append(messages, engine.Message{role = .User, seq = event.seq, text = event.text, instructions = wire.str(about, "instructions"), aside = wire.str(about, "aside"), images = images_of(about)})
 		case ANSWER:
 			settle(messages)
-			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, provider = wire.str(about, "provider"), model = wire.str(about, "model"), prefix = wire.str(about, "prefix")}
+			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, provider = wire.str(about, "provider"), model = wire.str(about, "model"), prefix = wire.str(about, "prefix"), onward = wire.str(about, "onward")}
 			for t in wire.array(about, "thinking") {
 				append(&m.thinking, engine.Thinking{text = wire.str(t, "text"), signature = wire.str(t, "signature"), id = wire.str(t, "id"), redacted = wire.str(t, "redacted")})
 			}
@@ -200,6 +200,7 @@ preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) 
 	}
 	p.folder = s.folder
 	found: []store.Event
+	onward: bool
 	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + RESULT + "', '" + FAILED + "'"); problem != "" {
 		return
 	}
@@ -208,12 +209,18 @@ preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) 
 		switch event.kind {
 		case STARTED:
 			p.turns += 1
-			p.answer, p.problem = "", ""
+			p.answer, p.problem, onward = "", "", false
 			if wire.str(about, "wake") == "" {
 				p.prompt = event.text
 			}
 		case ANSWER:
-			p.answer = event.text if event.text != "" else p.answer
+			switch {
+			case onward:
+				p.answer = strings.concatenate({p.answer, event.text})
+			case event.text != "":
+				p.answer = event.text
+			}
+			onward = wire.str(about, "onward") != ""
 		case FAILED:
 			p.problem = event.text
 		case RESULT:

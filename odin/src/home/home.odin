@@ -93,6 +93,11 @@ captures :: proc(home: Home) -> bool {
 	return wanted || !said
 }
 
+// is_on says whether a setting that is a yes or a no is on.
+is_on :: proc(home: Home, usual: bool, path: ..string) -> bool {
+	return wire.at(home.config, ..path).(bool) or_else usual
+}
+
 path :: proc(home: Home, relative: string, allocator := context.allocator) -> string {
 	return fmt.aprintf("%s/%s", home.root, relative, allocator = allocator)
 }

@@ -149,6 +149,7 @@ traded :: proc(p: Provider, key: string, cancel: ^http.Cancel, buy: proc(p: Prov
 	if held, refusal = buy(p, key, cancel); refusal.why != "" {
 		return
 	}
+	note_secret(fmt.tprintf("the %s login", p.id), held.token)
 	sync.guard(&held_lock)
 	if held_tokens == nil {
 		held_tokens = make(map[string]Held, allocator = runtime.heap_allocator())
@@ -453,6 +454,8 @@ read_rsa_key :: proc(text: string, key: ^rsa.Private_Key) -> bool {
 sign_aws :: proc(key, method, url, body: string, headers: ^[dynamic]http.Header, now: time.Time) -> Refusal {
 	id, _, rest := strings.partition(key, ":")
 	secret, _, token := strings.partition(rest, ":")
+	note_secret("AWS_SECRET_ACCESS_KEY", secret)
+	note_secret("AWS_SESSION_TOKEN", token)
 	at, ok := http.parse_url(url)
 	// bedrock-runtime.REGION.amazonaws.com, bedrock-mantle.REGION.api.aws
 	host := strings.split(at.host, ".", context.temp_allocator)

@@ -17,6 +17,7 @@ import "../home"
 import "../http"
 import "../link"
 import "../organism"
+import "../proc_run"
 import "../release"
 import "../service"
 import "../store"
@@ -25,6 +26,7 @@ import "../web"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:sync"
 import "core:time"
 
@@ -197,6 +199,7 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 	started := time.tick_now()
 	told := started
 	settled := false
+	awake: proc_run.Awake
 	for !sync.atomic_load(&g.stopping) {
 		ready := sys.wait({g.wake.from, g.listener} if g.listener != sys.NONE else {g.wake.from}, time.Second)
 		if 0 in ready {
@@ -224,6 +227,15 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 			settled = true
 			organism.settled(g.root)
 		}
+		switch proc_run.awake_due(&awake, works(g), time.tick_now()) {
+		case .Take:
+			if may_stay_awake(g) {
+				proc_run.stay_awake()
+			}
+		case .Give:
+			proc_run.let_sleep()
+		case .Nothing:
+		}
 		if g.while_used {
 			sync.guard(&g.lock)
 			if len(g.peers) == 0 && (g.used || time.tick_since(started) > FIRST_CLIENT) {
@@ -232,6 +244,30 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 		}
 	}
 	close(g)
+}
+
+// works says whether a turn runs that does not just wait, for the person's
+// answer or for a limit to end.
+@(private)
+works :: proc(g: ^Gateway) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	asking := asking_sessions(g)
+	sync.guard(&g.lock)
+	for id, live in g.sessions {
+		sync.guard(&live.lock)
+		if live.working && live.resting == {} && !slice.contains(asking, id) {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+may_stay_awake :: proc(g: ^Gateway) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	context.allocator = context.temp_allocator
+	h, problem := home.open(g.root)
+	return problem == "" && home.is_on(h, true, "general", "stay_awake")
 }
 
 // busy says whether a turn, a /btw or background work runs. The caller holds the lock. A prompt

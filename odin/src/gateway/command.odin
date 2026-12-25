@@ -570,12 +570,13 @@ state :: proc(live: ^Live) -> Answer {
 	if problem != "" && p.id == "" {
 		p.id, p.model, p.reasons = target.provider, target.model, .No
 	}
-	occupied, tools, past, tool_count: int
+	occupied, tools, past, tool_count, old_results: int
 	{
 		c := &live.conversation
 		sync.guard(&c.lock)
 		occupied = engine.occupancy(c, c.system)
 		tools, past = engine.weights(c)
+		_, old_results = engine.old_results(c)
 		// The one that evaluates is always there.
 		tool_count = len(c.tools) + 1
 		if c.provider.id == p.id && c.provider.model == p.model && c.provider.window > 0 {
@@ -601,6 +602,9 @@ state :: proc(live: ^Live) -> Answer {
 	if live.running != "" {
 		wire.str_member(&b, "turn_id", live.running)
 	}
+	if live.resting != {} {
+		wire.raw_member(&b, "resting_until_ms", fmt.tprint(time.to_unix_nanoseconds(live.resting) / 1_000_000))
+	}
 	wire.member(&b, "queue_depth")
 	fmt.sbprintf(&b, `%d,"session":{{`, len(live.queue))
 	wire.str_member(&b, "session_id", live.past.id)
@@ -612,7 +616,7 @@ state :: proc(live: ^Live) -> Answer {
 	wire.str_member(&b, "title", title)
 	wire.str_member(&b, "admission_state", "active" if live.running != "" else "ready")
 	wire.member(&b, "cursor")
-	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d,"tools":%d,"tool_count":%d,"history":%d}}`, cursor, target_member(p), occupied, p.window, tools, tool_count, past)
+	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d,"tools":%d,"tool_count":%d,"history":%d,"old_results":%d}}`, cursor, target_member(p), occupied, p.window, tools, tool_count, past, old_results)
 	fmt.sbprintf(&b, `,"usage":{{"input":%d,"output":%d,"cache_read":%d,"cache_write":%d,"dollars":%.6f,"calls":%d,"unpriced":%d}}`, spent.input, spent.output, spent.cache_read, spent.cache_write, bill.cost, bill.calls, bill.unpriced)
 	strings.write_string(&b, `,"pending_prompts":[`)
 	for prompt in live.queue {

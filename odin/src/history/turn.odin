@@ -49,7 +49,7 @@ resume :: proc(s: ^Session, observer: engine.Observer) -> (ending: engine.Ending
 	}
 	s.before = trees["start"]
 	messages := s.conversation.messages
-	if last := messages[len(messages) - 1]; last.role == .Assistant && len(last.calls) == 0 {
+	if last := messages[len(messages) - 1]; last.role == .Assistant && len(last.calls) == 0 && last.onward == "" {
 		// Only its ending was lost.
 		return finish(s, .Completed, "")
 	}
@@ -189,6 +189,9 @@ answer_payload :: proc(m: engine.Message) -> string {
 	wire.str_member(&b, "provider", m.provider)
 	wire.str_member(&b, "model", m.model)
 	wire.str_member(&b, "prefix", m.prefix)
+	if m.onward != "" {
+		wire.str_member(&b, "onward", m.onward)
+	}
 	usage_member(&b, m.usage)
 	if m.first > 0 {
 		wire.member(&b, "first-ms")

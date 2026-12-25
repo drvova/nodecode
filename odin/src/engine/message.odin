@@ -29,7 +29,7 @@ Tool_Call :: struct {
 	signature: string,
 }
 
-// What is left of a message the model took out of its window.
+// What is left of a message that was taken out of the window.
 Kept :: enum {
 	Whole,
 	// A result whose call stays: a line says it was here.
@@ -49,8 +49,13 @@ Message :: struct {
 	// Tool: what the call did, as a JSON list for the log. See organism.stepped.
 	steps:    string,
 	kept:     Kept,
+	// Blank: the person took it out, to make room.
+	roomed:   bool,
 	// What stands for the dropped messages that were ahead of this one.
 	ahead:    string,
+	// Assistant: it ended at the output limit, and what it was told then. That is
+	// the harness's, no prompt of a person's, and goes behind it in each request.
+	onward:   string,
 	// Assistant: who answered.
 	provider, model: string,
 	// Assistant: what its thinking is bound to (see thinking_prefix).
@@ -64,6 +69,20 @@ Message :: struct {
 	instructions, aside: string,
 	// Where the log keeps it. Grows along the history.
 	seq:      int,
+}
+
+// answer_of is what a turn's answer says so far: a message, behind the ones that
+// ended at the output limit just before it.
+answer_of :: proc(messages: []Message) -> string {
+	first := len(messages) - 1
+	for first > 0 && messages[first - 1].onward != "" {
+		first -= 1
+	}
+	parts := make([dynamic]string, context.temp_allocator)
+	for m in messages[max(first, 0):] {
+		append(&parts, m.text)
+	}
+	return strings.concatenate(parts[:])
 }
 
 Usage :: struct {
@@ -98,6 +117,8 @@ Observer :: struct {
 	retry:  proc(data: rawptr, r: Retry),
 	// What the answer said so far does not count: it is asked again whole.
 	voided: proc(data: rawptr),
+	// The turn waits until then for a limit to end; zero is that it does no more.
+	waiting: proc(data: rawptr, until: time.Time),
 }
 
 // Retry is a try to come: the count-th of so many, and why it is needed.
@@ -131,6 +152,8 @@ Assembly :: struct {
 	// An error the provider sent inside a 200 answer. status is 0 when it named none.
 	error:    string,
 	status:   int,
+	// When a limit it speaks of ends.
+	until:    time.Time,
 	// openai-responses: the answer's name there.
 	id:       string,
 	observer: Observer,

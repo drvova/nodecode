@@ -112,7 +112,8 @@ that says so. The files go after seven days, the oldest sooner while they are mo
 **What only a terminal understands** is left out of what the model reads, ahead of the
 measuring: escape sequences and control bytes, the earlier states of a line that was
 written over (`\r`), and the repeats of a line that comes four times or more in a row, which
-are counted. The string that `nc.sh` returns and the kept file have every byte.
+are counted. The string that `nc.sh` returns and the kept file have every byte, but for
+[secrets](#turns-that-hold) in what is over 1 MB.
 
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
@@ -303,7 +304,7 @@ event that belongs to no turn, so undo leaves it alone and a fork inherits it.
 
 **Failover.** When a model fails for good in a way `failover.on` lists, the
 turn goes on with the next of `failover.chain`. The next turn starts from the
-session's model again.
+session's model again, unless that model's limit is known to be reached still.
 
 **Images** are kept once each under `~/.nodecode/odin/images/`, and the log
 names them. The model sees what a person attached, and what `nc.look` showed it
@@ -313,6 +314,59 @@ until that turn ends.
 each costs, and `nc.window_drop` takes some out, with a note in their place. A
 call and its result leave together. The edit is an event of its turn: a restart
 replays it, undo takes it back, and `nc.recall` still finds what left.
+
+## Turns that hold
+
+**A provider's limit is remembered** (`src/engine/held_limits.odin`), for each login and
+model, in the process alone. When it ends is read from `retry-after`, from Anthropic's
+`anthropic-ratelimit-…-reset`, or from `resets_at` or `resets_in_seconds` in the error. While
+the chosen model is out a turn starts at the first of `failover.chain` that is not, and says so
+once; picking a model with `/models` clears its mark. With `limits.wait_for_reset`, which is
+off by default, a turn for which no model is left waits, by the clock on the wall: a day at
+most, and three times at most. Forks, cells' turns, turns with a time of their own, and one
+that a restart took up again do not wait. A prompt that is to steer goes with the first
+request after the wait.
+
+**The machine stays awake while a turn works** (`src/proc_run/awake.odin`). Five seconds after
+the first turn began the gateway asks the system not to fall asleep by idleness, and five
+seconds after the last ended it lets go. A turn that waits for the person's answer or for a
+limit to end does not count. On Linux a child does it, `systemd-inhibit` around a `cat` that
+reads a pipe of the gateway's, so that it is gone however the gateway ends; where that is not
+there or fails, it is not tried again and nothing is said. On Windows it is a thread's
+execution state. `general.stay_awake` turns it off.
+
+**An answer that reaches the output limit goes on**, at most twice in a row. The harness
+asks for the rest, or for less thinking where nothing else was written. What it asks is kept
+with the answer it follows (`onward` in its event) and goes behind it in each request, so it
+is no prompt: `/undo`, `/retry` and the title know only the person's. A call that was cut is
+not run, and counts as one of the two.
+
+**Secrets do not reach the model** (`src/organism/secrets.odin`). In every result a mark
+such as `[secret OPENAI_API_KEY]` or `[secret: a private key]` takes the place of: the value
+of a variable whose name has KEY, TOKEN, SECRET, PASSWORD, PASSWD or CREDENTIAL for a word;
+the keys and tokens nodecode holds; and what has the form of one, such as `ghp_…`, a PEM
+block or the password in an address. It is done before the text is cut to length, logged or
+shown, and nothing puts the value back. The files that keep a long output go through it too,
+as do the differences and places told with a write or an edit that did not happen, and what a
+cell tells a session by itself. `nc.write_file` and `nc.edit` refuse a text with a
+mark that was made, so that no mark replaces a real key. The person is told once in a
+session. A value that is a path, a number, shorter than 8 bytes or a word such as `postgres`,
+which stands in every other text, is left alone.
+`general.hide_secrets` turns it off. It is no wall: pictures, encoded text, a value split
+over lines, and the coding agents that do turns themselves get past it.
+
+**The same call again and again.** A round is compared with the one before: its calls and
+their results, without the number of an evaluation in the background. The third in a row
+that is the same has a line behind its result that says so, and the sixth ends the turn as
+failed, so `/retry` goes on. A round that took over five seconds, slept, asked the person or
+heard something new counts as another. The coding agents that do the turns themselves have
+loops of their own.
+
+**`/evict results`** takes the text of old results out of what the model is sent, and
+leaves every prompt, answer and call. It takes those over 4,000 bytes in turns that are
+over, but for the last one unless there is no other. It is the edit that `nc.window_drop`
+makes, with a note of its own: so the log has it, `/undo` takes it back, and
+`nc.recall_entry` reads a result back.
 
 ## The full screen
 

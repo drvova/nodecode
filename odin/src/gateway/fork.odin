@@ -1,5 +1,6 @@
 package gateway
 
+import "../engine"
 import "../history"
 import "../home"
 import "../http"
@@ -150,12 +151,12 @@ write_answer :: proc(b: ^strings.Builder, child: ^Live, number, count, room: int
 	}
 	strings.write_string(b, "]\n")
 	said := ""
-	#reverse for m in child.conversation.messages {
+	#reverse for m, i in child.conversation.messages {
 		if m.role == .User {
 			break
 		}
 		if m.role == .Assistant && strings.trim_space(m.text) != "" {
-			said = m.text
+			said = engine.answer_of(child.conversation.messages[:i + 1])
 			break
 		}
 	}

@@ -88,6 +88,7 @@ resume :: proc(l: ^Link) -> (problem: string) {
 	}
 	sync.guard(&l.lock)
 	l.machine, l.secret = wire.str(kept, "machine"), wire.str(kept, "secret")
+	home.note_secret("the link's key", l.secret)
 	l.origin, l.address = wire.str(kept, "origin"), wire.str(kept, "address")
 	for b in wire.array(kept, "browsers") {
 		append(&l.browsers, Browser{wire.str(b, "id"), wire.str(b, "hash"), wire.str(b, "agent"), wire.str(b, "place"), wire.str(b, "allowed")})

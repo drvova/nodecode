@@ -74,6 +74,8 @@ Live :: struct {
 	problem:      string,
 	// The limits that were said to be near. The turn's thread alone has it.
 	near:         bit_set[Limit],
+	// Until when the turn waits for a limit to end; zero when it does not.
+	resting:      time.Time,
 }
 
 @(private)
@@ -306,8 +308,9 @@ run_session :: proc(live: ^Live) {
 @(private)
 run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	sync.guard(&live.work)
-	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, barred = on_request, voided = on_voided}
+	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, barred = on_request, voided = on_voided, waiting = on_waiting}
 	ending: engine.Ending
+	hide_secrets(live.g)
 	target := prompt.origin.target if prompt.origin.turn != "" else live.past.asked
 	problem := resolve(live, wanted(live, target))
 	live.told = false
@@ -344,6 +347,8 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		defer if prompt.seconds > 0 {
 			live.conversation.deadline = {}
 		}
+		live.conversation.waits = prompt.seconds == 0 && may_wait(live, prompt.origin)
+		defer live.conversation.waits = false
 		live.past.next = prompt.origin
 		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
@@ -383,6 +388,15 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	}
 	live.running, live.working = "", false
 	live.used_at = time.tick_now()
+}
+
+// hide_secrets has the results of the coming turn hidden as the settings say now.
+@(private)
+hide_secrets :: proc(g: ^Gateway) {
+	context.allocator = context.temp_allocator
+	h, problem := home.open(g.root)
+	organism.hide_secrets(problem != "" || home.is_on(h, true, "general", "hide_secrets"))
+	home.note_secrets(h)
 }
 
 // unload lets a session out of memory unless somebody came for it meanwhile.
@@ -494,6 +508,41 @@ on_retry :: proc(data: rawptr, r: engine.Retry) {
 	wire.raw_member(&b, "of", fmt.tprint(r.of))
 	strings.write_string(&b, "}}")
 	broadcast(live, strings.to_string(b))
+}
+
+// may_wait says whether a turn may hold the session until a limit ends.
+@(private)
+may_wait :: proc(live: ^Live, origin: history.Origin) -> bool {
+	if origin.cell != "" || live.past.cell != "" || history.is_fork(live.past.id) {
+		return false
+	}
+	context.allocator = context.temp_allocator
+	h, problem := home.open(live.g.root)
+	return problem == "" && home.is_on(h, false, "limits", "wait_for_reset")
+}
+
+// on_waiting is a note that also says when it is over, for a client whose line
+// shows it.
+@(private)
+on_waiting :: proc(data: rawptr, until: time.Time) {
+	live := (^Live)(data)
+	sync.guard(&live.lock)
+	live.resting = until
+	if until == {} {
+		return
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "type", "organism.note")
+	wire.str_member(&b, "session_id", live.past.id)
+	wire.str_member(&b, "text", rests(until))
+	wire.raw_member(&b, "until_ms", fmt.tprint(time.to_unix_nanoseconds(until) / 1_000_000))
+	strings.write_byte(&b, '}')
+	broadcast(live, strings.to_string(b))
+}
+
+rests :: proc(until: time.Time) -> string {
+	return fmt.tprintf("limit reached; goes on at %s", engine.clock_text(until))
 }
 
 @(private)

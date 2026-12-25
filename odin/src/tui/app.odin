@@ -124,6 +124,8 @@ App :: struct {
 	tokens, window:  int,
 	// Of the tokens, about: the tools' and the history's.
 	tool_tokens, tool_count, past_tokens: int,
+	// What /evict results would take out.
+	old_result_tokens: int,
 	usage:           Usage,
 	// How many other sessions run, and what this home has.
 	elsewhere, cells, generations: int,
@@ -148,6 +150,8 @@ App :: struct {
 		at:        time.Tick,
 		count, of: int,
 	},
+	// Until when the turn waits for a limit to end.
+	resting:         time.Time,
 	// What the session had spent when the turn began.
 	before:          Usage,
 	stopping:        bool,
@@ -417,7 +421,7 @@ hear :: proc(app: ^App) {
 on_news :: proc(app: ^App, event: client.Event) {
 	app.heard = time.tick_now()
 	if event.kind in (bit_set[client.Kind]{.Started, .Text, .Thinking, .Answer, .Call, .Completed, .Failed, .Cancelled, .Lost, .Replay}) {
-		app.retry.of = 0
+		app.retry.of, app.resting = 0, {}
 	}
 	switch event.kind {
 	case .Reply:
@@ -533,6 +537,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 			app.retry.count, app.retry.of = event.retry.count, event.retry.of
 			break
 		}
+		app.resting = event.until
 		keep(&app.activity, event.text)
 		if !app.busy {
 			// Nothing runs whose line would show it.
@@ -1007,6 +1012,7 @@ add_queued :: proc(app: ^App, id, text: string, steer: bool) {
 @(private)
 on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.where_, wire.str(state, "session", "cwd"))
+	app.resting = client.moment_of(state, "resting_until_ms")
 	keep(&app.branch, branch_of(app.where_))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))
@@ -1031,6 +1037,7 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	}
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
 	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
+	app.old_result_tokens = wire.integer(state, "context", "old_results")
 	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write"), wire.number(state, "usage", "dollars"), wire.integer(state, "usage", "calls"), wire.integer(state, "usage", "unpriced")}
 	for len(app.queue) > 0 {
 		unqueue(app, len(app.queue) - 1)

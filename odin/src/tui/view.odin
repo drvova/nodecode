@@ -1,5 +1,6 @@
 package tui
 
+import "../gateway"
 import "core:fmt"
 import "core:strings"
 import "core:time"
@@ -155,17 +156,7 @@ hit_rate :: proc(u: Usage) -> string {
 	return fmt.tprintf("%d.%d%%", tenths / 10, tenths % 10)
 }
 
-@(private)
-short_count :: proc(n: int) -> string {
-	unit, sign := 1000, "k"
-	if n < 1000 {
-		return fmt.tprint(n)
-	} else if n >= 999_950 {
-		unit, sign = 1_000_000, "M"
-	}
-	tenths := (n * 10 + unit / 2) / unit
-	return fmt.tprintf("%d.%d%s", tenths / 10, tenths % 10, sign) if tenths % 10 > 0 else fmt.tprintf("%d%s", tenths / 10, sign)
-}
+short_count :: gateway.short_count
 
 // placed_all is what scrolls: the welcome, and under it what was said.
 @(private)

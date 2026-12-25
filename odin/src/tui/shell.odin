@@ -160,6 +160,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		now := time.tick_now()
 		waits := app.waits_since != {} && !app.stopping
 		stops := !app.stopping && app.running != ""
+		rests := time.diff(time.now(), app.resting) > 0
 		verb := app.activity if app.activity != "" else "waiting on the model"
 		if app.stopping {
 			verb = "stopping…"
@@ -167,6 +168,8 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 			verb = "waiting for you"
 		} else if app.retry.of > 0 {
 			verb = retrying(app, now)
+		} else if app.resting != {} {
+			verb = gateway.rests(app.resting) if rests else "waiting on the model"
 		} else if call := last_live(&app.transcript, .Call); call != nil && call.noted {
 			verb = call.title
 		}
@@ -174,7 +177,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		tail := fmt.tprintf(" · %s", brief(spent))
 		if waits {
 			tail = fmt.tprintf(" · paused at %s", span_of(spent))
-		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping && app.retry.of == 0 {
+		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping && app.retry.of == 0 && !rests {
 			tail = fmt.tprintf("%s · quiet %ds", tail, int(time.duration_seconds(quiet)))
 		}
 		STOPS :: " · esc stops"

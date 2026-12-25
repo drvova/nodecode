@@ -66,9 +66,11 @@ own_sections :: proc() -> []Section {
 		return {id = id, label = label, doc = doc, type = .number, usual = fmt.tprint(usual), least = least, unit = unit}
 	}
 	sections := [?]Section {
-		{key = "general", label = "General", guide = "How the terminal looks.", settings = slice.clone([]Setting{
+		{key = "general", label = "General", guide = "How the terminal looks, and what nodecode does by itself.", settings = slice.clone([]Setting{
 			{id = "general.diff_colors", label = "Diff colours", type = .choice, options = slice.clone([]string{"standard", "blue_orange"}), usual = "standard", doc = "What was added and removed in the theme's green and red, or in blue and orange, which nearly every eye tells apart. The + and − stay."},
 			{id = "general.diff_layout", label = "Diff layout", type = .choice, options = slice.clone([]string{"auto", "stacked", "side_by_side"}), usual = "auto", doc = "What a file was beside what it is, or both in one column. Automatic has them side by side where the window is wide enough; s in /review switches too."},
+			{id = "general.hide_secrets", label = "Hide secrets", type = .toggle, usual = "true", doc = "What a call answers reaches the model without the keys and tokens that can be told for one. It is no wall: what is encoded or in a picture gets past."},
+			{id = "general.stay_awake", label = "Stay awake", type = .toggle, usual = "true", doc = "While a turn runs, the system does not fall asleep by itself. The screen may, and closing the lid still ends it."},
 		})},
 		{key = "models", label = "Models", guide = "The model every new session starts on, and the one that does the small work beside it.", settings = slice.clone([]Setting{
 			{id = "general.default_model", label = "Default model", type = .model, kept = true, doc = "The model every new session starts on; /models picks this session's own as well."},
@@ -83,6 +85,7 @@ own_sections :: proc() -> []Section {
 		{key = "limits", label = "Limits", group = "Agent", guide = "What may be spent, at the prices /usage goes by. Before each request nodecode adds up what was; at the limit the turn ends and says so. A model whose price is not known counts for nothing.", settings = slice.clone([]Setting{
 			{id = "limits.session_dollars", label = "A session may spend", type = .number, least = 1, unit = "dollars", kept = true, doc = "its forks' share included; without a number there is no limit"},
 			{id = "limits.day_dollars", label = "A day may spend", type = .number, least = 1, unit = "dollars", kept = true, doc = "every session of this home since midnight; without a number there is no limit"},
+			{id = "limits.wait_for_reset", label = "Wait for a provider's limit", type = .toggle, usual = "false", doc = "When a provider says until when its limit is reached, and no model of the failover chain is left, the turn waits for that, a day at most. It can hold a session for hours; Esc ends it."},
 		})},
 		{key = "workspace", label = "Workspace", group = "System", guide = "What a rewind of the conversation does to the files.", settings = slice.clone([]Setting{
 			{id = "workspace.captures", label = "Copy files each turn", type = .toggle, usual = "true", doc = "A copy of the folder at every turn is what /undo and /tree put the files back from. It holds for sessions opened from then on."},

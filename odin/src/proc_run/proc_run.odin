@@ -12,7 +12,6 @@ import "core:time"
 OUTPUT_LIMIT :: 1_000_000
 // Where a command that spills is ended, and how much of either end is given back.
 SPILL_LIMIT :: 16_000_000
-@(private)
 SPILL_ENDS :: 256_000
 
 // How long output is still read after the child exits, for a grandchild that

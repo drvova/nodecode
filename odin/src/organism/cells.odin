@@ -639,7 +639,7 @@ use :: proc(seat: ^Seat, tool, arguments: string) -> (text: string, known: bool)
 	if text, ok = called(seat, c.module, c, name, arguments, TOOL_LIMIT); !ok {
 		return fmt.aprintf("ERROR: %s", text), true
 	}
-	return clipped(text), true
+	return clipped(hidden(text)), true
 }
 
 @(private)
@@ -734,7 +734,7 @@ news :: proc(seat: ^Seat, at: string) -> (text: string, warnings: []string) {
 			append(&troubles, fmt.aprintf("%s is passed over: %s", owner(h), said))
 			continue
 		}
-		if said = strings.trim_space(said); said != "" {
+		if said = hidden(strings.trim_space(said)); said != "" {
 			fmt.sbprintf(&b, "%s<harness kind=\"%s\">\n%s\n</harness>", "\n" if strings.builder_len(b) > 0 else "", h.cell.name if h.cell != nil else "news", said)
 		}
 	}

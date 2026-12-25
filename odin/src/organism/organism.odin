@@ -479,7 +479,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 			e.module, problem = load(library)
 		}
 		if problem != "" {
-			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(problem))
+			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(hidden(problem)))
 		}
 		note_calls(o, input.run)
 	}
@@ -597,11 +597,22 @@ report :: proc(e: ^Eval) -> string {
 	b := strings.builder_make()
 	output := strings.to_string(e.output)[e.seen:]
 	e.seen += len(output)
-	shown := plain(output)
-	defer delete(shown)
-	path := keep_output(e, output) if len(shown) > RESULT_LIMIT else ""
+	// Whole, ahead of all that cuts: of a key in two neither half is known for one.
+	// Once more after, for colours may have stood inside one.
+	safe := hidden(output)
+	bare := plain(safe)
+	shown := hidden(bare)
+	path := keep_output(e, safe) if len(shown) > RESULT_LIMIT else ""
 	strings.write_string(&b, clipped(shown, path))
-	if len(shown) > 0 && shown[len(shown) - 1] != '\n' {
+	ended := shown == "" || shown[len(shown) - 1] == '\n'
+	if raw_data(shown) != raw_data(bare) {
+		delete(shown)
+	}
+	delete(bare)
+	if raw_data(safe) != raw_data(output) {
+		delete(safe)
+	}
+	if !ended {
 		strings.write_byte(&b, '\n')
 	}
 	if e.overran {
@@ -620,7 +631,7 @@ report :: proc(e: ^Eval) -> string {
 			strings.write_string(&b, "[done, nothing printed]")
 		}
 	case .Failed:
-		fmt.sbprintf(&b, "ERROR: %s%s", e.failure, unkept)
+		fmt.sbprintf(&b, "ERROR: %s%s", hidden(e.failure), unkept)
 	case .Faulted:
 		fmt.sbprintf(&b, "ERROR: the code crashed: %s%s\nIts thread is parked and nodecode runs on. If the code wrote through a bad pointer, memory may be damaged: advise the operator to restart.", describe(e), unkept)
 	case .Stopped:

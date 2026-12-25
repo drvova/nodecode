@@ -160,6 +160,55 @@ what_the_model_takes_out_leaves_whole_rounds :: proc(t: ^testing.T) {
 }
 
 @(test)
+old_results_leave_and_all_else_stays :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	large, small := strings.repeat("x", LARGE_RESULT + 1), strings.repeat("x", LARGE_RESULT)
+	turn :: proc(s: ^Session, prompt: string, results: ..string) {
+		add(s, {role = .User, text = prompt})
+		for text in results {
+			m := Message{role = .Assistant}
+			append(&m.calls, Tool_Call{id = "c", name = "eval", arguments = "{}"})
+			add(s, m)
+			add(s, {role = .Tool, call_id = "c", text = text})
+		}
+		add(s, {role = .Assistant, text = "answer"})
+	}
+	s: Session
+	turn(&s, "one", large, small)
+	seqs, _ := old_results(&s)
+	testing.expect_value(t, len(seqs), 1)
+	turn(&s, "two", large)
+	turn(&s, "three", large)
+	_, before := weights(&s)
+	_, estimate := old_results(&s)
+	count, tokens, problem := evict_results(&s)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, count, 2)
+	testing.expect_value(t, tokens, estimate)
+	_, after := weights(&s)
+	testing.expect_value(t, before - after, tokens)
+
+	sent := window(&s, {})
+	testing.expect_value(t, len(sent), len(s.messages))
+	for m, i in sent {
+		testing.expect_value(t, m.role, s.messages[i].role)
+		gone := i == 2 || i == 8
+		if gone {
+			testing.expect(t, strings.has_prefix(m.text, "[this result left your context to make room; nc.recall_entry("), m.text)
+		} else {
+			testing.expect_value(t, m.text, s.messages[i].text)
+		}
+	}
+	count, _, _ = evict_results(&s)
+	testing.expect_value(t, count, 0)
+	// What the model takes out itself still says so.
+	drop(&s, 13, 13, nil, "")
+	add(&s, {role = .User, text = "four"})
+	take_edits(&s, "", {})
+	testing.expect(t, strings.has_prefix(window(&s, {})[12].text, "[you took this result out"), window(&s, {})[12].text)
+}
+
+@(test)
 images_are_sent_while_their_turn_runs :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	s: Session

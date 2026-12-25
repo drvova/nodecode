@@ -75,6 +75,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     named = []
     # Whether it was too busy once, and asked for three seconds.
     was_busy = False
+    # The models whose limit is reached for two hours.
+    limited = ()
 
     def log_message(self, *args):
         pass
@@ -115,6 +117,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             Provider.was_busy = True
             self.refuse(529, "too many at once", Retry_After="3")
             return
+        if body["model"] in Provider.limited:
+            self.refuse(429, '{"error":{"message":"slow down"}}', Retry_After="7200")
+            return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
             self.send_response(400)
@@ -142,7 +147,15 @@ class Provider(http.server.BaseHTTPRequestHandler):
             time.sleep(5)
             return
         asks = re.search(r"(?:call (\w+)|\b(eval)): ?(.*)", text, re.S) if last["role"] == "user" else None
-        if asks:
+        prompt = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
+        if "over and over" in prompt:
+            asks = [None, "eval", None, json.dumps({"run": "nc.print(1)"})]
+        if "in two parts" in text:
+            # The last prompt is the harness's, which is no turn.
+            self.event(choices=[{"delta": {"content": "The first half "}, "finish_reason": "length"}])
+        elif "Go on exactly where it stopped" in text:
+            self.event(choices=[{"delta": {"content": "and the second."}, "finish_reason": "stop"}])
+        elif asks:
             call = {"index": 0, "id": "c1", "function": {"name": asks[1] or asks[2], "arguments": asks[3].strip()}}
             self.event(choices=[{"delta": {"tool_calls": [call]}}])
             self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
@@ -5240,9 +5253,9 @@ def mcp(run, env, root):
     prompt = Provider.asked[-1]["messages"][0]["content"]
     assert "- local: say-back, tool0, tool1, tool2" in prompt and "- web: look_up" in prompt and "wrong" not in prompt, prompt[-3000:]
 
-    # A call, with its secret and without what is not its own.
+    # A call, with its secret, which the model gets a mark for, and without what is not its own.
     ask(server="local", tool="say_back", arguments={"text": "é", "n": [1, {"b": None}]})
-    heard('heard: back: {"n": [1, {"b": null}], "text": "\\u00e9"} the-key-of-it None')
+    heard('heard: back: {"n": [1, {"b": null}], "text": "\\u00e9"} [secret ITS_KEY] None')
     ask(server="local", tool="nothing")
     heard('has no tool "nothing"; it has say-back')
     ask(server="else", tool="x")
@@ -5375,7 +5388,7 @@ def mcp(run, env, root):
     words = f"'{sys.executable}' {posixpath.join(root, 'server.py')} {starts}"
     tell(f"/mcp add mine --env KEY {words}", "say-back(text*)")
     ask(server="mine", tool="say-back", arguments={"text": "hi"})
-    heard("a-key-of-mine None")
+    heard("[secret KEY] None")
     tell("/mcp add broken surely-no-such-program", "/mcp remove broken takes it out")
     tell("/mcp add leak TOKEN=abc123 x", "does not go in this line")
     tell("/mcp add local x", "local is in config.jsonc")
@@ -5386,7 +5399,7 @@ def mcp(run, env, root):
     assert run("cells", "mcp", "off").returncode == 0 and run("cells", "mcp", "on").returncode == 0
     tell("/mcp", "broken (surely-no-such-program): down: there is no program")
     ask(server="mine", tool="say-back", arguments={"text": "still"})
-    heard("a-key-of-mine None")
+    heard("[secret KEY] None")
     assert len(pids()) == before + 1
     tell("/mcp remove broken", "broken is taken out")
     tell("/mcp remove mine", "mine is taken out")
@@ -5414,7 +5427,7 @@ def mcp(run, env, root):
     there.say("/mcp allow db")
     heard("say-back(text*)", there)
     ask(there, server="db", tool="say-back", arguments={"text": "hi"})
-    heard("a-key-of-mine None", there)
+    heard("[secret KEY] None", there)
     assert len(pids()) == before + 1 and "- db: say-back" in Provider.asked[-1]["messages"][0]["content"]
     ask(server="db", tool="say-back")
     heard('there is no MCP server "db"')
@@ -7519,7 +7532,150 @@ def context_looked_into(run, env, root):
     term.until("standing prompt")
     term.keys(ESC)
     term.gone("standing prompt")
+
+    # Old results leave alone, and the estimate is there first.
+    term.keys(evaluate('for i in 0 ..< 900 do nc.print("filling", i)') + "\r")
+    term.until(lambda text: "filling 899" in text and "esc stops" not in text)
+    term.keys("one more\r")
+    term.until(lambda text: "heard: one more" in text and "esc stops" not in text)
+    term.keys("/evict\r")
+    term.until("about 2.7k tokens")
+    term.keys(UP, "\r")
+    term.until("1 result left the context, about 2.7k tokens; the model can read it back")
+    term.keys("and now\r")
+    term.until(lambda text: "heard: and now" in text and "esc stops" not in text)
+    results = [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"]
+    assert "a result to find" in results[0] and results[1].startswith("[this result left your context to make room; nc.recall_entry("), results
     os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
+
+
+def holds(run, env, root):
+    """What would break a turn, or tell too much: the same call again and again, a secret in a result."""
+    term = Terminal(dict(env, SHOP_API_KEY="swordfish-and-more"), root)
+    term.until("› ")
+    before = len(Provider.asked)
+    term.say("over and over")
+    term.until("stopped: the same call was made 6 times with the same result")
+    term.until("› ")
+    asked = Provider.asked[before:]
+    results = [m["content"] for m in asked[-1]["messages"] if m["role"] == "tool"]
+    assert len(asked) == 6 and [("the third time in a row" in r) for r in results] == [False, False, True, False, False], results
+
+
+    # The model, the log and the clients get a mark; what the person types stays.
+    before = len(Provider.asked)
+    term.say(evaluate('nc.print(nc.sh("env | grep SHOP_; echo $SHOP_API_KEY > key"))'))
+    term.until("a secret was hidden from the model (SHOP_API_KEY)")
+    said = term.until("› ")
+    assert "heard: SHOP_API_KEY=[secret SHOP_API_KEY]" in said and "swordfish" not in said, said
+    term.say(evaluate('nc.edit("key", "sword", "[secret SHOP_API_KEY]")'))
+    said = term.until("› ")
+    assert "which stands for a value that was hidden" in said and "from the model (" not in said, said
+    with open(posixpath.join(root, "key")) as f:
+        assert f.read() == "swordfish-and-more\n"
+    asked = json.dumps(Provider.asked[before:])
+    assert "[secret SHOP_API_KEY]" in asked and "swordfish-and-more" not in asked
+    folder = posixpath.join(root, ".nodecode/odin")
+    log = b"".join(open(posixpath.join(folder, name), "rb").read() for name in os.listdir(folder) if name.startswith("history.db"))
+    assert b"[secret SHOP_API_KEY]" in log and b"swordfish-and-more" not in log
+    # An answer that reached the output limit goes on, as one turn.
+    term.say("tell it in two parts")
+    term.until("The first half")
+    term.until("cut at the output limit; going on")
+    term.until("and the second.")
+    term.until("› ")
+    assert "Go on exactly" not in term.seen
+    term.say("/undo")
+    term.until("› ")
+    term.say("mine is swordfish-and-more")
+    term.until("heard: mine is swordfish-and-more")
+    term.until("› ")
+    assert "two parts" not in json.dumps(Provider.asked[-1])
+
+    # A model whose limit is reached is not asked again until it ends, or a person picks it.
+    Provider.limited = ("m",)
+    term.say("who is there")
+    term.until("going on with fake/thinker")
+    term.until("heard: who is there")
+    term.until("› ")
+    before = len(Provider.asked)
+    term.say("and now")
+    said = term.until("heard: and now")
+    assert re.search(r"fake/m is out until [\w :]*\d\d:\d\d; answering with fake/thinker", said), said
+    term.until("› ")
+    assert [a["model"] for a in Provider.asked[before:]] == ["thinker"]
+    Provider.limited = ()
+    term.say("/models fake/m")
+    term.until("› ")
+    term.say("back again")
+    term.until("heard: back again")
+    assert Provider.asked[-1]["model"] == "m"
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+
+    # With the setting, a turn waits when no model is left, and Escape ends that.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"failover"', '"limits": {"wait_for_reset": true}, "failover"'))
+    Provider.limited = ("m", "thinker")
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("wait for it\r")
+    row = term.until(re.compile(r"limit reached; goes on at [\w :]*\d\d:\d\d · \d+.*s · esc stops").search)
+    assert "every model failed" not in row, row
+    term.keys(ESC)
+    term.gone("esc stops")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
+    Provider.limited = ()
+    if WINDOWS:
+        return
+    ended(root)
+
+    # A turn that lasts holds the machine awake, until it ends or waits for the person,
+    # and the one that holds it ends with nodecode, however that ends.
+    programs, held = posixpath.join(root, "programs"), posixpath.join(root, "held")
+    os.mkdir(programs)
+    with open(posixpath.join(programs, "systemd-inhibit"), "w") as f:
+        f.write(f'#!/bin/sh\necho "took $*" >> {held}\nfor last; do :; done\n"$last"\necho gave >> {held}\n')
+    os.chmod(posixpath.join(programs, "systemd-inhibit"), 0o755)
+
+    def lines(count):
+        deadline = time.time() + 30
+        while True:
+            said = open(held).read().splitlines() if os.path.exists(held) else []
+            if len(said) >= count:
+                assert len(said) == count, said
+                return said
+            assert time.time() < deadline, said
+            time.sleep(0.05)
+
+    until = 'nc.sh("while [ ! -e %s ]; do sleep 0.1; done");'
+    term = Terminal(dict(env, PATH=programs + ":" + env["PATH"]), root)
+    term.until("› ")
+    term.say(evaluate((until % "one") + 'said, ok := nc.ask("Go on?", "yes", "no"); ' + until % "two"))
+    took = lines(1)[0]
+    assert took == "took --what=idle --who=Nodecode --why=a turn is running --mode=block cat", took
+    open(posixpath.join(root, "one"), "w").close()
+    term.until("? Go on?")
+    assert lines(2)[1] == "gave"
+    term.say("1")
+    assert lines(3)[2] == took
+    os.kill(organism(root), signal.SIGKILL)
+    assert lines(4)[3] == "gave"
+    open(posixpath.join(root, "two"), "w").close()
+    with open(config, "w") as f:
+        f.write(text.replace('"general": {', '"general": {"stay_awake": false, '))
+    term.say("/new")
+    term.until("› ")
+    term.say(evaluate('nc.sh("sleep 7"); nc.print("rested")'))
+    term.until("heard: rested")
+    assert len(lines(4)) == 4
+    term.say("/quit")
     term.tty.wait()
 
 
@@ -8686,7 +8842,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

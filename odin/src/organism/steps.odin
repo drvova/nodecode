@@ -68,9 +68,13 @@ did :: proc(e: ^Eval, step: Step) {
 		delete(step.diff)
 		return
 	}
-	step := step
-	step.what = strings.clone(cut(step.what, DIFF_COLUMNS))
-	append(&seat.steps, step)
+	kept := step
+	shown := hidden(step.what)
+	kept.what = strings.clone(cut(shown, DIFF_COLUMNS))
+	if raw_data(shown) != raw_data(step.what) {
+		delete(shown)
+	}
+	append(&seat.steps, kept)
 }
 
 @(private)
@@ -82,6 +86,19 @@ did_run :: proc(e: ^Eval, command: string, exit_code: int, took: time.Duration) 
 @(private)
 did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 	diff, added, removed := line_diff(old, new)
+	before, after := hidden(old), hidden(new)
+	if raw_data(before) != raw_data(old) || raw_data(after) != raw_data(new) {
+		delete(diff)
+		diff, _, _ = line_diff(before, after)
+	}
+	defer {
+		if raw_data(before) != raw_data(old) {
+			delete(before)
+		}
+		if raw_data(after) != raw_data(new) {
+			delete(after)
+		}
+	}
 	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff})
 }
 

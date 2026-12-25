@@ -92,6 +92,7 @@ open :: proc(s: ^Server) -> (problem: string) {
 	sys.keep(s.listener)
 	delete(s.token)
 	s.token = strings.clone(token)
+	home.note_secret("the web page's token", token)
 	sync.atomic_store(&s.on, true)
 	s.taker = thread.create_and_start_with_poly_data(s, take, runtime.default_context())
 	return ""

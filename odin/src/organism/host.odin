@@ -61,14 +61,16 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			if r.ending != .Not_Started {
 				did_run(e, command, r.exit_code, time.tick_since(began))
 			}
-			output := r.output
 			if c.path != "" {
 				if !r.spilled {
 					os.remove(c.path)
 					c.path = ""
+				} else if !hide_spilled(c.path, &r) {
+					c.path = ""
 				}
 				sweep_outputs(e.seat.organism.outputs)
 			}
+			output := r.output
 			if r.cut > 0 {
 				output = fmt.aprintf("%s\n%s\n%s", r.output, cut_mark(r.cut, c.path), r.tail)
 				delete(r.output)
@@ -117,6 +119,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			} else if what := no_file(target); what != "" {
 				failed(e, "%s cannot be written: it is %s", path, what)
 			}
+			if why := smuggled(text); why != "" {
+				failed(e, "%s", why)
+			}
 			if slash := strings.last_index_byte(target, '/'); slash > 0 && !os.is_directory(target[:slash]) {
 				if err := sys.make_folders(target[:slash]); err != nil {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
@@ -150,6 +155,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			}
 			text := string(data)
 			edited, line, but_for, missed := replaced(text, old, new)
+			if why := smuggled(new, old) if missed == "" || strings.contains(text, old) else smuggled(old); why != "" {
+				failed(e, "%s", why)
+			}
 			if missed != "" {
 				failed(e, "edit %s: %s", path, missed)
 			}

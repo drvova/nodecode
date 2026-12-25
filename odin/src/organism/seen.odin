@@ -108,7 +108,7 @@ changed_unseen :: proc(e: ^Eval, path, target, now: string) -> (why: string) {
 	diff: string
 	added, removed: int
 	if known && len(now) <= SEEN_TEXT {
-		diff, added, removed = line_diff(before, now, CHANGED_LINES)
+		diff, added, removed = line_diff(hidden(before), hidden(now), CHANGED_LINES)
 	}
 	defer delete(diff)
 	if diff == "" {
