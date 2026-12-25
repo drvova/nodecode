@@ -2,6 +2,7 @@ package tui
 
 import "../client"
 import "core:fmt"
+import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
 
@@ -215,6 +216,41 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	testing.expect_value(t, tr.rows[1].result, "1")
 	tr.developer = true
 	testing.expect(t, strings.contains(lines(&tr, false), "two()"))
+}
+
+@(test)
+comments_on_changes_name_their_lines :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	row :: proc(kind: Row_Kind, text: string, steps: ..Step) -> ^Row {
+		made := new(Row)
+		made.kind = kind
+		strings.write_string(&made.text, text)
+		append(&made.steps, ..steps)
+		return made
+	}
+	v: Review
+	defer virtual.arena_destroy(&v.memory)
+	read_review(&v, {
+		row(.User, "first"),
+		row(.Call, "", Step{kind = .Created, what = "b.odin", added = 90, diff = "@@ -1 +1 @@\n+one\n"}),
+		row(.User, "second"),
+		row(.Call, "", Step{kind = .Read, what = "c.odin"}, Step{kind = .Edited, what = "a.odin", added = 1, removed = 1, diff = "@@ -7 +7 @@\n six\n-\told\n+\tnew\n"}),
+	})
+	testing.expect_value(t, len(v.files), 2)
+	testing.expect_value(t, tally(&v, false), Tally{files = 1, added = 1, removed = 1})
+	testing.expect_value(t, tally(&v, true), Tally{files = 2, added = 91, removed = 1})
+	// What the log did not keep is owned up to.
+	testing.expect(t, strings.has_prefix(v.lines[3].text, "89 more changed lines"))
+	// The last turn is what is in view first, and its headings are passed over.
+	testing.expect(t, stand_on_line(&v, 0, 1) && v.lines[v.chosen].kind == .File && v.lines[v.chosen].file == 1)
+	testing.expect_value(t, review_draft(&v), "")
+	for &line in v.lines {
+		if line.code.sign == '-' {
+			line.note = "keep this"
+		}
+	}
+	v.lines[0].note = "split it"
+	testing.expect_value(t, review_draft(&v), "My comments on your changes:\n- b.odin: split it\n- a.odin:8 (removed) `old`: keep this")
 }
 
 @(test)

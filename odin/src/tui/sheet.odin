@@ -4,8 +4,8 @@ import "core:mem/virtual"
 import "core:strings"
 
 // A sheet is a dialog that stands over the whole screen, in a box of its own
-// with the rest dimmed behind it: /generations and /settings. Typing searches
-// it. What it shows is its own, in one arena that goes with it.
+// with the rest dimmed behind it: /generations, /settings and /review. Typing
+// searches the first two. What it shows is its own, in one arena that goes with it.
 
 @(private)
 Sheet :: struct {
@@ -16,7 +16,7 @@ Sheet :: struct {
 
 @(private)
 is_sheet :: proc(kind: Dialog_Kind) -> bool {
-	return kind == .Generations || kind == .Settings
+	return kind == .Generations || kind == .Settings || kind == .Review
 }
 
 // Box is the rows between a sheet's edges, and what of them words stand in.
@@ -155,6 +155,8 @@ search_key :: proc(app: ^App, key: Key, space: bool) -> (took: bool) {
 sheet_key :: proc(app: ^App, key: Key) {
 	if is(&app.keys, key, .Toggle_Dialog_Fullscreen) {
 		app.dialog.full = !app.dialog.full
+	} else if app.dialog.kind == .Review {
+		review_key(app, key)
 	} else if app.dialog.kind == .Generations {
 		selves_key(app, key)
 	} else {
@@ -164,7 +166,9 @@ sheet_key :: proc(app: ^App, key: Key) {
 
 @(private)
 draw_sheet :: proc(app: ^App) {
-	if app.dialog.kind == .Generations {
+	if app.dialog.kind == .Review {
+		draw_review(app)
+	} else if app.dialog.kind == .Generations {
 		draw_selves(app)
 	} else {
 		draw_settings(app)
@@ -176,6 +180,12 @@ draw_sheet :: proc(app: ^App) {
 sheet_type :: proc(app: ^App, text: string) {
 	if app.dialog.kind == .Settings && app.dialog.settings.editing {
 		insert(&app.dialog.settings.field, text)
+		return
+	}
+	if app.dialog.kind == .Review {
+		if app.dialog.review.writing {
+			insert(&app.dialog.look, one_line(text))
+		}
 		return
 	}
 	insert(&app.dialog.look, text)
@@ -195,7 +205,9 @@ sheet_searched :: proc(app: ^App) {
 
 @(private)
 sheet_wheel :: proc(app: ^App, by: int) {
-	if app.dialog.kind == .Generations {
+	if app.dialog.kind == .Review {
+		review_move(app, by)
+	} else if app.dialog.kind == .Generations {
 		selves_move(app, by)
 	} else {
 		settings_move(app, by)

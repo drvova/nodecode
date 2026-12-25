@@ -1353,6 +1353,9 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	} else if app.dialog.kind == .Generations {
 		selves_click(app, r)
 		return
+	} else if app.dialog.kind == .Review {
+		review_click(app, r)
+		return
 	}
 	switch r.target {
 	case .Suggestion:
@@ -1408,6 +1411,9 @@ open_row :: proc(app: ^App, at: int) {
 		row := part.row
 		if part.fold {
 			row.unfolded = !row.unfolded
+		} else if row != nil && row.kind == .Closed && row.changed > 0 {
+			open_review(app)
+			return
 		} else if row != nil && (row.kind == .Call || row.kind == .Thought) {
 			row.detail = .Usual if row.detail == .Whole else .Whole
 		} else {

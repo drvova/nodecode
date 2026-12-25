@@ -269,6 +269,16 @@ wrong, and the files its turns changed. It reads the log and wakes no session. T
 preview stands beside the list from 100 columns on. The list is read again every
 two seconds while something in it is at work.
 
+**Review.** `/review`, Alt+R or a click on what a turn says it changed opens a
+sheet of the changes the host recorded, by file and in the order they were made:
+those of the last turn that made any, or of the whole session. It is not the
+files as they are now: what a shell command or an editor changed is not in it. A
+comment on a line or a file goes to the composer when the sheet closes, with the
+line's number and text.
+
+The terminal's title is the session's, after `●` while a turn runs and `?` while a
+question waits.
+
 Ctrl+P opens one menu of commands, sessions, models and themes. A name that
 begins with what is typed comes first.
 

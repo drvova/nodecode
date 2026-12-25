@@ -1,6 +1,7 @@
 package tui
 
 import "core:strings"
+import "core:unicode"
 
 Span :: struct {
 	text:  string,
@@ -199,4 +200,21 @@ uncolored :: proc(text: string) -> string {
 @(private)
 resize_to :: proc(b: ^strings.Builder, length: int) {
 	resize_dynamic_array(&b.buf, length)
+}
+
+// one_line is a text on one line, without a sign that a terminal obeys.
+@(private)
+one_line :: proc(text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for word in strings.fields(uncolored(text), context.temp_allocator) {
+		if strings.builder_len(b) > 0 {
+			strings.write_byte(&b, ' ')
+		}
+		for r in word {
+			if !unicode.is_control(r) {
+				strings.write_rune(&b, r)
+			}
+		}
+	}
+	return strings.to_string(b)
 }

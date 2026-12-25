@@ -166,6 +166,8 @@ App :: struct {
 	toast_bad:       bool,
 	toast_until:     time.Tick,
 	// A failure, or more than a line: it stays until Escape or the next prompt.
+	// What the terminal's own title was last said to be.
+	said_title:      string,
 	toast_held:      bool,
 	escaped:         time.Tick,
 	quit:            bool,
@@ -247,6 +249,7 @@ loop :: proc(app: ^App) {
 		if (dirty && since >= FRAME) || (app.busy && since >= SPIN) {
 			draw(app)
 			write(flush(&app.screen))
+			say_title(app)
 			strings.builder_reset(&app.screen.out)
 			drawn, dirty = now, false
 			since = 0
@@ -877,6 +880,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
+	{text = "/review", about = "Read what this session changed, and comment on its lines"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
 	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
@@ -893,7 +897,7 @@ ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", 
 // The commands in the order they are looked for; the others follow by name.
 @(private)
 place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
 	for known, i in ORDER {
 		if known == command {
 			return i
@@ -908,7 +912,7 @@ key_of :: proc(app: ^App, command: string) -> string {
 	KEYED := [?]struct {
 		command: string,
 		action:  Action,
-	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
+	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/review", .Review}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
 	for keyed in KEYED {
 		if keys := app.keys.actions[keyed.action]; keyed.command == command && len(keys) > 0 {
 			return titled(chord_of(keys[0]))
@@ -959,6 +963,9 @@ line :: proc(app: ^App, text: string) {
 		close_dialog(app)
 		app.dialog.kind = .Local
 		app.dialog.local = run_local(argv[:], app.folder, text[1:])
+		return
+	case "review":
+		open_review(app)
 		return
 	case "questions":
 		open_dialog(app, .Question)
@@ -1264,6 +1271,8 @@ on_key :: proc(app: ^App, key: Key) {
 		write_outside(app)
 	case is(k, key, .Find):
 		open_dialog(app, .Find)
+	case is(k, key, .Review):
+		open_review(app)
 	case is(k, key, .Previous_Prompt):
 		to_prompt(app, -1)
 	case is(k, key, .Next_Prompt):

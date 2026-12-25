@@ -54,6 +54,8 @@ Row :: struct {
 	// When the log has it begun.
 	at:           time.Time,
 	took:         time.Duration,
+	// Closed: how many files the turn changed.
+	changed:      int,
 	detail:       Detail,
 	// Whether the work of the turn this row begins is listed.
 	unfolded:     bool,
@@ -213,8 +215,9 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			row.clock = clock_of(event.at)
 			row.took = turn_took(t, event)
 		} else if took := turn_took(t, event); took > 0 {
+			changed := files_changed(t, event.turn)
 			row := add(t, .Closed, event.turn, t.answered)
-			row.took = took
+			row.took, row.changed = took, changed
 		}
 	case .Note:
 		add(t, .Note, event.turn, event.text)
@@ -230,6 +233,22 @@ turn_took :: proc(t: ^Transcript, event: client.Event) -> time.Duration {
 		}
 	}
 	return 0
+}
+
+@(private)
+files_changed :: proc(t: ^Transcript, turn: string) -> int {
+	paths := make([dynamic]string, context.temp_allocator)
+	for row in t.rows {
+		if row.kind != .Call || row.turn != turn {
+			continue
+		}
+		for step in row.steps {
+			if (step.kind == .Edited || step.kind == .Created) && !slice.contains(paths[:], step.what) {
+				append(&paths, step.what)
+			}
+		}
+	}
+	return len(paths)
 }
 
 // settle puts what the log has of an answer in place of what was streamed of it.
@@ -424,7 +443,12 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		}
 		append(&lines, Line{spans = with(one(" ×  ", p[.Danger]), {strings.to_string(b), p[.Muted]})})
 	case .Closed:
-		append(&lines, Line{spans = one(fmt.aprintf(" ◇ %s%s%s", text, " · " if text != "" else "", span_of(row.took)), p[.Muted])})
+		spans := one(fmt.aprintf(" ◇ %s%s%s", text, " · " if text != "" else "", span_of(row.took)), p[.Muted])
+		if row.changed > 0 {
+			spans = with(spans, {fmt.aprintf(" · %d file%s changed ", row.changed, "" if row.changed == 1 else "s"), p[.Muted]})
+			spans = with(spans, {"/review", p[.Link]})
+		}
+		append(&lines, Line{spans = spans})
 	}
 	row.lines = lines[:]
 }

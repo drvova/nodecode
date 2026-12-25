@@ -59,6 +59,7 @@ write_outside :: proc(app: ^App) {
 		return
 	}
 	resize(&app.screen, app.screen.width, app.screen.height)
+	keep(&app.said_title, "")
 
 	data, unread := os.read_entire_file(path, context.temp_allocator)
 	text, _ := strings.replace_all(string(data), "\r\n", "\n", context.temp_allocator)

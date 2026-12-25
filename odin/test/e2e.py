@@ -420,6 +420,21 @@ def screen(run, env, root):
     term.gone("1 running")
     assert "three" not in json.dumps([m for m in Provider.asked[-1]["messages"] if m["role"] == "tool"])
 
+    # The changes are read in a sheet, and a comment on a line goes to the composer.
+    term.until("1 file changed /review")
+    term.keys("\x1br")
+    term.until("Last turn  1")
+    term.keys(DOWN, DOWN, "\r")
+    term.until("Comment on made.txt:2")
+    term.keys("say why\r")
+    term.until("✎  say why")
+    term.keys(ESC)
+    term.until("- made.txt:2 `two`: say why")
+    term.keys("\x03")
+    term.gone("say why")
+    # The terminal's tab told that it was at work.
+    assert "\x1b]2;● " in term.raw and term.raw.rfind("\x1b]2;● ") < term.raw.rfind("· nodecode"), term.raw[-300:]
+
     # One menu has the commands, the sessions, the models and the themes.
     term.keys("\x10")
     term.until("/help")

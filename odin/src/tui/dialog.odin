@@ -40,6 +40,7 @@ Dialog_Kind :: enum {
 	// Sheets, over the whole screen: see sheet.odin.
 	Generations,
 	Settings,
+	Review,
 	// What a command answered, where that is more than a line.
 	Answer,
 	// What the organism asks the person. Its look is not typed in: a number chooses.
@@ -88,6 +89,7 @@ Dialog :: struct {
 	preview: Preview,
 	selves:  ^Selves,
 	settings: ^Settings,
+	review:  ^Review,
 	// Models, Themes: the setting it picks for, and goes back to. Without one
 	// they are the session's and the shell's.
 	back:    string,
@@ -130,6 +132,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.Usage    = {"Usage", "", "open session", false, ""},
 	.Generations = {},
 	.Settings = {},
+	.Review   = {},
 	.Answer   = {"Answer", "Search", "copy", false, ""},
 	.Question = {"", "", "answer", false, ""},
 	.Local    = {},
@@ -362,6 +365,9 @@ close_dialog :: proc(app: ^App) {
 	}
 	if d.settings != nil {
 		close_settings(d.settings)
+	}
+	if d.review != nil {
+		close_review(app)
 	}
 	clear_items(d)
 	empty(&d.look)

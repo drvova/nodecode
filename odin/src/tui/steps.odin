@@ -202,58 +202,86 @@ lay_steps :: proc(row: ^Row, p: ^Palette, lines: ^[dynamic]Line, width: int, who
 	}
 }
 
-// lay_diff numbers a diff's lines and marks what differs in those that took
-// another's place. Its form is organism.line_diff's.
+// Diff_Line is a line of a diff: the one it was or is now, and which of its
+// bytes the line it changed places with has not.
 @(private)
-lay_diff :: proc(diff: string, p: ^Palette, lines: ^[dynamic]Line, width, most: int) {
+Diff_Line :: struct {
+	// 0 is where lines between were left out.
+	sign:     u8,
+	number:   int,
+	text:     string,
+	from, to: int,
+}
+
+// diff_lines reads what organism.line_diff wrote. The texts point into it.
+@(private)
+diff_lines :: proc(diff: string) -> []Diff_Line {
 	if diff == "" {
-		return
+		return nil
 	}
 	texts := strings.split(strings.trim_suffix(diff, "\n"), "\n", context.temp_allocator)
+	lines := make([dynamic]Diff_Line, 0, len(texts), context.temp_allocator)
 	left, right := 0, 0
-	shown := 0
 	for text, i in texts {
 		if strings.has_prefix(text, "@@ ") {
 			fields := strings.fields(text, context.temp_allocator)
 			left, _ = strconv.parse_int(strings.trim_prefix(fields[1], "-"), 10)
 			right, _ = strconv.parse_int(strings.trim_prefix(fields[2], "+"), 10)
-			if i > 0 && shown < most {
-				append(lines, Line{spans = one("      ⋮", {fg = p[.Muted].fg, bg = p[.Card].bg}), bg = p[.Card].bg})
+			if i > 0 {
+				append(&lines, Diff_Line{})
 			}
 			continue
 		}
-		sign := text[0]
-		number := left if sign == '-' else right
-		left += int(sign != '+')
-		right += int(sign != '-')
-		shown += 1
-		if shown > most {
-			continue
-		}
-		ground, word := p[.Card], p[.Card]
-		mark := Style{fg = p[.Muted].fg}
-		switch sign {
-		case '+':
-			ground, word, mark.fg = p[.Card_Added], p[.Word_Added], p[.Added].fg
-		case '-':
-			ground, word, mark.fg = p[.Card_Removed], p[.Word_Removed], p[.Removed].fg
-		}
-		mark.bg = ground.bg
-		quiet := Style{fg = p[.Muted].fg, bg = ground.bg}
-		first := with(one(fmt.aprintf(" %5d ", number), quiet), {fmt.aprintf("%s ", "−" if sign == '-' else text[:1]), mark})
-		rest := one(strings.repeat(" ", spans_width(first)), ground)
-		body := make([]Span, 3)
-		from, to := differs(texts, i)
-		body[0], body[1], body[2] = {tabs(text[1:][:from], 4), ground}, {tabs(text[1:][from:to], 4), word}, {tabs(text[1:][to:], 4), ground}
-		for line in wrap(body, width - 1, first, rest) {
-			made := line
-			made.bg, made.gutter = ground.bg, spans_width(first)
-			append(lines, made)
+		made := Diff_Line{sign = text[0], number = left if text[0] == '-' else right, text = text[1:]}
+		left += int(made.sign != '+')
+		right += int(made.sign != '-')
+		made.from, made.to = differs(texts, i)
+		append(&lines, made)
+	}
+	return lines[:]
+}
+
+@(private)
+lay_diff :: proc(diff: string, p: ^Palette, lines: ^[dynamic]Line, width, most: int) {
+	shown := 0
+	for line in diff_lines(diff) {
+		shown += int(line.sign != 0)
+		if shown < most || shown == most && line.sign != 0 {
+			append(lines, ..lay_diff_line(line, p, width))
 		}
 	}
 	if shown > most {
 		append(lines, Line{spans = one(fmt.aprintf("       +%d lines (click to expand)", shown - most), {fg = p[.Muted].fg, bg = p[.Card].bg}), bg = p[.Card].bg})
 	}
+}
+
+// lay_diff_line numbers a line and marks what changed in it.
+@(private)
+lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int) -> []Line {
+	if line.sign == 0 {
+		made := make([]Line, 1)
+		made[0] = {spans = one("      ⋮", {fg = p[.Muted].fg, bg = p[.Card].bg}), bg = p[.Card].bg}
+		return made
+	}
+	ground, word := p[.Card], p[.Card]
+	mark := Style{fg = p[.Muted].fg}
+	switch line.sign {
+	case '+':
+		ground, word, mark.fg = p[.Card_Added], p[.Word_Added], p[.Added].fg
+	case '-':
+		ground, word, mark.fg = p[.Card_Removed], p[.Word_Removed], p[.Removed].fg
+	}
+	mark.bg = ground.bg
+	quiet := Style{fg = p[.Muted].fg, bg = ground.bg}
+	first := with(one(fmt.aprintf(" %5d ", line.number), quiet), {"− " if line.sign == '-' else "+ " if line.sign == '+' else "  ", mark})
+	rest := one(strings.repeat(" ", spans_width(first)), ground)
+	body := make([]Span, 3)
+	body[0], body[1], body[2] = {tabs(line.text[:line.from], 4), ground}, {tabs(line.text[line.from:line.to], 4), word}, {tabs(line.text[line.to:], 4), ground}
+	made := wrap(body, width - 1, first, rest)
+	for &row in made {
+		row.bg, row.gutter = ground.bg, spans_width(first)
+	}
+	return made
 }
 
 // differs is which bytes of a diff's line are not in the one it took the place
