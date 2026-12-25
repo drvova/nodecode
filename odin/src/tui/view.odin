@@ -547,7 +547,7 @@ draw_landmarks :: proc(app: ^App, placed: []Placed, x, y, height, total, thumb, 
 		}
 	}
 	SIGNS := [Landmark]string{.None = "", .Prompt = "›", .Change = "±", .Failure = "!"}
-	tones := [Landmark]Tone{.None = .Muted, .Prompt = .Chrome, .Change = .Success, .Failure = .Danger}
+	tones := [Landmark]Tone{.None = .Muted, .Prompt = .Chrome, .Change = .Added, .Failure = .Danger}
 	for mark, row in shown {
 		if mark == .None {
 			continue
