@@ -46,25 +46,27 @@ test_which_turns_count :: proc(t: ^testing.T) {
 	ran, quiet := cell.Turn{stage = .Completed, calls = calls}, cell.Turn{stage = .Completed}
 	woken := cell.Turn{stage = .Completed, wake = true, calls = calls}
 	Case :: struct {
-		turn:                  cell.Turn,
-		by, reflect, switched: string,
-		counts:                bool,
+		turn:     cell.Turn,
+		by:       string,
+		reflect:  Reflect,
+		switched: string,
+		counts:   bool,
 	}
 	for c in ([]Case {
-			{ran, "", "tools", "", true},
-			{quiet, "", "tools", "", false},
-			{quiet, "", "every", "", true},
-			{{stage = .Failed, reason = "p answered HTTP 500: x"}, "", "tools", "", true},
-			{{stage = .Failed, reason = "p answered HTTP 429: x"}, "", "every", "", false},
-			{{stage = .Cancelled}, "", "tools", "", true},
-			{ran, "", "off", "", false},
-			{ran, "", "off", "on", true},
-			{quiet, "", "off", "on", false},
-			{ran, "", "every", "off", false},
+			{ran, "", .Tools, "", true},
+			{quiet, "", .Tools, "", false},
+			{quiet, "", .Every, "", true},
+			{{stage = .Failed, reason = "p answered HTTP 500: x"}, "", .Tools, "", true},
+			{{stage = .Failed, reason = "p answered HTTP 429: x"}, "", .Every, "", false},
+			{{stage = .Cancelled}, "", .Tools, "", true},
+			{ran, "", .Off, "", false},
+			{ran, "", .Off, "on", true},
+			{quiet, "", .Off, "on", false},
+			{ran, "", .Every, "off", false},
 			// The operator typed in a session that a cell began, and there a wake is the cell's.
-			{ran, "team", "tools", "", true},
-			{woken, "team", "tools", "", false},
-			{woken, "", "tools", "", true},
+			{ran, "team", .Tools, "", true},
+			{woken, "team", .Tools, "", false},
+			{woken, "", .Tools, "", true},
 		}) {
 		why := passed_over(c.turn, {cell = c.by}, c.reflect, c.switched)
 		testing.expectf(t, (why == "") == c.counts, "%v: %q", c, why)
