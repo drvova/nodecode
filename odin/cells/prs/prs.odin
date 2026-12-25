@@ -164,7 +164,7 @@ prs_show :: proc(call: own.Prs_Show) -> cell.Answer {
 
 prs_rank :: proc(call: own.Prs_Rank) -> cell.Answer {
 	context.allocator = context.temp_allocator
-	repo, n, head, problem := meant(call.repo.? or_else "", call.number.? or_else 0)
+	repo, n, head, problem := meant(call.repo.? or_else "", call.number.? or_else 0, certain)
 	said: string
 	if problem == nil {
 		said, problem = rank(repo, n, call, head)
@@ -177,7 +177,7 @@ prs_prep :: proc(call: own.Prs_Prep) -> cell.Answer {
 	if by := begun_by(nc.session()); by != "" {
 		return cell.wrong("prep runs a stranger's code, so it is the operator's: this session was begun by the cell %s, and nobody looks on", by)
 	}
-	repo, problem := named(call.repo.? or_else "")
+	repo, problem := certain(call.repo.? or_else "")
 	said: string
 	if problem == nil {
 		said, problem = prepared(repo, call.number)
@@ -208,9 +208,9 @@ placed :: proc(repo: string, n: int) -> (its_repo: string, its_n: int, head: str
 }
 
 // meant is the pull request that a call is about.
-meant :: proc(given: string, number: int) -> (repo: string, n: int, head: string, problem: Problem) {
+meant :: proc(given: string, number: int, name := named) -> (repo: string, n: int, head: string, problem: Problem) {
 	repo, n, head = placed(given, number) or_return
-	repo = named(repo) or_return
+	repo = name(repo) or_return
 	if n == 0 {
 		problem = "it needs the number of a pull request"
 	}
@@ -230,6 +230,19 @@ named :: proc(given: string) -> (repo: string, problem: Problem) {
 		return "", fmt.tprintf("a repository is owner/name, not %q", repo)
 	}
 	return
+}
+
+// certain is `named` for what writes or runs a stranger's code: it does not guess
+// between the folder's repository and one that is watched.
+certain :: proc(given: string) -> (repo: string, problem: Problem) {
+	repos := own.settings().repos
+	if given == "" && len(repos) > 0 {
+		its := folder_repo(cell.session().folder)
+		if its != "" && (len(repos) > 1 || !strings.equal_fold(repos[0], its)) {
+			return "", fmt.tprintf("name the repository, owner/name: %s is this folder's, and watched are %s", its, strings.join(repos, ", "))
+		}
+	}
+	return named(given)
 }
 
 // only_repo is the one that is watched, for who names none.
@@ -302,7 +315,7 @@ command_prs :: proc(args: string) -> cell.Answer {
 		if !is_number || n < 1 || len(words) > 3 {
 			return "/prs prep N [owner/name]"
 		}
-		repo, problem := named(words[2] if len(words) > 2 else "")
+		repo, problem := certain(words[2] if len(words) > 2 else "")
 		if problem == nil {
 			problem = prepare(repo, n, tell = true)
 		}

@@ -3948,6 +3948,16 @@ def pulls(run, env, root):
     term.until("heard: ")
     told = [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"][-1]
     assert "issue a/b#3" in told and "facts to weigh" in told, told
+    # What writes, or runs a stranger's code, does not guess between it and one that is watched.
+    settings(root, prs={"repos": ["a/c"]})
+    posts = len([1 for how, *_ in Forge.came if how == "POST"])
+    for call in ({"action": "rank", "number": 5, "rank": "p2", "review": "fine"}, {"action": "prep", "number": 5}):
+        term.say("call prs: " + json.dumps(call))
+        term.until("heard: ")
+        term.until("› ")
+        told = [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"][-1]
+        assert "name the repository, owner/name: a/b is this folder's, and watched are a/c" in told, told
+    assert len([1 for how, *_ in Forge.came if how == "POST"]) == posts
     settings(root, prs={"repos": []})
     elsewhere = Terminal(env, posixpath.join(root, ".nodecode"))
     elsewhere.until("› ")
@@ -3965,6 +3975,20 @@ def pulls(run, env, root):
         f.write("x")
     tell("/prs green", "changes here that are not committed")
     os.remove(posixpath.join(work, "new.txt"))
+    # The person's index is theirs to write, and their hooks hear of nothing.
+    seen, hook = posixpath.join(root, "seen"), posixpath.join(work, ".git/hooks/post-index-change")
+    with open(posixpath.join(work, "kept.txt"), "w") as f:
+        f.write("x")
+    git("add", "-A")
+    git("commit", "-q", "-m", "kept")
+    with open(hook, "w") as f:
+        f.write(f"#!/bin/sh\n: >'{seen}'\n")
+    os.chmod(hook, 0o755)
+    os.utime(posixpath.join(work, "kept.txt"), (1, 1))
+    tell("/prs green", "fix is at another commit on origin than here")
+    assert not os.path.exists(seen)
+    os.remove(hook)
+    git("push", "-q", "origin", "fix")
     git("checkout", "-q", "main")
     tell("/prs green", "main is the default branch of a/b")
     git("checkout", "-q", "--detach")

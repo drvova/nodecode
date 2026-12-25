@@ -552,12 +552,14 @@ They do not find the token in their environment.
 
 **One at a time** (`here.odin`, `read.odin`) is for the session's own folder. Its
 remote `origin` names the repository, if it is on the host that `api` speaks for, and it
-goes before one that is watched wherever none is given. `/prs N` and `show` read an issue
-or a pull request there without a token, and at most 100 comments, the newest first.
-What the model gets is without control characters, behind the same fence, and says what
-was left out. `show` with `file` has one file's diff. `/prs answer` asks the GraphQL API,
-as REST does not say which threads are resolved, and leaves out a thread that ends with
-one's own word. All requests of a command are to be done within its 30 seconds.
+goes before one that is watched wherever none is given. Only `rank` and `prep`, which
+write or run a stranger's code, want a name where another than the folder's is watched.
+Looking at the checkout does not write its index. `/prs N` and `show` read an issue or a
+pull request there without a token, and at most 100 comments, the newest first. What the
+model gets is without control characters, behind the same fence, and says what was left
+out. `show` with `file` has one file's diff. `/prs answer` asks the GraphQL API, as REST
+does not say which threads are resolved, and leaves out a thread that ends with one's own
+word. All requests of a command are to be done within its 30 seconds.
 
 **`/prs green`** (`green.odin`) waits on the cell's own thread: it asks GitHub every 30
 seconds, after ten minutes every minute, and no model works meanwhile. Checks may take 2

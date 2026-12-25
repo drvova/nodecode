@@ -246,7 +246,8 @@ environment :: proc(for_git := false) -> []string {
 	if !for_git {
 		return left[:]
 	}
-	append(&left, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	// Looking at the person's own checkout writes nothing there.
+	append(&left, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	host := strings.trim_right(s.clones_from, "/")
 	if token != "" && strings.has_prefix(host, "http") {
 		login := fmt.tprintf("x-access-token:%s", token)
