@@ -6,6 +6,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import "nodecode:nc"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // Spec is one member of the servers setting. A value of env or headers is kept
@@ -228,10 +229,7 @@ resolved :: proc(text, where_: string, one_line := true, look := true) -> (value
 			if !look {
 				continue
 			}
-			if strings.has_prefix(path, "~/") {
-				path = fmt.tprintf("%s%s", own_home(), path[1:])
-			}
-			data, err := os.read_entire_file(path, context.allocator)
+			data, err := os.read_entire_file(sys.from_home(path), context.allocator)
 			if err != nil {
 				return "", fmt.aprintf("%s: ${{%s}} cannot be read: %v", where_, name, err)
 			}
@@ -280,12 +278,6 @@ is_variable :: proc(name: string) -> bool {
 		}
 	}
 	return name != ""
-}
-
-@(private = "file")
-own_home :: proc() -> string {
-	home := os.get_env("HOME", context.temp_allocator)
-	return home if home != "" else os.get_env("USERPROFILE", context.temp_allocator)
 }
 
 // child_environment is all that a server's program gets: of nodecode's own

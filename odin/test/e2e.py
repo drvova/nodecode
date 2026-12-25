@@ -5958,7 +5958,7 @@ def mcp(run, env, root):
     tell("/mcp restart local", "ready, 4 tools, stand-in 7")
     tell("/mcp restart web", "ready, 1 tool, web")
     tell("/mcp", "timeout_ms must be")
-    tell("/mcp none", "/mcp on, off")
+    tell("/mcp none", "there is no /mcp none")
     tell("/mcp restart none", "there is no program surely-no-such-program")
     tell("/mcp tools local", "say-back(text*) Says it back.")
     ask(action="list", server="local")

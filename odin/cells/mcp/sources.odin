@@ -1,6 +1,5 @@
 package mcp
 
-import own "declared:mcp"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -46,7 +45,7 @@ Asking :: struct {
 	project: string,
 	// What a person is there to be told of.
 	attended: bool,
-	settings: own.Settings,
+	settings: Settings,
 	news:     [dynamic]News,
 }
 
