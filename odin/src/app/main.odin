@@ -9,7 +9,6 @@ import "../commands"
 import "../gateway"
 import "../history"
 import "../home"
-import "../organism"
 import "../programs"
 import "../profiles"
 import "../release"
@@ -59,7 +58,7 @@ WORDS := #partial [commands.Name]proc(l: ^Launch) {
 	},
 	.doctor      = proc(l: ^Launch) {
 		h, problem := home.open(root_of(l))
-		os.exit(0 if doctor(h, problem) else 1)
+		os.exit(0 if doctor({home = h, problem = problem}) else 1)
 	},
 	.layer       = ask_organism,
 	.forget      = ask_organism,
@@ -491,34 +490,4 @@ open_log :: proc(h: home.Home) -> ^store.Store {
 		quit(1, "%s. --ephemeral runs without it", problem)
 	}
 	return log
-}
-
-@(private)
-doctor :: proc(h: home.Home, problem: string) -> bool {
-	healthy := true
-	say :: proc(healthy: ^bool, ok: bool, what, detail: string) {
-		healthy^ &= ok
-		fmt.printfln("%s %-9s %s", "ok  " if ok else "FAIL", what, detail)
-	}
-	say(&healthy, problem == "", "home", problem if problem != "" else h.root)
-	at, settled := release.state(h)
-	say(&healthy, settled, "release", at)
-	git := programs.run({argv = {"git", "--version"}, timeout = 10 * time.Second})
-	say(&healthy, git.exit_code == 0, "git", strings.trim_space(git.output) if git.exit_code == 0 else "not found: the layer would have no history")
-	if problem != "" {
-		return false
-	}
-	body, warning, body_problem := organism.create(h.root)
-	say(&healthy, body_problem == "", "compiler", body_problem if body_problem != "" else body.compiler_version)
-	if body_problem == "" {
-		said := organism.eval(organism.sit(body, "/"), {run = `nc.print("evaluated")`})
-		say(&healthy, said == "evaluated\n", "eval", strings.trim_space(said))
-		say(&healthy, warning == "", "layer", warning if warning != "" else fmt.tprintf("%d kept", len(organism.definitions(body))))
-	}
-	p, provider_problem := home.chosen(h)
-	say(&healthy, provider_problem == "", "model", provider_problem if provider_problem != "" else fmt.tprintf("%s/%s at %s", p.id, p.model, p.endpoint))
-	if provider_problem == "" {
-		say(&healthy, p.key != "public", "key", "set" if p.key != "public" else fmt.tprintf("none found for %s", p.id))
-	}
-	return healthy
 }
