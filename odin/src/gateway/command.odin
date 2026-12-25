@@ -2,6 +2,7 @@ package gateway
 
 import "../engine"
 import "../history"
+import "../home"
 import "../http"
 import "../organism"
 import "../release"
@@ -126,6 +127,10 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = list_logins(peer.g, wire.str(command, "provider"))
 	case "save_login", "use_login", "drop_login":
 		answer = change_login(peer.g, kind, command)
+	case "reread_logins":
+		// Another program of the home's changed them, as `login` does.
+		home.keys_changed()
+		answer = accepted("logins", `"text":"signed in"`)
 	case "list_prompts":
 		answer = list_prompts(peer.g.log)
 	case "organism":

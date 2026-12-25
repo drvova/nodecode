@@ -428,7 +428,7 @@ instead; both go by themselves, as the settings and the log say. Whatever else i
 wrong with the settings is said before the screen opens, as without the screen.
 
 **Signing in.** `/login` lists nodecode.ai, whose sign-in gets the terminal until it is
-over, and every provider of models.dev that speaks one of the four dialects. Before
+over, and every provider that can be reached with a key (see below). Before
 anything is typed there are only those with a key and those most know. A key is asked
 for with what the provider's address needs beside it, shown as stars, and saved unless
 the provider answers 401 to it: other refusals say nothing certain. A provider can have
@@ -438,10 +438,31 @@ counts from each session's next turn, and Ctrl+X, twice, forgets one. Profiles s
 that file, and so the accounts. No key comes out of the gateway again, only names
 (`list_logins`, `save_login`, `use_login`, `drop_login`). A key is also read from the
 variables the catalog names, `HF_TOKEN` for `huggingface`, unless the config gives the
-provider an address of its own. For ten providers without an address in the catalog
-there is a table, `PLAIN_ADDRESSES`. Not there: subscriptions that sign in with a
-browser or a device code, and what has a protocol of its own (Bedrock, Vertex, Azure,
-Cursor, Devin and others).
+provider an address of its own. `openrouter` and `kilo` also make a key for whoever
+signs in on their page: Enter on the empty line, or `nodecode-odin login NAME`
+(`src/app/browser.odin`). Neither needs a program to be registered. The sign-ins that
+do, of Copilot, Codex, Grok and others, are not there: a program without a
+registration of its own would have to call itself another one.
+
+**Ways to a provider.** A model's own protocol and address in the catalog come before
+its provider's: many sellers have Claude behind one path and the rest behind another.
+What the catalog leaves out is in `KNOWN` (`src/home/known.odin`): addresses,
+the blanks in them, and how a call is allowed (`Way`, done in `src/home/pass.odin`).
+
+| Way | A call carries |
+|---|---|
+| `Bearer`, `Plain` | the key, as the protocol has it or always as a bearer |
+| `Azure`, `Cloudflare` | the key in the header those ask for |
+| `Aws` | a Bedrock key, or a signature (SigV4) made with a key pair from the environment or a profile of `~/.aws/credentials` |
+| `Vertex` | a Google token, traded for a service account's file or what `gcloud auth application-default login` left; or a key |
+| `Watsonx`, `Gitlab` | a token traded for the key, kept until it runs out |
+
+Bedrock's models are asked over Converse, whose events come in binary frames
+(`src/engine/converse.odin`). Providers the catalog does not have tell their models
+themselves (`src/home/listing.odin`), once a day. Not read: AWS single sign-on, roles
+and machine credentials, and Google's external accounts. No call to Bedrock, Vertex,
+Azure, watsonx or GitLab was made with a real account; signatures are checked against
+the vendors' own tools, and the rest against their documents.
 
 **Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
 how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at

@@ -51,6 +51,7 @@ logins_answer :: proc(h: home.Home, only, text: string) -> Answer {
 		wire.raw_member(&b, "models", fmt.tprint(l.models))
 		wire.str_member(&b, "from", l.from)
 		wire.str_member(&b, "page", l.page)
+		wire.raw_member(&b, "browser", "true" if l.browser else "false")
 		wire.raw_member(&b, "in_use", "true" if l.in_use else "false")
 		wire.str_member(&b, "key", l.key)
 		list(&b, "accounts", l.accounts)

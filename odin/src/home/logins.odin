@@ -28,6 +28,27 @@ Login :: struct {
 	page:       string,
 	// What its key is, when it is more than a word to copy.
 	key:        string,
+	// Whether it makes one for whoever signs in on its page.
+	browser:    bool,
+}
+
+// Page is how a provider's own page hands a key to this program.
+Page :: enum {
+	None,
+	// The person allows a code there, and the key is asked for until they did.
+	Code,
+	// The page leads back to this machine with a code to trade.
+	Return,
+}
+
+browser_page :: proc(id: string) -> Page {
+	switch id {
+	case "kilo":
+		return .Code
+	case "openrouter":
+		return .Return
+	}
+	return .None
 }
 
 // The account a key without a name is.
@@ -57,7 +78,7 @@ logins :: proc(home: Home, only := "") -> []Login {
 		if _, problem := dialect_of(id, entry, nil, sold_by); problem != "" {
 			continue
 		}
-		l := Login{id = strings.clone(id), name = strings.clone(id)}
+		l := Login{id = strings.clone(id), name = strings.clone(id), browser = browser_page(id) != .None}
 		if sold_by != nil {
 			if sold_by.name != "" {
 				l.name = strings.clone(sold_by.name)
@@ -146,6 +167,16 @@ blanks_of :: proc(address: string, allocator := context.allocator) -> []string {
 		}
 		rest = rest[open + length + 1:]
 	}
+}
+
+// free_name is one that no account of a provider goes by yet.
+free_name :: proc(home: Home, id: string) -> string {
+	names, _ := accounts_of(home, id)
+	name: string = UNNAMED
+	for n := 2; slice.contains(names, name); n += 1 {
+		name = fmt.tprintf("account %d", n)
+	}
+	return name
 }
 
 // Blank is one of them, filled in.

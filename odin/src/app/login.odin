@@ -187,10 +187,28 @@ first_chat_model :: proc(base, key: string) -> string {
 	return ""
 }
 
-// exchange is one request answered with a JSON object. unsent says that it
-// never reached the other end.
+// exchange is one request to nodecode.ai answered with a JSON object. unsent says
+// that it never reached the other end.
 @(private)
 exchange :: proc(method, url, bearer, body: string, limit: time.Duration) -> (reply: wire.Value, unsent: bool, problem: string) {
+	status: int
+	why: string
+	status, reply, why = asked(method, url, bearer, body, limit, &unsent)
+	switch {
+	case status == 0:
+		return nil, unsent, fmt.aprintf("nodecode.ai sign-in: %s", why)
+	case status != 200:
+		return nil, false, fmt.aprintf("nodecode.ai sign-in: %s (HTTP %d)", why if why != "" else "it refused the request", status)
+	case !wire.is_object(reply):
+		return nil, false, "nodecode.ai answered with something that is not a sign-in's reply"
+	}
+	return
+}
+
+// asked is one request with a JSON answer. A status of 0 is that there was none,
+// and why says the reason, as it does for a refusal that gives one.
+@(private)
+asked :: proc(method, url, bearer, body: string, limit: time.Duration, unsent: ^bool = nil) -> (status: int, reply: wire.Value, why: string) {
 	headers := make([dynamic]http.Header)
 	append(&headers, http.Header{"Accept", "application/json"}, http.Header{"User-Agent", "nodecode-odin"})
 	if body != "" {
@@ -209,16 +227,16 @@ exchange :: proc(method, url, bearer, body: string, limit: time.Duration) -> (re
 		},
 	})
 	if response.failure != .None {
-		return nil, response.failure == .Connect, fmt.aprintf("nodecode.ai sign-in: %s", response.detail)
+		if unsent != nil {
+			unsent^ = response.failure == .Connect
+		}
+		return 0, nil, response.detail
 	}
-	ok: bool
-	reply, ok = wire.parse(strings.to_string(said) if response.status == 200 else response.body)
-	if response.status != 200 {
-		why := wire.str(reply, "error")
-		return nil, false, fmt.aprintf("nodecode.ai sign-in: %s (HTTP %d)", plain(why) if why != "" else "it refused the request", response.status)
+	good := response.status >= 200 && response.status < 300
+	reply, _ = wire.parse(strings.to_string(said) if good else response.body)
+	why = wire.str(reply, "error")
+	if why == "" {
+		why = wire.str(reply, "error", "message")
 	}
-	if !ok || !wire.is_object(reply) {
-		return nil, false, "nodecode.ai answered with something that is not a sign-in's reply"
-	}
-	return
+	return response.status, reply, plain(why)
 }

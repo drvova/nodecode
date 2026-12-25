@@ -37,7 +37,8 @@ organism all the others share, and it ends with the last of them.
   rpc [ID] [--cursor N]   JSON lines, for programs; see ../docs/rpc.mdx
   mcp             a Model Context Protocol server on stdio
   acp             an Agent Client Protocol agent on stdio, for editors
-  login           sign in to nodecode.ai in a browser; it saves the key
+  login [NAME]    sign in to nodecode.ai in a browser, or to openrouter or kilo;
+                  it saves the key
   doctor          check the home, the compiler, git and the model's settings
   layer           list the definitions this home keeps
   forget NAME     take out a definition, a memory or a skill
@@ -138,14 +139,14 @@ main :: proc() {
 	case "--version":
 		fmt.println("nodecode-odin", VERSION)
 		return
-	case "forget", "resume", "rpc", "add", "rollback", "web":
+	case "forget", "resume", "rpc", "add", "rollback", "web", "login":
 		most = 1
 	case "cells":
 		most = 3 if len(rest) > 0 && rest[0] == "port" else 2
 	case "link", "channels":
 		// A code of the link is read aloud as two words.
 		most = 3
-	case "", "login", "doctor", "layer", "generations", "sessions", "serve", "mcp", "acp":
+	case "", "doctor", "layer", "generations", "sessions", "serve", "mcp", "acp":
 	case:
 		quit(2, "%q is not a command of the Odin port. nodecode-odin help lists them.", command)
 	}
@@ -189,7 +190,7 @@ main :: proc() {
 		quit(1, "%s", problem)
 	}
 	if command == "login" {
-		if problem = login(h); problem != "" {
+		if problem = login(h) if len(rest) == 0 else login_with_provider(h, rest[0]); problem != "" {
 			quit(1, "%s", problem)
 		}
 		return

@@ -5448,6 +5448,82 @@ def cell_asked_for(run, env, root):
     term.tty.wait()
 
 
+class Pages(Provider):
+    """A provider's sign-in: a code to allow, as kilo has it, and a way back with a code to trade, as openrouter has."""
+
+    polled = 0
+    challenge = None
+
+    def say(self, status, value):
+        self.refuse(status, json.dumps(value))
+
+    def do_GET(self):
+        if self.path == "/api/device-auth/codes/a%2Fb":
+            Pages.polled += 1
+            return self.say(200, {"status": "approved", "token": "from-code"}) if Pages.polled > 1 else self.say(202, {"status": "pending"})
+        self.say(200, {"data": []})
+
+    def do_POST(self):
+        if self.path == "/api/device-auth/codes":
+            self.rfile.read(int(self.headers["Content-Length"]))
+            return self.say(200, {"code": "a/b", "verificationUrl": "https://kilo.test/allow?code=1", "expiresIn": 600})
+        if self.path == "/api/v1/auth/keys":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            meant = base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+            good = body["code"] == "c/1" and meant == Pages.challenge
+            return self.say(200, {"key": "from-page"}) if good else self.say(403, {"error": {"message": "no such code"}})
+        super().do_POST()
+
+
+def browser_keys(run, env, root):
+    """The providers that make a key for whoever signs in on their page: by a code, and by coming back to this machine."""
+    server = Server(("127.0.0.1", 0), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{server.server_port}"
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"providers": {', '"providers": {' + "".join(f'"{name}": {{"sdk": "openai-completions", "base_url": "{at}{path}"}}, ' for name, path in (("kilo", "/api/gateway"), ("openrouter", "/api/v1")))))
+    env = {**env, "DISPLAY": "", "WAYLAND_DISPLAY": ""}
+
+    def auth():
+        with open(posixpath.join(root, ".nodecode/auth.json")) as f:
+            return json.load(f)
+
+    said = run("login", "fake")
+    assert said.returncode == 1 and "no sign-in in a browser" in said.stderr, said
+    said = run("login", "kilo")
+    assert said.returncode == 0 and "https://kilo.test/allow?code=1" in said.stdout, said
+    assert auth()["api_keys"]["kilo"] == {"key": "from-code", "account": "default"}, auth()
+
+    # From the dialog, on the line the key would be pasted into.
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("/login\r")
+    term.until("your account, in a browser")
+    term.keys("openrouter\r")
+    term.until("press Enter to sign in")
+    term.keys("\r")
+    # The command has the terminal, and no frame is drawn over what it says.
+    deadline = time.time() + 20
+    while b"Waiting (Ctrl" not in term.rest:
+        assert time.time() < deadline, term.rest
+        term.feed(0.2)
+    page = re.sub(r"\s|\x1b\[[\d;?]*[a-zA-Z]", "", term.rest.decode())
+    asked = urllib.parse.parse_qs(re.search(r"/auth\?(.*?S256)", page)[1])
+    Pages.challenge = asked["code_challenge"][0]
+    back = asked["callback_url"][0].replace("localhost", "127.0.0.1")
+    try:
+        urllib.request.urlopen(back.replace("callback", "favicon.ico"), timeout=10)
+        raise AssertionError("a page that is not the sign-in's was answered as if it were")
+    except urllib.error.HTTPError as refused:
+        assert refused.code == 404
+    assert b"Signed in" in urllib.request.urlopen(back + "?code=c%2F1", timeout=10).read()
+    term.until("signed in")
+    assert auth()["api_keys"]["openrouter"] == {"key": "from-page", "account": "default"}, auth()
+
+
 class Ways(http.server.BaseHTTPRequestHandler):
     """The services that know who asks in a way of their own: each checks that, and answers in its protocol."""
 
@@ -6925,7 +7001,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

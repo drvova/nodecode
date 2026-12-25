@@ -112,10 +112,12 @@ own_command :: proc(app: ^App, words: ..string) -> []string {
 	return argv[:]
 }
 
-// sign_in is `nodecode-odin login`, which shows a code and waits for a browser.
+// sign_in is `nodecode-odin login`, which shows a page and waits for a browser: to
+// nodecode.ai, or to a provider that makes keys that way.
 @(private)
-sign_in :: proc(app: ^App) {
-	code, started, back := run_outside(app, own_command(app, "login"), pauses = true)
+sign_in :: proc(app: ^App, provider := "") {
+	argv := own_command(app, "login") if provider == "" else own_command(app, "login", provider)
+	code, started, back := run_outside(app, argv, pauses = true)
 	switch {
 	case !back:
 		return
@@ -124,7 +126,11 @@ sign_in :: proc(app: ^App) {
 	case code != 0:
 		notice(app, "not signed in", bad = true)
 	case:
-		notice(app, "signed in")
+		send(app, .Login, "reread_logins", text = provider)
+		if provider != "" && app.model == "" {
+			open_dialog(app, .Models)
+			set_text(&app.dialog.look, fmt.tprintf("%s/", provider))
+		}
 	}
 	// It may have named the model to begin with.
 	send(app, .State, "get_state")
