@@ -252,13 +252,9 @@ draw_standing :: proc(app: ^App, y, width: int) {
 		return
 	}
 	if app.window > 0 || app.tokens > 0 {
-		append(&right, Segment{})
-		full := &right[len(right) - 1]
-		for cells in ([?]int{20, 10, 0}) {
-			full^ = {context_cells(app, cells), .None, 1}
-			if taken(left[:]) + taken(right[:]) + 6 <= width {
-				break
-			}
+		append(&right, Segment{context_cells(app, 20), .None, 1})
+		if taken(left[:]) + taken(right[:]) + 6 > width {
+			right[len(right) - 1].spans = context_cells(app, 10 if width >= 60 else 0)
 		}
 	}
 	for taken(left[:]) + taken(right[:]) + 6 > width {
