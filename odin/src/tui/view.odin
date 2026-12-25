@@ -1,8 +1,10 @@
 package tui
 
+import "../gateway"
 import "../home"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -23,6 +25,8 @@ Target :: enum {
 	Glint,
 	Fact,
 	Tab,
+	// One of a setting's.
+	Option,
 }
 
 @(private)
@@ -97,7 +101,9 @@ draw :: proc(app: ^App) {
 		}
 	}
 	end: int
-	if app.dialog.kind != .None {
+	if is_sheet(app.dialog.kind) {
+		end = bottom
+	} else if app.dialog.kind != .None {
 		end = draw_dialog(app, top, bottom, roomy)
 	} else {
 		if roomy {
@@ -106,6 +112,9 @@ draw :: proc(app: ^App) {
 		end = draw_composer(app, x, top, inner, bottom, roomy)
 	}
 	draw_transcript(app, x, top, inner, max(end - top - (1 if roomy else 0), 1))
+	if is_sheet(app.dialog.kind) {
+		draw_sheet(app)
+	}
 }
 
 @(private)
@@ -405,7 +414,7 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 	}
 	v.first = app.top
 	if len(app.rows) == 0 && app.entered && !app.busy {
-		if app.dialog.kind == .None {
+		if app.dialog.kind == .None || is_sheet(app.dialog.kind) {
 			draw_home(app)
 		}
 		return
@@ -790,7 +799,8 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 
 	chrome := 2 + 4 * gap + len(told) + (1 + gap if searches else 0)
 	reach := bottom - top - gap
-	most := reach if d.full else max(s.height / 2, chrome + 3)
+	// How things stand is to be seen at once, where there is room.
+	most := reach if d.full || d.kind == .Status else max(s.height / 2, chrome + 3)
 	d.rows = clamp(min(count, most - chrome), 1, max(reach - chrome, 1))
 	if d.full {
 		d.rows = max(reach - chrome, 1)
@@ -799,15 +809,24 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	fill(s, 0, y, s.width, bottom - y, panel)
 	row := y + gap
 
-	if d.kind == .Sessions {
+	if d.kind == .Sessions || d.kind == .Usage {
 		at := x - 1
-		counts: [2]int
-		for item in d.items {
-			counts[0] += 0 if item.elsewhere else 1
-			counts[1] += 1
+		tabs := make([dynamic]string, context.temp_allocator)
+		if d.kind == .Usage {
+			at = put(s, x, row, title, p[.Muted]) + 2
+			for range in gateway.RANGES {
+				append(&tabs, fmt.tprintf(" %s ", range.name))
+			}
+			EVERY :: "every session"
+			put(s, right - len(EVERY), row, EVERY, p[.Muted])
+		} else {
+			here := 0
+			for item in d.items {
+				here += 0 if item.elsewhere else 1
+			}
+			append(&tabs, fmt.tprintf(" This folder  %d ", here), fmt.tprintf(" All  %d ", len(d.items)))
 		}
-		for name, i in ([2]string{"This folder", "All"}) {
-			text := fmt.tprintf(" %s  %d ", name, counts[i])
+		for text, i in tabs {
 			end := put(s, at, row, text, p[.Tab if d.tab == i else .Key_Chip])
 			append(&app.view.regions, Region{at, row, end - at, 1, .Tab, i, {}})
 			at = end + 2
@@ -870,9 +889,12 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		// Its heading comes with it.
 		d.top = chosen - 1 if chosen > 0 && list[chosen - 1].heading != "" else chosen
 	}
+	if first := slice.linear_search_proc(d.items[:], proc(item: Item) -> bool {return !item.still}) or_else 0; d.kind == .Status && d.at <= first {
+		d.top = 0
+	}
 	d.top = clamp(max(d.top, chosen - d.rows + 1), 0, max(count - d.rows, 0))
 	if count == 0 && d.kind != .Context && d.kind != .Rename {
-		put(s, x, row, "Reading…" if d.loading else "Nothing matches", p[.Muted], right)
+		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else "Nothing matches", p[.Muted], right)
 	}
 	bar := 1 if count > d.rows else 0
 	end := right - bar
@@ -901,6 +923,11 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 			put(s, x - 1, row + i, "▌", {fg = p[.Dialog_Accent].fg})
 		}
 		at := x
+		if d.kind == .Status || d.kind == .Usage {
+			mark := "!" if item.bad else ">" if here else " "
+			put(s, at, row + i, mark, {fg = p[.Danger if item.bad else .Dialog_Accent].fg})
+			at += 2
+		}
 		if about.marks {
 			put(s, at, row + i, "●" if item.here else " ", {fg = p[.Success].fg})
 			at += 2
@@ -923,7 +950,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 			put(s, tail, row + i, item.aside, {fg = p[.Chrome if here else .Muted].fg})
 			tail -= 2
 		}
-		label := p[.Dialog_Accent if here else .Foreground]
+		label := p[.Dialog_Accent if here else .Muted if item.still else .Foreground]
 		label.bg = {}
 		if d.kind == .Tree {
 			label = {fg = p[.Title if here else .Foreground].fg, bold = here}
@@ -954,6 +981,9 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		if key := app.keys.actions[.Rename]; len(key) > 0 {
 			keys(app, &hints, hint_row, key[0], "rename")
 		}
+	}
+	if d.kind == .Usage {
+		keys(app, &hints, hint_row, {code = .Tab}, "range")
 	}
 	keys(app, &hints, hint_row, {code = .Escape}, "later" if d.kind == .Question else "close")
 	if len(list) > 1 && hints + 20 <= s.width - 4 {
@@ -1095,6 +1125,10 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 	switch m.kind {
 	case .Wheel_Up, .Wheel_Down:
 		by := -1 if m.kind == .Wheel_Up else 1
+		if is_sheet(app.dialog.kind) {
+			sheet_wheel(app, by)
+			return
+		}
 		if app.dialog.kind != .None && !inside {
 			if app.dialog.kind == .Local {
 				dialog_move(app, by * WHEEL)
@@ -1112,7 +1146,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 				return
 			}
 		}
-		if inside {
+		if inside && !is_sheet(app.dialog.kind) {
 			v.pressed, v.from, v.to = true, spot, spot
 		}
 	case .Drag:
@@ -1148,6 +1182,13 @@ drag_bar :: proc(app: ^App, y: int) {
 
 @(private)
 on_click :: proc(app: ^App, r: Region, m: Mouse) {
+	if app.dialog.kind == .Settings {
+		settings_click(app, r)
+		return
+	} else if app.dialog.kind == .Generations {
+		selves_click(app, r)
+		return
+	}
 	switch r.target {
 	case .Suggestion:
 		if found := suggestions(app); r.n < len(found.list) {
@@ -1179,7 +1220,7 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	case .Scrollbar:
 		app.view.bar = true
 		drag_bar(app, m.y)
-	case .None:
+	case .Option, .None:
 	}
 }
 

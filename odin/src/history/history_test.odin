@@ -4,8 +4,10 @@ import "../engine"
 import "../store"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 // say records a turn as the engine would: a prompt, a call with its result, an answer.
 @(private = "file")
@@ -278,4 +280,32 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 	load(s, c)
 	testing.expect_value(t, c.messages[1].kept, engine.Kept.Whole)
 	testing.expect_value(t, picked(s), pick)
+}
+
+@(test)
+spending_sums_what_was_asked_since :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	record_all(t, s, {role = .User, text = "one"}, {role = .Assistant, text = "1", provider = "p", model = "m", usage = {input = 7, output = 2}, first = 3 * time.Millisecond})
+	_, problem := finish(s, .Completed, "")
+	testing.expect_value(t, problem, "")
+	record_all(t, s, {role = .User, text = "two"}, {role = .Assistant, text = "2", provider = "p", model = "m", usage = {input = 5, output = 1}, first = time.Millisecond})
+	_, problem = finish(s, .Failed, "it broke")
+	testing.expect_value(t, problem, "it broke")
+	// Of another program: no provider was asked for it here.
+	say(t, s, "brought over")
+
+	sums: Spending
+	sums, problem = spending(log, "")
+	testing.expect_value(t, problem, "")
+	if testing.expect_value(t, len(sums.calls), 1) && testing.expect_value(t, len(sums.turns), 1) {
+		testing.expect_value(t, sums.calls[0].count, 2)
+		testing.expect_value(t, sums.calls[0].usage, engine.Usage{input = 12, output = 3})
+		testing.expect_value(t, sums.turns[0].count, 2)
+		testing.expect_value(t, sums.turns[0].failed, 1)
+	}
+	testing.expect(t, slice.equal(sums.firsts, []int{1, 3}))
+	sums, problem = spending(log, "9999")
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, len(sums.calls) + len(sums.turns) + len(sums.firsts), 0)
 }

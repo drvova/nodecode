@@ -4,6 +4,7 @@
 package engine
 
 import "core:strings"
+import "core:time"
 
 Role :: enum {
 	User,
@@ -54,6 +55,8 @@ Message :: struct {
 	prefix:   string,
 	// Assistant: what the provider counted for the request it answers.
 	usage:    Usage,
+	// Assistant: how long its first word took; 0 when nothing says.
+	first:    time.Duration,
 	// User: what goes ahead of the prompt. instructions is on the first one that
 	// was given here only, and stays in the window when that prompt has left it.
 	instructions, aside: string,

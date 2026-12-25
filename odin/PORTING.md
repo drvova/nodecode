@@ -533,9 +533,10 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **The header has no cost, and the footer no account and no link to the web
   page.** `/web` gives the link.
 - **`/tree` lists the start too**, and `/models` is one list with a heading for each
-  provider: it has no tabs for the other roles and adds no provider or key.
+  provider: it has no tabs for the other roles, whose model `/settings` picks, and adds no
+  provider or key.
 - **`/evict` offers no turn to pick, `/gateway` sets up no channel and `/profile`
-  makes no profile** from their dialogs. The settings under `cells.NAME` and
+  makes no profile** from their dialogs. `/settings` and
   `nodecode-odin profile create` do the last two.
 - **The web page is the conversation and what goes with it**: sessions, the
   composer with pictures and commands, the model, questions, cells and remote
@@ -546,8 +547,19 @@ a note rather than guess. No home but the tests' own has been imported yet.
   minutes, or as `update.check_minutes` says.
 - **The installer takes flags, not `NODECODE_*` variables**, and on Linux leaves your
   shell's startup files alone. It says so when `~/.local/bin` is not on the PATH.
-- **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
-  tabs of `/usage`. What belongs to a later stage comes with it.
+- **`/settings` has a page for what this build has settings for.** It has no
+  *Latest changes*, picks no ids from a list that a platform tells, and runs no
+  section's own check: ids are typed, and a channel says in `/channels` whether
+  it is on the line. An object, or a list of other things than words, is changed
+  in `config.jsonc`.
+- **`/generations` lists the changes to this home's own cells and layer.** Nodecode
+  itself is not in them, for its releases are an install's and not a commit of
+  the folder. Going back is always a change of its own, so there is no way
+  forward to show and no edit it would lose.
+- **`/usage` prices a call at what models.dev says for its model**, without the
+  dearer rate some have past a length. `/status` stands as it was
+  read: Enter on *Refresh snapshots* reads it again.
+- **Without a command yet:** `/setup` and `/execs`.
 - **TLS is 1.3 only**, which is what Odin's client speaks. `src/tls` is
   `core:crypto/tls` as it is in Odin's commit `dfb805bc`, unchanged: that of the
   release `dev-2026-12` refuses a server that names the key exchanges it prefers, as

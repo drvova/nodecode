@@ -115,14 +115,7 @@ local_time :: proc(at: string) -> string {
 	if read == 0 {
 		return at
 	}
-	utc, ok := time.time_to_datetime(moment)
-	sync.once_do(&region_read, proc() {
-		region, _ = timezone.region_load("local", runtime.heap_allocator())
-	})
-	local := utc
-	if ok && region != nil {
-		local, _ = timezone.datetime_to_tz(utc, region)
-	}
+	local := local_clock(moment)
 	return fmt.tprintf("%04d-%02d-%02d %02d:%02d", local.year, local.month, local.day, local.hour, local.minute)
 }
 
@@ -217,4 +210,29 @@ list_prompts :: proc(log: ^store.Store) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("prompts", strings.to_string(b))
+}
+
+// local_clock is a moment as a clock on this machine shows it.
+@(private)
+local_clock :: proc(moment: time.Time) -> (local: datetime.DateTime) {
+	utc, ok := time.time_to_datetime(moment)
+	sync.once_do(&region_read, proc() {
+		region, _ = timezone.region_load("local", runtime.heap_allocator())
+	})
+	local = utc
+	if ok && region != nil {
+		local, _ = timezone.datetime_to_tz(utc, region)
+	}
+	return
+}
+
+// midnight is when the local day that many days ago began.
+@(private)
+midnight :: proc(days_ago: int) -> time.Time {
+	local := local_clock(time.now())
+	day, _ := datetime.add_days_to_date(local.date, i64(-days_ago))
+	// By the local clock of then: summer time may have begun since.
+	utc, _ := timezone.datetime_to_utc({date = day, tz = local.tz})
+	moment, _ := time.datetime_to_time(utc)
+	return moment
 }

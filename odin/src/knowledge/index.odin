@@ -16,9 +16,13 @@ Settings :: struct {
 	stale_days: int,
 }
 
+HOT_BUDGET :: 8192
+LEAST_BUDGET :: 120
+STALE_DAYS :: 30
+
 settings_of :: proc(config: wire.Value) -> Settings {
-	s := Settings{8192, 30}
-	if budget, said := wire.integer(config, "index", "hot_budget"); said && budget >= 120 {
+	s := Settings{HOT_BUDGET, STALE_DAYS}
+	if budget, said := wire.integer(config, "index", "hot_budget"); said && budget >= LEAST_BUDGET {
 		s.hot_budget = budget
 	}
 	if days, said := wire.integer(config, "index", "stale_days"); said && days >= 1 {

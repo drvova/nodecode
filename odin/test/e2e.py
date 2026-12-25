@@ -499,6 +499,144 @@ def screen(run, env, root):
     assert term.leave() == ""
 
 
+def pages(run, env, root):
+    """What stands over the transcript: /status, /usage, /generations and /settings."""
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(env["NODECODE_MODELS_CATALOG"]) as f:
+        catalog = json.load(f)
+    # Dollars a million, so high that a title of 900 and 9 tokens shows.
+    catalog["fake"]["models"]["m"]["cost"] = {"input": 1000, "output": 10000}
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        json.dump(catalog, f)
+    folder = posixpath.join(root, ".nodecode/odin/cells/lamp")
+    os.makedirs(folder)
+    with open(folder + "/cell.json", "w") as f:
+        json.dump({"name": "lamp", "description": "Lights the lamp.", "settings": {
+            "key": {"type": "secret", "doc": "What opens it"},
+            "mode": {"type": "string", "enum": ["warm", "cold"], "default": "warm", "doc": "Its light"},
+            "rooms": {"type": "array", "items": {"type": "string"}, "doc": "Those it lights"}}}, f)
+    with open(folder + "/lamp.odin", "w") as f:
+        f.write('package lamp\ncommand_lamp :: proc(args: string) -> string { return "lit" }\n')
+
+    def section(*path):
+        with open(config) as f:
+            value = json.loads(re.sub(r"(?m)(^|\s)//.*$", "", f.read()).replace("}, }", "}}"))
+        for name in path:
+            value = value.get(name) or {}
+        return value
+
+    Provider.title = "Lighting it"
+    term = Screen(env, root, width=110, height=34)
+    term.until("sessions")
+    term.keys("please light the lamp in the hall for us\r")
+    term.until("heard: please light")
+    term.until("Lighting it")
+    for turned in ("on", "off"):
+        term.keys(f"/cells lamp {turned}\r")
+        term.until(f"lamp is {turned}")
+
+    # What was spent, and the session it was spent in.
+    term.keys("/usage today\r")
+    shown = term.until("Spend ")
+    assert "Today, $0.99 across 1 session" in shown and "2 model calls" in shown, shown
+    term.keys("\x1b[F")
+    term.until("Costliest sessions")
+    term.keys("\t")
+    term.until("This week, $0.99")
+    term.keys(ESC)
+    term.gone("This week")
+    term.keys("/usage never\r")
+    term.until("no range by that name")
+    term.keys("/status\r")
+    term.until("serving organism")
+    term.keys(ESC)
+    term.gone("serving organism")
+
+    # Back to the lamp on: asked in place, with what it moves.
+    term.keys("/generations\r")
+    shown = term.until("You are here")
+    assert "lamp turned off" in shown, shown
+    term.keys("#1")
+    shown = term.until("Undoes 1 change: 1 cell change")
+    assert "lamp turned off" not in shown, shown
+    term.keys("\r")
+    term.until("The cell lamp is turned on")
+    term.keys(ESC)
+    term.gone("The cell lamp is turned on")
+    term.keys("\r")
+    term.until("The cell lamp is turned on")
+    term.keys("\r")
+    term.until("back to generation")
+    assert re.search(r"lamp +on", run("cells").stdout)
+    term.keys("/generations 99\r")
+    term.until("There is no generation 99")
+    term.keys(ESC)
+    term.gone("You are here")
+
+    # A number: a step, one too small, which stays to be mended, and its default.
+    term.keys("/settings memory\r")
+    term.until("8192")
+    term.keys("\x1b[C")
+    term.until("Saved")
+    assert section("index", "hot_budget") == 8292, section("index")
+    term.keys("\r")
+    term.until("ctrl+u")
+    term.keys("\x15" "20\r")
+    term.until("must be at least 120")
+    assert section("index", "hot_budget") == 8292, section("index")
+    term.keys("\x15" "4000\r")
+    term.gone("ctrl+u")
+    assert section("index", "hot_budget") == 4000, section("index")
+    term.keys("\x1b[3~")
+    term.until("8192")
+    assert "hot_budget" not in section("index"), section("index")
+
+    # Of a cell: found by its name; a secret is never shown and goes to a file.
+    term.keys("lamp")
+    term.until("3 settings match")
+    term.keys("\r")
+    term.until("ctrl+u")
+    term.keys("sesame")
+    assert "sesame" not in term.until("******")
+    term.keys("\r")
+    term.until(re.compile(r"Key +Set\b").search)
+    with open(section("cells", "lamp", "key_file")) as f:
+        assert f.read().strip() == "sesame"
+    term.keys(DOWN, "\x1b[C")
+    term.until("Saved")
+    term.until(lambda _: section("cells", "lamp", "mode") == "cold")
+    term.keys(DOWN, "\r")
+    term.until("ctrl+u")
+    term.keys("hall, attic\r")
+    term.until("hall attic")
+    assert section("cells", "lamp", "rooms") == ["hall", "attic"], section("cells")
+
+    # A model is picked from the list, and that leads back.
+    term.keys(ESC)
+    term.until("Search every setting")
+    term.keys("side work")
+    term.until("2 settings match")
+    term.keys("\r")
+    term.until("Search models")
+    term.keys("thinker\r")
+    term.until("thinker on fake")
+    assert section("general", "auxiliary_model") == {"provider": "fake", "model": "thinker"}, section("general")
+
+    # A reset leaves the models and the secret.
+    term.keys("reset")
+    term.until("2 changed")
+    term.keys("\r")
+    shown = term.until("Enter again gives these 2 their defaults back")
+    assert "Lamp › Rooms  hall attic" in shown, shown
+    term.keys("\r")
+    term.until("Reset 2 settings")
+    assert list(section("cells", "lamp")) == ["key_file"] and section("general", "auxiliary_model"), section("cells")
+    term.keys("\x03")
+    term.gone("Nothing changed")
+    term.keys("\x04")
+    term.leave()
+
+
 def evaluate(run, **more):
     return "eval: " + json.dumps({"run": run, **more})
 
@@ -5723,7 +5861,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

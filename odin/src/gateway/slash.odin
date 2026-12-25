@@ -36,7 +36,8 @@ SLASHES := []Slash{
 	{"think", "Set how hard the model reasons", false},
 	{"context", "Show what fills the model's window", false},
 	{"evict", "Drop the oldest turns from what the model is sent", false},
-	{"usage", "Show the tokens this session spent", false},
+	{"status", "Overview what needs attention and what runs now", false},
+	{"usage", "Show what every session spent: today, 7d, 30d, all", false},
 	{"layer", "list the definitions this home keeps", false},
 	{"index", "list what is kept, or what of it mentions a text", false},
 	{"forget", "take out a definition, a memory or a skill", false},
@@ -117,12 +118,22 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		}
 		defer let_go(next)
 		return answered("a new session", next.past.id)
+	case "status":
+		return answered(overview_text(overview(live.g, live.past.id)))
 	case "usage":
+		range, ok := range_named(args)
+		if !ok {
+			return answered(NO_RANGE)
+		}
 		u, problem := history.spent(live.past)
+		t: Tally
+		if problem == "" {
+			t, problem = tally(live.g, range)
+		}
 		if problem != "" {
 			return answered(problem)
 		}
-		return answered(fmt.tprintf("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output))
+		return answered(fmt.tprintf("This session: %d tokens in, %d read from cache, %d written to it, %d out\n\n%s", u.input, u.cache_read, u.cache_write, u.output, usage_text(t)))
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)

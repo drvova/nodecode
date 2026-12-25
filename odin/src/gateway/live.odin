@@ -159,7 +159,7 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 	} else {
 		history.use_copies(past, g.root, &live.cancel.stopped)
 	}
-	live.seat = organism.sit(g.body, past.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped)
+	live.seat = organism.sit(g.body, past.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped, past.id)
 	s.seat = live.seat
 	if past.apart {
 		organism.fork(live.seat)

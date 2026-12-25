@@ -17,9 +17,10 @@ import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
-// select_model, select_effort, organism, list_cells, add_cell, web, link,
-// channels, channel_form, channel_setup and slash are this port's own: the Lisp
-// gateway has HTTP routes for what they do, or nothing.
+// select_model, select_effort, organism, usage, overview, list_generations,
+// way_back, go_back, list_settings, change_setting, reset_settings, list_cells,
+// add_cell, web, link, channels, channel_form, channel_setup and slash are this
+// port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
 
 @(private)
 Status :: enum {
@@ -116,6 +117,22 @@ obey :: proc(peer: ^Peer, line: string) {
 		} else {
 			answer = answered(said) if done else rejected("not_done", said)
 		}
+	case "usage":
+		answer = usage_page(peer.g, wire.str(command, "range"))
+	case "overview":
+		answer = facts_answer(overview(peer.g, session), "")
+	case "list_generations":
+		answer = list_generations(peer.g)
+	case "way_back":
+		answer = way_back(peer.g, wire.integer(command, "number"))
+	case "go_back":
+		answer = go_back(peer.g, wire.integer(command, "number"))
+	case "list_settings":
+		answer = list_settings(peer.g)
+	case "change_setting":
+		answer = change_setting(peer.g, wire.str(command, "setting"), wire.at(command, "text"))
+	case "reset_settings":
+		answer = reset_settings(peer.g)
 	case "web":
 		answer = web_page(peer.g, wire.str(command, "cwd"), wire.str(command, "line"))
 	case "channels":

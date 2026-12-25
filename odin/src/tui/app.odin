@@ -4,6 +4,7 @@
 package tui
 
 import "../client"
+import "../gateway"
 import "../home"
 import "../profiles"
 import "../sys"
@@ -11,6 +12,7 @@ import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:terminal"
@@ -40,7 +42,15 @@ Asked :: enum {
 	Models,
 	Cells,
 	Cell,
+	Facts,
 	Answer,
+	Generations,
+	Way_Back,
+	Go_Back,
+	Settings,
+	// Of one setting, and of all.
+	Setting,
+	Reset,
 }
 
 @(private)
@@ -53,7 +63,8 @@ Question :: struct {
 @(private)
 Waiting :: struct {
 	kind:    Asked,
-	// Prompt: the draft, should it be refused. Line: the line.
+	// Prompt: the draft, should it be refused. Line: the line. Setting: which.
+	// Reset: what to say once it is done.
 	text:    string,
 	// Prompt: what asks for it as a turn of its own.
 	request: string,
@@ -583,7 +594,16 @@ on_reply :: proc(app: ^App, id, text: string) {
 			send(app, .Prompt, "start_turn", raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
 			return
 		}
-		notice(app, wire.str(result, "message"), bad = true)
+		message := wire.str(result, "message")
+		#partial switch waited.kind {
+		case .Setting, .Reset:
+			setting_changed(app, waited.kind, waited.text, nil, message)
+			return
+		case .Way_Back, .Go_Back:
+			went_back(app, message, false)
+			return
+		}
+		notice(app, message, bad = true)
 		if waited.kind == .Prompt && len(app.editor.text) == 0 {
 			set_text(&app.editor, waited.text)
 		}
@@ -645,13 +665,33 @@ on_reply :: proc(app: ^App, id, text: string) {
 		for prompt in wire.array(response, "prompts") {
 			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
 		}
-	case .Sessions, .Turns, .Models, .Cells:
+	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
 	case .Cell:
 		notice(app, wire.str(response, "text"))
 		if app.dialog.kind == .Cells {
 			send(app, .Cells, "list_cells")
 		}
+	case .Generations:
+		if app.dialog.kind == .Generations {
+			fill_selves(app, response)
+		}
+	case .Way_Back:
+		if app.dialog.kind == .Generations {
+			fill_way_back(app, response)
+		}
+	case .Go_Back:
+		went_back(app, wire.str(response, "text"), true)
+		send(app, .State, "get_state")
+		send(app, .Commands, "list_commands")
+	case .Settings:
+		if app.dialog.kind == .Settings {
+			fill_settings(app, response)
+		}
+	case .Setting, .Reset:
+		setting_changed(app, waited.kind, waited.text, response, "")
+		// The model a new session starts on may be another.
+		send(app, .State, "get_state")
 	case .Answer:
 	}
 }
@@ -760,6 +800,7 @@ notice :: proc(app: ^App, text: string, bad := false) {
 LOCAL_COMMANDS := []Suggestion{
 	{text = "/help", about = "Show commands and key bindings"},
 	{text = "/history", about = "Pick a past prompt into the composer"},
+	{text = "/settings", about = "Every setting, a page for each part; /settings NAME opens at one"},
 	{text = "/themes", about = "List themes or switch the active theme"},
 	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
@@ -778,7 +819,7 @@ ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", 
 // The commands in the order they are looked for; the others follow by name.
 @(private)
 place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/usage", "/details", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
 	for known, i in ORDER {
 		if known == command {
 			return i
@@ -859,6 +900,23 @@ line :: proc(app: ^App, text: string) {
 			notice(app, "/details takes standard or developer", bad = true)
 		}
 		return
+	case "usage":
+		if range, ok := gateway.range_named(args); ok {
+			open_usage(app, range)
+		} else {
+			notice(app, gateway.NO_RANGE, bad = true)
+		}
+		return
+	case "settings":
+		open_settings(app, args)
+		return
+	case "generations":
+		if number, ok := strconv.parse_int(strings.trim_prefix(args, "#"), 10); ok && number > 0 || args == "" {
+			open_selves(app, number)
+		} else {
+			notice(app, "generations: no generation by that number; /generations alone lists them", bad = true)
+		}
+		return
 	case "export":
 		said, ok := client.export(app.link, args, app.folder)
 		notice(app, said, bad = !ok)
@@ -891,6 +949,9 @@ line :: proc(app: ^App, text: string) {
 			return
 		case "cells":
 			open_dialog(app, .Cells)
+			return
+		case "status":
+			open_dialog(app, .Status)
 			return
 		case "effort", "think":
 			open_dialog(app, .Effort)

@@ -62,6 +62,15 @@ Tone :: enum {
 	Slab,
 	// What a chosen tab stands on.
 	Tab,
+	// A sheet's own, its rail of pages, what is stood on in it, its chips, and
+	// what goes back.
+	Sheet,
+	Sheet_Rail,
+	Sheet_Focus,
+	Sheet_Chip,
+	Sheet_Restart,
+	Sheet_Undone,
+	Sheet_Ask,
 	// The ground words are read on, where the background is the terminal's too.
 	Canvas,
 }
@@ -131,6 +140,13 @@ TONES := [Tone]Tone_Source{
 	.Rule           = {NO, NO, "", "", false},
 	.Slab           = {NO, NO, "", "", false},
 	.Tab            = {{28, 31, 38}, {246, 192, 117}, "background-canvas background", "user-input accent2", false},
+	.Sheet          = {{235, 238, 244}, {35, 39, 48}, "foreground", "background-surface background-inset background-input", false},
+	.Sheet_Rail     = {{210, 214, 222}, {30, 33, 41}, "secondary foreground", "background-subtle background-chrome background-surface", false},
+	.Sheet_Focus    = {{235, 238, 244}, {49, 54, 65}, "foreground", "background-active background-hover background-selected", false},
+	.Sheet_Chip     = {{210, 214, 222}, {58, 63, 76}, "secondary foreground", "background-elevated background-badge background-active", false},
+	.Sheet_Restart  = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
+	.Sheet_Undone   = {{142, 150, 164}, NO, "dim tertiary secondary", "", false},
+	.Sheet_Ask      = {{235, 238, 244}, {69, 58, 46}, "foreground", "background-selected background-active", false},
 	.Canvas         = {NO, NO, "", "", false},
 }
 
@@ -294,7 +310,7 @@ palette_named :: proc(h: home.Home, name: string, ground: Color) -> (p: Palette,
 		}
 	}
 	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Thought, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title}) {
-		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg)
+		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg)
 	}
 	p[.Canvas].bg = canvas
 	answer_tones(&p, canvas)

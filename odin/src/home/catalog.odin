@@ -44,6 +44,13 @@ Model :: struct {
 	works:            bool,
 	// The day it came out, as YYYY-MM-DD.
 	released:         string,
+	price:            Maybe(Price),
+}
+
+// Price is dollars for a million tokens. What costs more past some size of the
+// prompt is not told apart.
+Price :: struct {
+	input, output, cache_read, cache_write: f64,
 }
 
 @(private)
@@ -171,6 +178,18 @@ model_of :: proc(id: string, row: wire.Value) -> (m: Model) {
 		m.reasons = .Yes if thinks else .No
 	}
 	m.efforts = effort_rungs(wire.array(row, "reasoning_options"))
+	cost := wire.at(row, "cost")
+	if input, found := wire.given(cost, "input"); found {
+		asks := Price{input = wire.number(input), output = wire.number(cost, "output")}
+		asks.cache_read, asks.cache_write = asks.input, asks.input
+		if said, there := wire.given(cost, "cache_read"); there {
+			asks.cache_read = wire.number(said)
+		}
+		if said, there := wire.given(cost, "cache_write"); there {
+			asks.cache_write = wire.number(said)
+		}
+		m.price = asks
+	}
 	outputs := wire.array(row, "modalities", "output")
 	m.works = wire.at(row, "tool_call").(json.Boolean) or_else false
 	for kind in outputs {
@@ -243,6 +262,22 @@ about :: proc(c: ^Catalog, provider, model: string) -> (row: ^Model, own: bool) 
 		}
 		id = id[slash + 1:]
 	}
+}
+
+// price_of is what a provider asks for a model or, where a relay puts a seller's
+// name ahead of the id, what that seller does. Another's price says nothing.
+price_of :: proc(provider, model: string) -> (price: Price, known: bool) {
+	sync.guard(&catalog_lock)
+	c := catalog()
+	row := model_row(vendor(c, provider), model)
+	if row == nil || row.price == nil {
+		seller, _, id := strings.partition(model, "/")
+		row = model_row(vendor(c, seller), id)
+	}
+	if row == nil {
+		return
+	}
+	return row.price.?
 }
 
 // agreed is the ladder most sellers of a model publish; of two as common, the longer.

@@ -3,6 +3,7 @@ package engine
 import "../wire"
 import "core:strings"
 import "core:sync"
+import "core:time"
 
 // Events cuts a body into its server-sent events and hands on each one's data
 // as JSON. Every dialect puts the event's type inside the data as well, so the
@@ -17,6 +18,8 @@ Events :: struct {
 	garbled: bool,
 	// Posted once, when the answer has begun; nil when nobody waits for that.
 	begun:   ^sync.Sema,
+	// When it had; zero before that.
+	first:   time.Tick,
 }
 
 @(private)
@@ -58,9 +61,12 @@ dispatch :: proc(events: ^Events) {
 		return
 	}
 	events.handle(events.answer, value)
-	if events.begun != nil && (len(events.answer.blocks) > 0 || strings.builder_len(events.answer.text) > 0) {
-		sync.sema_post(events.begun)
-		events.begun = nil
+	if events.first == {} && (len(events.answer.blocks) > 0 || strings.builder_len(events.answer.text) > 0) {
+		events.first = time.tick_now()
+		if events.begun != nil {
+			sync.sema_post(events.begun)
+			events.begun = nil
+		}
 	}
 }
 

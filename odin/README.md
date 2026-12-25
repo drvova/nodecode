@@ -118,6 +118,11 @@ Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
 off. `/export` writes the session to a Markdown file. `/help` lists the rest.
 
+`/status` says how the organism stands and `/usage` what was spent, today or
+over 7 or 30 days. `/settings` has every setting of nodecode, its cells and its
+channels, and writes `config.jsonc` as you change them. `/generations` shows how
+nodecode came to be as it is, and goes back to any point of it.
+
 The full screen has the keys of the Lisp shell, which
 [docs/shell.mdx](../docs/shell.mdx) lists, and `?` shows the ones in use.
 `~/.nodecode/keybinds.json` changes them for both builds. `/themes` picks
@@ -190,9 +195,11 @@ write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
 `~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in
 `~/.local/bin/`. The tokens
-of `gateway setup` are files of their own in `~/.nodecode/odin/channels/`. Of the
+of `gateway setup` are files of their own in `~/.nodecode/odin/channels/`, and the secrets that
+`/settings` takes for other cells in `~/.nodecode/odin/secrets/`. Of the
 files it shares with the Lisp build it changes five: `import` adds to `AGENTS.md`,
 `auth.json` and `config.jsonc`, `login` writes `auth.json`
 and `config.jsonc`, `gateway setup` writes the path of each token to
-`config.jsonc` and `/models PROVIDER/MODEL` the default model, all leaving the rest of the file as it is, `/themes` writes
+`config.jsonc`, `/models PROVIDER/MODEL` the default model and `/settings` what
+you change there, all leaving the rest of the file as it is, `/themes` writes
 `theme-selection`, and the catalog's download is one for both builds.

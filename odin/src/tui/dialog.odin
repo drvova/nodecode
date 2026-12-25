@@ -31,6 +31,12 @@ Dialog_Kind :: enum {
 	Rename,
 	// What fills the model's window.
 	Context,
+	// How the organism stands, and what was spent: a line for each fact.
+	Status,
+	Usage,
+	// Sheets, over the whole screen: see sheet.odin.
+	Generations,
+	Settings,
 	// What a command answered, where that is more than a line.
 	Answer,
 	// What the organism asks the person. Its look is not typed in: a number chooses.
@@ -50,6 +56,8 @@ Item :: struct {
 	bad:                 bool,
 	// Of another folder than the session's.
 	elsewhere:           bool,
+	// It is there to be read: Enter does nothing on it.
+	still:               bool,
 }
 
 Dialog :: struct {
@@ -59,11 +67,16 @@ Dialog :: struct {
 	look:    Editor,
 	at, top: int,
 	full:    bool,
-	// Sessions: 0 this folder's, 1 all.
+	// Sessions: 0 this folder's, 1 all. Usage: which range.
 	tab:     int,
 	// F2: the look is the new name of this session.
 	naming:  string,
 	local:   ^Local,
+	selves:  ^Selves,
+	settings: ^Settings,
+	// Models, Themes: the setting it picks for, and goes back to. Without one
+	// they are the session's and the shell's.
+	back:    string,
 	// How many rows it shows, as last drawn.
 	rows:    int,
 	// Themes: the one to go back to.
@@ -98,6 +111,10 @@ DIALOGS := [Dialog_Kind]struct {
 	.Profiles = {"Profiles", "Search profiles", "go on in it", true, ""},
 	.Rename   = {"Name this session", "Type a new name", "name it", false, ""},
 	.Context  = {"Context", "", "", false, ""},
+	.Status   = {"Status", "", "details / refresh", false, ""},
+	.Usage    = {"Usage", "", "open session", false, ""},
+	.Generations = {},
+	.Settings = {},
 	.Answer   = {"Answer", "Search", "copy", false, ""},
 	.Question = {"", "", "answer", false, ""},
 	.Local    = {},
@@ -181,6 +198,12 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 	case .Cells:
 		d.loading = true
 		send(app, .Cells, "list_cells")
+	case .Status:
+		d.beside = strings.clone("serving organism")
+		ask_facts(app)
+	case .Usage:
+		d.tab = int(gateway.Range.Week)
+		ask_facts(app)
 	case .Question:
 		if len(app.questions) == 0 {
 			d.kind = .None
@@ -217,6 +240,29 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 offer :: proc(d: ^Dialog, value, label, about: string, here := false) -> (item: ^Item) {
 	append(&d.items, Item{value = strings.clone(value), label = strings.clone(label), about = strings.clone(about), here = here})
 	return &d.items[len(d.items) - 1]
+}
+
+// ask_facts reads what a page of facts shows, for the range it is at.
+@(private)
+ask_facts :: proc(app: ^App) {
+	d := &app.dialog
+	d.loading = true
+	if d.kind == .Status {
+		send(app, .Facts, "overview")
+	} else {
+		send(app, .Facts, "usage", {"range", gateway.RANGES[gateway.Range(d.tab)].word})
+	}
+}
+
+// open_usage shows a range, or goes over to it.
+@(private)
+open_usage :: proc(app: ^App, range: gateway.Range) {
+	if app.dialog.kind != .Usage {
+		open_dialog(app, .Usage)
+	}
+	if app.dialog.tab != int(range) {
+		dialog_tab(app, int(range))
+	}
 }
 
 // open_answer shows what a command answered as a list, a line each.
@@ -276,6 +322,12 @@ close_dialog :: proc(app: ^App) {
 	if d.local != nil {
 		close_local(d.local)
 	}
+	if d.selves != nil {
+		close_selves(d.selves)
+	}
+	if d.settings != nil {
+		close_settings(d.settings)
+	}
 	clear_items(d)
 	empty(&d.look)
 	delete(d.naming)
@@ -285,6 +337,7 @@ close_dialog :: proc(app: ^App) {
 	delete(d.title)
 	delete(d.detail)
 	delete(d.beside)
+	delete(d.back)
 	d^ = {items = d.items, look = d.look, full = d.full}
 }
 
@@ -384,6 +437,24 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			offer(d, fmt.tprintf("%s/%s", app.provider, app.model), app.model, "", here = true).group = strings.clone(app.provider)
 		}
 		stand_on_here(d)
+	case .Facts:
+		of := gateway.RANGES[gateway.Range(d.tab)].word if d.kind == .Usage else ""
+		if d.kind != .Status && d.kind != .Usage || wire.str(response, "of") != of {
+			return
+		}
+		clear_items(d)
+		for entry in wire.array(response, "facts") {
+			does, over := wire.str(entry, "does"), wire.str(entry, "kind") == "heading"
+			if over && d.kind == .Status && len(d.items) > 0 {
+				offer(d, "", "", "").still = true
+			}
+			item := offer(d, does, wire.str(entry, "label"), wire.str(entry, "about"))
+			item.still = does == "" if d.kind == .Status else over
+			item.bad = wire.str(entry, "kind") == "bad"
+		}
+		if d.at < len(d.items) && d.kind == .Status && d.items[d.at].still {
+			dialog_move(app, 1)
+		}
 	case .Cells:
 		if d.kind != .Cells {
 			return
@@ -430,10 +501,16 @@ fitting :: proc(d: ^Dialog) -> []int {
 }
 
 // dialog_tab shows the sessions of this folder, or all, and keeps to the one
-// it stood on where that is there too.
+// it stood on where that is there too. In Usage it goes to another range.
 @(private)
 dialog_tab :: proc(app: ^App, tab: int) {
 	d := &app.dialog
+	if d.kind == .Usage {
+		d.tab, d.at, d.top = tab, 0, 0
+		clear_items(d)
+		ask_facts(app)
+		return
+	}
 	shown := fitting(d)
 	stood := shown[d.at] if d.at < len(shown) else -1
 	d.tab, d.at, d.top = tab, 0, 0
@@ -447,6 +524,10 @@ dialog_tab :: proc(app: ^App, tab: int) {
 @(private)
 dialog_type :: proc(app: ^App, text: string) {
 	d := &app.dialog
+	if is_sheet(d.kind) {
+		sheet_type(app, text)
+		return
+	}
 	if DIALOGS[d.kind].look == "" && d.naming == "" {
 		return
 	}
@@ -480,11 +561,28 @@ dialog_move :: proc(app: ^App, by: int) {
 	} else {
 		d.at = clamp(d.at + by, 0, max(count - 1, 0))
 	}
+	if d.kind == .Status {
+		// On to what can be chosen, and from an end that a page reached, back.
+		step := 1 if by > 0 else -1
+		for _ in 0 ..< 2 * count {
+			if !d.items[d.at].still {
+				break
+			}
+			if next := d.at + step; abs(by) > 1 && (next < 0 || next == count) {
+				step = -step
+			}
+			d.at = (d.at + step + count) % count
+		}
+	}
 	preview_theme(app)
 }
 
 @(private)
 dialog_key :: proc(app: ^App, key: Key) {
+	if is_sheet(app.dialog.kind) {
+		sheet_key(app, key)
+		return
+	}
 	d := &app.dialog
 	k := &app.keys
 	page := max(d.rows - 1, 1)
@@ -494,6 +592,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 		d.full = !d.full
 	case key.code == .Tab && d.kind == .Sessions && d.naming == "":
 		dialog_tab(app, 1 - d.tab)
+	case key.code == .Tab && d.kind == .Usage:
+		dialog_tab(app, (d.tab + (len(gateway.Range) - 1 if .Shift in key.mods else 1)) % len(gateway.Range))
 	case key.code == .Escape && d.naming != "" && d.kind == .Sessions:
 		keep(&d.naming, "")
 		empty(&d.look)
@@ -504,7 +604,11 @@ dialog_key :: proc(app: ^App, key: Key) {
 	case key.code == .Escape,
 	     is(k, key, .Sessions_Dialog) && d.kind == .Sessions,
 	     is(k, key, .History_Dialog) && d.kind == .History:
-		close_dialog(app)
+		if back := d.back; back != "" {
+			open_settings(app, back)
+		} else {
+			close_dialog(app)
+		}
 	case key.code == .Enter && (d.kind != .Question || time.tick_since(d.came) > UNSEEN):
 		dialog_choose(app)
 	case key.code == .Up, ctrl && key.r == 'p':
@@ -590,9 +694,32 @@ dialog_choose :: proc(app: ^App) {
 		send(app, .Cell, "slash", {"line", fmt.tprintf("cells %s %s", value, "off" if on else "on")})
 		return
 	}
+	if kind == .Status || kind == .Usage {
+		SESSION :: "session "
+		switch {
+		case value == "again":
+			ask_facts(app)
+		case strings.has_prefix(value, SESSION):
+			close_dialog(app)
+			switch_to(app, value[len(SESSION):])
+		case value != "":
+			close_dialog(app)
+			line(app, value)
+		}
+		return
+	}
 	if kind == .Themes {
 		choose_theme(app, value)
 		keep(&d.theme, value)
+	}
+	if back := d.back; back != "" {
+		setting := strings.clone(back, context.temp_allocator)
+		open_settings(app, setting)
+		if kind == .Models {
+			app.dialog.settings.changing += 1
+			send(app, .Setting, "change_setting", {"setting", setting}, {"text", value}, text = setting)
+		}
+		return
 	}
 	close_dialog(app)
 	#partial switch kind {

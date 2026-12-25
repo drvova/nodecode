@@ -42,6 +42,7 @@ PULSE :: 5 * time.Second
 
 Gateway :: struct {
 	version:          string,
+	began:            time.Time,
 	// What is wrong with the layer, for whoever comes.
 	warning:          string,
 	root, path:       string,
@@ -93,7 +94,7 @@ open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: 
 // does not own the home, so its start says nothing of the next.
 create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := false) -> (g: ^Gateway, problem: string) {
 	g = new(Gateway)
-	g.version, g.root, g.log = version, h.root, log
+	g.version, g.root, g.log, g.began = version, h.root, log, time.now()
 	g.listener = sys.NONE
 	rings: bool
 	if g.wake, rings = sys.make_bell(); !rings {

@@ -95,6 +95,8 @@ Request :: proc(data: rawptr, cell: string, verb: nc.Verb, arguments: []string, 
 // never the other way round.
 Seat :: struct {
 	organism: ^Organism,
+	// Whose seat it is, for the record of what it changes. Empty for nobody's.
+	session:  string,
 	// Set by whoever runs the session: whether its turn was asked to stop.
 	stopped:  ^bool,
 	memory:   Memory,
@@ -238,10 +240,10 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 }
 
 // sit gives a session its seat. stopped may be nil, when nothing stops its turns.
-sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = nil) -> ^Seat {
+sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = nil, session := "") -> ^Seat {
 	seat := new(Seat)
 	seat.organism, seat.memory, seat.stopped = o, memory, stopped
-	seat.folder = strings.clone(folder)
+	seat.folder, seat.session = strings.clone(folder), strings.clone(session)
 	seat.next_id = 1
 	return seat
 }
@@ -515,7 +517,7 @@ keep :: proc(e: ^Eval) -> string {
 		warning = fmt.tprintf("kept, but the layer no longer builds whole: %s", problem)
 	}
 	if warning == "" {
-		warning = seal(o, fmt.tprintf("kept %s", list))
+		warning = seal(o, fmt.tprintf("kept %s", list), e.seat.session)
 	}
 	return fmt.aprintf("[layer: kept %s]%s%s", list, "\n" if warning != "" else "", warning)
 }

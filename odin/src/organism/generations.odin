@@ -24,6 +24,8 @@ LAYER :: "layer"
 Generation :: struct {
 	number: int,
 	at, by: string,
+	// The session whose code changed it; empty for a person's doing.
+	session: string,
 	rows:   []Row,
 }
 
@@ -64,7 +66,7 @@ read_generation :: proc(o: ^Organism, number: int) -> (g: Generation, problem: s
 	if !ok || len(wire.array(said, "rows")) == 0 {
 		return {}, fmt.aprintf("%s cannot be read", path)
 	}
-	g = {number, wire.str(said, "at"), wire.str(said, "by"), make([]Row, len(wire.array(said, "rows")))}
+	g = {number, wire.str(said, "at"), wire.str(said, "by"), wire.str(said, "session"), make([]Row, len(wire.array(said, "rows")))}
 	for each, i in wire.array(said, "rows") {
 		g.rows[i] = {wire.str(each, "name"), wire.str(each, "revision"), wire.str(each, "git"), wire.str(each, "path"), wire.at(each, "off").(bool) or_else false}
 	}
@@ -101,7 +103,7 @@ rows_now :: proc(o: ^Organism) -> (rows: []Row, warning: string) {
 // seal writes a generation unless the last one was the same. A failure costs
 // the way back and nothing else, so it is a warning. The caller holds the lock.
 @(private)
-seal :: proc(o: ^Organism, by: string) -> (warning: string) {
+seal :: proc(o: ^Organism, by: string, session := "") -> (warning: string) {
 	rows: []Row
 	if rows, warning = rows_now(o); len(rows) == 0 {
 		return
@@ -119,6 +121,9 @@ seal :: proc(o: ^Organism, by: string) -> (warning: string) {
 	fmt.sbprintf(&b, `{{"number":%d`, next)
 	wire.str_member(&b, "at", at)
 	wire.str_member(&b, "by", by)
+	if session != "" {
+		wire.str_member(&b, "session", session)
+	}
 	wire.str_member(&b, "compiler", o.compiler_version)
 	wire.member(&b, "rows")
 	strings.write_byte(&b, '[')
