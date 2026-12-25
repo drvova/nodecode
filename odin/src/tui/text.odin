@@ -22,6 +22,11 @@ Line :: struct {
 	gutter: int,
 	// Shown at the right end.
 	aside:  string,
+	// Of a heading its rank, from 1, and its words.
+	rank:   int,
+	title:  string,
+	// A click on its aside copies this.
+	source: string,
 }
 
 @(private)

@@ -340,6 +340,35 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 }
 
 @(test)
+an_answer_knows_its_headings_and_its_code :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	p, _ := palette_named({}, DEFAULT_THEME, {})
+	row := new(Row)
+	row.kind = .Answer
+	lines := markdown("# A `b`\nx\n## C\ny\n### D\nz\n## E\nw\n  ```sh\n  a\n  \tb\n  ```\n# #\nend", 40, &p)
+	at :: proc(row: ^Row, lines: []Line, text: string) -> string {
+		for line, i in lines {
+			if strings.trim_space(plain_text(line)) == text {
+				said := make([dynamic]string)
+				for heading in headings_at({{row = row, lines = lines, y = 5}}, 5 + i) {
+					append(&said, heading.title)
+				}
+				return strings.join(said[:], "/")
+			}
+		}
+		return "not there"
+	}
+	testing.expect_value(t, at(row, lines, "x"), "A b")
+	testing.expect_value(t, at(row, lines, "z"), "A b/C/D")
+	testing.expect_value(t, at(row, lines, "w"), "A b/E")
+	for line in lines {
+		if line.source != "" {
+			testing.expect_value(t, line.source, "a\n\tb")
+		}
+	}
+}
+
+@(test)
 diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
 	DIFFS :: bit_set[Tone]{.Added, .Removed, .Card_Added, .Card_Removed, .Word_Added, .Word_Removed}
 	for name in theme_names({}) {

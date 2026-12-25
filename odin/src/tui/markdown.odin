@@ -12,6 +12,11 @@ import "core:unicode"
 markdown :: proc(text: string, width: int, p: ^Palette, short := 0) -> []Line {
 	lines := make([dynamic]Line)
 	source := strings.split(tabs(strings.trim_right_space(text), 4), "\n", context.temp_allocator)
+	// Code is copied with its tabs, unless what was dropped from the text had lines.
+	written := strings.split(strings.trim_right_space(text), "\n", context.temp_allocator)
+	if len(written) != len(source) {
+		written = source
+	}
 	blank :: proc(lines: ^[dynamic]Line) {
 		if n := len(lines); n > 0 && len(lines[n - 1].spans) > 0 {
 			append(lines, Line{})
@@ -45,14 +50,18 @@ markdown :: proc(text: string, width: int, p: ^Palette, short := 0) -> []Line {
 			}
 			blank(&lines)
 			whole(&lines, short)
+			label := len(lines)
 			code_block(&lines, source[first:i], indent, strings.to_lower(language, context.temp_allocator), width, i < len(source), p)
+			if i > first {
+				lines[label].aside, lines[label].source = COPY, unindented(written[first:i], indent)
+			}
 			i += 1
 			if i < len(source) && strings.trim_space(source[i]) != "" {
 				blank(&lines)
 			}
 
 		case heading_of(bare) > 0:
-			level := heading_of(bare)
+			level, at := heading_of(bare), len(lines)
 			said := strings.trim_space(bare[level:])
 			if closed := strings.trim_right(said, "#"); closed == "" || strings.has_suffix(closed, " ") {
 				said = strings.trim_space(closed)
@@ -68,6 +77,7 @@ markdown :: proc(text: string, width: int, p: ^Palette, short := 0) -> []Line {
 				style.bold = level == 3
 				append(&lines, ..wrap(inline(said, style, p), room, one("   ", {}), one("   ", {}), free))
 			}
+			lines[at].rank, lines[at].title = level, unmarked(said, p)
 			i += 1
 
 		case is_rule(bare):
@@ -318,6 +328,37 @@ code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, languag
 	if over {
 		row(lines, {spans = head}, p)
 	}
+}
+
+// It ends a column before the ground does.
+@(private)
+COPY :: "copy "
+
+// unindented is code as it was written, but for what its fence is moved in by.
+@(private)
+unindented :: proc(source: []string, indent: int) -> string {
+	b := strings.builder_make()
+	for text, i in source {
+		if i > 0 {
+			strings.write_byte(&b, '\n')
+		}
+		skip := 0
+		for skip < indent && skip < len(text) && text[skip] == ' ' {
+			skip += 1
+		}
+		strings.write_string(&b, text[skip:])
+	}
+	return strings.to_string(b)
+}
+
+// unmarked is a line's words without the marks within it.
+@(private)
+unmarked :: proc(text: string, p: ^Palette) -> string {
+	b := strings.builder_make()
+	for span in inline(text, {}, p) {
+		strings.write_string(&b, span.text)
+	}
+	return strings.to_string(b)
 }
 
 // inline reads the marks within a paragraph. The spans are the temp allocator's

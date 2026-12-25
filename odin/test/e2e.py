@@ -420,6 +420,13 @@ def screen(run, env, root):
     term.until("copied")
     copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
     assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
+    before = len(term.raw)
+    term.keys("/copy\r")
+    term.until("copied the answer")
+    copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
+    assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
+    term.keys("/copy code\r")
+    term.until("no code to copy yet")
 
     # What it changed stays in sight, as the host saw it, and the model is not sent it.
     term.keys(evaluate('nc.write_file("made.txt", "one\\ntwo\\n")\nnc.edit("made.txt", "two", "three")\nnc.sh("exit 3")') + "\r")

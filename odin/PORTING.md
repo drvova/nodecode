@@ -276,6 +276,13 @@ files as they are now: what a shell command or an editor changed is not in it. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text.
 
+**Reading an answer.** While one is scrolled its prompt stays at the top, and on the
+row under it the headings of what is read; a click on them goes to their beginning.
+A code block has the word `copy`, which copies all of it as it was written, tabs
+too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
+Control characters are left out of what is copied. The terminal does the copying
+(OSC 52), so one that refuses it copies nothing, and does not tell.
+
 **Colours.** `/themes` paints the screen in the theme stood on, and from 100 columns
 on a sample of a conversation stands beside the list. `general.diff_colors` in the
 config, on the General page of `/settings`, is `standard` or `blue_orange`: the latter

@@ -927,6 +927,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/panel", about = "Show or hide the panel beside the conversation, in a wide window"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
+	{text = "/copy", about = "Copy the last answer, or its last code block: /copy [code]"},
 	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
 	{text = "/questions", about = "Answer what the organism asks"},
 	{text = "/details", about = "Switch between the Standard and Developer viewport"},
@@ -941,7 +942,7 @@ ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", 
 // The commands in the order they are looked for; the others follow by name.
 @(private)
 place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/plan", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/panel", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/login", "/import", "/update"}
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/plan", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/panel", "/find", "/copy", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/login", "/import", "/update"}
 	for known, i in ORDER {
 		if known == command {
 			return i
@@ -1027,6 +1028,14 @@ line :: proc(app: ^App, text: string) {
 	case "find":
 		open_dialog(app, .Find)
 		dialog_type(app, args)
+		return
+	case "copy":
+		switch args {
+		case "", "code":
+			copy_answer(app, args == "code")
+		case:
+			notice(app, "/copy takes code, or nothing for the answer", bad = true)
+		}
 		return
 	case "details":
 		switch args {

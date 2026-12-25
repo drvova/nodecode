@@ -22,6 +22,8 @@ Target :: enum {
 	Scrollbar,
 	Gateway,
 	Pinned,
+	// The word on a code block that copies it.
+	Copy,
 	// One of the last sessions, on the first screen.
 	Recent,
 	Menu,
@@ -490,6 +492,10 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 				continue
 			}
 			draw_line(app, text_line, x, y + row, width)
+			if text_line.source != "" {
+				wide := width_of(text_line.aside)
+				append(&v.regions, Region{x + width - 1 - wide, y + row, wide, 1, .Copy, part.y + i, {}})
+			}
 			if part.row == nil && i == 0 && v.stop >= 0 {
 				append(&v.regions, Region{x + v.stop, y + row, 10, 1, .Press, 0, {code = .Escape}})
 			}
@@ -560,7 +566,8 @@ draw_landmarks :: proc(app: ^App, placed: []Placed, x, y, height, total, thumb, 
 	}
 }
 
-// draw_pinned keeps the prompt on the screen whose answer is being read. It
+// draw_pinned keeps the prompt on the screen whose answer is being read, and
+// under it the headings above what is read. It
 // lets go once the next prompt comes up to it.
 @(private)
 draw_pinned :: proc(app: ^App, placed: []Placed, x, y, width, height: int) {
@@ -595,8 +602,52 @@ draw_pinned :: proc(app: ^App, placed: []Placed, x, y, width, height: int) {
 		fill(s, x, y + i, width, 1, p[.Background].bg)
 		draw_line(app, text_line, x, y + i, width)
 	}
-	fill(s, x, y + len(lines), width, 1, p[.Background].bg)
-	append(&app.view.regions, Region{x, y, width, len(lines), .Pinned, prompt.y, {}})
+	// The row under it hides what is there: that line's heading may stand on it.
+	under := y + len(lines)
+	fill(s, x, under, width, 1, p[.Background].bg)
+	append(&app.view.regions, Region{x, y, width, len(lines) + 1, .Pinned, prompt.y, {}})
+	if path := headings_at(placed, app.top + len(lines)); len(path) > 0 {
+		at := x + INDENT
+		end := x + width - 1
+		last := path[len(path) - 1]
+		for above in path[:len(path) - 1] {
+			// Those above it go first where there is no room.
+			if at + width_of(above.title) + 3 + width_of(last.title) > end {
+				continue
+			}
+			at = put(s, put(s, at, under, above.title, p[.Muted]), under, " › ", p[.Rule])
+		}
+		put(s, at, under, fitted(last.title, end - at), p[.Subheading])
+		append(&app.view.regions, Region{x, under, width, 1, .Pinned, max(last.y - len(lines), 0), {}})
+	}
+}
+
+@(private)
+Heading :: struct {
+	title:   string,
+	rank, y: int,
+}
+
+// headings_at is the heading a line of an answer stands under, and those that
+// one stands under, the highest first.
+@(private)
+headings_at :: proc(placed: []Placed, at: int) -> []Heading {
+	path := make([dynamic]Heading, context.temp_allocator)
+	for part in placed {
+		if at < part.y || at >= part.y + len(part.lines) || part.row == nil || part.row.kind != .Answer {
+			continue
+		}
+		for text_line, i in part.lines[:at - part.y + 1] {
+			if text_line.rank == 0 {
+				continue
+			}
+			for len(path) > 0 && path[len(path) - 1].rank >= text_line.rank {
+				pop(&path)
+			}
+			append(&path, Heading{text_line.title, text_line.rank, part.y + i})
+		}
+	}
+	return path[:]
 }
 
 @(private)
@@ -1515,6 +1566,14 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		line(app, "/web")
 	case .Pinned:
 		app.follow, app.top = false, r.n
+	case .Copy:
+		placed, _ := placed_all(app, app.view.width)
+		for part in placed {
+			if r.n >= part.y && r.n < part.y + len(part.lines) {
+				copy_text(part.lines[r.n - part.y].source)
+				notice(app, "copied the code")
+			}
+		}
 	case .Recent:
 		if r.n < len(app.recent) {
 			switch_to(app, app.recent[r.n].id)
