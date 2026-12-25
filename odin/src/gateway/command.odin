@@ -622,6 +622,9 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 			state = "done"
 		}
 		wire.str_member(&b, "state", state)
+		if entry.pinned {
+			wire.raw_member(&b, "pinned", "true")
+		}
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')

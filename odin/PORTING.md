@@ -269,6 +269,13 @@ wrong, and the files its turns changed. It reads the log and wakes no session. T
 preview stands beside the list from 100 columns on. The list is read again every
 two seconds while something in it is at work.
 
+**Pins and second tries.** `/pin`, or Alt+K in the list, has a session stand first
+there; the log keeps it (`session.pinned`) and it does not count as use of the
+session. `/retry`, or F5, asks again what the last turn failed at or was stopped in,
+images and all, of the model chosen now; what that turn did stays. Shift+Tab goes
+through the levels of thinking. A draft that Ctrl+C cleared is there again with Up,
+but for its images.
+
 **Review.** `/review`, Alt+R or a click on what a turn says it changed opens a
 sheet of the changes the host recorded, by file and in the order they were made:
 those of the last turn that made any, or of the whole session. It is not the

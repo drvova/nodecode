@@ -31,6 +31,8 @@ SLASHES := []Slash{
 	{"clear", "Start a fresh session", true},
 	{"sessions", "Pick a session and switch to it", false},
 	{"rename", "Name this session, or give the made name back", false},
+	{"pin", "Have this session stand first in the list, or no longer", false},
+	{"retry", "Ask again what the last turn failed at, or was stopped in; what it did stays", false},
 	{"models", "Pick the model: PROVIDER/MODEL", false},
 	{"effort", "Set how hard the model reasons", false},
 	{"think", "Set how hard the model reasons", false},
@@ -107,6 +109,22 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 			return answered(problem)
 		}
 		return answered(fmt.tprintf("named %s", args) if args != "" else "its first prompt names it")
+	case "pin":
+		pinned, problem := history.pin(live.past)
+		if problem != "" {
+			return answered(problem)
+		}
+		return answered("pinned" if pinned else "no longer pinned")
+	case "retry":
+		if !at_rest(live) {
+			return answered(BUSY)
+		}
+		text, images, problem := history.missed(live.past)
+		sync.unlock(&live.work)
+		if problem != "" {
+			return answered(problem)
+		}
+		return enqueue(live, text, images)
 	case "models":
 		return answered(models_text(live, args))
 	case "effort", "think":

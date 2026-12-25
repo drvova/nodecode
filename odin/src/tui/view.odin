@@ -868,6 +868,9 @@ said_now :: proc(app: ^App) -> (text: string, bad: bool) {
 	case app.busy:
 		return "Steer it, or / for commands", false
 	case len(app.rows) > 0:
+		if again := chord_for(&app.keys, .Retry); again != "" && app.rows[len(app.rows) - 1].kind == .Ended {
+			return fmt.tprintf("Reply, or / for commands; %s asks again", titled(again)), false
+		}
 		return "Reply, or / for commands", false
 	}
 	return "Ask anything, or / for commands", false
@@ -1326,6 +1329,9 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		keys(app, &hints, hint_row, right, {code = .Tab}, "all" if d.tab == 0 else "this folder")
 		if key := app.keys.actions[.Rename]; len(key) > 0 {
 			keys(app, &hints, hint_row, right, key[0], "rename")
+		}
+		if key := app.keys.actions[.Pin]; len(key) > 0 {
+			keys(app, &hints, hint_row, right, key[0], "pin")
 		}
 	}
 	if d.kind == .Execs && d.at < len(d.items) && d.items[d.at].here {

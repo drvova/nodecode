@@ -529,6 +529,21 @@ def screen(run, env, root):
     term.until("thinker")
     term.keys("thinker\r")
     term.until("thinker fake")
+    # A level harder with each press, then the default again.
+    for shown in ("off · thinker fake", "low · thinker fake", "high · thinker fake"):
+        term.keys("\x1b[Z")
+        term.until(shown)
+    term.keys("\x1b[Z")
+    term.gone("high · thinker fake")
+    # A draft that was cleared comes back.
+    term.keys("half a thought")
+    term.until("half a thought")
+    term.keys("\x03")
+    term.gone("half a thought")
+    term.keys(UP)
+    term.until("half a thought")
+    term.keys("\x03")
+    term.gone("half a thought")
     term.keys("/new\r")
     term.gone("heard:")
     term.keys(LEFT)
@@ -537,6 +552,10 @@ def screen(run, env, root):
     shown = term.until("Last reply")
     assert "You asked" in shown and "3 turns" not in shown.split("You asked")[1], shown
     assert re.search(r"made.txt \+3 −1|heard: !important", shown.split("Last reply")[1]), shown
+    term.keys("\x1bk")
+    term.until("Pinned")
+    term.keys("\x1bk")
+    term.gone("Pinned")
     term.keys("\r")
     term.until("heard: !important")
 
@@ -966,6 +985,18 @@ def sessions(run, env, root):
     term.say("/tree 2")
     said = term.until("› ")
     assert (read("kept"), read("made")) == ("after", "after"), said
+
+    # The files of a turn that was stopped come back too.
+    term.say(evaluate('nc.write_file("kept", "halfway"); nc.write_file("started", ""); time.sleep(60 * time.Second)'))
+    deadline = time.time() + 60
+    while read("started") is None:
+        assert time.time() < deadline, "the turn wrote nothing"
+        time.sleep(0.05)
+    term.interrupt()
+    term.until("› ")
+    term.say("/undo")
+    said = term.until("› ")
+    assert read("kept") == "after" and read("started") is None, said
 
     # A fork goes its own way.
     term.say("/fork")

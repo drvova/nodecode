@@ -973,6 +973,8 @@ GUIDE := []Guide_Part{
 		{key = "Left", about = "With an empty composer, pick a session"},
 		{command = "/rename"},
 		{action = .Rename},
+		{command = "/pin"},
+		{action = .Pin},
 		{command = "/fork"},
 		{command = "/tree"},
 		{command = "/export"},
@@ -991,6 +993,7 @@ GUIDE := []Guide_Part{
 		{command = "/history", action = .History_Dialog},
 		{command = "/editor", action = .Open_Editor},
 		{command = "/questions"},
+		{command = "/retry", action = .Retry},
 	}},
 	{"Changes and plan", {
 		{command = "/review", action = .Review},
@@ -1013,7 +1016,7 @@ GUIDE := []Guide_Part{
 	}},
 	{"Models and settings", {
 		{command = "/models"},
-		{command = "/think"},
+		{command = "/think", action = .Next_Effort},
 		{command = "/context"},
 		{command = "/evict"},
 		{command = "/usage"},
@@ -1271,8 +1274,8 @@ submit :: proc(app: ^App, queue := false) {
 	forget_files(&app.files)
 	is_line := is_slash_line(text)
 	draft := text if here else draft_of(text)
-	if !is_line && (len(app.prompts) == 0 || app.prompts[0] != draft) {
-		inject_at(&app.prompts, 0, strings.clone(draft))
+	if !is_line {
+		remember(app, draft)
 	}
 	app.at_prompt = 0
 	switch {
@@ -1297,6 +1300,33 @@ submit :: proc(app: ^App, queue := false) {
 		return
 	}
 	send(app, .Prompt, "start_turn", raw = request, text = draft)
+}
+
+// remember puts a draft first among those that Up goes back to.
+@(private)
+remember :: proc(app: ^App, draft: string) {
+	if strings.trim_space(draft) != "" && (len(app.prompts) == 0 || app.prompts[0] != draft) {
+		inject_at(&app.prompts, 0, strings.clone(draft))
+	}
+}
+
+// next_effort goes a level up, and from the last one to the default.
+@(private)
+next_effort :: proc(app: ^App) {
+	if len(app.efforts) == 0 {
+		notice(app, fmt.tprintf("%s/%s has no effort to pick", app.provider, app.model))
+		return
+	}
+	at := 0
+	for rung, i in app.efforts {
+		if rung == app.effort {
+			at = i + 1
+		}
+	}
+	next := app.efforts[at] if at < len(app.efforts) else ""
+	line(app, fmt.tprintf("/effort %s", next if next != "" else "default"))
+	// The next press may come before the host has said so.
+	keep(&app.effort, next)
 }
 
 // draft_of is a prompt as it is typed: with the mark of a command here at its
@@ -1353,6 +1383,9 @@ on_key :: proc(app: ^App, key: Key) {
 		case app.dialog.kind != .None:
 			close_dialog(app)
 		case len(e.text) > 0:
+			// Up has it back, but for its images.
+			text, _ := whole(e)
+			remember(app, draft_of(text))
 			empty(e)
 			changed(app)
 		case app.running != "" && !app.stopping:
@@ -1436,6 +1469,10 @@ on_key :: proc(app: ^App, key: Key) {
 		open_review(app)
 	case is(k, key, .Panel):
 		turn_panel(app)
+	case is(k, key, .Next_Effort):
+		next_effort(app)
+	case is(k, key, .Retry):
+		line(app, "/retry")
 	case is(k, key, .Previous_Prompt):
 		to_prompt(app, -1)
 	case is(k, key, .Next_Prompt):

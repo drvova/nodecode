@@ -698,6 +698,10 @@ dialog_key :: proc(app: ^App, key: Key) {
 			keep(&d.naming, item.value)
 			set_text(&d.look, item.label)
 		}
+	case is(k, key, .Pin) && d.kind == .Sessions && d.naming == "":
+		if shown := fitting(d); d.at < len(shown) {
+			send(app, .Rename, "slash", {"line", "pin"}, session = d.items[shown[d.at]].value)
+		}
 	case DIALOGS[d.kind].look != "" || d.naming != "":
 		length := len(d.look.text)
 		if key.code == .Rune || key.code == .Backspace || key.code == .Delete || key.code == .Left || key.code == .Right {

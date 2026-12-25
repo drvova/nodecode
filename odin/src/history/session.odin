@@ -22,6 +22,7 @@ import "core:sync"
 // The kinds, under the Lisp build's names where it has the same fact.
 CREATED :: "session.created"
 TITLE :: "session.title"
+PINNED :: "session.pinned"
 HEAD_MOVED :: "session.head_moved"
 CAPTURED :: "session.workspace_captured"
 EVICTED :: "session.context.evicted"
@@ -350,6 +351,30 @@ unfinished :: proc(log: ^store.Store) -> (ids: []string, problem: string) {
 	return
 }
 
+// missed is the prompt of the turn the session stands at, when that came to
+// nothing: it failed, or was stopped.
+missed :: proc(s: ^Session) -> (text: string, images: []engine.Image, problem: string) {
+	found: []store.Event
+	if found, problem = store.events(s.log, "select " + store.EVENT_COLUMNS + " from events e where e.turn = ? and e.session = ? and e.kind in ('" + STARTED + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "') order by e.seq", s.head, s.id); problem != "" {
+		return
+	}
+	over: bool
+	about: wire.Value
+	for event in found {
+		switch event.kind {
+		case STARTED:
+			text = event.text
+			about, _ = wire.parse(event.payload)
+		case FAILED, CANCELLED:
+			over = true
+		}
+	}
+	if !over || wire.str(about, "wake") != "" {
+		return "", nil, "the last turn neither failed nor was stopped: there is nothing to try again"
+	}
+	return text, images_of(about), ""
+}
+
 // Outcome is what became of a prompt.
 Outcome :: struct {
 	stage:          Stage,
@@ -540,6 +565,21 @@ rename :: proc(s: ^Session, title: string) -> (problem: string) {
 	return
 }
 
+// pin has a session stand ahead of the others in a list, or no longer. It
+// answers which.
+pin :: proc(s: ^Session) -> (pinned: bool, problem: string) {
+	if s.created == 0 {
+		return false, "a session can be pinned after its first prompt"
+	}
+	was: int
+	if was, problem = store.number(s.log, "select count(*) from (select text from events where session = ? and kind = '" + PINNED + "' order by seq desc limit 1) where text <> ''", s.id); problem != "" {
+		return
+	}
+	pinned = was == 0
+	_, problem = note(s, PINNED, "pinned" if pinned else "")
+	return
+}
+
 // name gives a session the title a model wrote, unless one was given meanwhile.
 name :: proc(s: ^Session, title: string) -> (problem: string) {
 	sync.guard(&s.lock)
@@ -583,6 +623,7 @@ Entry :: struct {
 	open:                  bool,
 	// How the last turn that ended did: the kind of its end, or nothing.
 	ended:                 string,
+	pinned:                bool,
 }
 
 // list is the stored sessions, the most recently used first. An empty folder
@@ -591,7 +632,7 @@ list :: proc(log: ^store.Store, folder: string, limit: int, own := false) -> (en
 	found: [][]string
 	found, problem = store.rows(log, `
 with s as (select session, json_extract(payload, '$.cwd') as cwd, coalesce(json_extract(payload, '$.cell'), '') as cell,
-    (select max(seq) from events where session = c.session) as last
+    (select max(seq) from events where session = c.session and kind <> '` + PINNED + `') as last
   from events c where kind = '` + CREATED + `')
 select session, cwd, coalesce(
     (select nullif(text, '') from (select text from events where session = s.session and kind = '` + TITLE + `' order by seq desc limit 1)),
@@ -600,11 +641,12 @@ select session, cwd, coalesce(
   (select count(*) from events where session = s.session and kind = '` + STARTED + `'),
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
     and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `)), cell,
-  coalesce((select kind from events where session = s.session and kind in ` + ENDS + ` order by seq desc limit 1), '')
+  coalesce((select kind from events where session = s.session and kind in ` + ENDS + ` order by seq desc limit 1), ''),
+  coalesce((select text from events where session = s.session and kind = '` + PINNED + `' order by seq desc limit 1), '')
 from s where (? = '' or cwd = ?) and (? = 0 or (cell = '' and session not like '` + FORK_PREFIX + `%')) order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
-		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0", row[7]}
+		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0", row[7], row[8] != ""}
 	}
 	return
 }
