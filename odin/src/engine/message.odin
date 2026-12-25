@@ -131,6 +131,8 @@ Assembly :: struct {
 	// An error the provider sent inside a 200 answer. status is 0 when it named none.
 	error:    string,
 	status:   int,
+	// openai-responses: the answer's name there.
+	id:       string,
 	observer: Observer,
 	guard:    Guard,
 	// How it went in circles; the stream is not read on.

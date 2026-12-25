@@ -464,6 +464,22 @@ and machine credentials, and Google's external accounts. No call to Bedrock, Ver
 Azure, watsonx or GitLab was made with a real account; signatures are checked against
 the vendors' own tools, and the rest against their documents.
 
+**What carries a call.** Most go over HTTP/1.1 with server-sent events. Two others are
+asked for in `config.jsonc`, each by a provider's entry:
+
+- `"websocket": true` has a provider's `openai-responses` models asked over a WebSocket
+  (`src/engine/lines.odin`), as OpenAI offers. The line stays open between requests, and a
+  request that goes on from the line's last answer carries only what came after it.
+  Whatever changed before that, such as an edit of the context, has all of it sent on
+  a new line, as has a line that ended or an answer the other side forgot.
+- `"sdk": "xai-grpc"` speaks xAI's gRPC service in Protocol Buffers (`src/engine/xai.odin`,
+  `src/protobuf`), over an HTTP/2 client made for one call to a connection
+  (`src/http/http2.odin`). Other services over gRPC have messages of their own, and
+  would each need a dialect.
+
+Both were tried with a made-up key at OpenAI and xAI, which refused it, and the second
+at a server made with Google's gRPC from xAI's own `.proto` files; neither with an account.
+
 **Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
 how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at
 once (`organism.plan`), and the call's record in the log keeps the last word, so a

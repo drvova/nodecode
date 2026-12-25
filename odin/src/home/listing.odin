@@ -101,7 +101,8 @@ listed_model :: proc(id: string, row: wire.Value) -> (m: Model) {
 // it did: 0 is that nothing answered.
 @(private)
 fetch_listing :: proc(p: Provider) -> (status: int, text: string) {
-	address := fmt.tprintf("%s/models", strings.trim_suffix(p.endpoint, LANES[p.dialect].path))
+	base := strings.trim_suffix(p.endpoint, LANES[p.dialect].path)
+	address := fmt.tprintf("%s/v1/models" if p.dialect == .Xai else "%s/models", base)
 	headers := make([dynamic]http.Header, context.temp_allocator)
 	append(&headers, http.Header{"Accept", "application/json"}, http.Header{"User-Agent", "nodecode-odin"})
 	url, refusal := authorize(p, address, "", &headers, method = "GET")

@@ -10,15 +10,23 @@ import "core:strings"
 
 // The OpenAI Responses dialect. Nothing is stored on the other side: each
 // request carries the whole conversation, the model's own reasoning included,
-// which the API hands out encrypted for that.
+// which the API hands out encrypted for that. A line that stays open carries less
+// (see lines.odin): only what is there from `since` on, behind the answer `after`.
 
 @(private)
-responses_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools: []organism.Tool = nil) -> string {
+responses_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools: []organism.Tool = nil, since := 0, after := "") -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "model", home.asked_name(p))
 	wire.raw_member(&b, "store", "false")
-	wire.raw_member(&b, "stream", "true")
+	if p.websocket {
+		wire.str_member(&b, "type", "response.create")
+		if after != "" {
+			wire.str_member(&b, "previous_response_id", after)
+		}
+	} else {
+		wire.raw_member(&b, "stream", "true")
+	}
 	wire.str_member(&b, "instructions", system)
 	// Requests that begin alike should land on the machine that has it cached.
 	key := hash.hash_string(.SHA256, strings.join({p.id, p.model, system, offered(tools)}, "\x00", context.temp_allocator), context.temp_allocator)
@@ -51,7 +59,8 @@ responses_body :: proc(p: home.Provider, system: string, messages: []Message, pr
 
 	wire.member(&b, "input")
 	strings.write_byte(&b, '[')
-	for m, i in messages {
+	for i in since ..< len(messages) {
+		m := messages[i]
 		switch m.role {
 		case .User:
 			responses_said(&b, m.text, m.images)
@@ -179,6 +188,7 @@ responses_event :: proc(a: ^Assembly, frame: wire.Value) {
 	case "response.completed":
 		responses_usage(a, frame)
 		a.finish, a.complete = .Stop, true
+		a.id = strings.clone(wire.str(frame, "response", "id"))
 		for block in a.blocks {
 			if block.kind == .Call {
 				a.finish = .Tool_Calls
@@ -194,6 +204,10 @@ responses_event :: proc(a: ^Assembly, frame: wire.Value) {
 	case "error":
 		error := wire.at(frame, "error")
 		responses_error(a, error if wire.object(error) != nil else frame)
+		// A WebSocket has no other place for it.
+		if a.status == 0 {
+			a.status = wire.integer(frame, "status")
+		}
 	}
 }
 

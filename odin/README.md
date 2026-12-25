@@ -148,6 +148,17 @@ chooses one. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 
+Two providers can be reached in a second way, which `config.jsonc` asks for: OpenAI over
+a WebSocket that stays open, so that each step of a long task sends only what is new, and
+xAI over gRPC.
+
+```jsonc
+{ "providers": {
+  "openai": { "sdk": "openai-responses", "base_url": "https://api.openai.com/v1", "websocket": true },
+  "xai": { "sdk": "xai-grpc", "base_url": "https://api.x.ai" }
+} }
+```
+
 The agent keeps more than definitions. A memory or a skill is a text it finds
 again in every session. A cell is a folder of Odin that adds commands, tools or
 something that runs by itself. `/cell remind me to stand up every hour` has one made:

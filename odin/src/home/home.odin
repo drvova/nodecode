@@ -25,6 +25,8 @@ Dialect :: enum {
 	Google,
 	// Amazon Bedrock's own.
 	Converse,
+	// xAI's own, over gRPC.
+	Xai,
 }
 
 // How closely a model's stream is watched for going in circles.
@@ -57,6 +59,8 @@ Provider :: struct {
 	watch:     Watch,
 	// Whether openai-responses is asked for a summary of the reasoning, and which.
 	summary:   string,
+	// Whether openai-responses goes over a WebSocket.
+	websocket: bool,
 	idle:      time.Duration,
 	request_retries, stream_retries: int,
 }

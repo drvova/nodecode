@@ -1,5 +1,6 @@
 package http
 
+import "../sys"
 import "core:crypto"
 import "core:crypto/legacy/sha1"
 import "core:encoding/base64"
@@ -64,6 +65,9 @@ open_websocket :: proc(request: Request) -> (ws: ^Websocket, response: Response)
 		hang_up(c, request.cancel)
 		return
 	}
+	if response.status >= 400 {
+		read_body(c, asked, &response)
+	}
 	if response.status != 101 || header(response, "sec-websocket-accept") != websocket_accept(key) {
 		if response.status == 101 {
 			response.failure = .Bad_Answer
@@ -94,6 +98,11 @@ close_websocket :: proc(ws: ^Websocket, cancel: ^Cancel) {
 	hang_up((^Connection)(ws.data), cancel)
 	delete(ws.reason)
 	free(ws)
+}
+
+// lend_websocket has a cancel end an opened one, or no longer.
+lend_websocket :: proc(ws: ^Websocket, cancel: ^Cancel, lent := true) {
+	on_descriptor(cancel, sys.FD((^Connection)(ws.data).tcp), lent)
 }
 
 // limit_silence sets how long the peer of an opened one may say nothing.

@@ -103,7 +103,7 @@ session :: proc(dialect: home.Dialect, url: string) -> Session {
 		path = "/chat/completions"
 	case .Openai_Responses:
 		path = "/responses"
-	case .Google, .Converse:
+	case .Google, .Converse, .Xai:
 	}
 	return {
 		provider = {id = "fake", model = "m", dialect = dialect, endpoint = fmt.aprintf("%s%s", url, path), key = "k", idle = 5 * time.Second, request_retries = 2, stream_retries = 2, effort = "high"},

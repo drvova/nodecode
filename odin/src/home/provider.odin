@@ -47,10 +47,13 @@ LANES := [Dialect]Lane {
 	.Converse = {
 		name = "bedrock-converse", npm = {"@ai-sdk/amazon-bedrock"},
 	},
+	.Xai = {
+		name = "xai-grpc", path = "/xai_api.Chat/GetCompletionChunk", endpoint = "https://api.x.ai/xai_api.Chat/GetCompletionChunk",
+	},
 }
 
 @(private)
-SDKS :: "openai-completions, openai-responses, anthropic, google or bedrock-converse"
+SDKS :: "openai-completions, openai-responses, anthropic, google, bedrock-converse or xai-grpc"
 
 @(private)
 lane_named :: proc(name: string) -> (d: Dialect, ok: bool) {
@@ -183,6 +186,7 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 		p.summary = "" if is_off(said) else said
 	}
 	p.proxy = strings.clone(wire.str(entry, "proxy"))
+	p.websocket = p.dialect == .Openai_Responses && (wire.at(entry, "websocket").(bool) or_else false)
 	p.idle = time.Duration(wire.integer(entry, "stream_idle_timeout_ms") or_else DEFAULT_IDLE_MS) * time.Millisecond
 	p.request_retries = max(0, wire.integer(entry, "request_max_retries") or_else DEFAULT_REQUEST_RETRIES)
 	p.stream_retries = max(0, wire.integer(entry, "stream_max_retries") or_else DEFAULT_STREAM_RETRIES)
@@ -266,7 +270,12 @@ endpoint_of :: proc(home: Home, p: Provider, entry: wire.Value, api: string, sta
 		// The project is said in the request, not in its address.
 		base, _, project = strings.partition(base, "#")
 	}
-	if base = strings.trim_right(base, "/"); base != "" {
+	base = strings.trim_right(base, "/")
+	if p.dialect == .Xai {
+		// The version stands in the service's name instead.
+		base = strings.trim_suffix(base, "/v1")
+	}
+	if base != "" {
 		return strings.concatenate({base, path_of(p, base)}), project, ""
 	}
 	if own, ok := lane_named(p.id); ok && own == p.dialect {
