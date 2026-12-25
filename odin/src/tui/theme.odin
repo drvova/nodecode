@@ -54,20 +54,15 @@ Tone :: enum {
 	Card_Removed,
 	Word_Added,
 	Word_Removed,
-	// An answer's, solved from the accent: see answer_tones.
+	// An answer's, solved from the accent: see answer_tones. The address is the
+	// one behind a link's words, the rule what only parts and frames.
 	Inline_Strong,
-	Chip,
 	List_Mark,
 	Heading,
-	Heading_Band,
-	Title_Band,
 	Subheading,
 	Inline_Code,
-	Code_Path,
-	Code_Quiet,
-	Bar,
+	Address,
 	Rule,
-	Slab,
 	// What a chosen tab stands on.
 	Tab,
 	// A sheet's own, its rail of pages, what is stood on in it, its chips, and
@@ -129,7 +124,7 @@ TONES := [Tone]Tone_Source{
 	.Toast          = {{210, 214, 222}, {45, 49, 58}, "secondary foreground", "", false},
 	.Track          = {NO, {35, 39, 48}, "", "background-surface background-track", false},
 	.Thumb          = {{142, 150, 164}, {58, 63, 76}, "tertiary secondary", "background-thumb background-selected background-hover", false},
-	.Keyword        = {{71, 208, 177}, NO, "syntax-keyword", "", true},
+	.Keyword        = {{71, 208, 177}, NO, "syntax-keyword", "", false},
 	.Quoted         = {{110, 168, 255}, NO, "syntax-string", "", false},
 	.Type           = {{90, 175, 255}, NO, "syntax-type", "", false},
 	.Function       = {{232, 236, 244}, NO, "syntax-function", "", false},
@@ -144,18 +139,12 @@ TONES := [Tone]Tone_Source{
 	.Word_Added     = {NO, NO, "", "", false},
 	.Word_Removed   = {NO, NO, "", "", false},
 	.Inline_Strong  = {{253, 179, 118}, NO, "accent1 primary", "", true},
-	.Chip           = {NO, NO, "", "", false},
 	.List_Mark      = {NO, NO, "", "", false},
 	.Heading        = {NO, NO, "", "", true},
-	.Heading_Band   = {NO, NO, "", "", false},
-	.Title_Band     = {NO, NO, "", "", false},
 	.Subheading     = {NO, NO, "", "", true},
 	.Inline_Code    = {NO, NO, "", "", false},
-	.Code_Path      = {NO, NO, "", "", false},
-	.Code_Quiet     = {NO, NO, "", "", false},
-	.Bar            = {NO, NO, "", "", false},
+	.Address        = {NO, NO, "", "", false},
 	.Rule           = {NO, NO, "", "", false},
-	.Slab           = {NO, NO, "", "", false},
 	.Tab            = {{28, 31, 38}, {246, 192, 117}, "background-canvas background", "user-input accent2", false},
 	.Sheet          = {{235, 238, 244}, {35, 39, 48}, "foreground", "background-surface background-inset background-input", false},
 	.Sheet_Rail     = {{210, 214, 222}, {30, 33, 41}, "secondary foreground", "background-subtle background-chrome background-surface", false},
@@ -359,10 +348,14 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 	}
 	answer_tones(&p, canvas)
 	// A theme may name them.
-	for named in ([?]struct{tone: Tone, key: string}{{.Inline_Strong, "answer-strong"}, {.Heading, "answer-heading"}, {.Subheading, "answer-heading"}, {.Inline_Code, "answer-code"}, {.Code_Path, "answer-code"}, {.List_Mark, "answer-mark"}}) {
+	for named in ([?]struct{tone: Tone, key: string}{{.Inline_Strong, "answer-strong"}, {.Heading, "answer-heading"}, {.Subheading, "answer-subheading"}, {.Inline_Code, "answer-code"}, {.List_Mark, "answer-mark"}, {.Address, "answer-address"}}) {
 		if color, found := colors[named.key]; found {
 			p[named.tone].fg = legible(color, text, canvas)
 		}
+	}
+	// It is no word, so it may be as faint as the theme wants.
+	if color, found := colors["answer-rule"]; found {
+		p[.Rule].fg = color
 	}
 	return
 }
@@ -412,28 +405,21 @@ standing :: proc(hue, saturation, target: f64, canvas: Color) -> Color {
 // answer_tones solves the colours an answer adds, so that a light theme's stand
 // as far off its paper as a dark one's off the dark. What an answer finds, its
 // strong words and its lists' marks, is in the accent's hue. How it is laid out,
-// headings and code and bars and rules, is in the hue across from it.
+// headings and code and rules, is in the hue across from it.
 @(private)
 answer_tones :: proc(p: ^Palette, canvas: Color) {
-	accent := p[.Inline_Strong].fg
-	warm := hue_of(accent)
+	warm := hue_of(p[.Inline_Strong].fg)
 	cool := math.mod(warm + 180, 360)
 	p[.Inline_Strong].fg = standing(warm, 0.97, 10.5, canvas)
-	p[.Chip].bg = standing(warm, 0.5, 1.55, canvas)
 	p[.List_Mark].fg = standing(warm, 0.62, 5.6, canvas)
 	p[.Heading].fg = standing(cool, 0.75, 13, canvas)
-	p[.Heading_Band].bg = standing(cool, 0.45, 1.5, canvas)
-	p[.Title_Band].bg = standing(cool, 0.5, 1.9, canvas)
 	p[.Subheading].fg = standing(cool, 0.626, 10, canvas)
-	p[.Code_Path].fg = p[.Subheading].fg
 	p[.Inline_Code].fg = standing(cool, 0.52, 8, canvas)
-	p[.Bar].fg = standing(cool, 0.4, 6, canvas)
-	p[.Code_Quiet].fg = standing(cool, 0.3, 4.7, canvas)
 	p[.Rule].fg = standing(cool, 0.24, 2.7, canvas)
-	p[.Slab].bg = standing(cool, 0.16, 1.14, canvas)
 	if contrast(p[.Link].fg, canvas) < READABLE {
 		p[.Link].fg = standing(hue_of(p[.Link].fg), 0.7, 4.6, canvas)
 	}
+	p[.Address].fg = legible(blend(p[.Link].fg, canvas, 75), p[.Link].fg, canvas)
 }
 
 @(private)
