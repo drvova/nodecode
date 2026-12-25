@@ -431,7 +431,8 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 		case history.HEAD_MOVED:
 			broadcast(live, typed("session_resync_required", live.past.id))
 		case history.TITLE:
-			broadcast(live, typed("session_titled", live.past.id, {"title", event.text}))
+			// A name taken back leaves the first prompt's.
+			broadcast(live, typed("session_titled", live.past.id, {"title", history.title(live.past)}))
 		}
 		told := make([dynamic]string, context.temp_allocator)
 		facts(&told, live.past.id, event)

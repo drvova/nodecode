@@ -892,9 +892,8 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	for rung, i in rungs {
 		app.efforts[i] = strings.clone(rung.(string) or_else "")
 	}
-	if title := wire.str(state, "title"); title != "" {
-		keep(&app.title, title)
-	}
+	// Not its title: a new one may be told between the making of this and its
+	// sending, and the replay and session_titled tell them all in order.
 	app.elsewhere, app.cells, app.generations = wire.integer(state, "elsewhere"), wire.integer(state, "cells"), wire.integer(state, "generations")
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
 	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
