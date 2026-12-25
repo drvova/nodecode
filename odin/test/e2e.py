@@ -5289,6 +5289,180 @@ def check(run, env, root):
     assert client.leave() == 0
 
 
+def measure(run, env, root):
+    """A goal that is a number: what is kept and put back, what is left alone, and how it ends."""
+    server = Server(("127.0.0.1", 0), Worker)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(re.sub(r"127\.0\.0\.1:\d+/v1\"", f'127.0.0.1:{server.server_port}/v1"', text))
+    on = run("cells", "goal", "on")
+    assert "goal is on" in on.stdout, on
+    data = posixpath.join(root, ".nodecode/odin/data/goal")
+    outside = posixpath.join(root, "outside")
+    repository = posixpath.join(root, "repository")
+    folder = repository + "/part"
+    os.makedirs(outside)
+    os.makedirs(folder)
+
+    def git(*words):
+        done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.invalid", *words], cwd=repository, env=env, text=True, capture_output=True)
+        assert done.returncode == 0, done
+        return done.stdout
+
+    def write(name, text):
+        with open(posixpath.join(folder, name), "w", newline="") as f:
+            f.write(text)
+
+    def read(name):
+        with open(posixpath.join(folder, name), newline="") as f:
+            return f.read()
+
+    def stands():
+        with open(repository + "/.git/index", "rb") as f:
+            return f.read(), git("log", "--branches", "--format=%H"), git("branch", "-a"), git("stash", "list"), git("worktree", "list")
+
+    git("init", "-q")
+    # Its line endings are the person's, whatever git would make of them.
+    git("config", "core.autocrlf", "true")
+    write("bench.sh", "echo warming up\necho \"p99: $(cat number)ms\"\ntest ! -e waits || { : >asked; while test -e waits; do sleep 0.05; done; }\n")
+    write("number", "1204\n")
+    write("code", "one\r\ntwo\n")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+    write("code", "one\r\nmine\n")
+    write("staged", "s\n")
+    git("add", "part/staged")
+    os.chmod(posixpath.join(folder, "code"), 0o600)
+    before = stands()
+
+    def opened(at, *session):
+        program = Program(env, at, "rpc", *session)
+        return program, program.until(lambda m: "session_id" in m)[0]["session_id"]
+
+    def slash(client, line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def told(client, text):
+        return [json.dumps(m, ensure_ascii=False) for m in sum(([last, *before] for last, before in [client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 60)]), [])]
+
+    # No repository, no number, a command that fails.
+    client, _ = opened(outside)
+    assert "a try without a gain is put back with git, and " in slash(client, 'goal measure "echo 1" lower be quick')
+    assert client.leave() == 0
+    client, session = opened(folder)
+    slash(client, 'goal measure "echo 5; echo none" lower be quick')
+    told(client, "Goal not begun: `echo 5; echo none` printed no number on its last line: none")
+    slash(client, 'goal measure "echo oh no; exit 3" lower be quick')
+    told(client, "Goal not begun: `echo oh no; exit 3` failed: it exited 3: oh no")
+
+    def number(prompt):
+        return int(re.search(r"Try (\d+) of", prompt)[1])
+
+    # The first is a gain. The second is none and the person writes a file while it is
+    # measured; the third changes the measure; the fourth breaks it; the rest gain nothing.
+    works = {
+        1: 'nc.write_file("number", "790\\n"); nc.write_file("cache", "c")',
+        2: 'nc.write_file("number", "900\\n"); nc.write_file("code", "worse"); nc.write_file("notes", "n"); nc.write_file("new/file", "x"); _ = nc.sh(": >waits; rm staged; chmod +x cache")',
+        3: 'nc.write_file("bench.sh", "echo 1\\n")',
+        4: '_ = nc.sh("echo none >number")',
+        5: '_ = nc.sh("echo 790.0 >number")',
+        6: 'nc.print(6 * 7)',
+    }
+
+    def work(prompt):
+        return evaluate(works.get(number(prompt), '_ = nc.sh("echo 791 >number")'))
+
+    Worker.works["be quicker"] = work
+    said = slash(client, 'goal measure "sh ./bench.sh" lower turns 12 be quicker')
+    assert "measure: `sh ./bench.sh`, lower is better" in said, said
+    deadline = time.time() + 40
+    while not os.path.exists(posixpath.join(folder, "asked")):
+        assert time.time() < deadline, [str(body["messages"][-1])[-600:] for body in Provider.asked[-4:]]
+        time.sleep(0.02)
+    write("notes", "the person's\n")
+    os.remove(posixpath.join(folder, "waits"))
+    frames = told(client, "Goal ended")
+    assert "Goal ended, 5 tries in a row gained nothing: measured 1204 -> 790 (lower is better) in 7 tries; the best is in the folder" in frames[0], frames[0]
+    client.until(lambda m: m.get("payload") == {"type": "organism.rows", "rows": []})
+    for row in ("goal · 1204 · try 1 of 12", "goal · 790 from 1204 · try 2 of 12"):
+        assert any(row in frame for frame in frames), (row, [frame for frame in frames if "organism.rows" in frame])
+    assert (read("number"), read("cache"), read("code"), read("notes"), read("staged")) == ("790\n", "c", "one\r\nmine\n", "the person's\n", "s\n")
+    assert "echo warming up" in read("bench.sh") and not os.path.exists(folder + "/new/file")
+    if not WINDOWS:
+        assert os.stat(folder + "/code").st_mode & 0o777 == 0o600 and os.stat(folder + "/cache").st_mode & 0o111 == 0
+    assert stands() == before
+    prompts = [body["messages"][-1]["content"].rsplit("</harness>", 1)[-1] for body in Provider.asked if body["messages"][-1]["role"] == "user" and "be quicker" in body["messages"][-1]["content"]]
+    prompts = [prompt for prompt in prompts if "[goal] Try" in prompt]
+    assert [number(prompt) for prompt in prompts] == [1, 2, 3, 4, 5, 6, 7], prompts
+    assert "The tries so far" not in prompts[0] and "It began at 1204, the best so far is 1204" in prompts[0]
+    lines = prompts[-1].split("The tries so far:\n")[1].splitlines()[:6]
+    assert [line.split(" · ", 2)[0::2] for line in lines] == [
+        ["#1", "1204 -> 790 · kept"],
+        ["#2", "790 -> 900 · put back, but not notes, which changed meanwhile"],
+        ["#3", "the measure itself was changed · put back"],
+        ["#4", "`sh ./bench.sh` printed no number on its last line: p99: nonems · put back"],
+        ["#5", "790 -> 790 · put back"],
+        ["#6", "no file was changed · put back"],
+    ], lines
+
+    # A gain within the noise is none, and what is stopped is put back.
+    write("bench.sh", "test -e round || echo 0 >round\ni=$(cat round)\necho $(((i + 1) % 3)) >round\necho $(($(cat number) + i * 10))\n")
+    with open(repository + "/.git/info/exclude", "a") as f:
+        f.write("round\n")
+    Worker.works["be louder"] = lambda prompt: evaluate('_ = nc.sh("echo 808 >number")') if number(prompt) == 1 else "hang"
+    Worker.hung.clear()
+    Worker.go.clear()
+    slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
+    assert Worker.hung.wait(40)
+    said = slash(client, "goal")
+    assert "a gain is more than 20" in said and "800 -> 818 · put back" in said, said
+    assert read("number") == "790\n"
+
+    # It outlasts the process, and says that its turn did not.
+    kill(organism(root))
+    Worker.go.set()
+    client, _ = opened(folder, session)
+    deadline = time.time() + 40
+    while "no goal running" not in (said := slash(client, "goal")):
+        assert time.time() < deadline, said
+        time.sleep(0.05)
+    assert "measured 800 (higher is better), and no better in 1 try; the folder is as it was" in said, said
+
+    # Stopped in the middle of a turn, what that turn changed goes.
+    Worker.works["be louder"] = lambda prompt: evaluate('_ = nc.sh("echo 2000 >number; : >waits; while test -e waits; do sleep 0.05; done")')
+    slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
+    deadline = time.time() + 40
+    while not os.path.exists(posixpath.join(folder, "waits")):
+        assert time.time() < deadline, "it was not tried"
+        time.sleep(0.02)
+    assert "what it changed is put back then" in slash(client, "goal stop")
+    os.remove(posixpath.join(folder, "waits"))
+    told(client, "the try that was under way is put back")
+    assert read("number") == "790\n" and stands()[1:] == before[1:]
+
+    # A turn that the person stops ends it, and goes too.
+    slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
+    deadline = time.time() + 40
+    while not os.path.exists(posixpath.join(folder, "waits")):
+        assert time.time() < deadline, "it was not tried"
+        time.sleep(0.02)
+    kept = []
+    for name in os.listdir(data):
+        if name.endswith(".json"):
+            with open(posixpath.join(data, name)) as f:
+                kept.append(json.load(f))
+    client.say(type="cancel_turn", command_id="cancel", turn_id=max(kept, key=lambda one: one["at"])["turn"])
+    told(client, "Goal ended, a turn was stopped: measured 800 (higher is better), and no better in 0 tries; the folder is as it was")
+    assert read("number") == "790\n" and not os.path.exists(folder + "/waits")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -7766,7 +7940,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal, check)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal, measure, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

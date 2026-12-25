@@ -30,6 +30,8 @@ BEGINS :: 10 * time.Second
 
 step :: proc(g: ^Goal) -> Step {
 	switch {
+	case g.aim != .None:
+		return step_measured(g)
 	case g.end != .None:
 		return sweep(g) if g.ways > 1 && !g.swept else .Idle
 	case g.ways > 1:

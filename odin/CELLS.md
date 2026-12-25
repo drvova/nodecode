@@ -109,6 +109,16 @@ most. `ways` needs a git repository: each attempt works in a copy, and only the 
 one's changes reach your folder. The agent can set and stop a goal too. Settings are
 under `cells.goal`.
 
+A goal can also be a number that a command prints last:
+
+    /goal measure "./bench.sh" lower turns 12 make parsing faster
+
+Each turn is one try, measured three times. A try that is better by more than the noise
+stays in your folder, uncommitted, and any other is put back. It ends after its turns (10,
+50 at most), after 5 tries in a row without a gain, with `/goal stop`, or when you stop a
+turn. It needs a git repository, and puts back nothing that git ignores. What you change
+in a file while a try is measured stays; while its turn runs, leave the folder to it.
+
 ## guard
 
 **guard** stops the agent from running a short list of risky commands: `sudo`, removing
