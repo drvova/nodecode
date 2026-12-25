@@ -854,6 +854,16 @@ def plan(run, env, root):
     term.keys("\x03")
     term.gone("why half")
 
+    # The log has the plan and the wait.
+    term.keys("\x04")
+    session = term.leave().split("nodecode-odin resume ")[1].split()[0]
+    term = Screen(env, work, "resume", session)
+    term.until(docked)
+    term.until("for you · 1 file changed")
+    term.keys("something else\r")
+    term.until("heard: something else")
+    term.until(lambda text: not docked(text))
+
     # A change is told in one column, or with two sides that are lines of their own.
     term.resize(120, 30)
     term.keys(evaluate('nc.write_file("sides.txt", "same\\nold\\n"); nc.edit("sides.txt", "old", "new\\nmore")') + "\r")
@@ -882,16 +892,6 @@ def plan(run, env, root):
     assert "- sides.txt:2 (removed) `old`: keep it" in shown and "- sides.txt:3 `more`: why more" in shown, shown
     term.keys("\x03")
     term.gone("why more")
-
-    # The log has the plan and the wait.
-    term.keys("\x04")
-    session = term.leave().split("nodecode-odin resume ")[1].split()[0]
-    term = Screen(env, work, "resume", session)
-    term.until(docked)
-    term.until("for you · 1 file changed")
-    term.keys("something else\r")
-    term.until("heard: something else")
-    term.until(lambda text: not docked(text))
     term.keys("\x04")
     term.leave()
 
