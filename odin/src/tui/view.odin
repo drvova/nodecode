@@ -1450,7 +1450,11 @@ selection :: proc(app: ^App) -> string {
 			if start < INDENT && strings.trim_space(columns(plain_text(text_line), start, INDENT)) == "" {
 				start = INDENT
 			}
-			text := columns(plain_text(text_line), start, to.column if at == to.line else max(int))
+			end := to.column if at == to.line else max(int)
+			if text_line.trailer > 0 {
+				end = min(end, spans_width(text_line.spans) - text_line.trailer)
+			}
+			text := columns(plain_text(text_line), start, max(end, start))
 			if wrote >= 0 && text_line.soft {
 				if !text_line.glued {
 					strings.write_byte(&b, ' ')

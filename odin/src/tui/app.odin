@@ -216,7 +216,7 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app.follow = true
 	app.screen.profile = detect_profile()
 	app.keys = read_keys(app.home)
-	app.theme = strings.clone(chosen_theme(app.home))
+	app.theme = strings.clone(chosen_theme(app.home, app.ground))
 	app.blue_orange = wire.str(app.home.config, "general", "diff_colors") == BLUE_ORANGE
 	repaint(app)
 	if problem = take_terminal(); problem != "" {
@@ -332,6 +332,7 @@ loop :: proc(app: ^App) {
 				on_mouse(app, said)
 			case Ground:
 				app.ground = Color(said)
+				keep(&app.theme, chosen_theme(app.home, app.ground))
 				repaint(app)
 			}
 			remove_range(&typed, 0, used)

@@ -81,6 +81,10 @@ Tone :: enum {
 	Sheet_Ask,
 	// The ground words are read on, where the background is the terminal's too.
 	Canvas,
+	// What stands out, a frame's rule, and the band over the prompt.
+	Accent,
+	Border,
+	Band,
 }
 
 Palette :: [Tone]Style
@@ -112,7 +116,7 @@ TONES := [Tone]Tone_Source{
 	.Danger         = {{255, 126, 126}, NO, "error", "", false},
 	.Warning        = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
 	.Warn           = {{253, 186, 116}, NO, "info accent1", "", false},
-	.Link           = {{110, 168, 255}, NO, "", "", false},
+	.Link           = {{110, 168, 255}, NO, "link", "", false},
 	.User_Block     = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
 	.System_Block   = {{178, 184, 196}, {35, 39, 48}, "secondary foreground", "background-inset background-surface", false},
 	.Error_Block    = {{255, 126, 126}, {76, 42, 41}, "error", "", false},
@@ -161,16 +165,24 @@ TONES := [Tone]Tone_Source{
 	.Sheet_Undone   = {{142, 150, 164}, NO, "dim tertiary secondary", "", false},
 	.Sheet_Ask      = {{235, 238, 244}, {69, 58, 46}, "foreground", "background-selected background-active", false},
 	.Canvas         = {NO, NO, "", "", false},
+	.Accent         = {{0, 180, 255}, NO, "accent user-input accent2", "", false},
+	.Border         = {{42, 48, 56}, NO, "border", "", false},
+	.Band           = {{235, 238, 244}, {15, 18, 22}, "foreground", "status-line background-inset background-surface", false},
 }
 
-DEFAULT_THEME :: "Tungstene"
+// The default one, and that of a light terminal.
+DEFAULT_THEME :: "Titanium"
+@(private)
+LIGHT_THEME :: "Light"
 
 // How the config says it: see gateway.own_sections.
 @(private)
 BLUE_ORANGE :: "blue_orange"
 
 @(private)
-BUNDLED_THEMES := #load("../../../resources/config/themes/default.json", string)
+THEMES := #load("themes.json", string)
+@(private)
+SHARED_THEMES := #load("../../../resources/config/themes/default.json", string)
 
 @(private)
 rgb :: proc(c: [3]int) -> Color {
@@ -234,10 +246,10 @@ user_themes :: proc(h: home.Home) -> string {
 	return string(data)
 }
 
-// theme_names is the bundled themes and then the person's own, each once.
+// theme_names is the themes that come along and then the person's own, each once.
 theme_names :: proc(h: home.Home) -> []string {
 	names := make([dynamic]string, context.temp_allocator)
-	for text in ([]string{BUNDLED_THEMES, user_themes(h)}) {
+	for text in ([]string{THEMES, SHARED_THEMES, user_themes(h)}) {
 		next: for theme in themes_of(text) {
 			name := wire.str(theme, "name")
 			for known in names {
@@ -253,8 +265,9 @@ theme_names :: proc(h: home.Home) -> []string {
 	return names[:]
 }
 
-// chosen_theme is the one /themes saved, else the configured one.
-chosen_theme :: proc(h: home.Home) -> string {
+// chosen_theme is the one /themes saved, else the configured one, else what
+// suits the terminal's background, where it said one.
+chosen_theme :: proc(h: home.Home, ground: Color) -> string {
 	data, _ := os.read_entire_file(home.path(h, "theme-selection", context.temp_allocator), context.temp_allocator)
 	if saved := strings.trim_space(string(data)); saved != "" {
 		return saved
@@ -262,7 +275,7 @@ chosen_theme :: proc(h: home.Home) -> string {
 	if name := wire.str(h.config, "general", "theme"); name != "" {
 		return name
 	}
-	return DEFAULT_THEME
+	return LIGHT_THEME if ground.set && luminance(ground) >= 0.2 else DEFAULT_THEME
 }
 
 save_theme :: proc(h: home.Home, name: string) -> (problem: string) {
@@ -281,7 +294,7 @@ save_theme :: proc(h: home.Home, name: string) -> (problem: string) {
 palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := false) -> (p: Palette, ok: bool) {
 	colors := make(map[string]Color, context.temp_allocator)
 	transparent := false
-	for text in ([]string{BUNDLED_THEMES, user_themes(h)}) {
+	for text in ([]string{THEMES, SHARED_THEMES, user_themes(h)}) {
 		for theme in themes_of(text) {
 			if wire.str(theme, "name") != name {
 				continue
@@ -327,7 +340,7 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 			canvas = ground
 		}
 	}
-	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Thought, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title}) {
+	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Thought, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title, .Accent}) {
 		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg)
 	}
 	p[.Canvas].bg = canvas
@@ -345,6 +358,12 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 		p[.Removed].fg = legible(went, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Card].bg, p[.Card_Removed].bg)
 	}
 	answer_tones(&p, canvas)
+	// A theme may name them.
+	for named in ([?]struct{tone: Tone, key: string}{{.Inline_Strong, "answer-strong"}, {.Heading, "answer-heading"}, {.Subheading, "answer-heading"}, {.Inline_Code, "answer-code"}, {.Code_Path, "answer-code"}, {.List_Mark, "answer-mark"}}) {
+		if color, found := colors[named.key]; found {
+			p[named.tone].fg = legible(color, text, canvas)
+		}
+	}
 	return
 }
 

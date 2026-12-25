@@ -20,6 +20,8 @@ Line :: struct {
 	from:   int,
 	// How many of its first columns are no words of it: a copy leaves them.
 	gutter: int,
+	// And how many of its last.
+	trailer: int,
 	// Shown at the right end.
 	aside:  string,
 	// Of a heading its rank, from 1, and its words.

@@ -409,7 +409,7 @@ change_setting :: proc(app: ^App, s: ^Setting, text: string) {
 @(private)
 forget_theme :: proc(app: ^App) {
 	os.remove(home.path(app.home, "theme-selection", context.temp_allocator))
-	keep(&app.theme, chosen_theme(app.home))
+	keep(&app.theme, chosen_theme(app.home, app.ground))
 	repaint(app)
 }
 

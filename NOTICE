@@ -18,3 +18,7 @@ Third-party attribution:
   thresholds of oh-my-pi's thinking-loop guard (packages/ai/src/utils/thinking-loop.ts,
   https://github.com/can1357/oh-my-pi), MIT, Copyright (c) 2025 Mario Zechner,
   2025-2026 Can Bölük, 2026 Stencil Labs, Inc., under the same terms as LICENSE.
+- The look of the Odin port's terminal (odin/src/tui/) follows oh-my-pi's, and its
+  Titanium and Light themes (odin/src/tui/themes.json) are oh-my-pi's titanium and
+  light (https://github.com/can1357/oh-my-pi), MIT, Copyright (c) 2025 Mario Zechner,
+  2025-2026 Can Bölük, 2026 Stencil Labs, Inc., under the same terms as LICENSE.
