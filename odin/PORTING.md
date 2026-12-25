@@ -104,6 +104,10 @@ own before and after each turn. Undo reverses the difference between the two,
 file by file. A file that is not as the turn left it was changed by something
 else, and stays as it is. What `.gitignore` leaves out is not copied, and is
 never overwritten. A home folder, `/tmp` and the like are not copied at all.
+`/tree N talk` moves the conversation and leaves the files. The log then knows which
+turn the files are as of, and each turn which files it began on: undo leaves files
+alone that are not as its turn left them, redo returns to those there were, and
+`/tree N` goes from where the files are.
 
 **The window.** Past 85% of the model's window the oldest finished turns leave
 the requests, down to 50%, then the oldest rounds of the running turn. The
@@ -319,7 +323,9 @@ there; the log keeps it (`session.pinned`) and it does not count as use of the
 session. `/retry`, or F5, asks again what the last turn failed at or was stopped in,
 images and all, of the model chosen now; what that turn did stays. Shift+Tab goes
 through the levels of thinking. A draft that Ctrl+C cleared is there again with Up,
-but for its images.
+but for its images. A draft stays with its session for as long as the shell runs, and
+the list says `draft` of those that have one; only into a session that `/clear` or
+`/fork` makes does it go along.
 
 **Beside the turn.** `/btw QUESTION` asks something without a turn for it, also while
 one runs. The model gets what its next request would carry, so the provider reads it
@@ -663,12 +669,14 @@ a note rather than guess. No home but the tests' own has been imported yet.
   it along when it leaves. Here each is a client of a process of its own.
 - **An organism keeps the environment it started with.** A client with other
   `NODECODE_*` settings says so and goes on with the running one's.
-- **`navigate_checkpoint` always takes the files along**, and refuses
-  `restore_files: false` and the `user_message` boundary.
+- **`navigate_checkpoint` leaves the files** at `restore_files: false` only where a
+  turn is named, not for undo and redo, and refuses the `user_message` boundary.
 - **Undo takes an eviction back** when it was made in the turn undone, and redo
   brings back the state that turn set. In Lisp the floor and the state only go
   one way.
-- **`/tree N` always takes the files with it.** Lisp asks.
+- **`/tree N` takes the files with it**, and `/tree N talk` leaves them. The session tree
+  asks which, and says how many turns the move leaves; where files are not copied it
+  offers the conversation alone.
 - **Files are copied at a turn's start and end**, not at each tool call. A turn
   that a crash cut off has its second copy only once it is taken up and ends.
 - **`--ephemeral` keeps the session in memory**, not in a file in the temporary

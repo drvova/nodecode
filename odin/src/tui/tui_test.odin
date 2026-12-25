@@ -3,6 +3,7 @@ package tui
 import "../client"
 import "../organism"
 import "../sys"
+import "../wire"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:mem/virtual"
@@ -989,4 +990,77 @@ an_answer_beside_stays_within_its_dialog :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+@(test)
+a_draft_stays_with_its_session :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	go :: proc(app: ^App, to: string) {
+		change_draft(app, to)
+		keep(&app.session, to)
+	}
+	go(app, "a")
+	pasted := strings.repeat("line\n", PASTE_LINES + 1)
+	paste(&app.editor, pasted)
+	paste_picture(&app.editor, {media = "image/png", data = strings.clone("data")})
+	shown := strings.clone(said(&app.editor))
+	go(app, "b")
+	testing.expect_value(t, said(&app.editor), "")
+
+	// What is refused late goes where it was asked, and over nothing.
+	testing.expect(t, give_back(app, "b", "for b"))
+	testing.expect(t, !give_back(app, "a", "for a"))
+	testing.expect(t, give_back(app, "c", "for c"))
+
+	// A past prompt that is only looked at is no draft.
+	append(&app.prompts, strings.clone("past"))
+	recall(app, 1)
+	testing.expect_value(t, said(&app.editor), "past")
+	go(app, "a")
+	testing.expect_value(t, said(&app.editor), shown)
+	text, pictures := whole(&app.editor)
+	testing.expect(t, strings.has_prefix(text, strings.trim_space(pasted)) && len(pictures) == 1, text)
+	go(app, "c")
+	testing.expect_value(t, said(&app.editor), "for c")
+	go(app, "b")
+	testing.expect_value(t, said(&app.editor), "for b")
+	testing.expect_value(t, len(app.drafts), 2)
+}
+
+@(test)
+a_move_in_the_tree_says_what_it_leaves :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	d := &app.dialog
+	fill :: proc(app: ^App, rest: string) {
+		close_dialog(app)
+		app.dialog.kind = .Tree
+		// 1 has 2 and 4 after it; the session stands at 5, by way of 4.
+		response, _ := wire.parse(fmt.tprintf(`{{"turns":[
+			{{"number":1,"parent":0,"prompt":"one","shown":true}},{{"number":2,"parent":1,"prompt":"two"}},{{"number":3,"parent":2,"prompt":"three"}},
+			{{"number":4,"parent":1,"prompt":"four","shown":true}},{{"number":5,"parent":4,"prompt":"five","shown":true,"head":true}}]%s}}`, rest))
+		fill_dialog(app, .Turns, response)
+	}
+	fill(app, "")
+	for leaves, number in ([]int{3, 2, 2, 2, 1, 0}) {
+		testing.expect_value(t, d.items[number].leaves, leaves)
+	}
+	testing.expect_value(t, d.at, 5)
+	d.at = 3
+	dialog_choose(app)
+	testing.expect_value(t, d.kind, Dialog_Kind.Move)
+	testing.expect_value(t, d.title, "Leaves 2 turns, which the tree keeps")
+	testing.expect_value(t, len(d.items), 2)
+	testing.expect_value(t, d.items[0].value, "3")
+	testing.expect_value(t, d.items[1].value, "3 talk")
+
+	// What cannot be done is not offered, and the reason is told.
+	fill(app, `,"no_files":"it is off"`)
+	d.at = 4
+	dialog_choose(app)
+	testing.expect_value(t, d.title, "Leaves 1 turn, which the tree keeps")
+	testing.expect_value(t, len(d.items), 1)
+	testing.expect_value(t, d.items[0].value, "4 talk")
+	testing.expect_value(t, d.items[0].about, "files cannot go along: it is off")
 }

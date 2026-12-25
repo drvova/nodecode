@@ -263,12 +263,14 @@ tree :: proc(live: ^Live, args: string) -> string {
 		return problem
 	}
 	if args != "" {
-		number, ok := strconv.parse_int(args)
-		if !ok || number < 0 || number > len(turns) {
-			return fmt.tprintf("/tree takes a turn's number, from 0 to %d", len(turns))
+		turn, _, scope := strings.partition(args, " ")
+		scope = strings.trim_space(scope)
+		number, ok := strconv.parse_int(turn)
+		if !ok || number < 0 || number > len(turns) || scope != "" && scope != "talk" {
+			return fmt.tprintf("/tree takes a turn's number, from 0 to %d, and talk after it to leave the files as they are", len(turns))
 		}
-		move, move_problem := history.go_to(live.past, turns[number - 1].id if number > 0 else "")
-		return moved(live, move, move_problem, fmt.tprintf("at turn %d", number))
+		move, move_problem := history.go_to(live.past, turns[number - 1].id if number > 0 else "", scope == "")
+		return moved(live, move, move_problem, fmt.tprintf("at turn %d%s", number, "; the files stay as they are" if scope != "" else ""))
 	}
 	if len(turns) == 0 {
 		return "no turns yet"

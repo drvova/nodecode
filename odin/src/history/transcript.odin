@@ -19,6 +19,19 @@ CHAIN :: `with recursive chain(turn, depth) as (
   select json_extract(s.payload, '$.parent-turn-id'), depth + 1 from chain join events s on s.turn = chain.turn and s.kind = '` + STARTED + `'
     where json_extract(s.payload, '$.parent-turn-id') is not null) `
 
+// FILES names the turn whose files a move left in the folder, and in a turn that
+// began on other files than its parent's, the one that had left those.
+@(private)
+FILES :: "files-turn-id"
+
+// FILES_CHAIN is what became of the files, as CHAIN is what was said.
+@(private)
+FILES_CHAIN :: `with recursive chain(turn, depth) as (
+  select ?, 0 where ? <> ''
+  union all
+  select coalesce(json_extract(s.payload, '$.` + FILES + `'), json_extract(s.payload, '$.parent-turn-id')), depth + 1 from chain join events s on s.turn = chain.turn and s.kind = '` + STARTED + `'
+    where coalesce(json_extract(s.payload, '$.` + FILES + `'), json_extract(s.payload, '$.parent-turn-id')) <> '') `
+
 // chain_events is what the session shows, by place on the head's line: the
 // session's events that belong to no turn, then each turn's. Not by age alone:
 // after an undo, state can be set on a turn older than the one redo returns to.

@@ -568,8 +568,34 @@ def screen(run, env, root):
     term.keys(ESC)
     term.until(" turns · ")
     term.keys("look at\r")
-    term.until("at turn 1")
+    # What stays behind is said first, and Escape goes back to where one stood.
+    term.until("Leaves 3 turns, which the tree keeps")
+    term.until("Session tree · to turn 1")
+    term.until("▌ Conversation and files")
+    term.keys(ESC)
+    term.until(re.compile(r"▌ .*look at @src").search)
+    term.keys("\r")
+    term.until("▌ Conversation and files")
+    term.resize(40, 14)
+    shown = term.until("▌ Conversation and")
+    assert "Leaves 3 turns" in shown and "  Conversation only" in shown, shown
+    term.resize(100, 30)
+    term.keys(DOWN, "\r")
+    term.until("at turn 1; the files stay as they are")
     term.gone("heard: 1")
+    assert os.path.exists(posixpath.join(work, "made.txt"))
+    term.keys("/redo\r")
+    term.until("heard: a busy day")
+    term.keys(ESC)
+    time.sleep(0.1)
+    term.keys(ESC)
+    term.until(" turns · ")
+    term.keys("look at\r")
+    term.until("▌ Conversation and files")
+    term.keys("\r")
+    term.until("files put back: made.txt")
+    term.gone("heard: 1")
+    assert not os.path.exists(posixpath.join(work, "made.txt"))
     # Said of the session by this shell alone; the next prompt goes on from turn 1.
     term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
     term.until("[Paste #1 · ")
@@ -650,6 +676,35 @@ def screen(run, env, root):
     term.keys("\x1bk")
     term.gone("Pinned")
     term.keys("\r")
+    term.until("heard: !important")
+
+    # What is written while a session is made goes along; else a draft stays with its own.
+    term.keys("/new\r", "moved thought")
+    term.gone("heard:")
+    term.until("▌ moved thought")
+    term.keys("\r")
+    term.until("heard: moved thought")
+    term.gone("esc stops")
+    term.keys("for later")
+    term.until("▌ for later")
+    term.keys("\x13")
+    term.until(re.compile(r"moved thought .*draft · just now").search)
+    term.keys("look at\r")
+    term.until("/ for commands")
+    term.until("heard: !important")
+    term.gone("for later")
+    term.keys(LEFT)
+    term.until(re.compile(r"moved thought .*draft · just now").search)
+    term.keys("moved\r")
+    term.until("heard: moved thought")
+    term.until("▌ for later")
+    term.keys("\x03")
+    term.gone("for later")
+    term.keys(LEFT)
+    term.until(re.compile(r"✓ look at .* just now").search)
+    assert "draft · " not in term.text(), term.text()
+    term.keys("look at\r")
+    term.until("/ for commands")
     term.until("heard: !important")
 
     # The size changes, down to one that has room for little.
@@ -1203,6 +1258,13 @@ def sessions(run, env, root):
     term.say("/undo")
     said = term.until("› ")
     assert read("kept") == "after" and read("started") is None, said
+
+    # The conversation goes back alone, and no undo or redo then claims the files.
+    for line, answer in (("/tree 1 talk", "at turn 1; the files stay as they are"), ("/undo", "they were not as this turn left them"), ("/redo", "returned"), ("/tree 2 talk", "at turn 2;")):
+        term.say(line)
+        term.until(answer)
+        said = term.until("› ")
+        assert "put back" not in said and "left alone" not in said and (read("kept"), read("made")) == ("after", "after"), said
 
     # A fork goes its own way.
     term.say("/fork")

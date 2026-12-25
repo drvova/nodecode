@@ -458,8 +458,9 @@ navigate :: proc(live: ^Live, command: wire.Value) -> Answer {
 		return rejected("turn_running", BUSY)
 	}
 	defer sync.unlock(&live.work)
-	if wanted, said := wire.at(command, "restore_files").(bool); said && !wanted {
-		return rejected("unsupported", "the Odin port always takes the files along")
+	with_files := wire.at(command, "restore_files").(bool) or_else true
+	if !with_files && wire.str(command, "direction") != "" {
+		return rejected("unsupported", "undo and redo take the files along; name the turn to leave them")
 	}
 	target := wire.str(command, "target_turn_id")
 	problem: string
@@ -475,7 +476,7 @@ navigate :: proc(live: ^Live, command: wire.Value) -> Answer {
 		if wire.str(command, "boundary") == "user_message" {
 			return rejected("unsupported", "name the turn before instead of the user_message boundary")
 		}
-		_, problem = history.go_to(live.past, target)
+		_, problem = history.go_to(live.past, target, with_files)
 	case:
 		return rejected("invalid_request", `direction must be "undo" or "redo"`)
 	}

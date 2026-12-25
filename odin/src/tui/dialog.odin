@@ -24,6 +24,8 @@ Dialog_Kind :: enum {
 	History,
 	Sessions,
 	Tree,
+	// Of a turn picked there: what a move to it takes along.
+	Move,
 	Models,
 	Effort,
 	Themes,
@@ -76,6 +78,10 @@ Item :: struct {
 	state:               State,
 	// Models: when it answered last, of the few that did so last.
 	used:                string,
+	// Something is being written in it.
+	draft:               bool,
+	// Tree: how many turns a move there leaves behind.
+	leaves:              int,
 }
 
 Dialog :: struct {
@@ -106,8 +112,11 @@ Dialog :: struct {
 	rows:    int,
 	// Themes: the one to go back to.
 	theme:   string,
+	// Tree: why files cannot go along, when they cannot.
+	no_files: string,
 	// Question: which, all it says, and when it came up under the person's hands.
 	// Beside: which, the question, the answer or why there is none, and since when.
+	// Move, Tree: the turn to go to, and to stand on again; Move: what it leaves.
 	id, session, title, detail: string,
 	// What the title goes on with.
 	beside:  string,
@@ -130,6 +139,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.History  = {"History · %d", "Search prompts", "to composer", false, ""},
 	.Sessions = {"Sessions", "Search names, folders and what was said", "open", false, ""},
 	.Tree     = {"Session tree", "Search checkpoints", "go there", false, ""},
+	.Move     = {"Session tree", "", "go there", false, ""},
 	.Models   = {"Models", "Search models; prices are for a million tokens", "select", true, ""},
 	.Effort   = {"Reasoning effort", "", "select", true, ""},
 	.Themes   = {"Themes", "Search themes", "select", true, ""},
@@ -290,6 +300,20 @@ open_usage :: proc(app: ^App, range: gateway.Range) {
 	}
 }
 
+// ask_move asks what goes along to a turn, and says what stays behind.
+@(private)
+ask_move :: proc(app: ^App, turn: string, leaves: int, no_files: string) {
+	close_dialog(app)
+	d := &app.dialog
+	d.kind, d.id = .Move, strings.clone(turn)
+	d.beside = fmt.aprintf("to turn %s", turn) if turn != "0" else strings.clone("to the start")
+	d.title = fmt.aprintf("Leaves %d turn%s, which the tree keeps", leaves, "" if leaves == 1 else "s") if leaves > 0 else strings.clone("Leaves no turn behind")
+	if no_files == "" {
+		offer(d, turn, "Conversation and files", "files go along, to how that turn left them")
+	}
+	offer(d, fmt.tprintf("%s talk", turn), "Conversation only", "files stay as they are now" if no_files == "" else fmt.tprintf("files cannot go along: %s", no_files))
+}
+
 // open_answer shows what a command answered as a list, a line each.
 @(private)
 open_answer :: proc(app: ^App, asked, text: string) {
@@ -412,6 +436,7 @@ close_dialog :: proc(app: ^App) {
 	empty(&d.look)
 	delete(d.naming)
 	delete(d.theme)
+	delete(d.no_files)
 	delete(d.id)
 	delete(d.session)
 	delete(d.title)
@@ -447,7 +472,7 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		start.lead = fmt.aprintf("%*s", TREE_CLOCK + MARKS, "")
 		at_start := true
 		depths, follows := make([]int, len(turns) + 1, context.temp_allocator), make([]bool, len(turns) + 1, context.temp_allocator)
-		lines := 0
+		lines, line_length := 0, 0
 		clock, first: string
 		for turn in turns {
 			number, parent := wire.integer(turn, "number"), wire.integer(turn, "parent")
@@ -468,6 +493,9 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 				strings.write_byte(&marks, ' ')
 			}
 			item := offer(d, fmt.tprint(number), wire.str(turn, "prompt"), "", here = head)
+			// First how much of the shown line it has in it.
+			item.leaves = d.items[parent].leaves + int(shown)
+			line_length += int(shown)
 			_, _, at := strings.partition(gateway.local_time(wire.str(turn, "at")), " ")
 			item.lead = fmt.aprintf("%5s  %s", at if at != clock else "", strings.to_string(marks))
 			first = at if first == "" else first
@@ -483,7 +511,16 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		delete(d.beside)
 		d.beside = fmt.aprintf("%d turn%s · %d line%s · %s → %s", len(turns), "" if len(turns) == 1 else "s", lines, "" if lines == 1 else "s", first, clock) if len(turns) > 0 else ""
 		d.items[0].here = at_start
+		for &item in d.items {
+			item.leaves = line_length - item.leaves
+		}
+		keep(&d.no_files, wire.str(response, "no_files"))
 		stand_on_here(d)
+		for item, i in d.items {
+			if item.value == d.id {
+				d.at = i
+			}
+		}
 	case .Models:
 		if d.kind == .Menu {
 			fill_menu(app, response, "models")
@@ -725,6 +762,10 @@ dialog_key :: proc(app: ^App, key: Key) {
 	     is(k, key, .History_Dialog) && d.kind == .History:
 		if back := d.back; back != "" {
 			open_settings(app, back)
+		} else if d.kind == .Move {
+			turn := strings.clone(d.id, context.temp_allocator)
+			open_dialog(app, .Tree)
+			keep(&d.id, turn)
 		} else {
 			close_dialog(app)
 		}
@@ -854,6 +895,10 @@ dialog_choose :: proc(app: ^App) {
 		}
 		return
 	}
+	if item := d.items[shown[d.at]]; kind == .Tree && !item.here {
+		ask_move(app, value, item.leaves, strings.clone(d.no_files, context.temp_allocator))
+		return
+	}
 	lead := strings.clone(strings.trim_space(d.items[shown[d.at]].lead), context.temp_allocator)
 	close_dialog(app)
 	#partial switch kind {
@@ -884,6 +929,9 @@ dialog_choose :: proc(app: ^App) {
 	case .Sessions:
 		switch_to(app, value)
 	case .Tree:
+		// It goes on from where it stands already.
+		line(app, fmt.tprintf("/tree %s talk", value))
+	case .Move:
 		line(app, fmt.tprintf("/tree %s", value))
 	case .Models:
 		line(app, fmt.tprintf("/models %s", value))
@@ -1201,6 +1249,13 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 	d, p := &app.dialog, &app.palette
 	context.allocator = context.temp_allocator
 	#partial switch d.kind {
+	case .Move:
+		told := make([dynamic]Line)
+		append(&told, ..wrap(one(d.title, {fg = p[.Foreground].fg}), width))
+		if roomy {
+			append(&told, Line{})
+		}
+		return told[:min(len(told), max(rows - len(d.items), 1))]
 	case .Context:
 		told := context_lines(app, width)
 		return told[:min(len(told), max(rows, 0))]
@@ -1433,6 +1488,9 @@ aside_of :: proc(d: ^Dialog, item: Item, room: int) -> (aside: string, tone: Ton
 	if item.state != .Done {
 		aside, tone = STATES[item.state].word, STATES[item.state].tone
 	}
+	if item.draft {
+		aside = fmt.tprintf("draft · %s", aside)
+	}
 	if m := mention_of(d, item); m != nil {
 		aside = fmt.tprintf("said %d× · %s", m.count, aside)
 	}
@@ -1607,7 +1665,7 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 	if !is_sheet(d.kind) && (d.full || over) {
 		of(&hints, k.actions[.Toggle_Dialog_Fullscreen], "restore" if d.full else "full screen")
 	}
-	append(&hints, hint(escape, "later" if d.kind == .Question else "clear" if len(d.look.text) > 0 else "close"))
+	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "close"))
 	return hints[:]
 }
 

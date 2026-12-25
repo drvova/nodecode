@@ -72,6 +72,8 @@ Question :: struct {
 @(private)
 Waiting :: struct {
 	kind:    Asked,
+	// Where it was asked.
+	session: string,
 	// Prompt: the draft, should it be refused. Line: the line. Setting: which.
 	// Reset: what to say once it is done.
 	text:    string,
@@ -158,6 +160,8 @@ App :: struct {
 	draft:           string,
 
 	editor:          Editor,
+	// What was being written in the sessions that were left, by their ids.
+	drafts:          map[string]Editor,
 	files:           Files,
 	chosen:          int,
 	// The suggestions were closed for the draft as it is.
@@ -453,8 +457,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		if waited, ours := app.waiting[event.command]; ours && event.command != "" {
 			keep(&app.own, event.turn)
 			id, _ := delete_key(&app.waiting, event.command)
-			delete(waited.text)
-			delete(waited.request)
+			discard_waiting(waited)
 			delete(id)
 		}
 		for queued, i in app.queue {
@@ -563,15 +566,13 @@ give_drafts_back :: proc(app: ^App, event: client.Event) {
 		if !client.untaken(app.link, event, id) {
 			continue
 		}
-		if waited.kind == .Prompt && len(app.editor.text) == 0 {
-			set_text(&app.editor, waited.text)
+		if waited.kind == .Prompt && give_back(app, waited.session, waited.text) {
 			notice(app, "the organism stopped before it took this prompt", bad = true)
 		}
 		if waited.kind == .Preview {
 			forget_preview(&app.dialog.preview)
 		}
-		delete(waited.text)
-		delete(waited.request)
+		discard_waiting(waited)
 		append(&gone, id)
 	}
 	for id in gone {
@@ -580,9 +581,54 @@ give_drafts_back :: proc(app: ^App, event: client.Event) {
 	}
 }
 
-// enter puts the shell in the session the link was moved to.
 @(private)
-enter :: proc(app: ^App, state: wire.Value) {
+discard_waiting :: proc(waited: Waiting) {
+	delete(waited.session)
+	delete(waited.text)
+	delete(waited.request)
+}
+
+// give_back puts a prompt that was not taken in the draft of its session, unless
+// something else is written there.
+@(private)
+give_back :: proc(app: ^App, session, text: string) -> bool {
+	e := &app.editor
+	if session != app.session {
+		if session not_in app.drafts {
+			app.drafts[strings.clone(session)] = {}
+		}
+		e = &app.drafts[session]
+	}
+	if len(e.text) > 0 {
+		return false
+	}
+	set_text(e, text)
+	return true
+}
+
+// change_draft puts the draft away under its session and takes out another's.
+@(private)
+change_draft :: proc(app: ^App, to: string) {
+	if app.at_prompt > 0 {
+		// A past prompt was only looked at.
+		set_text(&app.editor, app.draft)
+	}
+	if app.session != "" {
+		app.drafts[strings.clone(app.session)] = app.editor
+	}
+	key, kept := delete_key(&app.drafts, to)
+	delete(key)
+	app.editor = kept
+	changed(app)
+}
+
+// enter puts the shell in the session the link was moved to. The draft stays with
+// the one that is left, unless it is to go along.
+@(private)
+enter :: proc(app: ^App, state: wire.Value, with_draft := false) {
+	if !with_draft {
+		change_draft(app, app.link.session)
+	}
 	keep(&app.session, app.link.session)
 	keep(&app.title, "")
 	keep(&app.running, "")
@@ -607,7 +653,7 @@ enter :: proc(app: ^App, state: wire.Value) {
 }
 
 @(private)
-switch_to :: proc(app: ^App, id: string) {
+switch_to :: proc(app: ^App, id: string, with_draft := false) {
 	if id == app.session {
 		return
 	}
@@ -616,17 +662,18 @@ switch_to :: proc(app: ^App, id: string) {
 		notice(app, problem, bad = true)
 		return
 	}
-	enter(app, state)
+	enter(app, state, with_draft)
 }
 
 // send asks the gateway for something, whose answer is news like any other.
 @(private)
 send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", request := "", session := "") {
 	id := client.new_command()
-	if !client.send(app.link, client.command(command, session if session != "" else app.session, ..members, id = id, raw = raw), id) {
+	session := session if session != "" else app.session
+	if !client.send(app.link, client.command(command, session, ..members, id = id, raw = raw), id) {
 		delete(id)
 		if kind == .Prompt {
-			set_text(&app.editor, text)
+			give_back(app, session, text)
 		}
 		if kind == .Beside {
 			beside_answered(app, request, "the organism is not there; try again in a moment", bad = true)
@@ -635,7 +682,7 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 		}
 		return
 	}
-	app.waiting[id] = {kind, strings.clone(text), strings.clone(request)}
+	app.waiting[id] = {kind, strings.clone(session), strings.clone(text), strings.clone(request)}
 }
 
 @(private)
@@ -646,8 +693,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 	}
 	defer {
 		delete(key)
-		delete(waited.text)
-		delete(waited.request)
+		discard_waiting(waited)
 	}
 	result, _ := wire.parse(text, false, context.temp_allocator)
 	response := wire.at(result, "response")
@@ -679,8 +725,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 			return
 		}
 		notice(app, message, bad = true)
-		if waited.kind == .Prompt && len(app.editor.text) == 0 {
-			set_text(&app.editor, waited.text)
+		if waited.kind == .Prompt {
+			give_back(app, waited.session, waited.text)
 		}
 		return
 	}
@@ -699,15 +745,13 @@ on_reply :: proc(app: ^App, id, text: string) {
 				break
 			}
 		}
-		if len(app.editor.text) == 0 {
-			set_text(&app.editor, draft_of(wire.str(response, "content")))
-		}
+		give_back(app, waited.session, draft_of(wire.str(response, "content")))
 	case .State:
 		if wire.str(result, "session_id") == app.session {
 			on_state(app, response)
 		}
 	case .Line:
-		on_line(app, waited.text, response)
+		on_line(app, waited, response)
 	case .Rename:
 		notice(app, wire.str(response, "text"))
 		send(app, .Sessions, "list_sessions")
@@ -1278,20 +1322,21 @@ line :: proc(app: ^App, text: string) {
 }
 
 @(private)
-on_line :: proc(app: ^App, asked: string, response: wire.Value) {
+on_line :: proc(app: ^App, asked: Waiting, response: wire.Value) {
 	text := strings.trim_space(wire.str(response, "text"))
 	if next := wire.str(response, "session_id"); next != "" {
-		switch_to(app, next)
+		// A session begun from this one: a thought is moved so.
+		switch_to(app, next, with_draft = asked.session == app.session)
 		notice(app, text)
 		return
 	}
-	if prompt := wire.str(response, "prompt"); prompt != "" && len(app.editor.text) == 0 {
-		set_text(&app.editor, prompt)
+	if prompt := wire.str(response, "prompt"); prompt != "" {
+		give_back(app, asked.session, prompt)
 	}
 	if len(wrap(one(tabs(text), {}), max(app.view.draft_width, 1))) <= composer_most(&app.screen) {
 		notice(app, text)
 	} else {
-		open_answer(app, asked, text)
+		open_answer(app, asked.text, text)
 	}
 	send(app, .State, "get_state")
 	// A command may have been kept, or forgotten.

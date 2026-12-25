@@ -90,6 +90,8 @@ fill_sessions :: proc(app: ^App, response: wire.Value) {
 		elsewhere := folder != app.where_
 		item := offer(d, id, title if title != "" else id, short_path(folder) if elsewhere else "", here = id == app.session)
 		item.elsewhere = elsewhere
+		written := app.editor if id == app.session else app.drafts[id]
+		item.draft = len(written.text) > 0
 		item.state = state_of(wire.str(entry, "state"))
 		item.aside = strings.clone(age_of(wire.str(entry, "updated_at")))
 		pinned := wire.at(entry, "pinned").(bool) or_else false

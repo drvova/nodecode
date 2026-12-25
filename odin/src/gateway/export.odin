@@ -198,6 +198,10 @@ list_turns :: proc(live: ^Live) -> Answer {
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')
+	if !live.past.has_copies {
+		// Why no move can take the files along.
+		wire.str_member(&b, "no_files", live.past.why_not)
+	}
 	return accepted("turns", strings.to_string(b))
 }
 
