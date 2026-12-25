@@ -332,7 +332,11 @@ class Screen:
         return True
 
     def text(self):
-        return "\n".join("".join(row).rstrip() for row in self.rows)
+        """Without the last column, which is the scroll bar's."""
+        return "\n".join("".join(row[:-1]).rstrip() for row in self.rows)
+
+    def bar(self):
+        return "".join(row[-1] for row in self.rows)
 
     def until(self, wanted, seconds=20):
         """Waits for a text, or for a condition on the screen's."""
@@ -526,13 +530,16 @@ def screen(run, env, root):
     kill(organism(root))
     term.until("heard: [interrupted")
     term.keys("\x04")
-    said = term.leave().split()
-    assert said[:4] == ["To", "resume:", "nodecode-odin", "resume"], said
+    left, said = term.leave().split("To resume: ")
+    said = said.split()
+    assert said[:2] == ["nodecode-odin", "resume"], said
+    # The last exchange stays in the terminal.
+    assert "> eval: " in left and "heard: [interrupted" in left and "heard: !important" not in left, left
 
     if WINDOWS:
         return
     # A signal ends it, and the terminal is given back all the same.
-    term = Screen(env, work, "resume", said[4])
+    term = Screen(env, work, "resume", said[2])
     term.until("heard: [interrupted")
     os.kill(term.tty.pid, signal.SIGTERM)
     assert term.leave() == ""
@@ -571,6 +578,14 @@ def plan(run, env, root):
     term.resize(100, 30)
     term.until("▸ Plan 2 of 3 · Fill")
 
+    # The scroll bar tells where the change was, and a click goes there.
+    term.resize(100, 14)
+    term.until(lambda _: "±" in term.bar())
+    row = term.bar().index("±") + 1
+    term.keys(f"\x1b[<0;100;{row}M", f"\x1b[<0;100;{row}m")
+    term.until("Created made.txt +1")
+    term.resize(100, 30)
+
     # A step is commented on, and the plan is still there for the prompt that is of it.
     term.keys("/plan\r")
     term.until("Plan · 1 of 3 done")
@@ -586,8 +601,8 @@ def plan(run, env, root):
 
     # The log has the plan and the wait.
     term.keys("\x04")
-    said = term.leave().split()
-    term = Screen(env, work, "resume", said[4])
+    session = term.leave().split("nodecode-odin resume ")[1].split()[0]
+    term = Screen(env, work, "resume", session)
     term.until("▸ Plan 2 of 3 · Fill")
     term.until("for you · 1 file changed")
     term.keys("something else\r")

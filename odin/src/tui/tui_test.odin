@@ -219,6 +219,28 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_is_left_behind_is_plain :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	row :: proc(tr: ^Transcript, kind: Row_Kind, text: string) {
+		made := new(Row)
+		made.kind = kind
+		strings.write_string(&made.text, text)
+		append(&tr.rows, made)
+	}
+	testing.expect_value(t, parting(&tr, 60, 30), "")
+	row(&tr, .User, "first")
+	row(&tr, .Answer, "of the first")
+	row(&tr, .User, "one\ntwo\nthree\nfour")
+	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n")
+	// What a model writes tells the terminal nothing.
+	row(&tr, .Answer, "a\x1b]0;b\ac\u009bd and **bold**")
+	testing.expect_value(t, parting(&tr, 60, 30), "\n> one\n  two\n  three\n  …\n\n   acd and \x1b[0;1mbold\x1b[0m\n\n")
+	row(&tr, .Answer, strings.repeat("line\n\n", 50))
+	testing.expect_value(t, strings.count(parting(&tr, 60, 30), "\n"), 7 + 1 + 20)
+}
+
+@(test)
 a_plan_goes_when_it_is_over_or_left :: proc(t: ^testing.T) {
 	tr: Transcript
 	defer {

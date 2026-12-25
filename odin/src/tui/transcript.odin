@@ -324,6 +324,30 @@ Placed :: struct {
 	lines: []Line,
 	// Its first line, counted from the transcript's.
 	y:     int,
+	mark:  Landmark,
+}
+
+// Landmark is what the scroll bar shows of a place. Where two fall on one of
+// its rows the later of these is shown.
+@(private)
+Landmark :: enum {
+	None,
+	Prompt,
+	Change,
+	Failure,
+}
+
+@(private)
+landmark_of :: proc(row: ^Row) -> Landmark {
+	switch {
+	case row.kind == .Problem || row.failed:
+		return .Failure
+	case changed_files(row):
+		return .Change
+	case row.kind == .User:
+		return .Prompt
+	}
+	return .None
 }
 
 // The text of a block begins here; what marks a row stands before.
@@ -344,7 +368,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 			return
 		}
 		height^ += 1 if gap && len(list) > 0 else 0
-		append(list, Placed{row = row, lines = row.lines, y = height^})
+		append(list, Placed{row = row, lines = row.lines, y = height^, mark = landmark_of(row)})
 		height^ += len(row.lines)
 	}
 	of_turn :: proc(row: ^Row) -> bool {
@@ -379,7 +403,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 		going := running && end == len(t.rows)
 		if work.calls + thoughts > 0 {
 			height += 1 if len(list) > 0 else 0
-			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy), y = height})
+			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy), y = height, mark = .Failure if work.failed > 0 else .None})
 			height += 1
 			gap := !first.unfolded
 			for row in rows {

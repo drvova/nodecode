@@ -288,6 +288,14 @@ next prompt, an unfinished one after two that said nothing of it; `/plan` still 
 files stand beside the conversation. Alt+B or `/panel` hides it until the program
 ends. A click on a file opens `/review` at it.
 
+**Landmarks.** The scroll bar marks where the prompts (`›`), the changed files (`±`)
+and what failed (`!`) are, and a click on a mark goes there. Where two fall on one of
+its rows, a failure is shown before a change, and a change before a prompt. The prompts are left
+out where there are more than a third as many as the bar has rows.
+
+**Leaving.** The last prompt and its answer stay in the terminal, in its own
+colours, above the line that says how to resume. A long answer is cut to its end.
+
 **Time.** What a turn took leaves out the time its questions waited for an answer,
 which is told beside it. The log records how long each question waited; turns logged
 before that count it as work.

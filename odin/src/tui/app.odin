@@ -217,6 +217,10 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	send(app, .Commands, "list_commands")
 	send(app, .Prompts, "list_prompts")
 	loop(app)
+	sys.give_terminal_back()
+	if app.next == "" {
+		write(parting(&app.transcript, app.screen.width, app.screen.height))
+	}
 	return app.session if app.stored && !app.ephemeral else "", app.next, app.fatal
 }
 
