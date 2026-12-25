@@ -131,7 +131,7 @@ undo_redo_and_forks_follow_the_head :: proc(t: ^testing.T) {
 	testing.expect(t, entries[0].title == "a name" && !entries[0].pinned && entries[1].pinned)
 	pinned, _ = pin(child)
 	testing.expect(t, !pinned)
-	_, _, problem = missed(s)
+	_, _, _, problem = missed(s)
 	testing.expect(t, problem != "", "it went well")
 	rename(s, "")
 	entries, _ = list(log, "/w", 9)
@@ -371,7 +371,7 @@ a_preview_tells_where_a_session_stands :: proc(t: ^testing.T) {
 	finish(s, .Failed, "the line was cut")
 	entries, _ = list(log, "", 9)
 	testing.expect_value(t, entries[0].ended, FAILED)
-	again, _, wrong := missed(s)
+	again, _, _, wrong := missed(s)
 	testing.expect(t, again == "two" && wrong == "", wrong)
 	p, problem := preview(log, s.id)
 	testing.expect_value(t, problem, "")
@@ -525,8 +525,11 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	log, s := fresh(t)
 	defer store.close(log)
-	pick := Target{"p", "m", "low"}
-	testing.expect_value(t, select(s, pick), "")
+	pick, before := Target{"p", "m", "low"}, Target{"p", "first", "high"}
+	testing.expect_value(t, select(s, {"p", "m", ""}, before), "")
+	// An effort alone is no other model.
+	testing.expect_value(t, select(s, pick, {"p", "m", ""}), "")
+	testing.expect_value(t, earlier_model(s), before)
 	entries, _ := list(log, "", 9)
 	testing.expect_value(t, len(entries), 0)
 	// creation, choice, then prompt 3, call 4 and 5, result 6, answer 7.
@@ -543,6 +546,7 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 		_, problem = load(back, c)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, picked(back), pick)
+		testing.expect_value(t, earlier_model(back), before)
 		kept := make([dynamic]engine.Kept)
 		for m in c.messages {
 			append(&kept, m.kept)

@@ -361,6 +361,9 @@ someone_answers :: proc(g: ^Gateway) -> bool {
 ask :: proc(g: ^Gateway, live: ^Live, arguments: []string, cancel: ^bool) -> string {
 	context.allocator = runtime.heap_allocator()
 	if !someone_answers(g) {
+		if live != nil {
+			on_notice(live, fmt.tprintf("it asked, and nobody answered: %s", arguments[0]))
+		}
 		return ""
 	}
 	seconds, _ := strconv.parse_int(arguments[2], 10)

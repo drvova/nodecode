@@ -79,6 +79,8 @@ Event :: struct {
 	// When the log took it, as RFC 3339.
 	at:            string,
 	text:          string,
+	// Asked: what a written command made of the text.
+	sent:          string,
 	thinking:      string,
 	// Asked: what nodecode gathered for the prompt.
 	facts:         string,
@@ -89,6 +91,8 @@ Event :: struct {
 	// See organism.stepped. Rows: those that lead to a session, as they came; text
 	// has the others.
 	steps:         string,
+	// Answer: the output limit cut it, and the next one is the rest of it.
+	goes_on:       bool,
 	// Answer: how many tokens it took, in and out, but for those a cache had;
 	// 0 where that was not told.
 	tokens:        int,
@@ -529,9 +533,13 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	case "turn.input_committed":
 		event.kind, event.text = .Asked, wire.str(payload, "message", "content")
 		event.facts = wire.str(payload, "facts")
+		if typed := wire.str(payload, "typed"); typed != "" {
+			event.text, event.sent = typed, event.text
+		}
 	case "turn.assistant_message_completed":
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
+		event.goes_on = wire.at(payload, "goes-on").(bool) or_else false
 		event.tokens = wire.integer(payload, "tokens")
 		if said, there := wire.given(payload, "dollars"); there {
 			event.dollars = wire.number(said)

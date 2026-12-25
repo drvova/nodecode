@@ -29,7 +29,7 @@ COMMIT_RULES :: `Commit from these facts, and look further only where they do no
 `
 
 @(private)
-commit :: proc(live: ^Live, words: string) -> Answer {
+commit :: proc(live: ^Live, words: string, id := "") -> Answer {
 	if !at_rest(live) {
 		return answered(BUSY)
 	}
@@ -38,7 +38,7 @@ commit :: proc(live: ^Live, words: string) -> Answer {
 	if problem != "" {
 		return answered(problem)
 	}
-	return enqueue(live, strings.trim_right_space(fmt.tprintf("/commit %s", words)), facts = facts)
+	return enqueue(live, strings.trim_right_space(fmt.tprintf("/commit %s", words)), command = id, facts = facts)
 }
 
 // facts_in is what was gathered for a prompt, out of all that was told ahead of it.

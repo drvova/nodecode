@@ -102,6 +102,8 @@ Session :: struct {
 	// by lock; written with the first prompt when there was none yet.
 	pick:           Target,
 	unwritten:      bool,
+	// The one the session had before that, with its effort; empty without any.
+	earlier:        Target,
 	// The model the last turn shown was asked of, where that turn named one.
 	asked:          Target,
 	// What the next prompt's turn is to be: its id, and the command it came by.
@@ -119,6 +121,8 @@ Origin :: struct {
 	wake:          bool,
 	// The cell that asked.
 	cell:          string,
+	// What a person typed, where the prompt was made of it.
+	typed:         string,
 	// The model for this turn alone; empty is the session's.
 	target:        Target,
 }
@@ -157,7 +161,7 @@ fork :: proc(from: ^Session) -> (s: ^Session, problem: string) {
 	}
 	s = begin(from.log, from.folder)
 	s.parent, s.anchor, s.head, s.files = from.id, from.head, from.head, from.files
-	s.pick = from.pick
+	s.pick, s.earlier = from.pick, from.earlier
 	last: int
 	if last, problem = store.number(from.log, "select max(seq) from events"); problem != "" {
 		return nil, problem
@@ -214,7 +218,7 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false, 
 	s = begin(from.log, from.folder, id if id != "" else new_id(FORK_PREFIX, 8))
 	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
 	s.head, s.files = s.anchor, strings.clone(from.files)
-	s.pick = from.pick
+	s.pick, s.earlier = from.pick, from.earlier
 	s.payer = from.payer if is_fork(s.id) else ""
 	s.lineage = inherited(s.id, from.lineage, last + 1)
 	return s, ""
@@ -343,7 +347,7 @@ close :: proc(s: ^Session) {
 // queue stores a prompt that waits, so that a restart does not lose it.
 queue :: proc(s: ^Session, w: Waiting) -> (problem: string) {
 	sync.guard(&s.lock)
-	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, {"facts", w.facts}, target = w.origin.target, images = w.images)})
+	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, {"typed", w.origin.typed}, {"facts", w.facts}, target = w.origin.target, images = w.images)})
 	return
 }
 
@@ -368,7 +372,7 @@ queued :: proc(s: ^Session) -> (waiting: []Waiting, problem: string) {
 	waiting = make([]Waiting, len(found))
 	for event, i in found {
 		about, _ := wire.parse(event.payload)
-		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), target = target_of(about)}, event.text, images_of(about), wire.str(about, "facts")}
+		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), typed = wire.str(about, "typed"), target = target_of(about)}, event.text, images_of(about), wire.str(about, "facts")}
 	}
 	return
 }
@@ -386,7 +390,7 @@ unfinished :: proc(log: ^store.Store) -> (ids: []string, problem: string) {
 
 // missed is the prompt of the turn the session stands at, when that came to
 // nothing: it failed, or was stopped.
-missed :: proc(s: ^Session) -> (text: string, images: []engine.Image, problem: string) {
+missed :: proc(s: ^Session) -> (text, typed: string, images: []engine.Image, problem: string) {
 	found: []store.Event
 	if found, problem = store.events(s.log, "select " + store.EVENT_COLUMNS + " from events e where e.turn = ? and e.session = ? and e.kind in ('" + STARTED + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "') order by e.seq", s.head, s.id); problem != "" {
 		return
@@ -403,9 +407,9 @@ missed :: proc(s: ^Session) -> (text: string, images: []engine.Image, problem: s
 		}
 	}
 	if !over || wire.str(about, "wake") != "" {
-		return "", nil, "the last turn neither failed nor was stopped: there is nothing to try again"
+		return "", "", nil, "the last turn neither failed nor was stopped: there is nothing to try again"
 	}
-	return text, images_of(about), ""
+	return text, wire.str(about, "typed"), images_of(about), ""
 }
 
 // Outcome is what became of a prompt.
@@ -576,22 +580,38 @@ images_of :: proc(about: wire.Value) -> []engine.Image {
 	return images
 }
 
-// select keeps the model a person chose, from the next turn on.
-select :: proc(s: ^Session, target: Target) -> (problem: string) {
+// select keeps the model a person chose, from the next turn on. from is the one
+// that would have run otherwise: earlier_model goes back to it.
+select :: proc(s: ^Session, target: Target, from: Target = {}) -> (problem: string) {
 	sync.guard(&s.lock)
+	earlier := s.earlier
+	if from.model != "" && !same_model(from, target) {
+		earlier = {strings.clone(from.provider), strings.clone(from.model), strings.clone(from.effort)}
+	}
 	if s.created == 0 {
 		// A session nobody prompts leaves no trace, so this waits for the prompt.
 		s.unwritten = true
-	} else if _, problem = record(s, selected(target)); problem != "" {
+	} else if _, problem = record(s, selected(target, earlier)); problem != "" {
 		return
 	}
 	s.pick = {strings.clone(target.provider), strings.clone(target.model), strings.clone(target.effort)}
+	s.earlier = earlier
 	return
 }
 
 @(private)
-selected :: proc(target: Target) -> store.Event {
-	return {kind = SELECTED, payload = asked(target = target)}
+selected :: proc(target, earlier: Target) -> store.Event {
+	return {kind = SELECTED, payload = asked({"earlier-provider", earlier.provider}, {"earlier-model", earlier.model}, {"earlier-effort", earlier.effort}, target = target)}
+}
+
+same_model :: proc(a, b: Target) -> bool {
+	return a.provider == b.provider && a.model == b.model
+}
+
+// earlier_model is the one the session had before it was given another.
+earlier_model :: proc(s: ^Session) -> Target {
+	sync.guard(&s.lock)
+	return s.earlier
 }
 
 // picked is the session's model, empty for the default.
@@ -667,13 +687,17 @@ prompted :: proc(s: ^Session) -> int {
 	return count
 }
 
+// TYPED is a turn's prompt as the person typed it.
+@(private)
+TYPED :: "coalesce(json_extract(payload, '$.typed'), text)"
+
 // title is the session's name: the last one given, else its first prompt's line.
 title :: proc(s: ^Session) -> string {
 	return title_of(s.log, s.id)
 }
 
 title_of :: proc(log: ^store.Store, id: string) -> string {
-	found, _ := store.rows(log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", id, id)
+	found, _ := store.rows(log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select " + TYPED + " from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", id, id)
 	return line_of(found[0][0], TITLE_LENGTH) if len(found) > 0 else ""
 }
 
@@ -713,7 +737,7 @@ with s as (select session, json_extract(payload, '$.cwd') as cwd, coalesce(json_
   from events c where kind = '` + CREATED + `')
 select session, cwd, coalesce(
     (select nullif(text, '') from (select text from events where session = s.session and kind = '` + TITLE + `' order by seq desc limit 1)),
-    (select text from events where session = s.session and kind = '` + STARTED + `' order by seq limit 1), ''),
+    (select ` + TYPED + ` from events where session = s.session and kind = '` + STARTED + `' order by seq limit 1), ''),
   (select at from events where seq = s.last),
   (select count(*) from events where session = s.session and kind = '` + STARTED + `'),
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
@@ -734,7 +758,7 @@ from s where (? = '' or cwd = ?) and (? = 0 or (cell = '' and session not like '
 // prompts is what people asked last, in any session, the newest first and none twice.
 prompts :: proc(log: ^store.Store, limit: int) -> (texts: []string, problem: string) {
 	found: [][]string
-	found, problem = store.rows(log, "select text from events where kind = '" + STARTED + "' and text <> '' and json_extract(payload, '$.wake') is null group by text order by max(at) desc, max(seq) desc limit ?", limit)
+	found, problem = store.rows(log, "select " + TYPED + " as said from events where kind = '" + STARTED + "' and text <> '' and json_extract(payload, '$.wake') is null group by said order by max(at) desc, max(seq) desc limit ?", limit)
 	texts = make([]string, len(found))
 	for row, i in found {
 		texts[i] = row[0]

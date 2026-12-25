@@ -19,7 +19,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | Lisp | Odin |
 | --- | --- |
 | `lib/json.lisp` | `src/wire` |
-| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home` |
+| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home`; the last are `rules.odin` |
 | `lib/dial.lisp`, `lib/openssl.lisp`, dexador | `src/http`, over `core:crypto/tls`: no OpenSSL |
 | the command half of `engine/shell.lisp` | `src/proc_run` |
 | `engine/provider.lisp`, `engine/providers/*.lisp`, `engine/loop-guard.lisp`, `engine/turn.lisp` | `src/engine` |
@@ -167,6 +167,28 @@ A client that finds nobody serving starts `serve --while-used`, a process of its
 own that ends with its last client. The first client does not host it, since its
 leaving would cut the others' turns off.
 
+**`run WORDS`** (`src/app/run.odin`) is a prompt from the command line, for
+scripts too. The answer alone goes to stdout as it comes, and everything else to
+stderr. What is piped in, 10 MB at most, follows the words after an empty line,
+or is the prompt when there are none. `-m` and `-e` choose for its session and
+touch no settings; `--session ID` goes on with one. It exits with 0 when the turn
+completed, 1 when it failed, 2 on wrong use, 3 when a limit of `limits` or of the
+provider was reached, 124 when `--seconds` were over and 130 on Ctrl-C; the last
+two cancel the turn and wait 3 s at most for its end. A provider says only in its
+own words that a quota is used up, so 3 goes by those (`is_limit`). `--json`
+prints one object at the end, also when it failed: `session`, `turn`, `state`,
+`answer`, `reason`, `usage` and `seconds`. A question gets no answer, unless a
+shell open elsewhere gives one, and stderr says that it was asked.
+
+**Completion** (`src/app/complete.odin`): `completions bash|zsh|fish|powershell`
+prints a script that asks `nodecode-odin __complete WORDS...` on Tab, the last
+word being the one typed. It answers with a candidate a line, a tab and a few
+words about it: commands out of the usage, flags, profiles, models, efforts, the
+20 newest sessions and cells. It starts no process and uses no network, reads the
+log without a file made or a lock waited for (`store.peek`), ends within 200 ms,
+and has nothing to say on any trouble. The installers print the line to add and
+touch nobody's shell files.
+
 **A session** has a thread that runs its turns one after the other. Prompts that
 come meanwhile wait in the log, so a restart keeps them. A steering prompt goes
 ahead of them, and the turn that runs ends for it at its next round. When a
@@ -180,8 +202,8 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
-`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
+`preview_session`, `search_sessions`, `list_commands`, `list_kept`, `list_models`, `select_model`,
+`previous_model`, `select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
 `stop_beside`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
@@ -278,6 +300,41 @@ of both and of the definitions, the most used first, within
 `index.hot_budget` characters. A session's index is set when it begins, so that
 the provider's cache holds; what was forgotten since is taken out.
 
+## Rules
+
+A session runs under the home's `AGENTS.md`, then under the first of `AGENTS.md`,
+`CLAUDE.md` and `.cursorrules` of each folder down to its own (`src/home/rules.odin`).
+They are read when it begins, and stay as they were then.
+
+- **`@path` as a word of its own takes that file in, in its place**, but not in code. It
+  is relative to the file that names it. A file is taken once, 32 at most and five
+  deep. A project's file takes in only what is in the repository, its links followed;
+  what it may not take in stays the word it is, and a warning names it. Only the
+  home's own may name `~/` and any other place. A path that is not there is no path.
+- **`AGENTS.local.md` and `CLAUDE.local.md` follow the file they are named for**, and
+  `.github/copilot-instructions.md` counts where the repository's top has none of the others.
+- **`.cursor/rules/*.mdc` and `.claude/rules/*.md` are read whole if they always apply.** One
+  for certain files, or with only a description, is a line that says when to read it.
+- **64 KB is the most.** What comes after is left out, a file at a time, and named.
+
+`/context` lists each file with about how many tokens it costs.
+
+## Written commands
+
+`src/gateway/written.odin`. A file `check-api.md` is `/check-api`, and one in a folder is
+`/git:sync`. They come from the project's `.nodecode/commands`, its `.claude/commands` and
+the home's `commands`, the first that has the name. They are read when the list is asked
+for and when one is run, so nothing is watched and nothing goes stale. Every other command
+goes before a file: the gateway marks such a file `hidden` in `list_commands`, and the
+full screen, which has commands the gateway does not know, does so for those. `/help` tells
+of them.
+
+The log has the filled text as the turn's prompt, for that is what the model was sent, and
+beside it `typed`, which every list, `/undo` and Up show. A `slash` that begins a turn
+answers its `turn_id`, and the turn carries the command's id as one of `start_turn` does.
+Nothing in a file is run, and `allowed-tools` and `model` are not read. A backslash among the
+words is a letter, for it parts the folders of a path on Windows.
+
 ## Forks
 
 `nc.fork` runs one to four copies of the session at once, a task each, and
@@ -364,7 +421,11 @@ without it.
 **The choice.** A turn runs on what its prompt named, else on the session's
 model, else on the default the session started with. A session's model is an
 event that belongs to no turn, so undo leaves it alone and a fork inherits it.
-`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not.
+`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not, nor
+does the word `here` behind the name, which is Ctrl+T in the list. The choice names the
+model it follows, so Alt+M (`previous_model`) goes back to that one with its effort, in
+this session alone and after a restart too. From 20,000 tokens on it says how much the
+next request reads anew, as a provider's cache is of no use to another model.
 
 **Failover.** When a model fails for good in a way `failover.on` lists, the
 turn goes on with the next of `failover.chain`. The next turn starts from the
@@ -772,10 +833,26 @@ question waits.
 Ctrl+P opens one menu of commands, sessions, models and themes. A name that
 begins with what is typed comes first.
 
+**Drafts.** What is in the composer is written to `odin/drafts/SESSION.md` two seconds after
+it last changed, on leaving the session, on quitting and when the organism goes; it is read
+and removed as the session is entered (`src/tui/drafts.odin`). A shell takes away only the
+file it wrote or read itself, told by its time, and leaves one alone that was there when its
+composer already had words. Images are not kept, nor more than 256 KB, nor anything with
+`--ephemeral`; after 30 days a file is removed. A new session that nothing was sent in has
+an id that no list shows, so its draft can only be found as a file.
+
+**What a command takes.** `ARGUMENTS` in `src/tui/complete.odin` says for each command where
+its words come from: what the shell has, a file, or a list of the gateway's, which is asked
+for once as the first word begins; an answer that comes after is dropped by the number of its
+opening. The words that begin as was typed stand first, then those that have the letters
+in their order. Enter sends the line as it is typed unless an arrow went to a row, for a
+list that comes late must not change what is sent. A command of a cell's or a file's has its
+hint behind it instead.
+
 **Help.** `/help` or `?` lists what there is to type and to press by what it is for,
 a command and its keys in one row. `GUIDE` in `src/tui/app.odin` is its one table;
 it also orders the commands after a slash, so a new command or key goes there. A
-cell's commands come last.
+cell's commands come after them, and those of files last.
 
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when

@@ -37,7 +37,7 @@ SLASHES := []Slash{
 	{"commit", "Have what this session changed committed: /commit [WHAT ELSE TO KNOW]", false},
 	{"btw", "Ask something beside the conversation: /btw QUESTION", false},
 	{"errand", "Have a task done beside this: /errand TASK; alone it lists them, stop N ends one", false},
-	{"models", "Pick the model: PROVIDER/MODEL", false},
+	{"models", "Pick the model: PROVIDER/MODEL, for new sessions too; with here behind it, for this one alone", false},
 	{"effort", "Set how hard the model reasons", false},
 	{"think", "Set how hard the model reasons", false},
 	{"context", "Show what fills the model's window", false},
@@ -56,9 +56,10 @@ SLASHES := []Slash{
 	{"link", "the page from any browser: where it stands; on, off, allow CODE, remove ID", false},
 }
 
-// list_commands is what a client may offer its person.
+// list_commands is what a client may offer its person in a session of `folder`.
+// One that is hidden is a file's whose name another command has.
 @(private)
-list_commands :: proc(g: ^Gateway) -> Answer {
+list_commands :: proc(g: ^Gateway, folder: string) -> Answer {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"commands":[`)
 	add :: proc(b: ^strings.Builder, name, about: string, moves: bool) {
@@ -75,8 +76,35 @@ list_commands :: proc(g: ^Gateway) -> Answer {
 	for c in organism.commands(g.body) {
 		add(&b, c.name, c.about, false)
 	}
+	for w in written(g.root, folder) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "name", w.name)
+		from := "from your home" if w.from_home else "from this project"
+		if is_taken(g, w.name) {
+			wire.str_member(&b, "description", fmt.tprintf("not used: the name is taken · %s", from))
+			wire.raw_member(&b, "hidden", "true")
+		} else {
+			wire.str_member(&b, "description", fmt.tprintf("%s · %s", w.about if w.problem == "" else w.problem, from))
+			wire.str_member(&b, "hint", w.hint)
+		}
+		wire.raw_member(&b, "written", "true")
+		wire.raw_member(&b, "moves", "false")
+		strings.write_byte(&b, '}')
+	}
 	strings.write_byte(&b, ']')
 	return accepted("commands", strings.to_string(b))
+}
+
+// is_taken says that a name is built in, kept or a cell's.
+@(private)
+is_taken :: proc(g: ^Gateway, name: string) -> bool {
+	for s in SLASHES {
+		if s.name == name {
+			return true
+		}
+	}
+	return organism.defines(g.body, fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name))
 }
 
 @(private)
@@ -90,9 +118,10 @@ answered :: proc(text: string, session := "") -> Answer {
 }
 
 // slash runs a line without its slash and answers what a person reads. Where
-// it leads to another session, the response names it.
+// it leads to another session, the response names it, and the turn that it
+// begins; id is the command that turn is of.
 @(private)
-slash :: proc(live: ^Live, line: string, images: []engine.Image = nil) -> Answer {
+slash :: proc(live: ^Live, line: string, images: []engine.Image = nil, id := "") -> Answer {
 	name, _, args := strings.partition(strings.trim_prefix(strings.trim_space(line), "/"), " ")
 	args = strings.trim_space(args)
 
@@ -124,23 +153,23 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil) -> Answer
 		if !at_rest(live) {
 			return answered(BUSY)
 		}
-		text, shown, problem := history.missed(live.past)
+		text, typed, shown, problem := history.missed(live.past)
 		sync.unlock(&live.work)
 		if problem != "" {
 			return answered(problem)
 		}
 		if text == "/commit" || strings.has_prefix(text, "/commit ") {
 			// The repository has moved on since.
-			return commit(live, strings.trim_space(text[len("/commit"):]))
+			return commit(live, strings.trim_space(text[len("/commit"):]), id)
 		}
-		return enqueue(live, text, shown)
+		return enqueue(live, text, shown, command = id, typed = typed)
 	case "commit":
-		return commit(live, args)
+		return commit(live, args, id)
 	case "cell":
 		if args == "" {
 			return answered("/cell takes what the cell is to do, as you would say it: /cell remind me to stand up every hour")
 		}
-		return enqueue(live, organism.want_cell(live.seat, args))
+		return enqueue(live, organism.want_cell(live.seat, args), command = id)
 	case "models":
 		return answered(models_text(live, args))
 	case "effort", "think":
@@ -175,7 +204,17 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil) -> Answer
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
-		if name == "" || !organism.defines(live.g.body, command) {
+		if !organism.defines(live.g.body, command) {
+			for w in written(live.g.root, live.past.folder) {
+				if w.name != name {
+					continue
+				}
+				if w.problem != "" {
+					return answered(fmt.tprintf("/%s: %s", name, w.problem))
+				}
+				typed := fmt.tprintf("/%s %s", name, args) if args != "" else fmt.tprintf("/%s", name)
+				return enqueue(live, filled(w.text, args), command = id, typed = typed)
+			}
 			return rejected("unknown_command", fmt.tprintf("there is no /%s", name))
 		}
 		said, _ := organism.call(live.seat, command, args)
@@ -220,10 +259,18 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil) -> Answer
 			return answered(problem)
 		}
 		occupied := engine.occupancy(c, c.system)
+		b := strings.builder_make(context.temp_allocator)
 		if window := c.provider.window; window > 0 {
-			return answered(fmt.tprintf("~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100)))
+			fmt.sbprintf(&b, "~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100))
+		} else {
+			fmt.sbprintf(&b, "~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied)
 		}
-		return answered(fmt.tprintf("~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied))
+		for h in engine.held(c, .Prompt) {
+			if strings.has_prefix(h.id, engine.RULES) {
+				fmt.sbprintf(&b, "\n  ~%d  %s", h.tokens, h.about)
+			}
+		}
+		return answered(strings.to_string(b))
 	case "evict":
 		if args == "results" {
 			count, tokens, problem := engine.evict_results(c)
@@ -451,6 +498,22 @@ list_cells :: proc(g: ^Gateway) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("cells", strings.to_string(b))
+}
+
+// list_kept is the definitions, memories and skills by name, which /forget takes.
+@(private)
+list_kept :: proc(seat: ^organism.Seat) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"kept":[`)
+	for entry in organism.kept(seat) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "name", entry.name)
+		wire.str_member(&b, "description", entry.about)
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("kept", strings.to_string(b))
 }
 
 // add_cell tells of a cell of the hub, or with the commit that a person then

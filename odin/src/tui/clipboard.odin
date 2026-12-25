@@ -26,17 +26,18 @@ copy_text :: proc(text: string) {
 // copy_answer copies the last answer as it was written, or the last code in one.
 @(private)
 copy_answer :: proc(app: ^App, code: bool) {
-	#reverse for row in app.rows {
+	#reverse for row, at in app.rows {
 		if row.kind != .Answer {
 			continue
 		}
-		text := strings.trim_space(strings.to_string(row.text))
+		whole := answer_at(app.rows[:], at)
+		text := strings.trim_space(whole)
 		if code {
 			text = ""
 			lines: []Line
 			{
 				context.allocator = context.temp_allocator
-				lines = markdown(strings.to_string(row.text), app.view.width, &app.palette)
+				lines = markdown(whole, app.view.width, &app.palette)
 			}
 			#reverse for line in lines {
 				if line.source != "" {

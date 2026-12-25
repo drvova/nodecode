@@ -31,6 +31,13 @@ With no command, opens the shell, on the full screen; ? shows its keys. With a p
 that one turn, prints the answer and exits. The first of either starts the
 organism all the others share, and it ends with the last of them.
 
+  run WORDS       one prompt: its answer goes to standard output and all else to
+                  standard error. What is piped in follows the words; -- ends the flags
+                    -m, --model PROVIDER/MODEL   -e, --effort LEVEL   for its session alone
+                    --session ID   go on with one      --seconds N   stop it after that
+                    --json         one object at the end, in place of the answer
+                  It exits with 0 done, 1 failed, 2 misused, 3 at a spend or usage limit,
+                  124 out of time, 130 stopped with Ctrl-C
   resume [ID]     go on with a session; without ID, list the ones of this folder
   sessions        list every session, the last used first
   serve           keep the organism running, until Ctrl-C or SIGTERM
@@ -58,6 +65,8 @@ organism all the others share, and it ends with the last of them.
   import [WORLD]  bring over what other agents keep here; it says what it would do,
                   and --yes does it; import help
   update [LABEL | --check]   move this install to the newest release, or to LABEL
+  completions SHELL   the script that has Tab complete all this, in bash, zsh, fish
+                  or powershell; its first lines say where it goes
   help            print this
   --version       print the version
 
@@ -75,7 +84,8 @@ In the shell:
   /resume ID           switch to one
   /rename [NAME]       name this one; with nothing, its first prompt names it
   /models [TEXT]       list the models there is a key for, or look among them;
-                       PROVIDER/MODEL chooses one, here and for new sessions
+                       PROVIDER/MODEL chooses one, here and for new sessions;
+                       with here behind it, for this session alone
   /effort [RUNG]       how hard the model is to think; also /think
   /btw QUESTION        ask beside the conversation, which keeps nothing of it
   /export [PATH]       write the session to a Markdown file
@@ -114,6 +124,10 @@ Options :: struct {
 
 main :: proc() {
 	sys.begin()
+	if len(os.args) > 1 && os.args[1] == "__complete" {
+		// Ahead of all that could start another process.
+		complete_words(os.args[2:])
+	}
 	if problem := release.launch(); problem != "" {
 		quit(1, "%s", problem)
 	}
@@ -121,6 +135,18 @@ main :: proc() {
 	options: Options
 	// These read the words after them themselves.
 	for word, i in words {
+		if word == "run" {
+			if options = arguments(words[:i]); options.command == "" {
+				run_prompt(options, words[i + 1:])
+			}
+			break
+		}
+		if word == "completions" {
+			if options = arguments(words[:i]); options.command == "" {
+				print_completions(words[i + 1:])
+			}
+			break
+		}
 		if word == "profile" || word == "profiles" || word == "gateway" || word == "import" || word == "update" {
 			if options = arguments(words[:i]); options.command == "" {
 				manage(options, word, words[i + 1:])

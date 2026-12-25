@@ -15,6 +15,11 @@ export :: proc(link: ^Link, asked, from: string) -> (said: string, ok: bool) {
 	if problem != "" {
 		return problem, false
 	}
+	// A name with a blank may stand in quotes, as a shell has it.
+	asked := asked
+	if len(asked) > 1 && asked[0] == '"' && asked[len(asked) - 1] == '"' {
+		asked = asked[1:len(asked) - 1]
+	}
 	file := resolve_path(asked, from)
 	if asked == "" || strings.has_suffix(asked, "/") || os.is_directory(file) {
 		file = fmt.tprintf("%s/%s", strings.trim_right(file, "/"), wire.str(response, "name"))

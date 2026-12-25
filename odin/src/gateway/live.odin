@@ -161,7 +161,7 @@ enliven :: proc(g: ^Gateway, past: ^history.Session, at := "") -> (live: ^Live, 
 		p: home.Provider
 		p, home_problem = home.described(h)
 		live.base = {provider = p.id, model = p.model}
-		s.instructions = home.instructions(h, s.folder)
+		s.instructions, _ = instructions(h, s.folder)
 	}
 	live.stale = true
 	if at != "" {

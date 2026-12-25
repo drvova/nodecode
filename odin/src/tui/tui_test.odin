@@ -342,17 +342,94 @@ a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {
 	}
 	e: Editor
 	f: Files
+	w: Words
 	defer delete(e.text)
 	set_text(&e, "/")
-	bare := suggest(&e, commands, &f, "")
+	bare := suggest(&e, commands, &f, &w, "")
 	testing.expect(t, len(bare.list) == 3 && bare.others == 1 && !bare.guessed)
 	for look in ([][2]string{{"/new", "/clear"}, {"/evi", "/evict"}, {"/Cost", "/usage"}}) {
 		set_text(&e, look[0])
-		found := suggest(&e, commands, &f, "")
+		found := suggest(&e, commands, &f, &w, "")
 		testing.expect(t, len(found.list) == 1 && found.list[0].text == look[1], look[0])
 		// What was only guessed at does not run on Enter.
 		testing.expect_value(t, found.guessed, look[1] == "/usage")
 	}
+}
+
+@(test)
+what_a_command_takes_is_suggested :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	app := new(App)
+	defer free(app)
+	context.allocator = context.temp_allocator
+	for text in ([]string{"/models", "/cells", "/btw", "/export", "/errand"}) {
+		append(&app.commands, Suggestion{text = text})
+	}
+	append(&app.commands, Suggestion{text = "/think", alias = "/effort"}, Suggestion{text = "/weather", about = "The weather of a town"}, Suggestion{text = "/fix", about = "Mend it", hint = "ISSUE", written = true})
+	app.keys = read_keys({root = "/nowhere"})
+	app.efforts = {"off", "low", "high"}
+	// Which are offered for a line, and what stands behind the one that is taken.
+	of :: proc(app: ^App, line: string) -> string {
+		set_text(&app.editor, line)
+		changed(app)
+		names := make([dynamic]string)
+		for item in suggestions(app).list {
+			append(&names, item.text)
+		}
+		return strings.join(names[:], " ")
+	}
+	testing.expect_value(t, of(app, "/effort h"), "high")
+	testing.expect_value(t, of(app, "/effort "), "default off low high")
+	testing.expect_value(t, of(app, "/effort high"), "")
+	testing.expect_value(t, of(app, "/btw x"), "")
+	testing.expect_value(t, of(app, "/rollback "), "")
+	testing.expect_value(t, of(app, "/errand s"), "stop")
+
+	models, _ := wire.parse(`{"models":[{"provider":"a","model":"x-song"},{"provider":"b","model":"claude-sonnet"},{"provider":"c","model":"sonar"},{"provider":"s","model":"ops"},{"provider":"d","model":"other"}]}`)
+	app.words = {command = "/models", opening = 7}
+	take_words(&app.words, "6", models)
+	testing.expect_value(t, len(app.words.list), 0)
+	take_words(&app.words, "7", models)
+	testing.expect_value(t, of(app, "/models son"), "c/sonar a/x-song b/claude-sonnet")
+	testing.expect_value(t, of(app, "/models sop"), "s/ops")
+	testing.expect_value(t, of(app, "/models c/sonar "), "here")
+	testing.expect_value(t, of(app, "/models a b c"), "")
+	app.words.command = "/cells"
+	testing.expect_value(t, of(app, "/cells guard "), "on off remove")
+	set_text(&app.editor, "/cells guard on")
+	app.editor.at = len("/cells guard ")
+	testing.expect_value(t, len(suggestions(app).list), 0)
+
+	testing.expect_value(t, hint_of("/fix ", app.commands[:]), "ISSUE")
+	testing.expect_value(t, hint_of("/weather ", app.commands[:]), "The weather of a town")
+	testing.expect_value(t, hint_of("/fix 3", app.commands[:]), "")
+	testing.expect_value(t, hint_of("/models ", app.commands[:]), "")
+
+	// Enter sends the line as it is until an arrow was pressed; Tab takes the first.
+	of(app, "/effort ")
+	on_key(app, {code = .Down})
+	testing.expect(t, app.picked && app.chosen == 0)
+	on_key(app, {code = .Down})
+	on_key(app, {code = .Enter})
+	testing.expect_value(t, said(&app.editor), "/effort off")
+	of(app, "/effort l")
+	on_key(app, {code = .Tab})
+	testing.expect_value(t, said(&app.editor), "/effort low")
+}
+
+@(test)
+paths_with_a_blank_are_quoted :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	folder, err := os.make_directory_temp("", "nodecode-paths-*", context.temp_allocator)
+	testing.expect(t, err == nil)
+	defer os.remove_all(folder)
+	os.make_directory(fmt.tprintf("%s/my notes", folder))
+	_ = os.write_entire_file(fmt.tprintf("%s/my file.md", folder), "x")
+	_ = os.write_entire_file(fmt.tprintf("%s/my notes/a.md", folder), "x")
+	found := paths_like("my", folder)
+	testing.expect(t, len(found) == 2 && found[0].text == `"my file.md"` && found[1].text == `"my notes/` && found[1].opens)
+	found = paths_like(`"my notes/`, folder)
+	testing.expect(t, len(found) == 1 && found[0].text == `"my notes/a.md"`)
 }
 
 @(test)
@@ -945,6 +1022,32 @@ what_git_has_is_read_beside_and_read_again :: proc(t: ^testing.T) {
 	app.where_ = "/not/here"
 	open_review(app, name = ".")
 	testing.expect_value(t, settled(t, app), "›/review reads files on this machine only, and /not/here is not here\n")
+	close_dialog(app)
+}
+
+@(test)
+an_answer_the_output_limit_cut_is_one :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer free(app)
+	defer discard_all(app)
+	for event in ([]client.Event{
+		{kind = .Asked, turn = "u1", text = "tell"},
+		{kind = .Answer, turn = "u1", text = "First.\n"},
+		{kind = .Answer, turn = "u1", text = "The quick ", goes_on = true},
+		{kind = .Note, turn = "u1", text = "cut at the output limit; going on"},
+		{kind = .Thinking, turn = "u1", text = "hm"},
+		{kind = .Answer, turn = "u1", text = "brown", thinking = "hm", goes_on = true},
+		{kind = .Answer, turn = "u1", text = "\nfox.\n"},
+	}) {
+		take(&app.transcript, event)
+	}
+	rows := app.rows[:]
+	testing.expect_value(t, answer_at(rows, len(rows) - 1), "The quick brown\nfox.")
+	testing.expect_value(t, answer_at(rows, 1), "First.")
+	open_annotate(app)
+	v := app.dialog.review
+	testing.expect(t, len(v.files) == 1 && len(v.lines) == 2 && v.lines[0].text == "The quick brown" && v.lines[1].text == "fox.")
 	close_dialog(app)
 }
 

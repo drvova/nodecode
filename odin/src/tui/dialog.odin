@@ -219,6 +219,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		}
 	case .Help:
 		offer_guide(app)
+		send(app, .Commands, "list_commands")
 	case .History:
 		for prompt in app.prompts {
 			first, _, rest := strings.partition(strings.trim_space(prompt), "\n")
@@ -404,10 +405,15 @@ offer_guide :: proc(app: ^App) {
 	for bound in app.keys.lines {
 		offer(d, "", titled(chord_of(bound.key)), bound.line).group = strings.clone("Your own keys")
 	}
-	for command in app.commands {
-		if _, known := place_of(command.text); !known {
-			offer(d, command.text, command.text, command.about).group = strings.clone("From cells")
+	for from_files in ([]bool{false, true}) {
+		for command in app.commands {
+			if _, known := place_of(command.text); !known && command.written == from_files {
+				offer(d, command.text, command.text, command.about).group = strings.clone("From files" if from_files else "From cells")
+			}
 		}
+	}
+	for command in app.unused {
+		offer(d, "", command.text, command.about).group = strings.clone("From files")
 	}
 }
 
@@ -880,6 +886,12 @@ dialog_key :: proc(app: ^App, key: Key) {
 		dialog_move(app, -max(int) / 2)
 	case key.code == .End:
 		dialog_move(app, max(int) / 2)
+	case d.kind == .Models && d.back == "" && key == FOR_THIS_SESSION:
+		if shown := fitting(d); d.at < len(shown) {
+			value := strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
+			close_dialog(app)
+			line(app, fmt.tprintf("/models %s here", value))
+		}
 	case d.kind == .Local && ctrl && key.r == 'x':
 		sync.atomic_store(&d.local.stop, true)
 	case (d.kind == .Exec || d.kind == .Execs) && (ctrl && key.r == 'x' || key.code == .Delete):
@@ -923,6 +935,10 @@ dialog_key :: proc(app: ^App, key: Key) {
 		}
 	}
 }
+
+// In the models: takes one, but not for the sessions to come.
+@(private)
+FOR_THIS_SESSION :: Key{.Rune, 't', {.Ctrl}}
 
 // A question may come up as the person types, whose Enter was not for it.
 @(private)
@@ -1864,6 +1880,9 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 			}
 		}
 	case .Models:
+		if d.back == "" {
+			append(&hints, hint(FOR_THIS_SESSION, "for this session"))
+		}
 		if len(providers_of(d)) > 1 {
 			append(&hints, hint({code = .Tab}, "provider"))
 		}

@@ -123,6 +123,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         if body["messages"][-1]["role"] == "tool" and "broken for good" in str(body["messages"][-1]["content"]):
             self.refuse(400, "no more of this")
             return
+        if refusal := re.search(r"refuse (\d+) (.*)", str(body["messages"][-1]["content"])):
+            self.refuse(int(refusal[1]), refusal[2])
+            return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
             self.send_response(400)
@@ -416,6 +419,10 @@ class Screen:
         self.width, self.height = width, height
         self.clear()
         self.tty.resize(width, height)
+
+    def leave_with(self, *keys):
+        self.keys(*keys)
+        return self.leave()
 
     def leave(self):
         """What is written once the screen is given back."""
@@ -2191,6 +2198,75 @@ def models(run, env, root):
     assert " of 100000 tokens" in term.until("› ")
     term.say("/quit")
     term.tty.wait()
+    model_for_a_session(run, env, root)
+
+
+def model_for_a_session(run, env, root):
+    """/models X here, the key for it in the dialog, and the key back to the one before."""
+    settings_file = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(settings_file, "rb") as f:
+        config = f.read()
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("\x1bm")
+    term.until("this session has had no other model")
+    # The word counts only behind a whole name.
+    term.keys("/models thin here\r")
+    term.until('has "thin here" in its name')
+    term.keys("/effort high\r")
+    term.until("effort high from")
+    term.keys("/models fake/m here\r")
+    term.until("this session now uses fake/m; new ones still begin with fake/thinker")
+    term.keys("on the other\r")
+    term.until("heard: on the other")
+    term.gone("esc stops")
+    assert Provider.asked[-1]["model"] == "m"
+    term.keys("\x1bm")
+    term.until("now fake/thinker")
+    term.keys("back again\r")
+    term.until("heard: back again")
+    term.gone("esc stops")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high")
+    last = term.leave_with("/exit\r")
+    session = re.search(r"resume (s-\S+)", last)[1]
+    ended(root)
+
+    # The log has both, and a large conversation says what a change costs.
+    with open(posixpath.join(root, ".nodecode/keybinds.json"), "w") as f:
+        json.dump({"previous_model": "alt+j"}, f)
+    term = Screen(env, root, "resume", session)
+    term.until("heard: back again")
+    term.keys("\x1b[200~" + " ".join(map(str, range(18000))) + "\x1b[201~\r")
+    # The turn itself may be over before the screen is read.
+    term.until(re.compile(r"\d\d% of 100k").search)
+    term.gone("esc stops")
+    term.keys("\x1bj")
+    term.until(re.compile(r"now fake/m · the next request reads \d\dk tokens anew").search)
+    term.keys("/models\r")
+    term.until("ctrl+t for this session")
+    term.keys("thinker")
+    term.until("1 found")
+    term.keys("\x14")
+    term.until("this session now uses fake/thinker; new ones still begin with fake/thinker")
+    with open(settings_file, "rb") as f:
+        assert f.read() == config
+    # One whose provider is gone.
+    with open(settings_file, "wb") as f:
+        f.write(config.replace(b'"fake": {"sdk"', b'"gone": {"sdk"').replace(b'"provider": "fake"', b'"provider": "gone"'))
+    with open(env["NODECODE_MODELS_CATALOG"]) as f:
+        catalog = f.read()
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        f.write("{}")
+    term.keys("\x1bj")
+    term.until("fake/m can no longer be used")
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        f.write(catalog)
+    with open(settings_file, "wb") as f:
+        f.write(config)
+    os.remove(posixpath.join(root, ".nodecode/keybinds.json"))
+    term.keys(ESC)
+    term.gone("can no longer")
+    term.leave_with("/exit\r")
 
 
 def login(run, env, root):
@@ -8119,10 +8195,13 @@ def accounts(run, env, root):
 
 def context_looked_into(run, env, root):
     """The line that says how full the context is opens what fills it, down to one entry."""
+    lay(root, {"AGENTS.md": "Be brief.\n@docs/style.md\n@docs/none.md\n@../../etc/hostname\n", "docs/style.md": "Tabs, not blanks.\n"})
     term = Screen(dict(env, NODECODE_CONTEXT_TOKENS="20000"), root)
     term.until("▌ ")
     term.keys("the first prompt\r")
     term.until("heard: the first prompt")
+    rules = json.dumps(Provider.asked[-1]["messages"])
+    assert "Be brief." in rules and "Tabs, not blanks." in rules and "@docs/none.md" in rules, rules
     term.gone("esc stops")
     term.keys(evaluate('nc.print("a result to find")') + "\r")
     term.until("heard: a result to find")
@@ -8165,6 +8244,13 @@ def context_looked_into(run, env, root):
     term.keys("\x1b[A", "\r")
     term.until("Context · prompt · ")
     term.until("instructions")
+    # Each file of rules is there with its size, one that another took in too.
+    term.until("docs/style.md")
+    term.keys("AGENTS.md\r")
+    term.until("Context · prompt · rules")
+    assert "Be brief." in term.text() and "Tabs" not in term.text(), term.text()
+    term.keys(ESC)
+    term.until("docs/style.md")
     term.keys(ESC)
     term.until("standing prompt")
     term.keys(ESC)
@@ -9479,7 +9565,359 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, errand, errand_seen, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
+def once(run, env, root):
+    """run: a prompt from the command line, its answer alone on stdout, and how it ended."""
+    settings_file = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(settings_file, "rb") as f:
+        config = f.read()
+
+    def session_of(ran):
+        return re.search(r"session (s-\S+); nodecode-odin run --session \1 goes on with it\n$", ran.stderr)[1]
+
+    def object_of(ran):
+        said = json.loads(ran.stdout)
+        assert list(said) == ["session", "turn", "state", "answer", "reason", "usage", "seconds"] and ran.stdout.count("\n") == 1, ran
+        return said
+
+    ran = run("run", "fix", "the", "failing  test")
+    assert (ran.returncode, ran.stdout) == (0, "heard: fix the failing  test\n"), ran
+    first = session_of(ran)
+    ran = run("run", "review", "this", stdin="a diff\n")
+    assert ran.stdout == "heard: a diff\n" and "review this\n\na diff" in str(Provider.asked[-1]["messages"][-1]["content"]).replace("\\n", "\n"), ran
+    assert run("run", stdin="piped\n").stdout == "heard: piped\n"
+    assert run("run", "--", "-m").stdout == "heard: -m\n"
+    for wrong in ((), ("-m", "nameless", "x"), ("--color", "x"), ("--session", "s-none", "x"), ("-m", "fake/none", "-e", "huge", "x"), ("--seconds", "-1", "x")):
+        ran = run("run", *wrong)
+        assert (ran.returncode, ran.stdout) == (2, "") and ran.stderr.startswith("nodecode: "), ran
+    assert run("walk", "x").returncode == 2
+
+    # A model and an effort of its own, which it keeps; the settings stay.
+    ran = run("run", "-m", "fake/thinker", "-e", "high", "think")
+    assert ran.returncode == 0 and (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high"), ran
+    ran = run("run", "--session", session_of(ran), "--json", "again")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high") and "think" in json.dumps(Provider.asked[-1]["messages"][:-1])
+    said = object_of(ran)
+    assert (ran.returncode, said["state"], said["answer"], said["reason"]) == (0, "completed", "heard: again", "") and said["turn"], said
+    assert run("run", "plain").returncode == 0 and Provider.asked[-1]["model"] == "m"
+    with open(settings_file, "rb") as f:
+        assert f.read() == config
+
+    # What it ran and asked goes to stderr, and a question holds up nothing.
+    ran = run("run", evaluate('said, ok := nc.ask("Send it?"); nc.print(ok)'))
+    assert ran.returncode == 0 and ran.stdout == "heard: false\n" and "it asked, and nobody answered: Send it?" in ran.stderr, ran
+
+    for args, code, state, reason in (
+        (("refuse 400 no such thing",), 1, "failed", "no such thing"),
+        (("refuse 402 You exceeded your current quota",), 3, "failed", "current quota"),
+        (("--seconds", "2", "slow"), 124, "cancelled", "it took longer than 2 seconds"),
+    ):
+        ran = run("run", *args)
+        assert ran.returncode == code and reason in ran.stderr, ran
+        session_of(ran)
+        said = object_of(run("run", "--json", *args))
+        assert said["state"] == state and reason in said["reason"], said
+
+    # Ctrl-C stops the turn; a reader that had enough does too.
+    process = subprocess.Popen([BINARY, "run", "slow"], env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+    assert process.stdout.read(8) == "thinking"
+    if WINDOWS:
+        process.kill()
+        process.communicate()
+    else:
+        process.send_signal(signal.SIGINT)
+        _, told = process.communicate(timeout=10)
+        assert process.returncode == 130 and "it was stopped" in told and "\nsession s-" in told, told
+        many = evaluate("nc.print(1)")
+        process = subprocess.Popen([BINARY, "run", many], env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process.stdout.close()
+        assert process.wait(20) == 0 and "goes on with it" not in process.stderr.read()
+    assert first in run("sessions").stdout
+    ran = run("run", "--ephemeral", "alone")
+    assert ran.stdout == "heard: alone\n" and "session" not in ran.stderr, ran
+
+
+def completes(run, env, root):
+    """Tab: what __complete offers, that it leaves no trace, and the scripts that ask it."""
+    ran = run("run", "tidal \x07charts")
+    session = re.search(r"--session (s-\S+)", ran.stderr)[1]
+    os.makedirs(posixpath.join(root, ".nodecode/profiles/work"))
+    lay(root, {".nodecode/odin/cells/tides/cell.json": '{"description": "High and low water"}'})
+
+    def ask(*words, **more):
+        # On a busy machine it may give up for the time, which is silence too.
+        for _ in range(5):
+            ran = subprocess.run([BINARY, "__complete", *words], env={**env, **more}, cwd=root, encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            assert (ran.returncode, ran.stderr) == (0, ""), ran
+            if ran.stdout:
+                break
+        return dict(line.split("\t") for line in ran.stdout.splitlines())
+
+    def seen():
+        """Every file there is, but SQLite's index of a log that somebody has open."""
+        return {at: (os.stat(at).st_size, os.stat(at).st_mtime_ns) for folder, _, names in os.walk(root) for at in (os.path.join(folder, name) for name in names) if not at.endswith("-shm")}
+
+    ended(root)
+    for with_shell in (False, True):
+        if with_shell:
+            shell = Terminal(env, root)
+            shell.until("› ")
+        before = seen()
+        first = ask("")
+        assert {"run", "resume", "cells", "completions"} <= set(first) and "__complete" not in first and all(first.values()), first
+        assert first == ask('""') == ask() and list(ask("comp")) == ["completions"]
+        assert list(ask("run", "--m")) == ["--model"] and list(ask("--prof")) == ["--profile"]
+        assert ask("run", "-m", "fake/") == {"fake/m": "m", "fake/thinker": "thinker"} and ask("run", "-m", "anth") == {}
+        assert ask("run", "-m", "fake/thinker", "-e", "") == dict.fromkeys(("off", "low", "high"), "fake/thinker")
+        for words in (("run", "--session", ""), ("resume", ""), ("-p", "default", "rpc", session[:4])):
+            assert ask(*words) == {session: "tidal charts"}, ask(*words)
+        assert list(ask("-p", "")) == ["default", "work"] and ask("run", "-p", "w") == {"work": "a profile"}
+        assert ask("-p", "work", "resume", "") == {}
+        assert ask("cells", "ti") == {"tides": "High and low water"} and "guard" in ask("cells", "")
+        assert list(ask("completions", "")) == ["bash", "zsh", "fish", "powershell"]
+        assert ask("run", "--", "-") == ask("run", "wo") == ask("run", "--seconds", "") == {}
+        assert seen() == before
+    shell.say("/quit")
+    shell.tty.wait()
+    ended(root)
+
+    # Any trouble is nothing to offer.
+    nowhere = posixpath.join(root, "none")
+    log = posixpath.join(root, ".nodecode/odin/history.db")
+    for words in (("run", "-m", ""), ("run", "-e", ""), ("resume", ""), ("cells", "")):
+        assert ask(*words, NODECODE_HOME=nowhere) == {}
+    assert not os.path.exists(nowhere)
+    held = sqlite3.connect(log, isolation_level=None)
+    held.execute("pragma locking_mode = exclusive")
+    held.execute("begin exclusive")
+    assert ask("resume", "") == {}
+    held.execute("rollback")
+    held.close()
+    lay(root, {"broken/config.jsonc": "{", "broken/odin/history.db": "no log"})
+    for words in (("run", "-m", ""), ("run", "-e", ""), ("resume", "")):
+        assert ask(*words, NODECODE_HOME=posixpath.join(root, "broken")) == {}
+    lay(root, {"garbled/odin/history.db": "no log"})
+    assert ask("resume", "", NODECODE_HOME=posixpath.join(root, "garbled")) == {}
+
+    # The scripts.
+    refused = run("completions", "tcsh")
+    assert refused.returncode == 2 and "bash, zsh, fish or powershell" in refused.stderr and run("completions").returncode == 2
+    scripts = {}
+    for name in ("bash", "zsh", "fish", "powershell"):
+        scripts[name] = run("completions", name).stdout
+        assert "nodecode-odin completions " + name in scripts[name], scripts[name]
+        file = posixpath.join(root, "script." + name)
+        with open(file, "w", newline="\n") as f:
+            f.write(scripts[name])
+        if name != "powershell" and not WINDOWS and shutil.which(name):
+            checked = subprocess.run([name, "-n", file], capture_output=True, text=True)
+            assert (checked.returncode, checked.stderr) == (0, ""), checked
+    parser = "powershell" if WINDOWS else shutil.which("pwsh")
+    if parser:
+        look = "$wrong = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('%s', [ref]$null, [ref]$wrong); $wrong | Out-String; exit $wrong.Count"
+        checked = subprocess.run([parser, "-NoProfile", "-Command", look % posixpath.join(root, "script.powershell")], capture_output=True, text=True)
+        assert checked.returncode == 0, checked
+    if WINDOWS:
+        return
+
+    # Bash takes a ':' for the end of a word, and wants only what is behind it.
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
+        config = f.read()
+    with open(posixpath.join(root, ".nodecode/config.jsonc"), "w") as f:
+        f.write(config.replace('"api_key": "k",', '"api_key": "k", "models": [{"id": "gemma:2b"}, {"id": "gemma:9b"}],', 1))
+    for line, words, wanted in (
+        ("nodecode-odin run -m fake/ge", ("nodecode-odin", "run", "-m", "fake/ge"), ["fake/gemma:2b", "fake/gemma:9b"]),
+        ("nodecode-odin run -m fake/gemma:", ("nodecode-odin", "run", "-m", "fake/gemma", ":"), ["2b", "9b"]),
+        ("nodecode-odin run -m fake/gemma:9", ("nodecode-odin", "run", "-m", "fake/gemma", ":", "9"), ["9b"]),
+        ("nodecode-odin run -m ", ("nodecode-odin", "run", "-m", ""), None),
+        ("nodecode-odin comp", ("nodecode-odin", "comp"), ["completions"]),
+    ):
+        asked = "source %s/script.bash; COMP_LINE=$1 COMP_POINT=${#1}; shift; COMP_WORDS=(\"$@\") COMP_CWORD=$(($# - 1)); _nodecode_odin; printf '%%s\\n' \"${COMPREPLY[@]}\"" % root
+        ran = subprocess.run(["bash", "--norc", "-c", asked, "bash", line, *words], env={**env, "PATH": os.path.dirname(os.path.abspath(BINARY)) + ":" + env["PATH"]}, capture_output=True, text=True)
+        assert ran.stderr == "" and (ran.stdout.splitlines() == wanted if wanted else "fake/gemma:2b" in ran.stdout), ran
+
+
+def drafts(run, env, root):
+    """What was typed and not sent is there again, and is nowhere once it was sent."""
+    folder = posixpath.join(root, ".nodecode/odin/drafts")
+
+    def kept():
+        return {name: open(posixpath.join(folder, name)).read() for name in os.listdir(folder)} if os.path.isdir(folder) else {}
+
+    def once(wanted):
+        deadline = time.time() + 20
+        while kept() != wanted:
+            assert time.time() < deadline, kept()
+            time.sleep(0.05)
+
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("hello\r")
+    term.until("heard: hello")
+    term.gone("esc stops")
+    term.keys("!touch made")
+    last = term.leave_with("\x11")
+    session = re.search(r"resume (s-\S+)", last)[1]
+    file = session + ".md"
+    assert kept() == {file: "!touch made"} and (WINDOWS or os.stat(folder).st_mode & 0o777 == 0o700) and is_private(posixpath.join(folder, file)), kept()
+    ended(root)
+    term = Screen(env, root, "resume", session)
+    term.until("your draft is back")
+    term.until("▌ !touch made")
+    assert not os.path.exists(posixpath.join(root, "made"))
+    # A pause writes it again; another session has a draft of its own; what is sent is gone.
+    once({file: "!touch made"})
+    term.keys("\x03/new\r")
+    term.gone("heard: hello")
+    once({})
+    term.keys("for later")
+    once_there = time.time() + 20
+    while list(kept().values()) != ["for later"]:
+        assert time.time() < once_there, kept()
+        time.sleep(0.05)
+    term.keys("\r")
+    term.until("heard: for later")
+    once({})
+    term.leave_with("/exit\r")
+    ended(root)
+    term = Screen(env, root, "--ephemeral")
+    term.until("▌ ")
+    term.keys("nowhere")
+    term.until("▌ nowhere")
+    term.leave_with("\x11")
+    assert kept() == {}
+
+
+def written(run, env, root):
+    """Commands from Markdown files: in the list, run, shown as typed, and in each client."""
+    lay(root, {
+        "app/.git/HEAD": "ref: refs/heads/main",
+        "app/.git/packed-refs": "# pack-refs with: peeled\n0123 refs/heads/main\n0123 refs/remotes/origin/far\n",
+        "app/.git/refs/heads/feature/one": "0123",
+        "app/.claude/commands/check-api.md": "---\r\ndescription: Look the interface over\r\nargument-hint: FILE\r\n---\r\nFirst line for the model.\r\nLook at $1, all of: $@\r\n",
+        "app/.claude/commands/undo.md": "mine",
+        "app/.claude/commands/review.md": "mine too",
+        "app/.claude/commands/git/sync.md": "Bring it over !`touch made`",
+        "app/.nodecode/commands/both.md": "the project has it",
+        ".nodecode/commands/both.md": "the home has it",
+        ".nodecode/commands/large.md": "x" * 65 * 1024,
+        "other/.git/HEAD": "x",
+        "other/.nodecode/commands/elsewhere.md": "not here",
+    })
+    app = posixpath.join(root, "app")
+    term = Screen(env, app, height=40)
+    term.until("▌ ")
+    term.keys("/check")
+    term.until("Look the interface over · from this project")
+    term.keys("-api 'src/a b' two\r")
+    shown = term.until("heard: Look at src/a b, all of: 'src/a b' two")
+    assert "/check-api 'src/a b' two" in shown and "First line" not in shown and "description" not in str(Provider.asked[-1]["messages"][-1]), shown
+    assert "First line for the model.\nLook at src/a b" in str(Provider.asked[-1]["messages"][-1]["content"]).replace("\\n", "\n")
+    # It opens to all that was sent.
+    row = [n for n, line in enumerate(shown.split("\n")) if "2 more lines" in line][0] + 1
+    term.click(5, row)
+    term.until("First line for the model.")
+    # What was typed comes back, by Up and by undo.
+    term.gone("esc stops")
+    term.keys("\x1b[A")
+    term.until("▌ /check-api 'src/a b' two")
+    term.keys("\x03/undo\r")
+    term.gone("heard: Look")
+    term.until("▌ /check-api 'src/a b' two")
+    term.keys("\x03/git:sync\r")
+    term.until("heard: Bring it over !touch made")
+    assert not os.path.exists(posixpath.join(app, "made"))
+    term.gone("esc stops")
+    term.keys("/both\r")
+    term.until("heard: the project has it")
+    term.gone("esc stops")
+    term.keys("/large\r")
+    term.until("/large: large.md is larger than 64 KB")
+    # One made while it runs, and the guide with those that are not used.
+    lay(root, {"app/.nodecode/commands/late.md": "made late"})
+    term.keys("/late")
+    term.until("made late · from this project")
+    term.keys("\x03/help\r")
+    term.keys("not used")
+    told = term.until("2 found")
+    assert re.search(r"/undo +not used: the name is taken", told) and re.search(r"/review +not used: the name is taken", told), told
+    term.keys("\x03")
+    term.gone("Shortcuts")
+    # What a command takes, from the gateway and from git's files; Enter takes none unasked.
+    term.keys("/check-api ")
+    term.until("▌ /check-api  FILE")
+    term.keys("\x03/models thi")
+    term.until("  fake/thinker")
+    term.keys(DOWN)
+    term.until("› fake/thinker")
+    term.keys("\r")
+    term.until("▌ /models fake/thinker")
+    term.keys(" ")
+    term.until("for this session alone")
+    term.keys("\t\r")
+    term.until("this session now uses fake/thinker")
+    term.keys("/effort l")
+    term.until("  low")
+    term.keys("\r")
+    term.until('"l" is not a reasoning effort')
+    term.keys("/review ")
+    term.until(lambda text: "what is not committed" in text and "feature/one" in text and "  main" in text)
+    term.keys("\x03/forget ")
+    term.until("▌ /forget")
+    term.keys("\x03/cells guar")
+    term.until("off · Refuses risky")
+    term.keys("\t")
+    term.until("▌ /cells guard")
+    term.until("take its folder out")
+    term.keys("\x03")
+    last = term.leave_with("/exit\r")
+    session = re.search(r"resume (s-\S+)", last)[1]
+    ended(root)
+
+    # The log has what was typed, and what was sent.
+    assert "/check-api 'src/a b' two" in run("sessions").stdout
+    term = Screen(env, app, "resume", session, height=40)
+    shown = term.until("heard: the project has it")
+    assert "/both" in shown and "… 1 more line" in shown, shown
+    term.leave_with("/exit\r")
+    ended(root)
+
+    # The other clients; and each project has its own.
+    program = Program(env, app, "rpc")
+    program.until(lambda m: True)
+
+    def listed(folder):
+        program.say(type="create_session", command_id="new" + folder, cwd=posixpath.join(root, folder))
+        made = program.until(result("new" + folder))[0]["payload"]["result"]["response"]["session_id"]
+        program.say(type="list_commands", command_id="list" + folder, session_id=made)
+        found = program.until(result("list" + folder))[0]["payload"]["result"]["response"]["commands"]
+        return [c["name"] for c in found if c.get("written")]
+
+    assert listed("app") == ["both", "check-api", "git:sync", "large", "late", "review", "undo"]
+    assert listed("other") == ["both", "elsewhere", "large"]
+    program.leave()
+    ended(root)
+    term = Terminal(env, app)
+    term.until("› ")
+    term.say("/late")
+    term.until("heard: made late")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    program = Program(env, app, "acp")
+    program.say(jsonrpc="2.0", id=0, method="initialize", params={"protocolVersion": 1})
+    program.until(lambda m: m.get("id") == 0)
+    program.say(jsonrpc="2.0", id=1, method="session/new", params={"cwd": app, "mcpServers": []})
+    session = program.until(lambda m: m.get("id") == 1)[0]["result"]["sessionId"]
+    offered, _ = program.until(lambda m: "availableCommands" in str(m))
+    offered = {c["name"]: c for c in offered["params"]["update"]["availableCommands"]}
+    assert offered["check-api"]["input"] == {"hint": "FILE"} and "undo" not in offered, offered
+    program.say(jsonrpc="2.0", id=2, method="session/prompt", params={"sessionId": session, "prompt": [{"type": "text", "text": "/late now"}]})
+    done, said = program.until(lambda m: m.get("id") == 2)
+    assert done["result"] == {"stopReason": "end_turn"} and "heard: now" in "".join(m["params"]["update"].get("content", {}).get("text", "") for m in said if m.get("method") == "session/update"), said
+    assert program.leave() == 0
+
+
+PARTS = {part.__name__: part for part in (shell, screen, written, drafts, once, completes, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, errand, errand_seen, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

@@ -25,6 +25,8 @@ MOST_WAITS :: 3
 // With less left the usual retries see it through.
 @(private)
 SHORT_LIMIT :: time.Minute
+// What every problem says that ends in the time from which it works again.
+LIMIT_UNTIL :: "limit reached until "
 
 @(private)
 Out :: struct {
@@ -227,7 +229,7 @@ begin_route :: proc(s: ^Session, observer: Observer) -> (route: Route) {
 	for {
 		p := candidate(s, route)
 		until_then := out_until(p^) or_break
-		append(&route.failures, fmt.aprintf("%d. %s/%s · limit reached until %s", len(route.failures) + 1, p.id, p.model, clock_text(until_then)))
+		append(&route.failures, fmt.aprintf("%d. %s/%s · %s%s", len(route.failures) + 1, p.id, p.model, LIMIT_UNTIL, clock_text(until_then)))
 		if route.at += 1; route.at > len(s.failover.chain) {
 			return {}
 		}

@@ -137,7 +137,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 		{
 			sync.guard(&s.lock)
 			turn := s.next.turn if s.next.turn != "" else new_turn()
-			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, {"cell", s.next.cell}, target = s.next.target, images = m.images)
+			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, {"cell", s.next.cell}, {"typed", s.next.typed}, target = s.next.target, images = m.images)
 			if s.files != s.head {
 				b := strings.builder_make(context.temp_allocator)
 				strings.write_string(&b, payload[:len(payload) - 1])
@@ -148,7 +148,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 			s.next = {}
 			started := store.Event{turn = turn, kind = STARTED, text = m.text, payload = payload}
 			if s.unwritten {
-				seq, problem = record(s, selected(s.pick), started)
+				seq, problem = record(s, selected(s.pick, s.earlier), started)
 				seq += 1
 			} else {
 				seq, problem = record(s, started)

@@ -261,5 +261,6 @@ elif [ -z "$update" ]; then
   esac
 fi
 say "$label is installed at $into"
+[ -n "$update$windows" ] || say 'completions: nodecode-odin completions bash > ~/.local/share/bash-completion/completions/nodecode-odin'
 exit
 }

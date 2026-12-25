@@ -6,6 +6,7 @@ package store
 import "../sys"
 import "core:c"
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -131,6 +132,36 @@ look :: proc(path: string) -> (s: ^Store, problem: string) {
 		return nil, problem
 	}
 	busy_timeout(s.db, 2000)
+	return s, ""
+}
+
+// peek opens the log at path to read, for a moment and without a trace: no
+// file is made or written, and it does not wait for who holds the log.
+peek :: proc(path: string) -> (s: ^Store, problem: string) {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "file:")
+	if !strings.has_prefix(path, "/") {
+		// A drive's letter.
+		strings.write_byte(&b, '/')
+	}
+	for c in transmute([]byte)path {
+		switch c {
+		case '%', '?', '#':
+			fmt.sbprintf(&b, "%%%02X", c)
+		case:
+			strings.write_byte(&b, c)
+		}
+	}
+	// Without a -wal nobody has it open and all is in the file itself. SQLite
+	// would still make that and a -shm to read it, unless told that it cannot change.
+	strings.write_string(&b, "?readonly_shm=1" if os.exists(fmt.tprintf("%s-wal", path)) else "?immutable=1")
+	s = new(Store)
+	s.locks = sys.NONE
+	if open_v2(strings.to_cstring(&b) or_else nil, &s.db, OPEN_READONLY | OPEN_FULLMUTEX | OPEN_URI, nil) != OK {
+		problem = fmt.aprintf("cannot be opened: %s", trouble(s))
+		close(s)
+		return nil, problem
+	}
 	return s, ""
 }
 

@@ -157,31 +157,35 @@ open_annotate :: proc(app: ^App) {
 	names := make([dynamic]string, arena)
 	lines := make([dynamic]Review_Line, context.temp_allocator)
 	prompt := ""
-	said: ^Row
-	take_answer :: proc(v: ^Review, lines: ^[dynamic]Review_Line, names: ^[dynamic]string, said: ^Row, prompt: string) {
-		if said == nil {
+	// The last thing said of a turn is its answer; -1 is none.
+	said := -1
+	take_answer :: proc(v: ^Review, lines: ^[dynamic]Review_Line, names: ^[dynamic]string, rows: []^Row, said: int, prompt: string) {
+		if said < 0 {
 			return
 		}
 		before := len(lines)
-		read_answer(v, lines, strings.to_string(said.text), len(names))
+		read_answer(v, lines, answer_at(rows, said), len(names))
 		if len(lines) > before {
 			append(names, strings.clone(prompt, names.allocator))
 		}
 	}
-	for row in app.rows {
+	for row, at in app.rows {
 		#partial switch row.kind {
 		case .User, .Note:
-			// The last thing said of a turn is its answer.
-			take_answer(v, &lines, &names, said, prompt)
-			said = nil
+			if row.kind == .Note && said >= 0 && app.rows[said].goes_on {
+				// It says that the answer goes on.
+				continue
+			}
+			take_answer(v, &lines, &names, app.rows[:], said, prompt)
+			said = -1
 			if row.kind == .User {
 				prompt = one_line(strings.to_string(row.text))
 			}
 		case .Answer:
-			said = row
+			said = at
 		}
 	}
-	take_answer(v, &lines, &names, said, prompt)
+	take_answer(v, &lines, &names, app.rows[:], said, prompt)
 	v.files, v.lines = names[:], slice.clone(lines[:], arena)
 	if len(v.files) == 0 {
 		virtual.arena_destroy(&v.memory)

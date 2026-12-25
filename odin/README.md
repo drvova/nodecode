@@ -97,6 +97,8 @@ and give its provider's key as before:
 odin/build/nodecode-odin doctor          # checks the home, the compiler and the model's settings
 odin/build/nodecode-odin                 # the full-screen shell; --line for the one line by line
 echo "a prompt" | odin/build/nodecode-odin
+odin/build/nodecode-odin run WORDS       # one prompt, its answer on stdout; `help` tells of its flags and exit codes
+odin/build/nodecode-odin completions bash   # Tab for all this; also zsh, fish and powershell
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
@@ -126,13 +128,25 @@ and `/review BRANCH` or `/review COMMIT` what git has of those; a comment on a l
 into your next message. `/annotate` does the same for the answers, and `/annotate PATH`
 for a text file. `/commit` has what the session changed committed, and says to
 the model what else to take if you add it; `/undo` does not take back a commit.
-`/export` writes the session to a Markdown file. `/help` lists the rest.
+`/export` writes the session to a Markdown file.
+What can follow a command, such as a model or a cell, is listed as you type: Tab takes the
+first, the arrows go to another. `/help` lists the rest.
 
 `/status` says how the organism stands and `/usage` what was spent, today or
 over 7 or 30 days. `/settings limits` caps what a session or a day may spend.
 `/settings` has every setting of nodecode, its cells and its
 channels, and writes `config.jsonc` as you change them. `/generations` shows how
 nodecode came to be as it is, and goes back to any point of it.
+
+Rules for the agent stand in `AGENTS.md` or `CLAUDE.md`, in the project and in
+`~/.nodecode/`. A line `@docs/style.md` in one takes that file in, `AGENTS.local.md` beside
+it is for yourself, and rules in `.cursor/rules` and `.claude/rules` count too. `/context`
+shows which were read.
+
+A prompt you give often can be a command of your own: `.nodecode/commands/check-api.md` in
+a project, or `~/.nodecode/commands/`, is `/check-api`. In its text `$1` to `$9` are the words
+you type behind it and `$@` all of them; a first part between `---` lines may give a
+`description` and an `argument-hint`. The files of `.claude/commands` count too.
 
 `/execs` shows what the session's code runs and what it prints as it goes, and
 Ctrl+X there stops it. Ctrl+G opens the draft in `$VISUAL` or `$EDITOR`; one with
@@ -151,7 +165,8 @@ the colours, from the shipped themes and `~/.nodecode/themes.json`. `!COMMAND` r
 command beside the session. A terminal with `TERM=dumb` gets the line shell.
 
 `/models` lists the models there is a key for, and `/models PROVIDER/MODEL`
-chooses one. `/effort` sets how hard it is to think. What is known of a provider
+chooses one, for new sessions too; `/models PROVIDER/MODEL here` is for this session
+alone, and Alt+M goes back to the one before. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 
@@ -256,7 +271,9 @@ keep on this machine: keys and endpoints, the model in use, rules, memories,
 skills and conversations. `import OWNER/REPO` links a repository's skills. It
 changes nothing of theirs, and nothing of yours without `--overwrite`.
 
-What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
+What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. What you typed and did
+not send is in `~/.nodecode/odin/drafts/`, a file for each session that only you can read,
+until you send it, clear it or 30 days have gone. The verbs of `profile` also
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
 `~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in

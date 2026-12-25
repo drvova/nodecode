@@ -30,6 +30,9 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 		images := len(wire.array(about, "images"))
 		wire.str_member(&b, "content", event.text if event.text != "" || images == 0 else fmt.tprintf("[%d images]", images))
 		strings.write_byte(&b, '}')
+		if typed := wire.str(about, "typed"); typed != "" {
+			wire.str_member(&b, "typed", typed)
+		}
 		if wake {
 			wire.raw_member(&b, "wake", "true")
 		}
@@ -51,6 +54,9 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 			wire.str_member(&b, "reasoning_content", strings.to_string(thought))
 		}
 		strings.write_byte(&b, '}')
+		if wire.str(about, "onward") != "" {
+			wire.raw_member(&b, "goes-on", "true")
+		}
 		// What was read from the cache is no work of this answer.
 		took := 0
 		for part in ([]string{"input", "output", "cache-write"}) {

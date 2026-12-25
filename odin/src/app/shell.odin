@@ -222,6 +222,9 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 			fmt.println(plain(problem))
 			break
 		}
+		if wire.str(response, "turn_id") != "" {
+			break
+		}
 		said := plain(wire.str(response, "text"))
 		if next := wire.str(response, "session_id"); next != "" {
 			if _, problem = client.choose(shell.link, next, ""); problem != "" {
@@ -452,6 +455,12 @@ say :: proc(shell: ^Shell, text: string) {
 
 @(private)
 on_call :: proc(shell: ^Shell, call: string) {
+	note(shell, call_told(call))
+}
+
+// call_told is a call's code, by its first lines.
+@(private)
+call_told :: proc(call: string) -> string {
 	arguments, _ := wire.parse(call, false, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)
 	for key in ([]string{"define", "run"}) {
@@ -459,7 +468,7 @@ on_call :: proc(shell: ^Shell, call: string) {
 			fmt.sbprintfln(&b, "%s %s", key, preview(source, 1))
 		}
 	}
-	note(shell, strings.to_string(b))
+	return strings.to_string(b)
 }
 
 @(private)

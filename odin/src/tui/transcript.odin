@@ -39,8 +39,12 @@ Row :: struct {
 	steps:        [dynamic]Step,
 	// How many more there were.
 	unlisted:     int,
-	// Or what was gathered for a prompt.
+	// Of a call, what it gave; of a prompt, what was made of a written command, or
+	// what was gathered for it.
 	result:       string,
+	gathered:     bool,
+	// Answer: the output limit cut it, and the next one is the rest of it.
+	goes_on:      bool,
 	// Call: why it failed, in short.
 	why:          string,
 	done, failed: bool,
@@ -160,7 +164,8 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 		t.taken, t.tries, t.cost, t.unpriced = 0, 0, 0, false
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
-		row.result = strings.clone(event.facts)
+		row.gathered = event.facts != ""
+		row.result = strings.clone(event.facts if row.gathered else event.sent)
 		row.clock = clock_of(event.at)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
 	case .Thinking, .Text:
@@ -193,7 +198,17 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		t.cost += event.dollars.? or_else 0
 		t.unpriced ||= event.dollars == nil
 		settle(t, .Thought, event, event.thinking)
+		cut := last_answer(t)
 		settle(t, .Answer, event, event.text)
+		// A row is without the blanks around it; between two parts of one answer they
+		// count.
+		if whole := event.text; cut != nil && cut.goes_on && cut.turn == event.turn {
+			strings.write_string(&cut.text, whole[:len(whole) - len(strings.trim_left_space(whole))])
+		}
+		if row := last_answer(t); event.goes_on && row != cut {
+			row.goes_on = true
+			strings.write_string(&row.text, event.text[len(strings.trim_right_space(event.text)):])
+		}
 		for row in t.rows {
 			row.live = false
 		}
@@ -283,6 +298,33 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			slice.swap(t.rows[:], at, at - 1)
 		}
 	}
+}
+
+@(private = "file")
+last_answer :: proc(t: ^Transcript) -> ^Row {
+	#reverse for row in t.rows {
+		if row.kind == .Answer {
+			return row
+		}
+	}
+	return nil
+}
+
+// answer_at is the whole of an answer whose last part stands there: with what the
+// output limit cut it into. It is the temp allocator's where that is more than one.
+@(private)
+answer_at :: proc(rows: []^Row, at: int) -> string {
+	parts := make([dynamic]string, context.temp_allocator)
+	inject_at(&parts, 0, strings.to_string(rows[at].text))
+	#reverse for row in rows[:at] {
+		if row.kind == .User || row.kind == .Answer && !row.goes_on {
+			break
+		}
+		if row.kind == .Answer {
+			inject_at(&parts, 0, strings.to_string(row.text))
+		}
+	}
+	return parts[0] if len(parts) == 1 else strings.concatenate(parts[:], context.temp_allocator)
 }
 
 // ended_early is whether the last turn did not get to its end, and nothing was
@@ -533,9 +575,20 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), block), width - 1, head, head, short))
 		if row.result != "" {
 			quiet := Style{fg = p[.Muted].fg, bg = block.bg}
-			append(&lines, ..wrap(one(strings.concatenate({"▾ " if row.turned else "▸ ", GATHERED}), quiet), width - 1, head, head))
-			if row.turned {
-				append(&lines, ..wrap(one(tabs(row.result), quiet), width - 1, with(edge, {"   ", block}), with(edge, {"   ", block})))
+			if row.gathered {
+				append(&lines, ..wrap(one(strings.concatenate({"▾ " if row.turned else "▸ ", GATHERED}), quiet), width - 1, head, head))
+				if row.turned {
+					append(&lines, ..wrap(one(tabs(row.result), quiet), width - 1, with(edge, {"   ", block}), with(edge, {"   ", block})))
+				}
+			} else {
+				made := wrap(one(tabs(strings.trim_space(row.result)), quiet), width - 1, head, head)
+				if t.developer != row.turned {
+					append(&lines, ..made)
+				} else {
+					for line in left_out(t, len(made)) {
+						append(&lines, Line{spans = with(head, {line.spans[0].text, quiet})})
+					}
+				}
 			}
 		}
 		append(&lines, blank)

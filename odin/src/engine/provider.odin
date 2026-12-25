@@ -71,7 +71,7 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http
 		far := gives_way && answer.until != {} && time.diff(wall(), answer.until) > SHORT_LIMIT
 		if !retryable(answer.status) || count > budget || answer.trouble == .Slow_Start || far {
 			if answer.until != {} && time.diff(wall(), answer.until) > 0 {
-				answer.detail = fmt.aprintf("%s; limit reached until %s", answer.detail, clock_text(answer.until))
+				answer.detail = fmt.aprintf("%s; %s%s", answer.detail, LIMIT_UNTIL, clock_text(answer.until))
 			}
 			return answer, answer.detail
 		}
