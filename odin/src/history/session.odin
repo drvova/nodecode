@@ -170,8 +170,9 @@ payer :: proc(s: ^Session) -> string {
 
 // branch makes such a session from where `from` stands, or `back` turns
 // earlier, or at one it shows. Its turn may be open: a call in it that has no
-// result yet reads as interrupted there. An empty id is one made for the task.
-branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session, problem: string) {
+// result yet reads as interrupted there. A blank one begins ahead of the first
+// turn. An empty id is one made for the task.
+branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false) -> (s: ^Session, problem: string) {
 	back := back
 	sync.guard(&from.lock)
 	line: []string
@@ -183,6 +184,9 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session,
 		if back, found = slice.linear_search(line, turn); !found {
 			return nil, fmt.aprintf("%s is no turn that %s shows", turn, from.id)
 		}
+	}
+	if blank {
+		back = len(line)
 	}
 	if back < 0 || back > len(line) {
 		return nil, fmt.aprintf("the session shows %d turns, so it cannot go back %d", len(line), back)

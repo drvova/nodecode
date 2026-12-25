@@ -1,8 +1,10 @@
 package gateway
 
+import "../../sdk/nc"
 import "../history"
 import "../home"
 import "../http"
+import "../knowledge"
 import "../organism"
 import "../wire"
 import "base:runtime"
@@ -38,13 +40,79 @@ FORK_PROMPT :: `[fork %d of %d] You are a fork of this session, made at the eval
 @(private)
 FORK_OTHERS :: "Other forks are working on the other tasks at this moment, in the same folder: change nothing another task could touch. "
 
+// What one that knows nothing of the conversation is told instead.
+@(private)
+FRESH_PROMPT :: `[fork %d of %d] You are a fork: another session began you for one task and waits for your answer. You have not seen its conversation. A fork cannot fork. Your one task:
+
+%s
+
+%sMake no posts, messages or commits unless the task says to. Define only names of your own: they go when you end, and what is kept already you cannot change. Your answer goes to that session, not to a person: lead with the result, then only the facts that back it.`
+
+@(private)
+ROLE :: `How you are to work, by the skill %s:
+
+%s
+
+%s`
+
+// options_of takes the options off the end of what a fork is asked with. A cell
+// built before there were any sends none.
+@(private)
+options_of :: proc(tasks: []string) -> (rest: []string, options: wire.Value, problem: string) {
+	if len(tasks) == 0 || !strings.has_prefix(tasks[len(tasks) - 1], nc.FORK_OPTIONS) {
+		return tasks, nil, ""
+	}
+	options, _ = wire.parse(tasks[len(tasks) - 1][len(nc.FORK_OPTIONS):], false, context.temp_allocator)
+	if !wire.is_object(options) {
+		return nil, nil, strings.clone("fork's options cannot be read")
+	}
+	return tasks[:len(tasks) - 1], options, ""
+}
+
+// role_of finds a role and what its forks run on: the session's model as it is,
+// but for what the skill names.
+@(private)
+role_of :: proc(live: ^Live, name: string) -> (role: knowledge.Entry, target: history.Target, problem: string) {
+	target = live.past.asked
+	if role, problem = organism.role(live.seat, name); problem != "" || role.model == "" && role.effort == "" {
+		return
+	}
+	if role.model != "" {
+		target = {}
+		target.provider, _, target.model = strings.partition(role.model, "/")
+		if target.provider == "" || target.model == "" {
+			return {}, {}, fmt.aprintf("the skill %s names the model %q, which has to be PROVIDER/MODEL", name, role.model)
+		}
+	}
+	if role.effort != "" {
+		target.effort = role.effort
+	}
+	full := wanted(live, target)
+	h: home.Home
+	if h, problem = home.open(live.g.root); problem == "" {
+		p: home.Provider
+		// Its key too: a fork that cannot dial would only fail.
+		if p, problem = home.chosen(h, full.provider, full.model); problem == "" {
+			problem = admit(&p, full.effort)
+		}
+	}
+	if problem != "" {
+		problem = fmt.aprintf("the skill %s asks for %s/%s, which cannot be used: %s", name, full.provider, full.model, problem)
+	}
+	return
+}
+
 @(private)
 fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem: string) {
 	context.allocator = runtime.heap_allocator()
 	g := live.g
 	seconds, _ := strconv.parse_int(arguments[0], 10)
 	back, _ := strconv.parse_int(arguments[1], 10)
-	tasks := arguments[2:]
+	tasks: []string
+	options: wire.Value
+	if tasks, options, problem = options_of(arguments[2:]); problem != "" {
+		return
+	}
 	if len(tasks) == 0 || len(tasks) > MOST_FORKS {
 		return "", fmt.aprintf("fork takes 1 to %d tasks, not %d", MOST_FORKS, len(tasks))
 	}
@@ -52,6 +120,17 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 		if strings.trim_space(task) == "" {
 			return "", "a task is empty"
 		}
+	}
+	blank := wire.at(options, "fresh").(bool) or_else false
+	target := live.past.asked
+	role: knowledge.Entry
+	if name := wire.str(options, "role"); name != "" {
+		if role, target, problem = role_of(live, name); problem != "" {
+			return
+		}
+		now, then := wanted(live, live.past.asked), wanted(live, target)
+		// Another model has none of the conversation cached.
+		blank |= now.provider != then.provider || now.model != then.model
 	}
 	if seconds <= 0 {
 		seconds = FORK_SECONDS
@@ -70,7 +149,7 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 	for task, i in tasks {
 		past: ^history.Session
 		child: ^Live
-		if past, problem = history.branch(live.past, back); problem != "" {
+		if past, problem = history.branch(live.past, back, blank = blank); problem != "" {
 			break
 		}
 		if child, problem = hold(g, past); problem != "" {
@@ -80,8 +159,12 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 		child.conversation.deadline = deadline
 		organism.fork(child.seat)
 		history.name(past, fmt.tprintf("fork %d: %s", i + 1, history.line_of(task, 50)))
-		prompt := fmt.tprintf(FORK_PROMPT, i + 1, len(tasks), task, FORK_OTHERS if len(tasks) > 1 else "")
-		if answer := enqueue(child, prompt, target = live.past.asked); answer.status == .rejected {
+		others := FORK_OTHERS if len(tasks) > 1 else ""
+		prompt := fmt.tprintf(FRESH_PROMPT, i + 1, len(tasks), task, others) if blank else fmt.tprintf(FORK_PROMPT, i + 1, len(tasks), task, others)
+		if role.name != "" {
+			prompt = fmt.tprintf(ROLE, role.name, role.body, prompt)
+		}
+		if answer := enqueue(child, prompt, target = target); answer.status == .rejected {
 			problem = strings.clone(answer.message)
 			break
 		}

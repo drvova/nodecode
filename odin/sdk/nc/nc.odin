@@ -283,13 +283,22 @@ plan :: proc(steps: ..string, done := 0) {
 
 // fork gives each task to a copy of this session, all at once, and waits for
 // their answers. seconds is how long each may work, and back how many turns
-// earlier than this one they begin.
-fork :: proc(tasks: ..string, seconds := 0, back := 0) -> string {
+// earlier than this one they begin. fresh ones begin without the conversation.
+// role names a skill that each goes by; one that names another model than the
+// session's makes them fresh.
+fork :: proc(tasks: ..string, seconds := 0, back := 0, fresh := false, role := "") -> string {
 	arguments := make([dynamic]string, context.temp_allocator)
 	append(&arguments, fmt.tprint(seconds), fmt.tprint(back))
 	append(&arguments, ..tasks)
+	if fresh || role != "" {
+		append(&arguments, fmt.tprintf(`%s{{"fresh":%v,"role":%q}}`, FORK_OPTIONS, fresh, role))
+	}
 	return request(.Fork, ..arguments[:])
 }
+
+// What begins the options of a fork, a JSON object behind its tasks. No task
+// begins so, whatever it says.
+FORK_OPTIONS :: "\x00options"
 
 // session is the id of the session this runs for; empty in a cell's run.
 @(require_results)

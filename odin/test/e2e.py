@@ -2168,6 +2168,63 @@ def forks(run, env, root):
     assert program.leave() == 0
 
 
+def fork_kinds(run, env, root):
+    """Forks that begin blank, and forks that go by a skill."""
+    def asked(task):
+        return [body for body in Provider.asked if task in str(body["messages"][-1]["content"]) and "Your one task:" in str(body["messages"][-1]["content"])]
+
+    with open(posixpath.join(root, "AGENTS.md"), "w") as f:
+        f.write("Rule: count in twelves.")
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("a secret word")
+    term.until("heard: a secret word")
+    term.until("› ")
+    term.say(evaluate('nc.print(nc.fork("se" + "ek alone", fresh = true))'))
+    term.until("heard: [fork 1 of 1, session s-fork-")
+    assert "heard: seek alone" in term.until("› ")
+    body, = asked("seek alone")
+    assert "secret word" not in json.dumps(body["messages"]) and "count in twelves" in json.dumps(body["messages"]), body["messages"]
+    # A role's text stands ahead of the task. This one names no model, and sees the conversation.
+    term.say(evaluate('nc.print(nc.fork("se" + "ek along", role = "scout"))'))
+    term.until("heard: seek along")
+    term.until("› ")
+    body, = asked("seek along")
+    told = str(body["messages"][-1]["content"])
+    assert told.index("Find out, change nothing.") < told.index("seek along") and body["model"] == "m" and "secret word" in json.dumps(body["messages"]), body
+    # The person's own of that name wins, on the model it asks for, which begins blank.
+    memory = posixpath.join(root, ".nodecode/odin/memory/memory")
+    os.makedirs(memory, exist_ok=True)
+
+    def write(name, about):
+        with open(posixpath.join(memory, name + ".md"), "w") as f:
+            f.write(f"---\nname: {name}\n{about}\n---\nMy way of {name}.\n")
+
+    write("scout", "model: fake/thinker\neffort: low")
+    term.say(evaluate('nc.print(nc.fork("se" + "ek afar", role = "scout"))'))
+    term.until("heard: seek afar")
+    term.until("› ")
+    body, = asked("seek afar")
+    assert (body["model"], body["reasoning_effort"]) == ("thinker", "low"), body
+    assert "My way of scout." in json.dumps(body["messages"]) and "secret word" not in json.dumps(body["messages"]), body
+    # Refused before anything begins.
+    write("lost", "model: nosuch/x")
+    write("odd", "model: thinker")
+    before = run("sessions").stdout.count("s-fork-")
+    for role, why in (("lost", "the skill lost asks for nosuch/x, which cannot be used"), ("odd", "which has to be PROVIDER/MODEL"), ("none", "there are: lost, odd, scout")):
+        term.say(evaluate(f'nc.fork("se" + "ek never", role = "{role}")'))
+        assert why in term.until("› "), role
+    assert not asked("seek never") and run("sessions").stdout.count("s-fork-") == before == 3
+    # A task may look like the options, and without any the call is as a cell of before makes it.
+    term.say(evaluate('nc.print(nc.fork(`{"fresh":true,"role":"none"}`)); nc.print(nc.fork("se" + "ek as before"))'))
+    said = term.until("heard: seek as before")
+    assert 'heard: {"fresh":true,"role":"none"}' in said, said
+    term.until("› ")
+    assert "secret word" in json.dumps(asked("seek as before")[0]["messages"])
+    term.say("/quit")
+    term.tty.wait()
+
+
 class Hub(http.server.BaseHTTPRequestHandler):
     cells = []
 
@@ -7578,7 +7635,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

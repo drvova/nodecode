@@ -257,6 +257,15 @@ seconds its calls are refused so that it answers with what it has, and a minute
 later it is stopped. If the process dies meanwhile, the forks end with the call
 that waited for them.
 
+`fresh = true` begins them without the conversation, for a search that has no need
+of it. `role = "NAME"` puts the text of that skill ahead of the task. The skill's
+frontmatter may say `model: PROVIDER/MODEL` and `effort: LEVEL`; on another model than
+the session's a fork begins fresh, since nothing of the conversation is in that one's
+cache. A role that is not there, or a model that cannot be used, fails the call before
+any fork begins. `scout` comes with nodecode, and a skill of your own by that name
+stands in its place. The choices go behind the tasks as one JSON object with a mark no
+task begins with, so a cell built before there were any forks as it did.
+
 ## Models
 
 **Settings.** What the config says of a provider comes first, then the

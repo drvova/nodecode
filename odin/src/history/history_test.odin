@@ -566,3 +566,19 @@ a_day_ends_where_the_next_begins :: proc(t: ^testing.T) {
 		testing.expect_value(t, models[1], Used{"p", "m", "2026-03-29T22:00:00.001Z"})
 	}
 }
+
+@(test)
+a_blank_branch_has_none_of_the_conversation :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	child, problem := branch(s, blank = true)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "k=")
+	child.conversation = new(engine.Session)
+	say(t, child, "alone")
+	child, _ = open(log, child.id)
+	testing.expect(t, child.parent == s.id && is_fork(child.id))
+	testing.expect_value(t, line(t, child), "alone k=")
+}

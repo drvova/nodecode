@@ -426,3 +426,10 @@ retries_wait_as_the_provider_asks_or_back_off :: proc(t: ^testing.T) {
 		testing.expect(t, !retryable(status))
 	}
 }
+
+@(test)
+the_prompt_stays_short :: proc(t: ^testing.T) {
+	// What stood here before forks had kinds, and sixty tokens more. Each word of
+	// it is paid for by every session.
+	testing.expect(t, len(SYSTEM_PROMPT) + len(EVAL_TOOL_TEXT) <= 4403 + 60 * 4, fmt.tprint(len(SYSTEM_PROMPT) + len(EVAL_TOOL_TEXT)))
+}

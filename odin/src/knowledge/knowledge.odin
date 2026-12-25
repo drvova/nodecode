@@ -32,6 +32,20 @@ Entry :: struct {
 	// The folder it is kept in, as the index names it.
 	label:       string,
 	written:     time.Time,
+	// Of a skill that a fork goes by: the model it is for, PROVIDER/MODEL, and
+	// how hard that is to think. Empty is as the session has it.
+	model:       string,
+	effort:      string,
+}
+
+SCOUT :: "scout"
+
+// scout is the skill that comes with nodecode. One of that name in the memory
+// stands in its place.
+scout :: proc() -> Entry {
+	entry, _ := parse(#load("scout.md", string), SCOUT)
+	entry.path = "nodecode itself"
+	return entry
 }
 
 DEFAULT_TOPIC :: "memory"
@@ -186,6 +200,7 @@ parse :: proc(text, fallback: string) -> (entry: Entry, ok: bool) {
 	entry.about = strings.clone(members["description"])
 	entry.kind = .Memory if members["kind"] == "memory" else .Skill
 	entry.type, entry.project = strings.clone(members["type"]), strings.clone(members["project"])
+	entry.model, entry.effort = strings.clone(members["model"]), strings.clone(members["effort"])
 	entry.body = strings.clone(strings.trim_space(rest))
 	return entry, true
 }
@@ -206,6 +221,13 @@ text :: proc(entry: Entry) -> string {
 		wire.quote(&b, entry.project)
 		strings.write_byte(&b, '\n')
 	}
+	for member in ([][2]string{{"model", entry.model}, {"effort", entry.effort}}) {
+		if member[1] != "" {
+			fmt.sbprintf(&b, "%s: ", member[0])
+			wire.quote(&b, member[1])
+			strings.write_byte(&b, '\n')
+		}
+	}
 	strings.write_string(&b, "---\n")
 	if body := strings.trim_space(entry.body); body != "" {
 		fmt.sbprintf(&b, "\n%s\n", body)
@@ -222,6 +244,9 @@ whole :: proc(entry: Entry) -> string {
 	}
 	if entry.project != "" {
 		fmt.sbprintf(&b, ", for %s", entry.project)
+	}
+	if entry.model != "" {
+		fmt.sbprintf(&b, ", on %s", entry.model)
 	}
 	fmt.sbprintf(&b, ", in %s\n%s", entry.path, entry.about)
 	if entry.body != "" {
