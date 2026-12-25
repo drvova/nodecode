@@ -5,6 +5,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
+import "nodecode:files"
 import "nodecode:wire"
 
 // Which teams there are, and what each of their sessions has spent. A team is in
@@ -412,7 +413,7 @@ write_whole :: proc(path, text: string) -> (problem: string) {
 	beside := fmt.tprintf("%s.new", path)
 	err := os.write_entire_file(beside, text, PRIVATE)
 	if err == nil {
-		err = os.rename(beside, path)
+		err = files.replace(beside, path)
 	}
 	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
 }

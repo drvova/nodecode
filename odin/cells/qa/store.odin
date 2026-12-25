@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "nodecode:files"
 import "nodecode:wire"
 
 // The cell's three files, in its own folder. Each procedure is for who holds the
@@ -172,7 +173,7 @@ write_whole :: proc(name: string, value: any) {
 write_text :: proc(name, text: string) {
 	fresh := fmt.tprintf("%s.new", path_of(name))
 	if folder != "" && os.write_entire_file(fresh, transmute([]byte)text) == nil {
-		os.rename(fresh, path_of(name))
+		files.replace(fresh, path_of(name))
 	}
 }
 

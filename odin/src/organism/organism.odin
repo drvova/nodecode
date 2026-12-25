@@ -25,7 +25,11 @@ import "core:time"
 
 // The packages evaluated code imports from "nodecode:".
 @(private)
-SDK := [?][2]string{{"nc", #load("../../sdk/nc/nc.odin", string)}, {"wire", #load("../wire/wire.odin", string)}}
+SDK := [?][2]string {
+	{"nc", #load("../../sdk/nc/nc.odin", string)},
+	{"files", #load("../../sdk/files/files.odin", string)},
+	{"wire", #load("../wire/wire.odin", string)},
+}
 
 DEFAULT_YIELD_MS :: 30_000
 MAX_YIELD_MS :: 600_000
@@ -210,7 +214,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.compiler_version = strings.trim_space(version.output)
 
 	digest: [32]byte
-	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s", SDK[0][1], SDK[1][1]), digest[:])
+	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s%s", SDK[0][1], SDK[1][1], SDK[2][1]), digest[:])
 	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
 	for each in SDK {
 		folder := fmt.tprintf("%s/%s", o.sdk, each[0])

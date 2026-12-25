@@ -81,7 +81,8 @@ ordinary code.
 
 **The boundary.** `sdk/nc` is the only thing a module shares with the host. It
 is C ABI with a version number, so a module built by another compiler release
-still fits.
+still fits. `sdk/files` and `src/wire` are plain code that each side compiles for
+itself.
 
 ## Sessions
 

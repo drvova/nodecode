@@ -8,6 +8,7 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:files"
 import "nodecode:wire"
 
 State :: enum {
@@ -546,7 +547,7 @@ write_private :: proc(path, text: string) -> os.Error {
 	beside := fmt.tprintf("%s.%d-%d.tmp", path, os.get_pid(), sync.atomic_add(&count, 1))
 	err := os.write_entire_file(beside, text, {.Read_User, .Write_User})
 	if err == nil {
-		err = os.rename(beside, path)
+		err = files.replace(beside, path)
 	}
 	if err != nil {
 		os.remove(beside)

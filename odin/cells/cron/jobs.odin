@@ -10,6 +10,7 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time/datetime"
+import "nodecode:files"
 import "nodecode:nc"
 
 // What the cell keeps: jobs.json in its data folder, written whole before anything
@@ -157,7 +158,7 @@ store :: proc() -> (problem: string) {
 	passing := fmt.tprintf("%s.new", path)
 	failed := os.write_entire_file(passing, text)
 	if failed == nil {
-		failed = os.rename(passing, path)
+		failed = files.replace(passing, path)
 	}
 	if failed != nil {
 		book, loaded = {}, false

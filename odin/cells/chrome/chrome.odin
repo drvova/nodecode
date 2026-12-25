@@ -12,6 +12,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:files"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -112,7 +113,7 @@ write_private :: proc(folder, name: string, data: []byte) -> (problem: string) {
 	beside := fmt.tprintf("%s.%s.tmp", path, random_text(4, context.temp_allocator))
 	err := os.write_entire_file(beside, data, PRIVATE)
 	if err == nil {
-		err = os.rename(beside, path)
+		err = files.replace(beside, path)
 	}
 	if err != nil {
 		os.remove(beside)
