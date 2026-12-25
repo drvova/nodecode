@@ -39,6 +39,10 @@ Standing :: struct {
 	session:    string,
 	key, text:  string,
 	level:      nc.Level,
+	// A row that leads to a session, and since when it tells of something that
+	// goes on.
+	opens:      string,
+	since:      time.Time,
 }
 
 @(private)
@@ -118,15 +122,19 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 		if session == "" && cell == "" && live != nil {
 			session = live.past.id
 		}
-		{
-			sync.guard(&g.board.lock)
-			// It is one line, whatever it holds.
-			line := strings.join(strings.fields(arguments[1], context.temp_allocator), " ", context.temp_allocator)
-			put_up(&g.board.rows, {cell = cell, session = session, key = arguments[0], text = line})
-			tell_all(g, rows_frame(g))
-		}
+		// It is one line, whatever it holds.
+		line := strings.join(strings.fields(arguments[1], context.temp_allocator), " ", context.temp_allocator)
+		show_row(g, {cell = cell, session = session, key = arguments[0], text = line})
 	}
 	return
+}
+
+// show_row puts a row up, or with no text takes it down.
+@(private)
+show_row :: proc(g: ^Gateway, row: Standing) {
+	sync.guard(&g.board.lock)
+	put_up(&g.board.rows, row)
+	tell_all(g, rows_frame(g))
 }
 
 // put_up replaces what is under the key, or with no text takes it down. The
@@ -134,19 +142,33 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 @(private)
 put_up :: proc(all: ^[dynamic]Standing, s: Standing) {
 	context.allocator = runtime.heap_allocator()
-	kept := Standing{strings.clone(s.cell), strings.clone(s.session), strings.clone(s.key), strings.clone(s.text), s.level}
-	for old, i in all {
+	for &old, i in all {
 		if old.cell == s.cell && old.session == s.session && old.key == s.key {
 			if s.text == "" {
+				discard_standing(old)
 				ordered_remove(all, i)
 			} else {
-				all[i] = kept
+				was := old
+				old = kept_standing(s)
+				discard_standing(was)
 			}
 			return
 		}
 	}
 	if s.text != "" {
-		append(all, kept)
+		append(all, kept_standing(s))
+	}
+}
+
+@(private)
+kept_standing :: proc(s: Standing) -> Standing {
+	return {strings.clone(s.cell), strings.clone(s.session), strings.clone(s.key), strings.clone(s.text), s.level, strings.clone(s.opens), s.since}
+}
+
+@(private)
+discard_standing :: proc(s: Standing) {
+	for text in ([]string{s.cell, s.session, s.key, s.text, s.opens}) {
+		delete(text)
 	}
 }
 
@@ -163,6 +185,7 @@ take_down :: proc(g: ^Gateway, side: Side, name: string) {
 	for all in ([]^[dynamic]Standing{&g.board.notices, &g.board.rows}) {
 		for i := len(all) - 1; i >= 0; i -= 1 {
 			if (all[i].cell if side == .Cell else all[i].session) == name {
+				discard_standing(all[i])
 				ordered_remove(all, i)
 			}
 		}
@@ -241,6 +264,12 @@ rows_frame :: proc(g: ^Gateway) -> string {
 		wire.str_member(&b, "text", row.text)
 		if row.session != "" {
 			wire.str_member(&b, "session_id", row.session)
+		}
+		if row.opens != "" {
+			wire.str_member(&b, "opens", row.opens)
+		}
+		if row.since != {} {
+			wire.raw_member(&b, "seconds", fmt.tprint(int(time.duration_seconds(time.since(row.since)))))
 		}
 		strings.write_byte(&b, '}')
 	}

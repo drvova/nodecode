@@ -180,7 +180,8 @@ definitions and cells were before, and `/rollback N` goes back. All of these but
 
 Code that needs a yes asks you: the question comes up over the composer, with a
 number for each choice. For a job in parts the agent works as up to four copies
-of the session, which `/sessions` lists. A copy can go by a skill, and the skill can name
+of the session. Each has a row that says what it does and opens it, and `/sessions` keeps
+them folded behind the session: Right shows them. A copy can go by a skill, and the skill can name
 a cheaper model for it: `model: PROVIDER/MODEL` and `effort: LEVEL` in the head of its
 file. One that finds things out, `scout`, is there already. Copies that would get in each
 other's way can work apart, each in a git worktree, and their changes are brought back.

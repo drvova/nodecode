@@ -2,6 +2,7 @@ package tui
 
 import "../gateway"
 import "../home"
+import "../wire"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -70,7 +71,7 @@ draw_shell :: proc(app: ^App, width: int) {
 			append(&app.view.regions, r)
 		}
 	}
-	draw_transcript(app, 0, 0, width, bottom)
+	draw_conversation(app, width, bottom)
 }
 
 // Docked is a row of the dock, and what a click in it does.
@@ -135,14 +136,76 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 			append(&dock, Docked{line, whole(width, .Toast)})
 		}
 	}
+	if app.status != "" || len(app.leads) > 0 {
+		append(&dock, Docked{})
+	}
 	if app.status != "" {
-		append(&dock, Docked{}, Docked{line = {spans = one(fitted(fmt.tprintf("  %s", app.status), width - 1), muted)}})
+		append(&dock, Docked{line = {spans = one(fitted(fmt.tprintf("  %s", app.status), width - 1), muted)}})
+	}
+	for lead, i in app.leads {
+		took := fmt.tprintf(" · %s", ticked(time.tick_since(lead.began))) if lead.timed else ""
+		regions := whole(width, .Lead)
+		regions[0].n = i
+		append(&dock, Docked{{spans = one(fmt.tprintf("  %s%s", fitted(tabs(lead.text), width - 3 - width_of(took)), took), muted)}, regions})
 	}
 	if app.screen.height >= ROOMY {
 		append(&dock, Docked{})
 	}
 	append(&dock, working_row(app, width))
 	return dock[:]
+}
+
+// draw_conversation has the transcript in the first rows, and over that of a
+// fork the way back to what it is a fork of.
+@(private)
+draw_conversation :: proc(app: ^App, width, bottom: int) {
+	top := 0
+	if app.fork_of != "" && bottom > KEPT {
+		top = 1
+		put(&app.screen, 2, 0, fitted(fmt.tprintf("a fork of %s", tabs(app.fork_of)), width - 3), {fg = app.palette[.Muted].fg})
+		append(&app.view.regions, Region{0, 0, width, 1, .Parent, 0, {}})
+	}
+	draw_transcript(app, 0, top, width, bottom - top)
+}
+
+// Lead is a row that tells of work beside this session's, in a session it opens.
+@(private)
+Lead :: struct {
+	text, session: string,
+	// Since when, where it still goes on.
+	began:         time.Tick,
+	timed:         bool,
+}
+
+@(private)
+take_leads :: proc(app: ^App, rows: string) {
+	for lead in app.leads {
+		delete(lead.text)
+		delete(lead.session)
+	}
+	clear(&app.leads)
+	listed, _ := wire.parse(rows, false, context.temp_allocator)
+	for row in wire.array(listed) {
+		began := time.tick_add(time.tick_now(), -time.Duration(wire.integer(row, "seconds")) * time.Second)
+		append(&app.leads, Lead{strings.clone(wire.str(row, "text")), strings.clone(wire.str(row, "opens")), began, wire.at(row, "seconds") != nil})
+	}
+}
+
+// timed says whether a row counts the seconds.
+@(private)
+timed :: proc(app: ^App) -> bool {
+	for lead in app.leads {
+		if lead.timed {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+ticked :: proc(d: time.Duration) -> string {
+	seconds := int(time.duration_seconds(d))
+	return fmt.tprintf("%ds", seconds) if seconds < 60 else fmt.tprintf("%dm %02ds", seconds / 60, seconds % 60)
 }
 
 // RUNS_CODE is what goes on during a call that does not say it itself.

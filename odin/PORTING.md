@@ -257,6 +257,12 @@ seconds its calls are refused so that it answers with what it has, and a minute
 later it is stopped. If the process dies meanwhile, the forks end with the call
 that waited for them.
 
+While they work, each has a quiet row over the prompt with what its last step does and
+for how long; a click opens it. The gateway sends a row again only when the step is
+another one (`organism.rows`, where such a row has the session it `opens` and the
+`seconds` it goes on for); the screen counts on by its own clock. The rows go with the
+call. A fork that is open has its session's title in the first line, which leads back.
+
 `fresh = true` begins them without the conversation, for a search that has no need
 of it. `role = "NAME"` puts the text of that skill ahead of the task. The skill's
 frontmatter may say `model: PROVIDER/MODEL` and `effort: LEVEL`; on another model than
@@ -415,6 +421,11 @@ two seconds while something in it is at work. What is typed there finds a sessio
 its name, its folder or what was said in it: once the typing rests, `search_sessions`
 answers in which sessions a prompt or an answer has all the words, how many do, and the
 newest of them around the first word. What code printed is not searched.
+A session that was branched off has a `parent` in the list, one that a cell began a
+`cell`, and forks and what a cell began for one task are `apart`. Those are folded
+behind their session as `+3 forks`: Right shows them, up to 50, and Left folds them
+again. A search finds them all the same. One whose session is not in the list, or is in
+another folder, stands on its own.
 
 **Pins and second tries.** `/pin`, or Alt+K in the list, has a session stand first
 there; the log keeps it (`session.pinned`) and it does not count as use of the
@@ -849,7 +860,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **Forks do not race.** All their answers come back; none is picked for the
   parent to go on as.
 - **Editors get no questions.** `acp` clients answer none, and neither does a pipe.
-- **Rows are text only.** Nothing on them can be clicked or offered to Tab.
+- **A cell's rows are text only.** Nothing on them can be clicked or offered to Tab.
 - **Values are not printed.** An evaluation shows what it passes to `nc.print`.
 - **Package variables start over at each evaluation**, since each is a new
   library. `nc.state_set` keeps text with the session.
@@ -900,7 +911,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   stands behind it.
 - **The full screen has a look of its own**: see [there](#the-full-screen).
 - **The full screen shows no images.** There is no `$` lane, no `sigils.json`, no
-  hover, no folding in the lists of sessions and turns, nothing fades in, and
+  hover, no folding in the list of turns, nothing fades in, and
   Ctrl+V pastes images only.
 - **The header has no cost, and the footer no account and no link to the web
   page.** The model and its effort stand in the composer. `/web` gives the link.

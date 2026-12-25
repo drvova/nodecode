@@ -153,7 +153,7 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 	// Shorter, and it could not even look around.
 	seconds = max(seconds, 30)
 
-	started := time.tick_now()
+	started, since := time.tick_now(), time.now()
 	deadline := time.tick_add(started, time.Duration(seconds) * time.Second)
 	children := make([dynamic]^Live, context.temp_allocator)
 	for task, i in tasks {
@@ -189,22 +189,38 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 	// Whether each ended after its time was up, with less than it was asked for.
 	late: [MOST_FORKS]bool
 	over: [MOST_FORKS]bool
-	shown := -1
+	// What the row of each says it does.
+	steps: [MOST_FORKS]string
 	stopped := false
+	defer for i in 0 ..< len(children) {
+		show_row(g, {session = live.past.id, key = fmt.tprintf("fork %d", i + 1)})
+	}
 	for {
 		done := 0
 		for child, i in children {
-			sync.guard(&child.lock)
-			if !child.working && len(child.queue) == 0 {
-				if !over[i] {
+			row := Standing{session = live.past.id, key = fmt.tprintf("fork %d", i + 1), opens = child.past.id, since = since}
+			step: string
+			{
+				sync.guard(&child.lock)
+				ended := !child.working && len(child.queue) == 0
+				done += int(ended)
+				switch {
+				case over[i]:
+					continue
+				case ended:
 					over[i], late[i] = true, time.tick_since(deadline) > 0
+					row.since = {}
+					step = "done" if child.ending == .Completed else "failed" if child.ending == .Failed else "stopped"
+				case child.step != "" || steps[i] == "":
+					step = child.step if child.step != "" else "thinking"
 				}
-				done += 1
+				if step == "" || step == steps[i] {
+					continue
+				}
+				steps[i] = strings.clone(step, context.temp_allocator)
 			}
-		}
-		if done != shown {
-			shown = done
-			requested(g, live, "", .Row, {"fork", fmt.tprintf("%d of %d forks done", done, len(tasks)) if done < len(children) else "", ""}, cancel)
+			row.text = fmt.tprintf("%d · %s · %s", i + 1, history.line_of(tasks[i], 40), steps[i])
+			show_row(g, row)
 		}
 		if done == len(children) {
 			break

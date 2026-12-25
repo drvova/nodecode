@@ -79,7 +79,8 @@ Event :: struct {
 	call, name:    string,
 	failed:        bool,
 	// Result: what the call did, a JSON list or empty. Plan: that as it is made.
-	// See organism.stepped.
+	// See organism.stepped. Rows: those that lead to a session, as they came; text
+	// has the others.
 	steps:         string,
 	// Answer: how many tokens it took, in and out, but for those a cache had;
 	// 0 where that was not told.
@@ -475,12 +476,21 @@ hear :: proc(link: ^Link, line: string) {
 		tell(link, {kind = .Plan, steps = strings.to_string(b)})
 	case "organism.rows":
 		texts := make([dynamic]string, context.temp_allocator)
+		leads := strings.builder_make(context.temp_allocator)
+		strings.write_byte(&leads, '[')
 		for row in wire.array(payload, "rows") {
-			if of := wire.str(row, "session_id"); of == "" || of == link.session {
+			if of := wire.str(row, "session_id"); of != "" && of != link.session {
+				continue
+			}
+			if wire.str(row, "opens") == "" {
 				append(&texts, wire.str(row, "text"))
+			} else {
+				wire.comma(&leads)
+				wire.encode(&leads, row)
 			}
 		}
-		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator)})
+		strings.write_byte(&leads, ']')
+		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator), steps = strings.to_string(leads)})
 	case "organism.questions":
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, payload)

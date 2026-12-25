@@ -69,6 +69,8 @@ Live :: struct {
 	// Ends the request beside the conversation, and whether there is one.
 	beside:       http.Cancel,
 	asked_beside: bool,
+	// What a fork's last call does, in a line.
+	step:         string,
 	// How the last turn ended. Guarded by work.
 	ending:       engine.Ending,
 	problem:      string,
@@ -405,6 +407,7 @@ unload :: proc(live: ^Live) -> bool {
 	strings.builder_destroy(&live.thought)
 	delete(live.followers)
 	delete(live.queue)
+	delete(live.step)
 	free(live)
 	return true
 }
@@ -429,6 +432,13 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 		case history.STARTED:
 			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" {
 				name_later(live.g, live.past.id, words_of(live.g, live.past.id, event.text))
+			}
+		case history.CALL:
+			if history.is_fork(live.past.id) {
+				about, _ := wire.parse(event.payload, false, context.temp_allocator)
+				title, _ := call_title(wire.str(about, "name"), event.text)
+				delete(live.step)
+				live.step = strings.clone(history.line_of(title, 60))
 			}
 		case history.ANSWER:
 			strings.builder_reset(&live.said)

@@ -127,6 +127,10 @@ App :: struct {
 	usage:           Usage,
 	// How many other sessions run, and what this home has.
 	elsewhere, cells, generations: int,
+	// What a fork is one of: the title, empty for any other, and the session.
+	fork_of, parent: string,
+	// The work beside this session's that a row of the dock leads to.
+	leads:           [dynamic]Lead,
 	stored:          bool,
 	// Its rows came; before that nothing is said of it.
 	entered:         bool,
@@ -315,6 +319,10 @@ loop :: proc(app: ^App) {
 		}
 		if app.dialog.kind == .Question {
 			// It counts down.
+			dirty |= since >= time.Second
+			sooner(&wait, time.Second - since)
+		}
+		if !works && timed(app) {
 			dirty |= since >= time.Second
 			sooner(&wait, time.Second - since)
 		}
@@ -516,6 +524,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 	case .Plan:
 	case .Rows:
 		keep(&app.status, event.text)
+		take_leads(app, event.steps)
 		return
 	case .Questions:
 		on_questions(app, event.text)
@@ -881,6 +890,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 @(private)
 clear_board :: proc(app: ^App) {
 	keep(&app.status, "")
+	take_leads(app, "")
 	on_questions(app, "{}")
 }
 
@@ -956,7 +966,7 @@ take_recent :: proc(app: ^App, response: wire.Value) {
 	clear(&app.recent)
 	for entry in wire.array(response, "sessions") {
 		id, title := wire.str(entry, "id"), wire.str(entry, "title")
-		if len(app.recent) == MOST_RECENT || id == app.session || title == "" {
+		if len(app.recent) == MOST_RECENT || id == app.session || title == "" || wire.at(entry, "apart") != nil {
 			continue
 		}
 		append(&app.recent, Recent{strings.clone(id), strings.clone(title), strings.clone(wire.str(entry, "updated_at")), state_of(wire.str(entry, "state"))})
@@ -1008,6 +1018,8 @@ add_queued :: proc(app: ^App, id, text: string, steer: bool) {
 on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.where_, wire.str(state, "session", "cwd"))
 	keep(&app.branch, branch_of(app.where_))
+	keep(&app.fork_of, wire.str(state, "session", "fork_of"))
+	keep(&app.parent, wire.str(state, "session", "parent"))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))
 	if !effort_asked(app) {

@@ -1245,3 +1245,137 @@ a_move_in_the_tree_says_what_it_leaves :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.items[0].value, "4 talk")
 	testing.expect_value(t, d.items[0].about, "files cannot go along: it is off")
 }
+
+// screen_rows is what the screen has, without what ends a row in blanks.
+@(private = "file")
+screen_rows :: proc(app: ^App) -> []string {
+	rows := make([]string, app.screen.height)
+	for &row, y in rows {
+		b := strings.builder_make()
+		for &cell in app.screen.cells[y * app.screen.width:][:app.screen.width] {
+			strings.write_string(&b, string(cell.glyph[:cell.len]) if cell.len > 0 else "")
+		}
+		row = strings.trim_right_space(strings.to_string(b))
+	}
+	return rows
+}
+
+@(private = "file")
+row_with :: proc(rows: []string, words: string) -> int {
+	for row, y in rows {
+		if strings.contains(row, words) {
+			return y
+		}
+	}
+	return -1
+}
+
+@(test)
+forks_fold_behind_the_session_they_are_of :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.session, app.where_, app.lost = "s-z", "/w", true
+	d := &app.dialog
+	d.kind, d.loading = .Sessions, true
+	list :: proc(more := 0) -> wire.Value {
+		b := strings.builder_make()
+		entry :: proc(b: ^strings.Builder, id, title, rest: string) {
+			wire.comma(b)
+			fmt.sbprintf(b, `{{"id":"%s","title":"%s","working_directory":"/w","updated_at":"2026-01-01T00:00:00Z","state":"done"%s}}`, id, title, rest)
+		}
+		strings.write_string(&b, `{"sessions":[`)
+		entry(&b, "s-z", "last one", "")
+		for i in 1 ..= 3 + more {
+			entry(&b, fmt.tprintf("s-fork-%d", i), fmt.tprintf("fork %d: look", i), `,"parent":"s-a","apart":true`)
+		}
+		entry(&b, "s-fork-lost", "fork 1: orphan", `,"parent":"s-gone","apart":true`)
+		entry(&b, "s-b", "branch", `,"parent":"s-a"`)
+		entry(&b, "s-a", "parent of them", "")
+		strings.write_string(&b, "]}")
+		parsed, _ := wire.parse(strings.to_string(b))
+		return parsed
+	}
+	names :: proc(app: ^App) -> string {
+		said := make([dynamic]string)
+		for n in fitting(&app.dialog) {
+			append(&said, app.dialog.items[n].label)
+		}
+		return strings.join(said[:], ", ")
+	}
+	fill_dialog(app, .Sessions, list())
+	folded := "last one, fork 1: orphan, branch, parent of them"
+	testing.expect_value(t, names(app), folded)
+	testing.expect_value(t, d.at, 0)
+	d.at = 3
+	for width in ([]int{60, 120}) {
+		resize(&app.screen, width, 30)
+		draw(app)
+		rows := screen_rows(app)
+		testing.expect(t, row_with(rows, "All 4") >= 0 && row_with(rows, "fork 2") < 0, strings.join(rows, "\n"))
+		at := row_with(rows, "✓ parent of them")
+		testing.expect(t, at >= 0 && strings.contains(rows[at], "+3 forks"), strings.join(rows, "\n"))
+	}
+	// Right shows them, also in the next reading of the list; from one of them
+	// Left goes back to the session they are of.
+	dialog_key(app, {code = .Right})
+	open := "last one, fork 1: orphan, branch, parent of them, fork 1: look, fork 2: look, fork 3: look"
+	testing.expect_value(t, names(app), open)
+	testing.expect_value(t, d.at, 3)
+	fill_dialog(app, .Sessions, list())
+	testing.expect_value(t, names(app), open)
+	draw(app)
+	testing.expect(t, row_with(screen_rows(app), "All 7") >= 0)
+	d.at = 5
+	dialog_key(app, {code = .Left})
+	testing.expect_value(t, names(app), folded)
+	testing.expect_value(t, d.at, 3)
+	// A search finds them folded or not.
+	dialog_type(app, "2:")
+	testing.expect_value(t, names(app), "fork 2: look")
+	empty(&d.look)
+	d.at = 0
+	// So many are not all shown, but for a search.
+	fill_dialog(app, .Sessions, list(59))
+	d.at = 3
+	dialog_key(app, {code = .Right})
+	testing.expect(t, strings.has_suffix(names(app), "fork 50: look, and 12 more"))
+	d.at = 0
+	dialog_move(app, -1)
+	testing.expect_value(t, d.items[fitting(d)[d.at]].label, "fork 50: look")
+	dialog_type(app, "62:")
+	testing.expect_value(t, names(app), "fork 62: look")
+}
+
+@(test)
+work_beside_a_session_has_a_row_that_leads_there :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.session, app.parent, app.fork_of = "s-fork-1", "s-a", strings.repeat("what it is a fork of ", 9)
+	take_leads(app, `[{"text":"1 · find the callers · reading src/a.go","opens":"s-1","seconds":100},
+		{"text":"2 · 全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角 · done","opens":"s-2"}]`)
+	testing.expect(t, timed(app))
+	for width in ([]int{60, 120}) {
+		resize(&app.screen, width, 24)
+		draw(app)
+		rows := screen_rows(app)
+		testing.expect(t, strings.has_prefix(rows[0], "  a fork of what it is") && width_of(rows[0]) < width, rows[0])
+		at := row_with(rows, "find the callers")
+		testing.expect_value(t, rows[at], "  1 · find the callers · reading src/a.go · 1m 40s")
+		testing.expect(t, strings.has_prefix(rows[at + 1], "  2 · 全角") && width_of(rows[at + 1]) < width, rows[at + 1])
+		found := [3]bool{}
+		for r in app.view.regions {
+			#partial switch r.target {
+			case .Parent:
+				found[2] = r.y == 0
+			case .Lead:
+				found[r.n] = r.y == at + r.n
+			}
+		}
+		testing.expect_value(t, found, [3]bool{true, true, true})
+	}
+	take_leads(app, "")
+	draw(app)
+	testing.expect(t, row_with(screen_rows(app), "find the callers") < 0 && !timed(app))
+}

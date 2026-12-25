@@ -635,7 +635,11 @@ prompted :: proc(s: ^Session) -> int {
 
 // title is the session's name: the last one given, else its first prompt's line.
 title :: proc(s: ^Session) -> string {
-	found, _ := store.rows(s.log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", s.id, s.id)
+	return title_of(s.log, s.id)
+}
+
+title_of :: proc(log: ^store.Store, id: string) -> string {
+	found, _ := store.rows(log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", id, id)
 	return line_of(found[0][0], TITLE_LENGTH) if len(found) > 0 else ""
 }
 
@@ -653,8 +657,10 @@ known :: proc(log: ^store.Store, id: string) -> (bool, string) {
 Entry :: struct {
 	id, folder, title, at: string,
 	turns:                 string,
-	// The cell that began it.
-	cell:                  string,
+	// The cell that began it, and the session it was forked from.
+	cell, parent:          string,
+	// It is a fork, or a cell began it for a task alone.
+	apart:                 bool,
 	// Its last turn never ended: it is running somewhere, or a crash cut it off.
 	open:                  bool,
 	// How the last turn that ended did: the kind of its end, or nothing.
@@ -668,6 +674,7 @@ list :: proc(log: ^store.Store, folder: string, limit: int, own := false) -> (en
 	found: [][]string
 	found, problem = store.rows(log, `
 with s as (select session, json_extract(payload, '$.cwd') as cwd, coalesce(json_extract(payload, '$.cell'), '') as cell,
+    coalesce(json_extract(payload, '$.parent'), '') as parent, json_extract(payload, '$.apart') is not null as apart,
     (select max(seq) from events where session = c.session and kind <> '` + PINNED + `') as last
   from events c where kind = '` + CREATED + `')
 select session, cwd, coalesce(
@@ -678,11 +685,14 @@ select session, cwd, coalesce(
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
     and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `)), cell,
   coalesce((select kind from events where session = s.session and kind in ` + ENDS + ` order by seq desc limit 1), ''),
-  coalesce((select text from events where session = s.session and kind = '` + PINNED + `' order by seq desc limit 1), '')
+  coalesce((select text from events where session = s.session and kind = '` + PINNED + `' order by seq desc limit 1), ''), parent, apart
 from s where (? = '' or cwd = ?) and (? = 0 or (cell = '' and session not like '` + FORK_PREFIX + `%')) order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
-		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0", row[7], row[8] != ""}
+		entries[i] = {
+			id = row[0], folder = row[1], title = line_of(row[2], TITLE_LENGTH), at = row[3], turns = row[4], open = row[5] != "0", cell = row[6],
+			ended = row[7], pinned = row[8] != "", parent = row[9], apart = row[10] == "1" || is_fork(row[0]),
+		}
 	}
 	return
 }

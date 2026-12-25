@@ -563,6 +563,7 @@ knows :: proc(live: ^Live, turn: string) -> bool {
 state :: proc(live: ^Live) -> Answer {
 	context.allocator = context.temp_allocator
 	title := history.title(live.past)
+	of := history.title_of(live.g.log, live.past.parent) if history.is_fork(live.past.id) else ""
 	cursor := history.last_seq(live.past)
 	// Without one that can run, the session is still there to be read.
 	target := wanted(live, {})
@@ -607,6 +608,9 @@ state :: proc(live: ^Live) -> Answer {
 	wire.str_member(&b, "cwd", live.past.folder)
 	if live.past.parent != "" {
 		wire.str_member(&b, "parent", live.past.parent)
+	}
+	if of != "" {
+		wire.str_member(&b, "fork_of", of)
 	}
 	strings.write_byte(&b, '}')
 	wire.str_member(&b, "title", title)
@@ -712,6 +716,15 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 		wire.str_member(&b, "state", state)
 		if entry.pinned {
 			wire.raw_member(&b, "pinned", "true")
+		}
+		if entry.parent != "" {
+			wire.str_member(&b, "parent", entry.parent)
+		}
+		if entry.cell != "" {
+			wire.str_member(&b, "cell", entry.cell)
+		}
+		if entry.apart {
+			wire.raw_member(&b, "apart", "true")
 		}
 		strings.write_byte(&b, '}')
 	}

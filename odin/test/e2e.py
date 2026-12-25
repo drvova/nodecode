@@ -2248,6 +2248,86 @@ def repository(root, **files):
     return app
 
 
+def fork_rows(run, env, root):
+    """What each fork does, seen from the session that waits, and where the forks are in the lists."""
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+    program.say(type="start_turn", command_id="begin", request={"prompt": "the first one"})
+    program.until(fact("turn.completed"))
+
+    def rows_until(wanted):
+        """What the rows said until one time, each time once."""
+        def rows(message):
+            return message["payload"]["rows"] if message["payload"]["type"] == "organism.rows" else None
+        last, before = program.until(lambda m: rows(m) is not None and wanted([row["text"] for row in rows(m)]))
+        return [rows(m) for m in [*before, last] if rows(m) is not None]
+
+    hold = posixpath.join(root, "hold")
+    open(hold, "w").close()
+    waits = "// Wait for the file\nfor os.exists(nc.text(\"hold\")) {nc.sh(\"sleep 0.05\")}"
+    works = evaluate(waits, strings={"hold": hold})
+    fails = evaluate("// Fail\nnc.print(nc.text(\"said\"))", strings={"said": "broken for good"})
+
+    def forks(*tasks):
+        code = "nc.print(nc.fork(" + ", ".join(f'nc.text("t{i}")' for i in range(len(tasks))) + "))"
+        program.say(type="start_turn", command_id="fork", request={"prompt": evaluate(code, strings={f"t{i}": task for i, task in enumerate(tasks)})})
+
+    forks("look around", works, fails)
+    end = lambda texts: len(texts) == 3 and texts[0].endswith("· done") and texts[1].endswith("· Wait for the file") and texts[2].endswith("· failed")
+    seen = rows_until(end)
+    assert seen[-1][0]["text"] == "1 · look around · done" and "seconds" not in seen[-1][0] and seen[-1][1]["seconds"] >= 0, seen
+    assert all(row["opens"].startswith("s-fork-") for row in seen[-1]), seen
+    # Only another step is told of.
+    told = [[(row["text"], "seconds" in row) for row in rows] for rows in seen]
+    assert all(a != b for a, b in zip(told, told[1:])) and len(told) <= 10, told
+    os.remove(hold)
+    seen += rows_until(lambda texts: not texts)
+    program.until(fact("turn.completed"))
+    # They go with a call that is stopped too.
+    open(hold, "w").close()
+    forks(works, works)
+    rows_until(lambda texts: len(texts) == 2 and all(text.endswith("· Wait for the file") for text in texts))
+    program.say(type="get_state", command_id="state")
+    turn = program.until(result("state"))[0]["payload"]["result"]["response"]["turn_id"]
+    program.say(type="cancel_turn", command_id="stop", turn_id=turn)
+    rows_until(lambda texts: not texts)
+    program.until(fact("turn.cancelled"))
+
+    program.say(type="list_sessions", command_id="list")
+    listed = program.until(result("list"))[0]["payload"]["result"]["response"]["sessions"]
+    parent, = [entry for entry in listed if "parent" not in entry]
+    apart = [entry for entry in listed if entry.get("apart")]
+    assert len(listed) == 6 and len(apart) == 5 and {entry["parent"] for entry in apart} == {parent["id"]} and "cell" not in parent, listed
+
+    # On the screen a click on a row opens the fork, and its first line leads back.
+    term = Screen(env, root, "-c")
+    term.until("interrupted")
+    term.keys(evaluate("nc.print(nc.fork(nc.text(\"t\")))", strings={"t": works}) + "\r")
+    row = lambda text: next((i for i, line in enumerate(text.split("\n")) if "· Wait for the file ·" in line), -1)
+    y = row(term.until(lambda text: row(text) >= 0))
+    term.click(6, y)
+    term.until("a fork of the first one")
+    os.remove(hold)
+    term.click(6, 0)
+    term.gone("a fork of")
+    term.gone("esc stops")
+    assert "· Wait for the file ·" not in term.text(), term.text()
+    term.keys("/sessions\r")
+    assert "s-fork" not in term.until("+6 forks") and "fork 1" not in term.text(), term.text()
+    term.keys("\x1b[C")
+    term.until("fork 1: look around")
+    term.keys("\x1b[D")
+    term.gone("fork 1: look around")
+    term.keys("look around")
+    term.until("fork 1: look around")
+    term.keys("\x1b")
+    term.until("+6 forks")
+    term.keys("\x1b")
+    term.gone("+6 forks")
+    term.keys("\x04")
+    term.leave()
+
+
 def forks_apart(run, env, root):
     """Forks that each work in a worktree, whose changes come back in order, whole or not."""
     app = repository(root)
@@ -7842,7 +7922,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
