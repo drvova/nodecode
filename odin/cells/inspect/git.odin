@@ -5,6 +5,8 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:git"
+import "nodecode:programs"
 
 // Why something cannot be done, in words for who asked.
 Problem :: Maybe(string)
@@ -12,82 +14,20 @@ Problem :: Maybe(string)
 GIT_LIMIT :: 20 * time.Second
 OUTPUT_LIMIT :: 1 << 20
 
-// Job is a program that runs to its end, its limit or the cell's.
-Job :: struct {
-	// The first word is the program's whole path.
-	argv:        []string,
-	directory:   string,
-	environment: []string,
-	limit:       time.Duration,
-	output:      [dynamic]byte,
-	code:        int,
-	// Why it did not end by itself.
-	problem:     string,
-}
-
-PRINTED_TOO_MUCH :: "it printed over a megabyte"
-
-// overdue is why a job must end now, if it must.
-overdue :: proc(job: ^Job, began: time.Tick) -> string {
-	switch {
-	case cell.ending():
-		return "the cell was turned off"
-	case time.tick_since(began) > job.limit:
-		return "it took too long"
-	case len(job.output) > OUTPUT_LIMIT:
-		return PRINTED_TOO_MUCH
+// asked is what git says of a repository, which it only reads, taking a path for what
+// it is. problem is why it did not end by itself; a code that is not 0 is the
+// caller's to understand.
+asked :: proc(root: string, words: ..string) -> (output: string, code: int, problem: string) {
+	r := git.look({top = root, cancel = cell.off()}, words, OUTPUT_LIMIT, errors = true, timeout = GIT_LIMIT)
+	if r.ending == .Not_Started {
+		return "", 0, "git is not installed"
 	}
-	return ""
-}
-
-// git reads a repository. It runs no program that its config names, writes
-// nothing, its index neither, and takes a path for what it is. problem is why it
-// did not end by itself; a code that is not 0 is the caller's to understand.
-git :: proc(root: string, words: ..string) -> (output: string, code: int, problem: string) {
-	path, found := program_path("git")
-	if !found {
-		return "", 0, "git is not on the PATH; install it"
-	}
-	SET := [?]string{"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C"}
-	// Where the repository is, the folder says.
-	LEFT_OUT := [?]string{"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_PREFIX="}
-	all, _ := os.environ(context.temp_allocator)
-	environment := make([dynamic]string, context.temp_allocator)
-	next: for each in all {
-		for name in SET {
-			if strings.has_prefix(each, name[:strings.index_byte(name, '=') + 1]) {
-				continue next
-			}
-		}
-		for name in LEFT_OUT {
-			if strings.has_prefix(each, name) {
-				continue next
-			}
-		}
-		append(&environment, each)
-	}
-	append(&environment, ..SET[:])
-	argv := make([dynamic]string, context.temp_allocator)
-	append(&argv, path, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", "-c", "core.safecrlf=false")
-	if words[0] != "check-ignore" {
-		// That one has no such paths, and refuses to be told.
-		append(&argv, "--literal-pathspecs")
-	}
-	append(&argv, ..words)
-	job := Job {
-		argv = argv[:],
-		directory = root,
-		environment = environment[:],
-		limit = GIT_LIMIT,
-	}
-	job.output.allocator = context.temp_allocator
-	perform(&job)
-	return string(job.output[:]), job.code, job.problem
+	return r.output, r.exit_code, programs.trouble(r)
 }
 
 // line_from is what git says in one line; empty when it fails.
 line_from :: proc(root: string, words: ..string) -> string {
-	said, code, problem := git(root, ..words)
+	said, code, problem := asked(root, ..words)
 	return strings.trim_space(said) if code == 0 && problem == "" else ""
 }
 
@@ -163,7 +103,7 @@ within :: proc(root, given: string) -> (path: string, problem: Problem) {
 	if path == "" {
 		return ".", nil
 	}
-	switch _, code, wrong := git(root, "check-ignore", "--quiet", "--", fmt.tprintf("./%s", path)); {
+	switch _, code, wrong := asked(root, "check-ignore", "--quiet", "--", fmt.tprintf("./%s", path)); {
 	case wrong != "":
 		return "", wrong
 	case code == 0:

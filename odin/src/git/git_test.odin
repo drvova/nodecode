@@ -1,6 +1,6 @@
-package vcs
+package git
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -22,7 +22,7 @@ sh :: proc(p: Place, args: ..string, loc := #caller_location) -> string {
 	argv := make([dynamic]string)
 	append(&argv, "git", "-C", p.top, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always")
 	append(&argv, ..args)
-	r := proc_run.run({argv = argv[:], environment = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG_NOSYSTEM=1"}})
+	r := programs.run({argv = argv[:], environment = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG_NOSYSTEM=1"}})
 	assert(r.exit_code == 0, r.output, loc)
 	return strings.trim_space(r.output)
 }
@@ -37,7 +37,7 @@ put :: proc(p: Place, name, text: string, loc := #caller_location) {
 // place is a repository with a commit of the files given, or without one.
 @(private = "file")
 place :: proc(t: ^testing.T, files: ..[2]string) -> (p: Place) {
-	p.root, _ = os.make_directory_temp("", "nodecode-vcs-*", context.allocator)
+	p.root, _ = os.make_directory_temp("", "nodecode-git-*", context.allocator)
 	p.root, _ = sys.real_path(p.root)
 	p.top = fmt.tprintf("%s/my work", p.root)
 	os.make_directory(p.top)

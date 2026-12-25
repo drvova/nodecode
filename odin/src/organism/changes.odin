@@ -1,7 +1,7 @@
 package organism
 
 import "../channel"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -68,10 +68,10 @@ Commit :: struct {
 @(private)
 commits :: proc(folder: string) -> []Commit {
 	found := make([dynamic]Commit)
-	if !vcs.has_history(folder) {
+	if !git.has_history(folder) {
 		return nil
 	}
-	said, _ := vcs.git(folder, "log", "--format=@%H", "--numstat")
+	said, _ := git.run(folder, "log", "--format=@%H", "--numstat")
 	for line in strings.split_lines_iterator(&said) {
 		if strings.has_prefix(line, "@") {
 			append(&found, Commit{revision = line[1:]})
@@ -167,14 +167,14 @@ way_back :: proc(o: ^Organism, number: int) -> (moves: []string, problem: string
 		return
 	}
 	lines := make([dynamic]string)
-	if _, there := row_named(g.rows, LAYER); !there && vcs.has_history(o.layer) {
+	if _, there := row_named(g.rows, LAYER); !there && git.has_history(o.layer) {
 		append(&lines, "Every definition goes: none was kept then")
 	}
 	off := off_names(o)
 	for row in g.rows {
 		folder := folder_of_row(o, row.name)
 		if row.name == LAYER {
-			said, _ := vcs.git(folder, "diff", "--name-status", "--no-renames", row.revision, "--", "*.odin")
+			said, _ := git.run(folder, "diff", "--name-status", "--no-renames", row.revision, "--", "*.odin")
 			gone, back, other := make([dynamic]string), make([dynamic]string), make([dynamic]string)
 			for line in strings.split_lines_iterator(&said) {
 				state, _, path := strings.partition(line, "\t")
@@ -211,7 +211,7 @@ way_back :: proc(o: ^Organism, number: int) -> (moves: []string, problem: string
 		case row.revision == "" || !made(o, name):
 			append(&lines, fmt.tprintf("The cell %s is a folder of yours, and stays as it is", name))
 		case:
-			if said, _ := vcs.git(folder, "diff", "--name-only", row.revision); said != "" {
+			if said, _ := git.run(folder, "diff", "--name-only", row.revision); said != "" {
 				append(&lines, fmt.tprintf("The cell %s: %s as then", name, strings.join(strings.split_lines(said), ", ")))
 			}
 		}

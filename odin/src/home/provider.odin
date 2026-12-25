@@ -1,7 +1,7 @@
 package home
 
 import "../http"
-import "../proc_run"
+import "../programs"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -344,7 +344,7 @@ credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: st
 	}
 	configured := first_set("" if stand_in else env("NODECODE_API_KEY"), wire.str(home.config, "providers", p.id, "api_key"))
 	if strings.has_prefix(configured, "!") {
-		r := proc_run.run({argv = {"sh", "-lc", configured[1:]}, timeout = 10 * time.Second, stdout_only = true})
+		r := programs.run({argv = {"sh", "-lc", configured[1:]}, timeout = 10 * time.Second, stdout_only = true})
 		found := strings.trim_space(r.output)
 		if r.ending != .Exited || r.exit_code != 0 || found == "" {
 			// The command is not repeated: it may itself hold a secret.

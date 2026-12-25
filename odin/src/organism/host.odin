@@ -1,7 +1,7 @@
 package organism
 
 import "../../sdk/nc"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "base:runtime"
 import "core:fmt"
@@ -24,7 +24,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			context = runtime.default_context()
 			sync.guard(&e.lock)
 			// Unread output past the limit would only be cut by report.
-			if strings.builder_len(e.output) - e.seen < proc_run.OUTPUT_LIMIT {
+			if strings.builder_len(e.output) - e.seen < programs.OUTPUT_LIMIT {
 				strings.write_string(&e.output, text)
 			} else {
 				e.overran = true
@@ -56,7 +56,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			show_command(e, command)
 			began := time.tick_now()
 			c := Command_Output{eval = e}
-			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, spill = spill, data = &c})
+			r := programs.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, spill = spill, data = &c})
 			command_over(e)
 			if r.ending != .Not_Started {
 				did_run(e, command, r.exit_code, time.tick_since(began))
@@ -82,8 +82,8 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			case .Not_Started:
 				failed(e, "no process could be started for: %s", command)
 			case .Output_Limit:
-				where_it_is := fmt.tprintf("; the first %d MB are in %s", proc_run.SPILL_LIMIT / 1_000_000, c.path) if c.path != "" else ""
-				failed(e, "stopped: it printed more than %d MB%s", proc_run.SPILL_LIMIT / 1_000_000, where_it_is)
+				where_it_is := fmt.tprintf("; the first %d MB are in %s", programs.SPILL_LIMIT / 1_000_000, c.path) if c.path != "" else ""
+				failed(e, "stopped: it printed more than %d MB%s", programs.SPILL_LIMIT / 1_000_000, where_it_is)
 			case .Timed_Out:
 				defer delete(output)
 				exit_code^ = TIMED_OUT
@@ -135,7 +135,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 					failed(e, "%s", why)
 				}
 			}
-			if problem := write_through(target, text); problem != "" {
+			if problem := write_atomically(target, text); problem != "" {
 				failed(e, "%s", problem)
 			}
 			did_write(e, path, string(old), text, created)
@@ -161,7 +161,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			if missed != "" {
 				failed(e, "edit %s: %s", path, missed)
 			}
-			if problem := write_through(target, edited); problem != "" {
+			if problem := write_atomically(target, edited); problem != "" {
 				failed(e, "%s", problem)
 			}
 			if but_for != "" {
@@ -410,11 +410,4 @@ no_file :: proc(path: string) -> string {
 		return "a device"
 	}
 	return ""
-}
-
-// write_through replaces the file a link leads to, never the link.
-@(private)
-write_through :: proc(path, text: string) -> string {
-	whole, there := sys.real_path(path)
-	return write_atomically(whole if there else path, text)
 }

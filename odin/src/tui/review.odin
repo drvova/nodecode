@@ -69,7 +69,7 @@ Review :: struct {
 	// Every change of the session, or those of the last turn that made any.
 	whole:       bool,
 	last_turn:   int,
-	// What git has instead, asked for by this name: see vcs.comparison.
+	// What git has instead, asked for by this name: see git.comparison.
 	git:         bool,
 	asked:       string,
 	// What is being read, and what is shown of it. Its lines stand behind those of

@@ -1,7 +1,7 @@
 package organism
 
 import "../home"
-import "../proc_run"
+import "../programs"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -138,7 +138,7 @@ secrets_are_hidden_and_marks_not_written :: proc(t: ^testing.T) {
 	spared(t, in_file(run(seat, `for i in 0 ..< 20_000 do nc.print(i); nc.print(nc.read_file(".env"))`)))
 	spared(t, run(seat, `key := nc.read_file(".env")[2:20]; nc.print(strings.concatenate({key[:5], "\x1b[1m", key[5:]}))`))
 	// The first part that a command gives back would end in the middle of the key.
-	said = run(seat, fmt.tprintf(`said := nc.sh("head -c %d /dev/zero | tr '\\0' x; cat .env; head -c 2000000 /dev/zero | tr '\\0' y"); nc.print(said[255_900:256_400])`, proc_run.SPILL_ENDS - 8))
+	said = run(seat, fmt.tprintf(`said := nc.sh("head -c %d /dev/zero | tr '\\0' x; cat .env; head -c 2000000 /dev/zero | tr '\\0' y"); nc.print(said[255_900:256_400])`, programs.SPILL_ENDS - 8))
 	testing.expect(t, strings.contains(said, "A=[s") && !strings.contains(said, "sword"), "the end of the first part lost the key")
 	spared(t, in_file(said))
 	stands := fmt.tprintf("%s/seen", root)

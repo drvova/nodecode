@@ -39,6 +39,10 @@ Takes :: enum {
 	Shell,
 	// Its first argument is an os.Process_Desc.
 	Process,
+	// Its first argument is a programs.Options.
+	Options,
+	// Its first argument is the words.
+	Words,
 	// Nothing that is worked out here.
 	Other,
 }
@@ -48,12 +52,26 @@ Starter :: struct {
 	takes:     Takes,
 }
 
+// What that argument is called.
+@(rodata)
+NAMED := [Takes]string {
+	.Shell   = "command",
+	.Process = "desc",
+	.Options = "options",
+	.Words   = "argv",
+	.Other   = "",
+}
+
 @(rodata)
 STARTERS := []Starter {
 	{"nc", "sh", .Shell},
 	{"nc", "sh_status", .Shell},
 	{"os", "process_exec", .Process},
 	{"os", "process_start", .Process},
+	{"programs", "run", .Options},
+	{"programs", "open", .Words},
+	{"programs", "attend", .Words},
+	{"programs", "detach", .Words},
 	{"libc", "system", .Shell},
 	{"posix", "system", .Shell},
 	{"posix", "popen", .Shell},
@@ -248,7 +266,7 @@ find_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 			note_call(r, n)
 			break
 		}
-		told, others := first_argument(n.args, "desc" if starter.takes == .Process else "command")
+		told, others := first_argument(n.args, NAMED[starter.takes])
 		if !run_by(r, starter.takes, told) {
 			r.hidden = true
 			break
@@ -342,8 +360,15 @@ run_by :: proc(r: ^Reader, takes: Takes, told: ^ast.Expr) -> bool {
 		append(&r.shown, line)
 		append(&r.acts, act_of(line))
 		return true
-	case .Process:
-		words := words_of(r, argv_of(r, told)) or_return
+	case .Process, .Options, .Words:
+		said := told
+		#partial switch takes {
+		case .Process:
+			said = argv_of(r, told, "command", 1)
+		case .Options:
+			said = argv_of(r, told, "argv", 0)
+		}
+		words := words_of(r, said) or_return
 		line := strings.join(words, " ")
 		append(&r.shown, line)
 		if script, found := shell_script(words); found {
@@ -362,9 +387,10 @@ run_by :: proc(r: ^Reader, takes: Takes, told: ^ast.Expr) -> bool {
 	return false
 }
 
-// The command of an os.Process_Desc: in the literal, or given to it afterwards.
+// argv_of is the words of an os.Process_Desc or programs.Options, whose field has a
+// name and a place: in the literal, or given to it afterwards.
 @(private)
-argv_of :: proc(r: ^Reader, told: ^ast.Expr) -> ^ast.Expr {
+argv_of :: proc(r: ^Reader, told: ^ast.Expr, field_name: string, place: int) -> ^ast.Expr {
 	literal := value_of(r, told)
 	command: ^ast.Expr
 	if literal != nil {
@@ -374,10 +400,10 @@ argv_of :: proc(r: ^Reader, told: ^ast.Expr) -> ^ast.Expr {
 		}
 		for elem, i in lit.elems {
 			if field, is_named := elem.derived.(^ast.Field_Value); is_named {
-				if name_of(field.field) == "command" {
+				if name_of(field.field) == field_name {
 					command = field.value
 				}
-			} else if i == 1 {
+			} else if i == place {
 				command = elem
 			}
 		}
@@ -386,7 +412,7 @@ argv_of :: proc(r: ^Reader, told: ^ast.Expr) -> ^ast.Expr {
 	if name == "" {
 		return command
 	}
-	later := r.given[strings.concatenate({name, ".command"})]
+	later := r.given[strings.concatenate({name, ".", field_name})]
 	switch {
 	case len(later) == 0:
 		return command

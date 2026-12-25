@@ -1,7 +1,7 @@
 package organism
 
 import "../home"
-import "../vcs"
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:crypto/hash"
@@ -169,7 +169,7 @@ write_bundled :: proc(b: Bundled, folder: string) -> (problem: string) {
 	}
 	if problem = write_atomically(fmt.tprintf("%s/%s", folder, BUNDLED_MARK), fmt.tprintf("%s\n%s\n", digest, whole_of(b))); problem == "" {
 		// A failure costs the cell's history, and nothing else.
-		vcs.commit(folder, "as it comes with nodecode")
+		git.commit(folder, "as it comes with nodecode")
 	}
 	return
 }

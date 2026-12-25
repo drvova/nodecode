@@ -5,7 +5,7 @@ package client
 
 import "../gateway"
 import "../home"
-import "../proc_run"
+import "../programs"
 import "../service"
 import "../sys"
 import "../wire"
@@ -322,7 +322,7 @@ start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 			return "the system has no socket to give", sys.NONE
 		}
 	}
-	ok := proc_run.detach(argv[:], options.home.root, input, to, log)
+	ok := programs.detach(argv[:], options.home.root, input, to, log)
 	sys.close(to)
 	sys.close(input)
 	b := strings.builder_make(context.temp_allocator)

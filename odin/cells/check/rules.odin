@@ -48,12 +48,7 @@ save :: proc() -> (problem: string) {
 	if refused != nil {
 		return fmt.tprintf("the rules cannot be written: %v", refused)
 	}
-	beside := fmt.tprintf("%s.new", kept_in)
-	err := os.write_entire_file(beside, data)
-	if err == nil {
-		err = files.replace(beside, kept_in)
-	}
-	return fmt.tprintf("%s cannot be written: %v", kept_in, err) if err != nil else ""
+	return files.write(kept_in, string(data))
 }
 
 // folder_of is what is kept of a folder, or nil. The caller holds the lock.

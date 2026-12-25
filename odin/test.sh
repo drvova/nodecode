@@ -18,7 +18,7 @@ export XDG_CACHE_HOME="$work/cache"
 
 status=0
 declare -A jobs
-packages="app protobuf wire sys home proc_run http web link store vcs snapshot knowledge hub channel release profiles adopt engine organism port history gateway client tui"
+packages="app protobuf wire sys files home programs http web link store git snapshot knowledge hub channel release profiles adopt engine organism port history gateway client tui"
 # systemd runs the service, so on Windows there is none to test.
 [ -n "$suffix" ] || packages="$packages service"
 [ "$what" != e2e ] || packages=
@@ -32,13 +32,11 @@ done
 if [ "$what" != e2e ]; then
     # The cells' own library, which finds nodecode:wire where a cell does.
     mkdir -p "$work/sdk"
-    cp -r sdk/nc sdk/files sdk/cell src/wire "$work/sdk/"
+    cp -r sdk/nc sdk/cell src/files src/git src/programs src/sys src/wire "$work/sdk/"
     "$odin" test "$work/sdk/nc" -vet -collection:nodecode="$work/sdk" -out:"$work/nc$suffix" >"$work/nc.log" 2>&1 &
     jobs[nc]=$!
     "$odin" test "$work/sdk/cell" -vet -collection:nodecode="$work/sdk" -out:"$work/cell$suffix" >"$work/cell.log" 2>&1 &
     jobs[cell]=$!
-    "$odin" test sdk/files -vet -out:"$work/files$suffix" >"$work/files.log" 2>&1 &
-    jobs[files]=$!
 fi
 if [ "$what" != packages ]; then
     ./build.sh

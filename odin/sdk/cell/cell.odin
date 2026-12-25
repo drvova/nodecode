@@ -11,18 +11,24 @@ import "core:time"
 import "nodecode:nc"
 import "nodecode:wire"
 
-// Answer is what a tool or a command says: a text, or a Problem, which the model
-// is told as an error. A command may also have a turn begin, or have its person
-// go to a session.
+// Answer is what a tool or a command says: a text, or a Problem, which the model is
+// told as an error.
 Answer :: union {
 	string,
 	Problem,
-	Prompt,
-	Go,
 }
 
 Problem :: struct {
 	text: string,
+}
+
+// Reply is what a command may answer with that is no tool: besides an Answer, that a
+// turn begins, or that its person goes to a session.
+Reply :: union {
+	string,
+	Answer,
+	Prompt,
+	Go,
 }
 
 // Prompt begins a turn of the session that the command was given in, or waits for
@@ -37,16 +43,6 @@ Prompt :: struct {
 // Go leads whoever gave the command to a session.
 Go :: struct {
 	session, said: string,
-}
-
-@(require_results)
-prompt :: proc(text: string, facts := "") -> Answer {
-	return Prompt{text, facts}
-}
-
-@(require_results)
-go :: proc(session: string, said := "") -> Answer {
-	return Go{session, said}
 }
 
 @(require_results)
@@ -305,6 +301,11 @@ ending :: proc() -> bool {
 	return sync.atomic_load(&leaving)
 }
 
+// off is what ending tells, for who takes a flag to stop by: programs.Options.cancel.
+off :: proc() -> ^bool {
+	return &leaving
+}
+
 // sleep waits, and is false when the cell is turned off meanwhile.
 sleep :: proc(length: time.Duration) -> bool {
 	sync.guard(&lock)
@@ -489,20 +490,26 @@ try_out :: proc(start: proc()) {
 }
 
 // tell gives nodecode an answer, with a mark ahead for which kind it is.
-tell :: proc(a: Answer) {
+tell :: proc(r: Reply) {
 	context.allocator = context.temp_allocator
-	switch said in a {
+	text: string
+	switch said in r {
 	case string:
-		nc.result(fmt.tprintf("+%s", said))
-	case Problem:
-		nc.result(fmt.tprintf("-%s", said.text))
+		text = said
+	case Answer:
+		if problem, is_problem := said.(Problem); is_problem {
+			nc.result(fmt.tprintf("-%s", problem.text))
+			return
+		}
+		text = said.(string) or_else ""
 	case Prompt:
 		nc.result(fmt.tprintf(`>{{"text":%s,"facts":%s}}`, quoted(said.text), quoted(said.facts)))
+		return
 	case Go:
 		nc.result(fmt.tprintf(`@{{"text":%s,"session":%s}}`, quoted(said.said), quoted(said.session)))
-	case:
-		nc.result("+")
+		return
 	}
+	nc.result(fmt.tprintf("+%s", text))
 }
 
 read_call :: proc(text: string) -> Call {

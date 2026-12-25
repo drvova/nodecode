@@ -1,6 +1,6 @@
 package tui
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -243,7 +243,7 @@ go_to :: proc(app: ^App, address: string) {
 	if opener := opened_by(address, afar); opener != nil {
 		nowhere := sys.nowhere()
 		defer sys.close(nowhere)
-		if proc_run.detach(opener, app.folder, nowhere, nowhere, nowhere) {
+		if programs.detach(opener, app.folder, nowhere, nowhere, nowhere) {
 			notice(app, "opened in the browser")
 			return
 		}

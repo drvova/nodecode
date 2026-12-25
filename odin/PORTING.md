@@ -21,7 +21,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `lib/json.lisp` | `src/wire` |
 | `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home`; the last are `rules.odin` |
 | `lib/dial.lisp`, `lib/openssl.lisp`, dexador | `src/http`, over `core:crypto/tls`: no OpenSSL |
-| the command half of `engine/shell.lisp` | `src/proc_run` |
+| the command half of `engine/shell.lisp` | `src/programs` |
 | `engine/provider.lisp`, `engine/providers/*.lisp`, `engine/loop-guard.lisp`, `engine/turn.lisp` | `src/engine` |
 | the models.dev catalog, effort ladders and failover settings of `engine/provider.lisp` | `src/home/catalog.odin`, `src/home/provider.odin` |
 | the model picker's half of the gateway | `src/gateway/models.odin` |
@@ -50,7 +50,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | the web page | `src/web`: a page of its own, not the Lisp build's |
 | `rooms/nodecode-link` of the cells' repository | `src/link` |
 | the Telegram, Discord and Slack cells of the cells' repository | `cells/`, over `src/channel` and `src/gateway/channels.odin` |
-| git, for the folders nodecode commits in | `src/vcs` |
+| git, for the folders nodecode commits in | `src/git` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
 ## Eval
@@ -122,7 +122,7 @@ ordinary code.
 
 **The boundary.** `sdk/nc` is the only thing a module shares with the host. It
 is C ABI with a version number, so a module built by another compiler release
-still fits. `sdk/files` and `src/wire` are plain code that each side compiles for
+still fits. `src/files` and `src/wire` are plain code that each side compiles for
 itself.
 
 ## Sessions
@@ -407,7 +407,7 @@ undoing them moves no file in either.
 and how many commits are on no other branch. `/worktree remove NAME` refuses one with
 something uncommitted, commits on no branch or an open session, and deletes the branch only when no commit
 goes with it. There is no force, and nothing goes by itself. Git runs in a person's
-repository with no hooks and otherwise with that person's settings (`src/vcs`).
+repository with no hooks and otherwise with that person's settings (`src/git`).
 
 ## Models
 
@@ -453,7 +453,7 @@ most, and three times at most. Forks, cells' turns, turns with a time of their o
 that a restart took up again do not wait. A prompt that is to steer goes with the first
 request after the wait.
 
-**The machine stays awake while a turn works** (`src/proc_run/awake.odin`). Five seconds after
+**The machine stays awake while a turn works** (`src/programs/awake.odin`). Five seconds after
 the first turn began the gateway asks the system not to fall asleep by idleness, and five
 seconds after the last ended it lets go. A turn that waits for the person's answer or for a
 limit to end does not count. On Linux a child does it, `systemd-inhibit` around a `cat` that
@@ -650,7 +650,7 @@ stopped when the sheet closes; `r` reads again, and the comments stay on their l
 are kept for the message where the line is gone. The first 200 files are listed, with
 20,000 lines or 2 MB of them, and of the rest their counts. A lock file and one that
 `.gitattributes` calls `linguist-generated` wait closed for Enter; a binary file and a
-repository in it are named. `src/vcs/changes.odin` has it: no hook, diff program,
+repository in it are named. `src/git/changes.odin` has it: no hook, diff program,
 textconv or fsmonitor of the repository runs (its clean filters do, as `git status` runs
 them), and git compares by a copy of the index, for it would write that even when asked
 for no locks.
@@ -947,7 +947,7 @@ libraries that are more than names, such as `uuid.lib`.
 
 ## Windows
 
-What each system does its own way is in `src/sys`, `src/proc_run`,
+What each system does its own way is in `src/sys`, `src/programs`,
 `src/organism/guard_*.odin` and `src/service`, in files named for it. Paths have
 `/` everywhere inside, and `\` only where Windows is handed one.
 

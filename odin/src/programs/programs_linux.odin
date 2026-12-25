@@ -1,7 +1,8 @@
-package proc_run
+package programs
 
 import "../sys"
 import "core:c"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
@@ -10,28 +11,47 @@ import "core:time"
 @(private)
 POLL_MS :: 20
 
+foreign import libc "system:c"
+foreign libc {
+	environ: [^]cstring
+}
+
+@(private)
+words_of :: proc(argv: []string) -> [^]cstring {
+	words := make([]cstring, len(argv) + 1, context.temp_allocator)
+	for arg, i in argv {
+		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
+	}
+	return raw_data(words)
+}
+
+// environment_with is this process's with what a child is to have otherwise.
+@(private)
+environment_with :: proc(changes: []string) -> []string {
+	all, _ := os.environ(context.temp_allocator)
+	left := make([dynamic]string, context.temp_allocator)
+	next: for each in all {
+		name, _, _ := strings.partition(each, "=")
+		for change in changes {
+			if other, _, _ := strings.partition(change, "="); other == name {
+				continue next
+			}
+		}
+		append(&left, each)
+	}
+	for change in changes {
+		if strings.contains_rune(change, '=') {
+			append(&left, change)
+		}
+	}
+	return left[:]
+}
+
 // run waits for a child to end. It is a process group of its own.
 run :: proc(options: Options, allocator := context.allocator) -> Result {
 	assert(len(options.argv) > 0)
-	argv := make([dynamic]cstring, context.temp_allocator)
-	if len(options.environment) > 0 {
-		append(&argv, "env")
-		// It takes no option after the first variable.
-		for change in options.environment {
-			if !strings.contains_rune(change, '=') {
-				append(&argv, "-u", strings.clone_to_cstring(change, context.temp_allocator))
-			}
-		}
-		for change in options.environment {
-			if strings.contains_rune(change, '=') {
-				append(&argv, strings.clone_to_cstring(change, context.temp_allocator))
-			}
-		}
-	}
-	for arg in options.argv {
-		append(&argv, strings.clone_to_cstring(arg, context.temp_allocator))
-	}
-	append(&argv, nil)
+	argv := words_of(options.argv)
+	variables := words_of(environment_with(options.environment)) if len(options.environment) > 0 else nil
 	directory := strings.clone_to_cstring(options.directory, context.temp_allocator)
 	null := posix.open("/dev/null", {.RDWR, .CLOEXEC})
 	defer posix.close(null)
@@ -49,41 +69,65 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	if posix.pipe(&pipe) != .OK {
 		return {ending = .Not_Started, exit_code = -1}
 	}
-	// Another thread's child must not inherit this pipe and hold it open.
-	posix.fcntl(pipe[0], .SETFD, posix.FD_CLOEXEC)
-	posix.fcntl(pipe[1], .SETFD, posix.FD_CLOEXEC)
+	beside := [2]posix.FD{-1, -1}
+	if options.errors && posix.pipe(&beside) != .OK {
+		posix.close(pipe[0])
+		posix.close(pipe[1])
+		return {ending = .Not_Started, exit_code = -1}
+	}
+	// Another thread's child must not inherit these and hold them open.
+	for fd in ([4]posix.FD{pipe[0], pipe[1], beside[0], beside[1]}) {
+		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
+	}
+	defer posix.close(beside[0])
 
 	pid := posix.fork()
 	switch pid {
 	case -1:
 		posix.close(pipe[0])
 		posix.close(pipe[1])
+		posix.close(beside[1])
 		return {ending = .Not_Started, exit_code = -1}
 	case 0:
-		become(raw_data(argv[:]), directory, len(options.directory) > 0, input, pipe[1], null if options.stdout_only else pipe[1])
+		become(argv, variables, directory, len(options.directory) > 0, input, pipe[1], beside[1] if options.errors else null if options.stdout_only else pipe[1])
 	}
 	// Both sides set the group, so neither a kill nor the exec can come first.
 	posix.setpgid(pid, pid)
 	posix.close(pipe[1])
+	posix.close(beside[1])
 	defer posix.close(pipe[0])
 
 	got := Taken{out = strings.builder_make(allocator)}
-	got.tail.allocator = allocator
+	got.tail.allocator, got.errors.allocator = allocator, allocator
 	ending := Ending.Exited
 	status: c.int
 	started := time.tick_now()
 	exited_at: time.Tick
 	exited := false
+	ended := [2]bool{false, !options.errors}
 	loop: for {
-		watch := posix.pollfd{fd = pipe[0], events = {.IN}}
-		if posix.poll(&watch, 1, POLL_MS) > 0 {
-			chunk: [16384]byte
-			n := posix.read(pipe[0], &chunk[0], len(chunk))
-			if n == 0 {
-				break loop
+		// One that is at its end is -1, and is not looked at.
+		watch := [2]posix.pollfd{{fd = pipe[0], events = {.IN}}, {fd = beside[0], events = {.IN}}}
+		if ended[0] {
+			watch[0].fd = -1
+		}
+		if ended[1] {
+			watch[1].fd = -1
+		}
+		if posix.poll(&watch[0], 2, POLL_MS) > 0 {
+			for w, i in watch {
+				if w.revents == {} {
+					continue
+				}
+				chunk: [16384]byte
+				n := posix.read(w.fd, &chunk[0], len(chunk))
+				ended[i] = n == 0
+				if n > 0 && !(take(&got, options, chunk[:n]) if i == 0 else take_error(&got, options, chunk[:n])) {
+					ending = .Output_Limit
+					break loop
+				}
 			}
-			if n > 0 && !take(&got, options, chunk[:n]) {
-				ending = .Output_Limit
+			if ended == {true, true} {
 				break loop
 			}
 		} else if exited && time.tick_since(exited_at) > DRAIN_AFTER_EXIT {
@@ -103,6 +147,9 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		}
 	}
 	if ending != .Exited {
+		posix.kill(-pid, .SIGKILL)
+	}
+	defer if options.whole && ending == .Exited {
 		posix.kill(-pid, .SIGKILL)
 	}
 	// End of output is not the end of the child: it may have closed its stdout.
@@ -132,7 +179,7 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 // become is the child's half, between fork and exec: only async-signal-safe
 // calls, because another thread may have held any lock when the fork happened.
 @(private)
-become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool, input, output, errors: posix.FD) -> ! {
+become :: proc "contextless" (argv, variables: [^]cstring, directory: cstring, change: bool, input, output, errors: posix.FD) -> ! {
 	posix.setpgid(0, 0)
 	// An ignored signal stays ignored across exec, and the host ignores SIGPIPE.
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
@@ -144,6 +191,9 @@ become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool
 		posix.write(posix.STDERR_FILENO, raw_data(message), len(message))
 		posix._exit(126)
 	}
+	if variables != nil {
+		environ = variables
+	}
 	posix.execvp(argv[0], argv)
 	message := "command not found\n"
 	posix.write(posix.STDERR_FILENO, raw_data(message), len(message))
@@ -152,16 +202,13 @@ become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool
 
 // attend runs a program on this terminal, as a shell does, and waits for it.
 attend :: proc(argv: []string, directory: string) -> (exit_code: int, started: bool) {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for arg, i in argv {
-		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
-	}
+	words := words_of(argv)
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
 	pid := posix.fork()
 	if pid == 0 {
 		posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
 		posix.chdir(folder)
-		posix.execvp(words[0], raw_data(words))
+		posix.execvp(words[0], words)
 		posix._exit(127)
 	}
 	if pid < 0 {
@@ -177,10 +224,7 @@ attend :: proc(argv: []string, directory: string) -> (exit_code: int, started: b
 // no terminal's signal reaches it, and the child of nobody here. It gets the
 // three descriptors as its standard ones. false is that it did not start.
 detach :: proc(argv: []string, directory: string, input, output, errors: sys.FD) -> bool {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for arg, i in argv {
-		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
-	}
+	words := words_of(argv)
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
 	// An exec that works closes it with nothing said.
 	failed: [2]posix.FD
@@ -201,7 +245,7 @@ detach :: proc(argv: []string, directory: string, input, output, errors: sys.FD)
 		posix.dup2(output, posix.STDOUT_FILENO)
 		posix.dup2(errors, posix.STDERR_FILENO)
 		posix.chdir(folder)
-		posix.execvp(words[0], raw_data(words))
+		posix.execvp(words[0], words)
 		no := byte(1)
 		posix.write(failed[1], &no, 1)
 		posix._exit(127)

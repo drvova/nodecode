@@ -14,6 +14,7 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:programs"
 import "nodecode:sys"
 
 // A command is answered within 30 seconds, and a tool within 10 minutes.
@@ -117,13 +118,11 @@ PROGRAM_TIME :: 20 * time.Second
 OUTPUT_LIMIT :: 1_000_000
 
 Job :: struct {
-	argv:            []string,
-	directory:       string,
-	limit:           time.Duration,
-	output, errors:  [dynamic]byte,
-	code:            int,
-	problem:         string,
-	done:            bool,
+	argv:      []string,
+	directory: string,
+	limit:     time.Duration,
+	ran:       programs.Result,
+	done:      bool,
 }
 
 // run_program runs words with no shell of ours, from a folder that holds nothing:
@@ -131,9 +130,13 @@ Job :: struct {
 // The words run on a thread of the cell's own, as the caller's may be stopped at
 // any moment, and nobody would then end what it had started.
 run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
-	program, how := program_path(argv[0])
-	if how != .Found {
-		return {missing = how == .Missing, problem = "" if how == .Missing else "it is a script here, which is not run"}
+	program, found := sys.program_of(argv[0])
+	switch {
+	case !found:
+		return {missing = true}
+	case strings.has_suffix(program, ".cmd") || strings.has_suffix(program, ".bat"):
+		// It needs cmd, which reads its words by rules of its own.
+		return {problem = "it is a script here, which is not run"}
 	}
 	// The thread's own record is to outlive this call, as the job is.
 	caller, heap := context.allocator, runtime.heap_allocator()
@@ -147,7 +150,7 @@ run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
 	job.limit = min(limit, PROGRAM_TIME)
 	sync.atomic_add(&in_flight, 1)
 	if cell.ending() || !sys.apart(job, proc(job: ^Job) {
-			perform(job)
+			job.ran = programs.run({argv = job.argv, directory = job.directory, timeout = job.limit, cancel = cell.off(), errors = true, limit = OUTPUT_LIMIT}, runtime.heap_allocator())
 			sync.atomic_store(&job.done, true)
 			sync.atomic_sub(&in_flight, 1)
 		}) {
@@ -158,19 +161,19 @@ run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
 		time.sleep(2 * time.Millisecond)
 	}
 	ran := Ran {
-		output  = strings.clone(string(job.output[:]), caller),
-		errors  = strings.clone(string(job.errors[:]), caller),
-		code    = job.code,
-		problem = job.problem,
-		missing = job.code == 127 && job.problem == "",
+		output  = strings.clone(job.ran.output, caller),
+		errors  = strings.clone(job.ran.errors, caller),
+		code    = job.ran.exit_code,
+		problem = programs.trouble(job.ran),
+		missing = job.ran.exit_code == 127 && job.ran.ending == .Exited,
 	}
 	for word in job.argv {
 		delete(word, heap)
 	}
 	delete(job.argv, heap)
 	delete(job.directory, heap)
-	delete(job.output)
-	delete(job.errors)
+	delete(job.ran.output)
+	delete(job.ran.errors)
 	free(job, heap)
 	return ran
 }

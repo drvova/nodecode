@@ -2,7 +2,6 @@ package prs
 
 import own "declared:prs"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -78,33 +77,6 @@ test_an_admission_replaces_the_one_before :: proc(t: ^testing.T) {
 	mine, found := admission_of("s-1")
 	testing.expect(t, found && mine.key == "a/b#1" && mine.n == 1)
 	_, found = admission_of("s-3")
-	testing.expect(t, !found)
-}
-
-@(test)
-test_a_check_past_its_time_ends_with_all_it_started :: proc(t: ^testing.T) {
-	context.allocator = context.temp_allocator
-	sh, found := program_path("sh")
-	testing.expect(t, found)
-	folder, _ := os.make_directory_temp("", "prs-*", context.temp_allocator)
-	defer os.remove_all(folder)
-	environment, _ := os.environ(context.temp_allocator)
-
-	job := Job{argv = {sh, "-c", "echo out; echo err >&2; exit 3"}, directory = folder, environment = environment, limit = time.Minute}
-	perform(&job)
-	testing.expect_value(t, job.code, 3)
-	testing.expect_value(t, job.problem, "")
-	testing.expect_value(t, string(job.output[:]), "out\nerr\n")
-
-	job = {argv = {sh, "-c", "(sleep 2; echo late >late) & echo begun; sleep 30"}, directory = folder, environment = environment, limit = time.Second}
-	began := time.tick_now()
-	perform(&job)
-	testing.expect_value(t, job.problem, "timed out")
-	testing.expect_value(t, string(job.output[:]), "begun\n")
-	testing.expect(t, time.tick_since(began) < 20 * time.Second)
-	time.sleep(2 * time.Second)
-	testing.expect(t, os.is_directory(folder) && !os.exists(strings.concatenate({folder, "/late"})))
-	_, found = program_path("no-such-program-here")
 	testing.expect(t, !found)
 }
 

@@ -2,7 +2,7 @@ package organism
 
 import "../hub"
 import "../sys"
-import "../vcs"
+import "../git"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -166,5 +166,5 @@ install :: proc(o: ^Organism, entry: hub.Entry, listed: bool) -> (problem: strin
 
 @(private)
 revision_of :: proc(o: ^Organism, name: string) -> string {
-	return vcs.head(fmt.tprintf("%s/%s", o.cells_folder, name))
+	return git.head(fmt.tprintf("%s/%s", o.cells_folder, name))
 }

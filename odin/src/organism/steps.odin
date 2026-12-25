@@ -1,6 +1,6 @@
 package organism
 
-import "../vcs"
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -107,7 +107,7 @@ did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 			delete(after)
 		}
 	}
-	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else vcs.blob_id(old), left = vcs.blob_id(new)})
+	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else git.blob_id(old), left = git.blob_id(new)})
 }
 
 @(private)

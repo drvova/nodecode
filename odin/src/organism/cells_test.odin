@@ -1,8 +1,8 @@
 package organism
 
 import "../../sdk/nc"
-import "../proc_run"
-import "../vcs"
+import "../programs"
+import "../git"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -171,7 +171,7 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, "")
 	testing.expect(t, !defines(o, "command_weather") && len(tools(o)) == 0)
 	testing.expect_value(t, heard.stopped[len(heard.stopped) - 1], "weather")
-	log, _ := vcs.git(fmt.tprintf("%s/weather", o.cells_folder), "log", "--format=%s")
+	log, _ := git.run(fmt.tprintf("%s/weather", o.cells_folder), "log", "--format=%s")
 	testing.expect_value(t, log, "turned on\nturned on\nmade")
 }
 
@@ -202,7 +202,7 @@ a_rollback_brings_back_the_layer_and_the_cells :: proc(t: ^testing.T) {
 	said = eval(seat, {run = "nc.print(one)"})
 	testing.expect_value(t, said, "1\n")
 	testing.expect_value(t, len(definitions(o)), 1)
-	log, _ := vcs.git(fmt.tprintf("%s/first", o.cells_folder), "log", "--format=%s")
+	log, _ := git.run(fmt.tprintf("%s/first", o.cells_folder), "log", "--format=%s")
 	testing.expect_value(t, log, "back to generation 2\nedited by hand\nmade")
 	// And forward again.
 	_, problem = rollback(o, 5)
@@ -233,7 +233,7 @@ nc.print(nc.index("PUSH"))`})
 	before := gone_count(o)
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.print(nc.forget("tabs"))`}), "forgot tabs"))
 	testing.expect(t, gone_count(o) > before)
-	log, _ := vcs.git(o.memory, "log", "--format=%s")
+	log, _ := git.run(o.memory, "log", "--format=%s")
 	testing.expect_value(t, log, "forget tabs\nkeep deploy\nkeep tabs")
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.print(nc.help("cells"))`}), "cell_make"))
 
@@ -296,15 +296,15 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	os.make_directory_all(fmt.tprintf("%s/tools/lsp", far))
 	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/cell.json", far), `{"name":"lsp","description":"Checks.","commands":{"lsp":"Checks."}}`)
 	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/lsp.odin", far), "package lsp\nimport \"nodecode:cell\"\ncommand_lsp :: proc(args: string) -> cell.Answer { return \"ok\" }\n")
-	vcs.commit(far, "one")
-	first := vcs.head(far)
+	git.commit(far, "one")
+	first := git.head(far)
 	// As git has a link, which not every system would let this make.
-	to, _ := vcs.git(far, "hash-object", "-w", "tools/lsp/cell.json")
-	vcs.git(far, "update-index", "--add", "--cacheinfo", fmt.tprintf("120000,%s,tools/lsp/link", to))
-	vcs.git(far, "commit", "-q", "-m", "two")
-	second := vcs.head(far)
+	to, _ := git.run(far, "hash-object", "-w", "tools/lsp/cell.json")
+	git.run(far, "update-index", "--add", "--cacheinfo", fmt.tprintf("120000,%s,tools/lsp/link", to))
+	git.run(far, "commit", "-q", "-m", "two")
+	second := git.head(far)
 	os.rename(fmt.tprintf("%s/tools/lsp", far), fmt.tprintf("%s/tools/old", far))
-	vcs.commit(far, "three")
+	git.commit(far, "three")
 
 	entry := struct {
 		name, commit, path, about: string,
@@ -314,7 +314,7 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 		return install(o, {name = entry.name, git = far, commit = entry.commit, path = entry.path, about = entry.about}, true)
 	}
 	testing.expect(t, strings.contains(put(o, far, entry), "symbolic link"))
-	entry.commit = vcs.head(far)
+	entry.commit = git.head(far)
 	missing := put(o, far, entry)
 	testing.expect(t, strings.contains(missing, "no folder tools/lsp"), missing)
 	entry.path = "tools/old"
@@ -336,5 +336,5 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	write(o, "lsp/lsp.odin", "package lsp\n")
 	_, problem = cell_remove(o, "lsp")
 	testing.expect(t, strings.contains(problem, "was edited here"), problem)
-	proc_run.run({argv = {"chmod", "-R", "u+w", root}})
+	programs.run({argv = {"chmod", "-R", "u+w", root}})
 }

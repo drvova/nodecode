@@ -1,4 +1,4 @@
-package vcs
+package git
 
 import "core:fmt"
 import "core:os"
@@ -21,7 +21,7 @@ got :: proc(folder, name: string) -> string {
 
 @(private = "file")
 does :: proc(t: ^testing.T, folder: string, args: ..string, loc := #caller_location) -> string {
-	said, ok := git(folder, ..args)
+	said, ok := run(folder, ..args)
 	testing.expect(t, ok, said, loc = loc)
 	return said
 }
@@ -153,7 +153,7 @@ what_cannot_branch_off_says_why :: proc(t: ^testing.T) {
 	does(t, w, "checkout", "-q", "main")
 	put(w, "kept.txt", "mine\n")
 	does(t, w, "commit", "-q", "-a", "-m", "mine")
-	git(w, "merge", "other")
+	run(w, "merge", "other")
 	testing.expect_value(t, under_way(r), "merge")
 }
 

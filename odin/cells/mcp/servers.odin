@@ -575,7 +575,7 @@ keep_catalog :: proc(s: Spec, tools: []Tool, instructions: string) {
 	}
 	strings.write_string(&b, "]}")
 	// Without it the next start connects the server, which is no harm.
-	_ = write_private(fmt.tprintf("%s/%s.tools.json", folder, s.file), strings.to_string(b))
+	files.write(fmt.tprintf("%s/%s.tools.json", folder, s.file), strings.to_string(b))
 }
 
 @(private = "file")
@@ -594,22 +594,6 @@ kept_catalog :: proc(s: Spec) -> (tools: []Tool, instructions: string) {
 		tool.name, tool.about = strings.clone(tool.name), strings.clone(tool.about)
 	}
 	return found[:], strings.clone(wire.str(value, "instructions"))
-}
-
-// write_private puts a file in the place of another at once, for the account's
-// own eyes.
-write_private :: proc(path, text: string) -> os.Error {
-	@(static)
-	count: int
-	beside := fmt.tprintf("%s.%d-%d.tmp", path, os.get_pid(), sync.atomic_add(&count, 1))
-	err := os.write_entire_file(beside, text, {.Read_User, .Write_User})
-	if err == nil {
-		err = files.replace(beside, path)
-	}
-	if err != nil {
-		os.remove(beside)
-	}
-	return err
 }
 
 turn :: proc(name: string, on: bool) -> string {

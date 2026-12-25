@@ -17,7 +17,7 @@ import "../home"
 import "../http"
 import "../link"
 import "../organism"
-import "../proc_run"
+import "../programs"
 import "../release"
 import "../service"
 import "../store"
@@ -202,7 +202,7 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 	started := time.tick_now()
 	told := started
 	settled := false
-	awake: proc_run.Awake
+	awake: programs.Awake
 	for !sync.atomic_load(&g.stopping) {
 		ready := sys.wait({g.wake.from, g.listener} if g.listener != sys.NONE else {g.wake.from}, time.Second)
 		if 0 in ready {
@@ -230,13 +230,13 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 			settled = true
 			organism.settled(g.root)
 		}
-		switch proc_run.awake_due(&awake, works(g), time.tick_now()) {
+		switch programs.awake_due(&awake, works(g), time.tick_now()) {
 		case .Take:
 			if may_stay_awake(g) {
-				proc_run.stay_awake()
+				programs.stay_awake()
 			}
 		case .Give:
-			proc_run.let_sleep()
+			programs.let_sleep()
 		case .Nothing:
 		}
 		if g.while_used {

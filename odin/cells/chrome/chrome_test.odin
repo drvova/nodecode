@@ -257,9 +257,9 @@ test_the_extension_is_renewed_and_the_secret_kept :: proc(t: ^testing.T) {
 	testing.expect_value(t, again, secret)
 	when ODIN_OS != .Windows {
 		info, _ := os.stat(fmt.tprintf("%s/bridge-secret.txt", folder), context.allocator)
-		testing.expect_value(t, info.mode, PRIVATE)
+		testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User})
 		info, _ = os.stat(folder, context.allocator)
-		testing.expect_value(t, info.mode, PRIVATE_FOLDER)
+		testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User, .Execute_User})
 	}
 }
 

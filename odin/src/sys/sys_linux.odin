@@ -331,17 +331,25 @@ link :: proc(at, to: string) -> bool {
 
 // has_program says whether a program can be run by its name.
 has_program :: proc(name: string) -> bool {
+	_, found := program_of(name, true)
+	return found
+}
+
+// program_of finds a program by its name. What the path has relative to where this
+// process stands, which may be a stranger's project, counts only with `here`.
+program_of :: proc(name: string, here := false) -> (path: string, found: bool) {
 	runs :: proc(path: string) -> bool {
 		return os.is_file(path) && posix.access(strings.clone_to_cstring(path, context.temp_allocator), {.X_OK}) == .OK
 	}
 	if strings.contains_rune(name, '/') {
-		return runs(name)
+		return name, runs(name)
 	}
 	folders := os.get_env("PATH", context.temp_allocator)
 	for folder in strings.split_iterator(&folders, ":") {
-		if runs(strings.join({folder if folder != "" else ".", name}, "/", context.temp_allocator)) {
-			return true
+		path = strings.join({folder if folder != "" else ".", name}, "/", context.temp_allocator)
+		if (here || strings.has_prefix(folder, "/")) && runs(path) {
+			return path, true
 		}
 	}
-	return false
+	return "", false
 }

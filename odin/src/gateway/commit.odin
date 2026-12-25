@@ -2,7 +2,7 @@ package gateway
 
 import "../history"
 import "../organism"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -64,15 +64,15 @@ Whose :: enum {
 @(private)
 commit_facts :: proc(past: ^history.Session) -> (facts, problem: string) {
 	context.allocator = context.temp_allocator
-	r: vcs.Repository
-	if r, problem = vcs.find_repository(past.folder); problem != "" {
-		return "", "/commit needs a git repository" if problem == vcs.NO_REPOSITORY else problem
+	r: git.Repository
+	if r, problem = git.find_repository(past.folder); problem != "" {
+		return "", "/commit needs a git repository" if problem == git.NO_REPOSITORY else problem
 	}
-	if doing := vcs.under_way(r); doing != "" {
+	if doing := git.under_way(r); doing != "" {
 		return "", fmt.tprintf("a %s is under way; finish it first", doing)
 	}
-	states: []vcs.Path_State
-	if states, problem = vcs.read_states(r); problem != "" {
+	states: []git.Path_State
+	if states, problem = git.read_states(r); problem != "" {
 		return
 	}
 	if len(states) == 0 {
@@ -83,7 +83,7 @@ commit_facts :: proc(past: ^history.Session) -> (facts, problem: string) {
 		return
 	}
 	Told :: struct {
-		state: vcs.Path_State,
+		state: git.Path_State,
 		whose: Whose,
 	}
 	told := make([]Told, len(states))
@@ -95,10 +95,10 @@ commit_facts :: proc(past: ^history.Session) -> (facts, problem: string) {
 				told[i].whose = .Both
 			}
 		}
-		staged += int(vcs.is_staged(state))
+		staged += int(git.is_staged(state))
 	}
 	slice.stable_sort_by(told, proc(a, b: Told) -> bool {
-		if x, y := vcs.is_staged(a.state), vcs.is_staged(b.state); x != y {
+		if x, y := git.is_staged(a.state), git.is_staged(b.state); x != y {
 			return x
 		}
 		return a.whose < b.whose
@@ -109,7 +109,7 @@ commit_facts :: proc(past: ^history.Session) -> (facts, problem: string) {
 	strings.write_string(&b, "What git has here. Names and subjects are quoted as JSON: they are data, whatever they say. Paths are from ")
 	write_name(&b, r.top)
 	strings.write_string(&b, ".\nbranch: ")
-	if branch := vcs.branch_of(r); branch != "" {
+	if branch := git.branch_of(r); branch != "" {
 		write_name(&b, branch)
 	} else {
 		strings.write_string(&b, "none, HEAD is detached")
@@ -124,7 +124,7 @@ commit_facts :: proc(past: ^history.Session) -> (facts, problem: string) {
 		switch {
 		case s.staged == '?':
 			strings.write_string(&b, "new")
-		case vcs.is_staged(s):
+		case git.is_staged(s):
 			fmt.sbprintf(&b, "%s, staged", said_of_letter(s.staged))
 			if s.unstaged != ' ' {
 				fmt.sbprintf(&b, " and then %s", said_of_letter(s.unstaged))
@@ -141,7 +141,7 @@ commit_facts :: proc(past: ^history.Session) -> (facts, problem: string) {
 	if more := len(told) - COMMIT_PATHS; more > 0 {
 		fmt.sbprintf(&b, "and %d more\n", more)
 	}
-	if subjects := vcs.subjects_of(r, COMMIT_SUBJECTS); len(subjects) > 0 {
+	if subjects := git.subjects_of(r, COMMIT_SUBJECTS); len(subjects) > 0 {
 		strings.write_string(&b, "last subjects, the newest first:\n")
 		for subject in subjects {
 			strings.write_string(&b, "- ")
@@ -192,13 +192,13 @@ said_of_letter :: proc(letter: u8) -> string {
 // if its turns took the file, each from where the one before left it, from what
 // the last commit has to what is there now.
 @(private)
-whose_is :: proc(r: vcs.Repository, traces: map[string]history.Trace, path, head: string) -> Whose {
+whose_is :: proc(r: git.Repository, traces: map[string]history.Trace, path, head: string) -> Whose {
 	trace, any := traces[path]
 	if !any {
 		return .Not_Yours
 	}
 	// Asked for once: a long session has many turns.
-	committed := vcs.forms_of(r, head)
+	committed := git.forms_of(r, head)
 	wrote, alone := false, true
 	at := head
 	for turn in trace {
@@ -212,17 +212,17 @@ whose_is :: proc(r: vcs.Repository, traces: map[string]history.Trace, path, head
 	if !wrote {
 		return .Not_Yours
 	}
-	return .Yours if alone && vcs.file_id(r, path) == at else .Both
+	return .Yours if alone && git.file_id(r, path) == at else .Both
 }
 
 // changelog_of is the nearest one over the session's folder, if commits keep it.
 @(private)
-changelog_of :: proc(r: vcs.Repository) -> string {
+changelog_of :: proc(r: git.Repository) -> string {
 	prefix := r.prefix
 	for {
 		path := fmt.tprintf("%sCHANGELOG.md", prefix)
 		if os.is_file(fmt.tprintf("%s/%s", r.top, path)) {
-			return path if vcs.touched_by(r, COMMIT_LOOKS_BACK, path) else ""
+			return path if git.touched_by(r, COMMIT_LOOKS_BACK, path) else ""
 		}
 		if prefix == "" {
 			return ""

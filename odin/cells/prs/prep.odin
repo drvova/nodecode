@@ -9,13 +9,13 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:programs"
 import "nodecode:sys"
 
 // A pull request is prepared on a thread of its own, one at a time: its checks
 // may run longer than a command or a tool may take.
 
 GIT_LIMIT :: 5 * time.Minute
-OUTPUT_LIMIT :: 1_000_000
 
 // Whether one is being prepared. It is set and cleared under the lock.
 preparing: bool
@@ -109,9 +109,6 @@ prepared :: proc(repo: string, n: int) -> (report: string, problem: Problem) {
 // onto its base and runs the checks there.
 prep :: proc(repo: string, n: int) -> (report: string, problem: Problem) {
 	s := own.settings()
-	if _, found := program_path("git"); !found {
-		return "", "git is not on the PATH; install it"
-	}
 	key := key_of(repo, n)
 	pull := pull_at(repo, n) or_return
 	dir := fmt.tprintf("%s/clones/%s", nc.data(), repo)
@@ -162,19 +159,6 @@ ensure_clone :: proc(repo, dir: string) -> (problem: Problem) {
 	return nil
 }
 
-// Job is a program that runs to its end, its limit or the cell's.
-Job :: struct {
-	// The first word is the program's whole path.
-	argv:        []string,
-	directory:   string,
-	environment: []string,
-	limit:       time.Duration,
-	output:      [dynamic]byte,
-	code:        int,
-	// Why it did not end by itself.
-	problem:     string,
-}
-
 git :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
 	return git_in(environment(for_git = true), dir, ..words)
 }
@@ -182,89 +166,69 @@ git :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) 
 // as_person runs git as somebody would in a shell there, with their own ways to
 // sign in. It never asks.
 as_person :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
-	all, _ := os.environ(context.allocator)
-	left := make([dynamic]string)
-	append(&left, ..all)
-	append(&left, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	return git_in(left[:], dir, ..words)
+	return git_in({"GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, dir, ..words)
 }
 
 @(private = "file")
 git_in :: proc(environment: []string, dir: string, words: ..string) -> (output: string, problem: Problem) {
-	path, found := program_path("git")
+	path, found := sys.program_of("git")
 	if !found {
-		return "", "git is not on the PATH; install it"
+		return "", "git is not installed"
 	}
-	job := Job{directory = dir, limit = GIT_LIMIT, environment = environment}
 	argv := make([dynamic]string)
 	append(&argv, path)
 	append(&argv, ..words)
-	job.argv = argv[:]
-	perform(&job)
-	output = string(job.output[:])
-	if job.problem != "" || job.code != 0 {
-		return output, fmt.tprintf("git %s: %s: %s", strings.join(words, " "), job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), strings.trim_space(cell.clip(output, 2000, "")))
+	r := programs.run({argv = argv[:], directory = dir, environment = environment, timeout = GIT_LIMIT, cancel = cell.off(), whole = true})
+	if why := programs.trouble(r); why != "" || r.exit_code != 0 {
+		return r.output, fmt.tprintf("git %s: %s: %s", strings.join(words, " "), why if why != "" else fmt.tprintf("exit %d", r.exit_code), strings.trim_space(cell.clip(r.output, 2000, "")))
 	}
-	return
+	return r.output, nil
 }
 
 // checked runs one check, and answers a line that it passed, or that it failed
 // and how its output ended.
 checked :: proc(dir, command: string, limit: time.Duration) -> string {
-	path, found := program_path("sh")
+	path, found := sys.program_of("sh")
 	if !found {
 		return fmt.tprintf("FAIL  %s (there is no sh to run it; install Git, which brings one)", command)
 	}
-	job := Job{argv = {path, "-c", command}, directory = dir, limit = limit, environment = environment()}
 	began := time.tick_now()
-	perform(&job)
+	r := programs.run({argv = {path, "-c", command}, directory = dir, environment = environment(), timeout = limit, cancel = cell.off(), whole = true})
 	took := fmt.tprintf("%.0f s", time.duration_seconds(time.tick_since(began)))
-	if job.problem == "" && job.code == 0 {
+	why := programs.trouble(r)
+	if why == "" && r.exit_code == 0 {
 		return fmt.tprintf("pass  %s (%s)", command, took)
 	}
 	b := strings.builder_make()
-	fmt.sbprintf(&b, "FAIL  %s (%s, %s)", command, job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), took)
-	lines := strings.split_lines(strings.trim_space(string(job.output[:])))
+	fmt.sbprintf(&b, "FAIL  %s (%s, %s)", command, why if why != "" else fmt.tprintf("exit %d", r.exit_code), took)
+	lines := strings.split_lines(strings.trim_space(r.output))
 	for line in lines[max(0, len(lines) - 20):] {
 		fmt.sbprintf(&b, "\n      %s", cell.clip(strings.trim_right(line, "\r"), 500, ""))
 	}
 	return strings.to_string(b)
 }
 
-// environment is this process's without the token, which a stranger's code is not
+// environment takes the token from this process's, which a stranger's code is not
 // to find. git gets it as a header that no command line shows, for the one host.
 environment :: proc(for_git := false) -> []string {
 	s := own.settings()
 	token := s.token.? or_else ""
 	all, _ := os.environ(context.allocator)
-	left := make([dynamic]string)
+	changes := make([dynamic]string)
 	for each in all {
-		if token == "" || !strings.contains(each, token) {
-			append(&left, each)
+		if token != "" && strings.contains(each, token) {
+			append(&changes, each[:strings.index_byte(each, '=')])
 		}
 	}
 	if !for_git {
-		return left[:]
+		return changes[:]
 	}
 	// Looking at the person's own checkout writes nothing there.
-	append(&left, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	append(&changes, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	host := strings.trim_right(s.clones_from, "/")
 	if token != "" && strings.has_prefix(host, "http") {
 		login := fmt.tprintf("x-access-token:%s", token)
-		append(&left, "GIT_CONFIG_COUNT=1", fmt.tprintf("GIT_CONFIG_KEY_0=http.%s/.extraheader", host), fmt.tprintf("GIT_CONFIG_VALUE_0=AUTHORIZATION: basic %s", base64.encode(transmute([]byte)login)))
+		append(&changes, "GIT_CONFIG_COUNT=1", fmt.tprintf("GIT_CONFIG_KEY_0=http.%s/.extraheader", host), fmt.tprintf("GIT_CONFIG_VALUE_0=AUTHORIZATION: basic %s", base64.encode(transmute([]byte)login)))
 	}
-	return left[:]
-}
-
-// overdue is why a job must end now, if it must.
-overdue :: proc(job: ^Job, began: time.Tick) -> string {
-	switch {
-	case cell.ending():
-		return "the cell was turned off"
-	case time.tick_since(began) > job.limit:
-		return "timed out"
-	case len(job.output) > OUTPUT_LIMIT:
-		return "it printed over a megabyte"
-	}
-	return ""
+	return changes[:]
 }

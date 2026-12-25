@@ -135,12 +135,8 @@ save_admissions :: proc() -> (problem: Problem) {
 		}
 	}
 	strings.write_string(&b, "}\n")
-	new := fmt.tprintf("%s.new", path)
-	if err := os.write_entire_file(new, strings.to_string(b)); err != nil {
-		return fmt.tprintf("%s cannot be written: %v", new, err)
-	}
-	if err := files.replace(new, path); err != nil {
-		return fmt.tprintf("%s cannot be replaced: %v", path, err)
+	if why := files.write(path, strings.to_string(b)); why != "" {
+		return why
 	}
 	return nil
 }

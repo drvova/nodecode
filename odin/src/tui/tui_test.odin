@@ -2,7 +2,7 @@ package tui
 
 import "../client"
 import "../organism"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "core:encoding/base64"
@@ -914,7 +914,7 @@ what_git_has_is_read_beside_and_read_again :: proc(t: ^testing.T) {
 		argv := make([dynamic]string)
 		append(&argv, "git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
 		append(&argv, ..args)
-		r := proc_run.run({argv = argv[:]})
+		r := programs.run({argv = argv[:]})
 		assert(r.exit_code == 0, r.output)
 	}
 	settled :: proc(t: ^testing.T, app: ^App, loc := #caller_location) -> string {

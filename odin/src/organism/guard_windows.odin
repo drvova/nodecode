@@ -1,6 +1,6 @@
 package organism
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "base:runtime"
 import "core:fmt"
@@ -219,7 +219,7 @@ trial :: proc(path: string) -> (problem: string) {
 	if err != nil {
 		return "the module could not be tried: this program's own file was not found"
 	}
-	r := proc_run.run({argv = {program, TRIAL, path}, timeout = TRIAL_SECONDS * time.Second}, context.temp_allocator)
+	r := programs.run({argv = {program, TRIAL, path}, timeout = TRIAL_SECONDS * time.Second}, context.temp_allocator)
 	how: string
 	switch {
 	case r.ending == .Timed_Out:

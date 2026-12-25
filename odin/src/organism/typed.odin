@@ -1,6 +1,6 @@
 package organism
 
-import "../proc_run"
+import "../programs"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -115,7 +115,7 @@ documented :: proc(o: ^Organism, c: ^Cell, digest: string) -> (data: []byte, pro
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, o.compiler, "doc", c.folder, "-doc-format", "-terse-errors", fmt.tprintf("-out:%s", beside))
 	append(&argv, ..seen_by_cells(o))
-	ran := proc_run.run({argv = argv[:], timeout = COMPILE_LIMIT}, context.temp_allocator)
+	ran := programs.run({argv = argv[:], timeout = COMPILE_LIMIT}, context.temp_allocator)
 	if data, err = os.read_entire_file(beside, context.allocator); err != nil {
 		return nil, told_by_compiler(ran, {o.cells_folder})
 	}
@@ -654,9 +654,10 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 		return fmt.aprintf("%s: %q cannot name an action: one word", at, act.action)
 	}
 	lists := doc.from_array(r.h, r.types[e.type].types)
-	gives := doc.from_array(r.h, r.types[lists[1]].entities)
-	if len(gives) != 1 || !slice.contains([]string{"Answer", "string"}, doc.from_string(r.h, r.types[r.entities[gives[0]].type].name)) {
-		return fmt.aprintf("%s: %s must answer with one cell.Answer, or a string", at, act.name)
+	given := doc.from_array(r.h, r.types[lists[1]].entities)
+	gives := doc.from_string(r.h, r.types[r.entities[given[0]].type].name) if len(given) == 1 else ""
+	if gives != "Answer" && gives != "string" && !(gives == "Reply" && act.tool == "") {
+		return fmt.aprintf("%s: %s must answer with one cell.Answer, or a string%s", at, act.name, "; a cell.Reply only as a command that is no tool" if gives == "Reply" else "")
 	}
 	params := doc.from_array(r.h, r.types[lists[0]].entities)
 	takes := make([]Taken, len(params))

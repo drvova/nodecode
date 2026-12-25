@@ -9,7 +9,7 @@ import "../gateway"
 import "../history"
 import "../home"
 import "../organism"
-import "../proc_run"
+import "../programs"
 import "../profiles"
 import "../release"
 import "../service"
@@ -357,7 +357,7 @@ web_page :: proc(link: ^client.Link, folder, verb: string, print: bool) -> ! {
 	fmt.println(address if print else plain(wire.str(said, "text")))
 	if opener := sys.browser(address); !print && opener != nil {
 		nowhere := sys.nowhere()
-		proc_run.detach(opener, folder, nowhere, nowhere, nowhere)
+		programs.detach(opener, folder, nowhere, nowhere, nowhere)
 		sys.close(nowhere)
 	}
 	if print || !(wire.at(said, "while_used").(bool) or_else false) {
@@ -553,7 +553,7 @@ doctor :: proc(h: home.Home, problem: string) -> bool {
 	say(&healthy, problem == "", "home", problem if problem != "" else h.root)
 	at, settled := release.state(h)
 	say(&healthy, settled, "release", at)
-	git := proc_run.run({argv = {"git", "--version"}, timeout = 10 * time.Second})
+	git := programs.run({argv = {"git", "--version"}, timeout = 10 * time.Second})
 	say(&healthy, git.exit_code == 0, "git", strings.trim_space(git.output) if git.exit_code == 0 else "not found: the layer would have no history")
 	if problem != "" {
 		return false

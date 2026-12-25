@@ -12,6 +12,7 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:files"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -129,7 +130,7 @@ read_store :: proc() -> (store: map[string]Kept, problem: Maybe(string)) {
 @(private = "file")
 write_store :: proc(store: map[string]Kept) -> (problem: Maybe(string)) {
 	data, err := json.marshal(store, allocator = context.temp_allocator)
-	if err == nil && write_private(store_file(), string(data)) == nil {
+	if err == nil && files.write(store_file(), string(data)) == "" {
 		return nil
 	}
 	return fmt.tprintf("%s cannot be written", store_file())

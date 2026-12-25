@@ -1,4 +1,4 @@
-package proc_run
+package programs
 
 import "../sys"
 import "core:c"
@@ -12,10 +12,7 @@ Child :: posix.pid_t
 // open starts a child to talk with, in a process group of its own. What it says
 // on standard error goes to a file.
 open :: proc(argv: []string, directory: string, errors: sys.FD) -> (p: Peer, ok: bool) {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for arg, i in argv {
-		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
-	}
+	words := words_of(argv)
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
 	theirs, to := sys.pipe() or_return
 	from, their_out, piped := sys.pipe()
@@ -26,7 +23,7 @@ open :: proc(argv: []string, directory: string, errors: sys.FD) -> (p: Peer, ok:
 	}
 	pid := posix.fork()
 	if pid == 0 {
-		become(raw_data(words), folder, true, theirs, their_out, errors)
+		become(words, nil, folder, true, theirs, their_out, errors)
 	}
 	sys.close(theirs)
 	sys.close(their_out)

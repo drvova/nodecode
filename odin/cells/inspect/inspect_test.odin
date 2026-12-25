@@ -35,7 +35,7 @@ put :: proc(folder, name, text: string) {
 
 @(private)
 run_in :: proc(t: ^testing.T, root: string, words: ..string) {
-	said, code, problem := git(root, ..words)
+	said, code, problem := asked(root, ..words)
 	testing.expectf(t, code == 0 && problem == "", "%v: %d %s %s", words, code, problem, said)
 }
 

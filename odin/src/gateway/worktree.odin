@@ -2,7 +2,7 @@ package gateway
 
 import "../history"
 import "../sys"
-import "../vcs"
+import "../git"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
@@ -40,35 +40,35 @@ worktree :: proc(live: ^Live, args: string) -> Answer {
 @(private)
 go_apart :: proc(live: ^Live, named: string) -> (said, session, problem: string) {
 	g := live.g
-	r: vcs.Repository
-	if r, problem = vcs.repository(live.past.folder); problem != "" {
+	r: git.Repository
+	if r, problem = git.repository(live.past.folder); problem != "" {
 		return
 	}
 	// In a bisect nothing is half done, and there it is of use.
-	if doing := vcs.under_way(r); doing != "" && doing != "bisect" {
+	if doing := git.under_way(r); doing != "" && doing != "bisect" {
 		return "", "", fmt.tprintf("a %s is under way here: finish it or call it off first", doing)
 	}
 	title := history.title(live.past)
-	branch := named if named != "" else fmt.tprintf("nodecode/%s", vcs.slug_of(title))
-	if problem = vcs.unfit_branch(r, branch); problem != "" {
+	branch := named if named != "" else fmt.tprintf("nodecode/%s", git.slug_of(title))
+	if problem = git.unfit_branch(r, branch); problem != "" {
 		return
 	}
 	tree: string
-	if tree, problem = vcs.files_now(r); problem != "" {
+	if tree, problem = git.files_now(r); problem != "" {
 		return
 	}
 	brought: []string
-	if brought, problem = vcs.changed(r, r.head, tree); problem != "" {
+	if brought, problem = git.changed(r, r.head, tree); problem != "" {
 		return
 	}
-	name := vcs.folder_named(fmt.tprintf("%s-%s", repository_name(r), strings.trim_prefix(branch, "nodecode/")))
-	path := vcs.free_folder(worktrees_of(g), name)
-	if problem = vcs.put_worktree(r, path, branch, tree); problem != "" {
+	name := git.folder_named(fmt.tprintf("%s-%s", repository_name(r), strings.trim_prefix(branch, "nodecode/")))
+	path := git.free_folder(worktrees_of(g), name)
+	if problem = git.put_worktree(r, path, branch, tree); problem != "" {
 		return "", "", fmt.tprintf("no worktree was made: %s", problem)
 	}
 	folder := strings.trim_right(fmt.tprintf("%s/%s", path, r.prefix), "/")
 	if session, problem = session_in(live, folder, branch, title); problem != "" {
-		vcs.undo_worktree(r, path, branch)
+		git.undo_worktree(r, path, branch)
 		return "", "", problem
 	}
 
@@ -77,10 +77,10 @@ go_apart :: proc(live: ^Live, named: string) -> (said, session, problem: string)
 	if len(brought) > 0 {
 		fmt.sbprintf(&b, ", with %d uncommitted file%s", len(brought), "" if len(brought) == 1 else "s")
 	}
-	if left := vcs.ignored(r); len(left) > 0 {
+	if left := git.ignored(r); len(left) > 0 {
 		fmt.sbprintf(&b, ". Ignored files such as %s stayed behind", strings.join(left[:min(len(left), 2)], " and "))
 	}
-	if vcs.has_submodules(r) {
+	if git.has_submodules(r) {
 		strings.write_string(&b, ". Its submodules are empty: git submodule update --init fills them")
 	}
 	return strings.to_string(b), session, ""
@@ -118,7 +118,7 @@ session_in :: proc(live: ^Live, folder, branch, title: string) -> (id, problem: 
 }
 
 @(private)
-repository_name :: proc(r: vcs.Repository) -> string {
+repository_name :: proc(r: git.Repository) -> string {
 	first := r.worktrees[0].path if len(r.worktrees) > 0 else r.top
 	return strings.trim_suffix(first[strings.last_index_byte(first, '/') + 1:], ".git")
 }
@@ -131,11 +131,11 @@ from_own_home :: proc(path: string) -> string {
 
 // own_worktrees is those nodecode made for the repository a session is in.
 @(private)
-own_worktrees :: proc(live: ^Live) -> (r: vcs.Repository, own: []vcs.Worktree, problem: string) {
-	if r, problem = vcs.repository(live.past.folder); problem != "" {
+own_worktrees :: proc(live: ^Live) -> (r: git.Repository, own: []git.Worktree, problem: string) {
+	if r, problem = git.repository(live.past.folder); problem != "" {
 		return
 	}
-	found := make([dynamic]vcs.Worktree)
+	found := make([dynamic]git.Worktree)
 	root, _ := sys.real_path(worktrees_of(live.g))
 	for each in r.worktrees {
 		if root != "" && strings.has_prefix(each.path, fmt.tprintf("%s/", root)) && !strings.has_prefix(each.path, fmt.tprintf("%s/forks/", root)) {
@@ -146,7 +146,7 @@ own_worktrees :: proc(live: ^Live) -> (r: vcs.Repository, own: []vcs.Worktree, p
 }
 
 @(private)
-folder_name :: proc(w: vcs.Worktree) -> string {
+folder_name :: proc(w: git.Worktree) -> string {
 	return w.path[strings.last_index_byte(w.path, '/') + 1:]
 }
 
@@ -162,12 +162,12 @@ worktrees_text :: proc(live: ^Live) -> string {
 	b := strings.builder_make()
 	for w, i in own {
 		fmt.sbprintf(&b, "%s%s  %s  ", "\n" if i > 0 else "", folder_name(w), w.branch if w.branch != "" else "on no branch")
-		if count, why := vcs.unsaved(w.path); why != "" {
+		if count, why := git.unsaved(w.path); why != "" {
 			strings.write_string(&b, why)
 		} else {
 			fmt.sbprintf(&b, "%d not committed" if count > 0 else "all committed", ..([]any{count})[:int(count > 0)])
 		}
-		if count, _ := vcs.ahead(r, w); count > 0 {
+		if count, _ := git.ahead(r, w); count > 0 {
 			fmt.sbprintf(&b, ", %d commit%s ahead", count, "" if count == 1 else "s")
 		}
 	}
@@ -190,12 +190,12 @@ remove_worktree :: proc(live: ^Live, name: string) -> string {
 		if works_in(live.g, w.path) {
 			return fmt.tprintf("a session is open in %s: leave it and let its turn end first", folder_name(w))
 		}
-		if count, why := vcs.unsaved(w.path); why != "" {
+		if count, why := git.unsaved(w.path); why != "" {
 			return why
 		} else if count > 0 {
 			return fmt.tprintf("%s has %d file%s that %s not committed: commit them there, or take them back", folder_name(w), count, "" if count == 1 else "s", "is" if count == 1 else "are")
 		}
-		kept, why := vcs.take_away(r, w)
+		kept, why := git.take_away(r, w)
 		switch {
 		case why != "":
 			return why

@@ -3,6 +3,7 @@ package inspect
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "nodecode:programs"
 
 // More than this is no reading but a skimming.
 MOST_FILES, MOST_BYTES :: 200, 400_000
@@ -27,7 +28,7 @@ NOT_COMMITTED :: "what is not committed"
 NO_REPOSITORY :: "this folder is in no git repository"
 
 root_of :: proc(folder: string) -> (root: string, problem: Problem) {
-	said, code, wrong := git(folder, "rev-parse", "--show-toplevel")
+	said, code, wrong := asked(folder, "rev-parse", "--show-toplevel")
 	if wrong != "" {
 		return "", wrong
 	}
@@ -169,9 +170,9 @@ change_between :: proc(root, before, after, path, name: string) -> (c: Change, p
 	if path != "" {
 		append(&words, path)
 	}
-	said, code, wrong := git(root, ..words[:])
+	said, code, wrong := asked(root, ..words[:])
 	switch {
-	case wrong == PRINTED_TOO_MUCH:
+	case wrong == programs.TOO_MUCH:
 		return {}, too_much("over a megabyte")
 	case wrong != "":
 		return {}, wrong
@@ -245,7 +246,7 @@ file_of :: proc(diff: string) -> (f: File) {
 // told of and not followed.
 @(private = "file")
 add_unknown :: proc(root, path: string, files: ^[dynamic]File) -> (size: int, problem: Problem) {
-	said, code, wrong := git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", path if path != "" else ".")
+	said, code, wrong := asked(root, "ls-files", "--others", "--exclude-standard", "-z", "--", path if path != "" else ".")
 	if wrong != "" || code != 0 {
 		return 0, (wrong if wrong != "" else fmt.tprintf("git cannot list the new files: %s", brief(said, 300)))
 	}

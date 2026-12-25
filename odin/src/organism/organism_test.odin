@@ -1,6 +1,6 @@
 package organism
 
-import "../vcs"
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -67,7 +67,7 @@ a_definition_is_kept_redefined_and_forgotten :: proc(t: ^testing.T) {
 	said, ok = forget(b.seat, "quad")
 	testing.expect(t, ok, said)
 	testing.expect_value(t, len(definitions(b.o)), 1)
-	log, _ := vcs.git(b.o.layer, "log", "--format=%s")
+	log, _ := git.run(b.o.layer, "log", "--format=%s")
 	testing.expect_value(t, log, "forget quad\nkeep twice\nkeep twice, quad")
 }
 

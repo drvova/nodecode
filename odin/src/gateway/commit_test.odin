@@ -1,10 +1,10 @@
 package gateway
 
 import "../history"
-import "../proc_run"
+import "../programs"
 import "../store"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -18,11 +18,11 @@ Work :: struct {
 }
 
 @(private = "file")
-git :: proc(w: Work, args: ..string, fails := false, loc := #caller_location) -> string {
+in_git :: proc(w: Work, args: ..string, fails := false, loc := #caller_location) -> string {
 	argv := make([dynamic]string)
 	append(&argv, "git", "-C", w.top, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main")
 	append(&argv, ..args)
-	r := proc_run.run({argv = argv[:], environment = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG_NOSYSTEM=1", "GIT_EDITOR=true"}})
+	r := programs.run({argv = argv[:], environment = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG_NOSYSTEM=1", "GIT_EDITOR=true"}})
 	assert((r.exit_code != 0) == fails, r.output, loc)
 	return r.output
 }
@@ -47,7 +47,7 @@ GONE :: "\x00"
 @(private = "file")
 turned :: proc(t: ^testing.T, w: Work, edits: ..Edit, loc := #caller_location) {
 	id :: proc(text: string) -> string {
-		return vcs.blob_id(text) if text != GONE else ""
+		return git.blob_id(text) if text != GONE else ""
 	}
 	steps, beside := strings.builder_make(), strings.builder_make()
 	for edit in edits {
@@ -83,13 +83,13 @@ work :: proc(t: ^testing.T, files: ..[2]string) -> (w: Work) {
 	root, _ = sys.real_path(root)
 	w.top = fmt.tprintf("%s/work", root)
 	os.make_directory(w.top)
-	git(w, "init", "-q")
+	in_git(w, "init", "-q")
 	for file in files {
 		put(w, file[0], file[1])
 	}
 	if len(files) > 0 {
-		git(w, "add", "-A")
-		git(w, "commit", "-qm", "Begin")
+		in_git(w, "add", "-A")
+		in_git(w, "commit", "-qm", "Begin")
 	}
 	log, problem := store.open("")
 	testing.expect_value(t, problem, "")
@@ -120,8 +120,8 @@ what_is_to_be_committed_is_told_with_whose_it_is :: proc(t: ^testing.T) {
 	defer done(w)
 	put(w, "dirty", "the person's\n")
 	turned(t, w, {"mine", "1\n", "2\n", false}, {"mixed", "1\n", "2\n", false}, {"new one", GONE, "n\n", false}, {"committed", "1\n", "2\n", false}, {"formatted", "1\n", "2\n", false}, {"formatted", "1\n", "3\n", true}, {"dirty", "the person's\n", "and mine\n", false}, {"later", "1\n", "2\n", false})
-	git(w, "commit", "-qm", "Second", "committed")
-	git(w, "commit", "-qm", "Third", "later")
+	in_git(w, "commit", "-qm", "Second", "committed")
+	in_git(w, "commit", "-qm", "Third", "later")
 	put(w, "later", "the person's\n")
 	put(w, "mixed", "the person's\n")
 	turned(t, w, {fmt.tprintf("%s/mine", w.top), "2\n", "3\n", false}, {"gone", "1\n", GONE, true}, {"committed", "2\n", "3\n", false}, {"mixed", "the person's\n", "4\n", false})
@@ -156,8 +156,8 @@ what_is_to_be_committed_is_told_with_whose_it_is :: proc(t: ^testing.T) {
 	testing.expect_value(t, facts_in("<harness kind=\"notices\">\nx</harness>"), "")
 
 	// From a folder in it, with some of it staged. The change there is told too.
-	git(w, "mv", "old", "renamed")
-	git(w, "add", "theirs")
+	in_git(w, "mv", "old", "renamed")
+	in_git(w, "add", "theirs")
 	put(w, "theirs", "3\n")
 	w.past.folder = fmt.tprintf("%s/sub", w.top)
 	facts, _ = commit_facts(w.past)
@@ -170,7 +170,7 @@ line_ends_that_git_changes_make_a_file_nobody_elses :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	w := work(t, {"a", "1\n2\n"})
 	defer done(w)
-	git(w, "config", "core.autocrlf", "true")
+	in_git(w, "config", "core.autocrlf", "true")
 	turned(t, w, {"a", "1\r\n2\r\n", "1\r\n3\r\n", false})
 	testing.expect_value(t, paths_told(t, w), "- \"a\": changed, yours\n")
 }
@@ -200,20 +200,20 @@ there_is_a_sentence_where_nothing_can_be_committed :: proc(t: ^testing.T) {
 		testing.expect_value(t, facts, "", loc)
 	}
 	refused(t, w, "nothing is changed, so there is nothing to commit")
-	git(w, "checkout", "-qb", "side")
+	in_git(w, "checkout", "-qb", "side")
 	put(w, "a", "side\n")
-	git(w, "commit", "-qam", "side")
-	git(w, "checkout", "-q", "main")
+	in_git(w, "commit", "-qam", "side")
+	in_git(w, "checkout", "-q", "main")
 	put(w, "a", "main\n")
-	git(w, "commit", "-qam", "main")
+	in_git(w, "commit", "-qam", "main")
 	for doing in ([][2]string{{"merge", "side"}, {"rebase", "side"}, {"cherry-pick", "side"}, {"revert", "HEAD~1"}}) {
-		git(w, doing[0], doing[1], fails = true)
+		in_git(w, doing[0], doing[1], fails = true)
 		refused(t, w, fmt.tprintf("a %s is under way; finish it first", doing[0]))
-		git(w, doing[0], "--abort")
+		in_git(w, doing[0], "--abort")
 	}
-	git(w, "bisect", "start")
+	in_git(w, "bisect", "start")
 	refused(t, w, "a bisect is under way; finish it first")
-	git(w, "bisect", "reset")
+	in_git(w, "bisect", "reset")
 	w.past.folder = w.top[:len(w.top) - len("/work")]
 	refused(t, w, "/commit needs a git repository")
 

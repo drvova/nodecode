@@ -8,6 +8,7 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:files"
 import "nodecode:nc"
 import "nodecode:sys"
 import "nodecode:wire"
@@ -565,7 +566,7 @@ save_greens :: proc() {
 	}
 	strings.write_byte(&b, '}')
 	// Without it a restart ends one without a word.
-	_ = os.write_entire_file(greens_file(), strings.to_string(b))
+	files.write(greens_file(), strings.to_string(b))
 }
 
 load_greens :: proc() {

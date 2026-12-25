@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
+import "nodecode:files"
 import "nodecode:wire"
 
 // Entries come from three places, and one of an earlier place hides those of the
@@ -201,9 +202,8 @@ read_kept :: proc(what: string) -> wire.Value {
 
 @(private)
 write_kept :: proc(what: string, value: wire.Value) -> (problem: Maybe(string)) {
-	path := fmt.tprintf("%s/%s.json", folder, what)
-	if err := write_private(path, text_of(value)); err != nil {
-		return fmt.tprintf("%s cannot be written: %v", path, err)
+	if why := files.write(fmt.tprintf("%s/%s.json", folder, what), text_of(value)); why != "" {
+		return why
 	}
 	return nil
 }

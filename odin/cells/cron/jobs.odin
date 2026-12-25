@@ -163,20 +163,14 @@ take_book :: proc(text: []byte) -> bool {
 // store writes the book and takes it anew, which ends every pointer into it. When it
 // cannot be written, what was changed since is undone. The caller holds the lock.
 store :: proc() -> (problem: string) {
-	path := book_path()
 	text, err := json.marshal(book, {pretty = true, use_enum_names = true}, context.temp_allocator)
 	if err != nil {
 		return fmt.tprintf("the jobs cannot be written: %v", err)
 	}
-	passing := fmt.tprintf("%s.new", path)
-	failed := os.write_entire_file(passing, text)
-	if failed == nil {
-		failed = files.replace(passing, path)
-	}
-	if failed != nil {
+	if problem = files.write(book_path(), string(text)); problem != "" {
 		book, loaded = {}, false
 		open_book()
-		return fmt.tprintf("%s cannot be written: %v", path, failed)
+		return
 	}
 	take_book(text)
 	return ""

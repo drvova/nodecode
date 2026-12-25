@@ -1,6 +1,7 @@
-package vcs
+package git
 
-import "../proc_run"
+import "../programs"
+import "../sys"
 import "core:crypto/hash"
 import "core:fmt"
 import "core:os"
@@ -43,7 +44,7 @@ Repository :: struct {
 find_repository :: proc(folder: string, cancel: ^bool = nil) -> (r: Repository, problem: string) {
 	r.cancel, r.top = cancel, folder
 	said := look(r, {"rev-parse", "--show-toplevel", "--absolute-git-dir", "--show-prefix"}, errors = true)
-	if said.ending == .Not_Started || said.ending == .Exited && said.exit_code == 127 {
+	if said.ending == .Not_Started {
 		return r, "git is not installed"
 	}
 	if said.ending != .Exited || said.exit_code != 0 {
@@ -64,26 +65,33 @@ find_repository :: proc(folder: string, cancel: ^bool = nil) -> (r: Repository, 
 
 NO_REPOSITORY :: "there is no git repository"
 
-// look runs a git that only reads.
-@(private)
-look :: proc(r: Repository, args: []string, limit := LIST_LIMIT, errors := false) -> proc_run.Result {
+// look runs a git that only reads, in r.top, which is all of r that it needs. errors
+// has what git says of a failure in the output.
+look :: proc(r: Repository, args: []string, limit := LIST_LIMIT, errors := false, timeout := GIT_LIMIT) -> programs.Result {
+	program, found := sys.program_of("git")
+	if !found {
+		return {ending = .Not_Started, exit_code = -1}
+	}
 	argv := make([dynamic]string, context.temp_allocator)
-	append(&argv, "git", "--no-pager", "--literal-pathspecs", "-C", r.top, "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", "-c", "core.fsmonitor=", "-c", "core.quotepath=false", "-c", "core.splitIndex=false", "-c", "core.bigFileThreshold=1m", "-c", "diff.suppressBlankEmpty=false")
+	append(&argv, program, "--no-pager", "-C", r.top, "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", "-c", "core.fsmonitor=", "-c", "core.quotepath=false", "-c", "core.splitIndex=false", "-c", "core.bigFileThreshold=1m", "-c", "diff.suppressBlankEmpty=false")
+	if args[0] != "check-ignore" {
+		// That one has no such paths, and refuses to be told.
+		append(&argv, "--literal-pathspecs")
+	}
 	append(&argv, ..args)
 	environment := make([dynamic]string, context.temp_allocator)
 	append(&environment, "GIT_DIR", "GIT_WORK_TREE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_LITERAL_PATHSPECS", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	append(&environment, "GIT_INDEX_FILE" if r.index == "" else fmt.tprintf("GIT_INDEX_FILE=%s", r.index))
-	return proc_run.run({argv = argv[:], environment = environment[:], timeout = GIT_LIMIT, cancel = r.cancel, stdout_only = !errors, limit = limit})
+	return programs.run({argv = argv[:], environment = environment[:], timeout = timeout, cancel = r.cancel, stdout_only = !errors, limit = limit})
 }
 
 // line_from is what git answers in one line, or nothing.
-@(private)
 line_from :: proc(r: Repository, args: ..string) -> string {
 	said := look(r, args)
 	return strings.trim_space(said.output) if said.ending == .Exited && said.exit_code == 0 else ""
 }
 
-@(private)
+// commit_of is the commit that a name stands for, or nothing.
 commit_of :: proc(r: Repository, name: string) -> string {
 	return line_from(r, "rev-parse", "--verify", "-q", "--end-of-options", fmt.tprintf("%s^{{commit}}", name))
 }
@@ -314,7 +322,7 @@ read_changes :: proc(r: Repository, c: Comparison) -> (files: []Changed_File, mo
 }
 
 @(private)
-why_not :: proc(said: proc_run.Result) -> string {
+why_not :: proc(said: programs.Result) -> string {
 	#partial switch said.ending {
 	case .Exited:
 		return "" if said.exit_code == 0 else "git cannot read the changes"

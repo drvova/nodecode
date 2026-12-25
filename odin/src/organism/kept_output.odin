@@ -1,6 +1,6 @@
 package organism
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -44,7 +44,7 @@ keep_output :: proc(e: ^Eval, text: string) -> (path: string) {
 // much, and out of both ends of it, where one may be cut in two. It is false when
 // the file could not be read or written again, and is then gone.
 @(private)
-hide_spilled :: proc(path: string, r: ^proc_run.Result) -> (kept: bool) {
+hide_spilled :: proc(path: string, r: ^programs.Result) -> (kept: bool) {
 	data, unread := os.read_entire_file(path, context.allocator)
 	defer delete(data)
 	if unread != nil {
@@ -62,8 +62,8 @@ hide_spilled :: proc(path: string, r: ^proc_run.Result) -> (kept: bool) {
 	}
 	delete(r.output)
 	delete(r.tail)
-	r.output = strings.clone(safe[:boundary(safe, min(proc_run.SPILL_ENDS, len(safe)))])
-	from := boundary(safe, max(len(safe) - proc_run.SPILL_ENDS, len(r.output)))
+	r.output = strings.clone(safe[:boundary(safe, min(programs.SPILL_ENDS, len(safe)))])
+	from := boundary(safe, max(len(safe) - programs.SPILL_ENDS, len(r.output)))
 	r.tail = strings.clone(safe[from:])
 	r.cut = from - len(r.output)
 	return unwritten == nil

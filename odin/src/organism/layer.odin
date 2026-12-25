@@ -1,7 +1,7 @@
 package organism
 
-import "../../sdk/files"
-import "../proc_run"
+import "../files"
+import "../programs"
 import "../sys"
 import "core:crypto/hash"
 import "core:encoding/hex"
@@ -288,7 +288,7 @@ build :: proc(o: ^Organism, work, library: string, forms: string = LAYER_FORMS, 
 	append(&argv, ..checks)
 	append(&argv, fmt.tprintf("-out:%s", library))
 	append(&argv, ..seen_by_cells(o))
-	r := proc_run.run({argv = argv[:], timeout = COMPILE_LIMIT, cancel = cancel}, context.temp_allocator)
+	r := programs.run({argv = argv[:], timeout = COMPILE_LIMIT, cancel = cancel}, context.temp_allocator)
 	when ODIN_OS == .Windows {
 		// The linker leaves these beside a library, for programs linked to it.
 		for suffix in ([]string{".lib", ".exp"}) {
@@ -320,7 +320,7 @@ seen_by_cells :: proc(o: ^Organism) -> []string {
 
 // told_by_compiler is what it said of what it did not build, with paths from the folders.
 @(private)
-told_by_compiler :: proc(r: proc_run.Result, folders: []string) -> string {
+told_by_compiler :: proc(r: programs.Result, folders: []string) -> string {
 	if r.ending == .Cancelled {
 		return strings.clone(STOPPED_EARLY)
 	}
@@ -390,22 +390,7 @@ layer_key :: proc(o: ^Organism, files: []Definition) -> string {
 
 @(private)
 write_atomically :: proc(path, text: string) -> (problem: string) {
-	// Beside the target, because a rename does not cross file systems.
-	@(static)
-	count: int
-	beside := fmt.tprintf("%s.%d-%d.tmp", path, os.get_pid(), sync.atomic_add(&count, 1))
-	mode := os.Permissions_Read_All + {.Write_User}
-	if info, err := os.stat(path, context.temp_allocator); err == nil {
-		mode = info.mode
-	}
-	if err := os.write_entire_file(beside, text, mode); err != nil {
-		return fmt.aprintf("%s cannot be written: %v", path, err)
-	}
-	if err := files.replace(beside, path); err != nil {
-		os.remove(beside)
-		return fmt.aprintf("%s cannot be written: %v", path, err)
-	}
-	return ""
+	return files.write(path, text, shared = true)
 }
 
 // place gives a file its name, which is that of its contents or of what it is

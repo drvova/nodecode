@@ -165,12 +165,7 @@ save :: proc(g: ^Goal) -> (problem: string) {
 	if refused != nil {
 		return fmt.tprintf("the goal cannot be written: %v", refused)
 	}
-	path := path_of(g.id)
-	err := os.write_entire_file(fmt.tprintf("%s.new", path), data)
-	if err == nil {
-		err = files.replace(fmt.tprintf("%s.new", path), path)
-	}
-	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
+	return files.write(path_of(g.id), string(data))
 }
 
 count :: proc() {

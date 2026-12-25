@@ -1,4 +1,4 @@
-package proc_run
+package programs
 
 import "../sys"
 import "core:fmt"
@@ -21,9 +21,38 @@ output_and_status_come_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.exit_code, 3)
 	testing.expect_value(t, r.ending, Ending.Exited)
 	testing.expect_value(t, run({argv = {"no-such-program-here"}}, context.temp_allocator).exit_code, 127)
-	testing.expect_value(t, run({argv = {"ls", "proc_run.odin"}, directory = #directory}, context.temp_allocator).output, "proc_run.odin\n")
+	testing.expect_value(t, run({argv = {"ls", "programs.odin"}, directory = #directory}, context.temp_allocator).output, "programs.odin\n")
 	testing.expect_value(t, run({argv = {"ls"}, directory = "/no/such/folder"}, context.temp_allocator).exit_code, 126)
 	testing.expect_value(t, run({argv = {"sh", "-c", `echo "$NC_ONE" "${NC_TWO-gone}"`}, environment = {"NC_ONE=a \"b\" c\\", "NC_TWO"}}, context.temp_allocator).output, "a \"b\" c\\ gone\n")
+}
+
+@(test)
+errors_can_be_had_apart :: proc(t: ^testing.T) {
+	r := run({argv = {"sh", "-c", "echo out; echo err >&2; exec >&-; echo more >&2; exit 3"}, errors = true}, context.temp_allocator)
+	testing.expect_value(t, r.output, "out\n")
+	testing.expect_value(t, r.errors, "err\nmore\n")
+	testing.expect_value(t, r.exit_code, 3)
+	testing.expect_value(t, run({argv = {"sh", "-c", "yes >&2"}, errors = true}, context.temp_allocator).ending, Ending.Output_Limit)
+}
+
+@(test)
+what_it_leaves_behind_can_end_with_it :: proc(t: ^testing.T) {
+	folder, _ := os.make_directory_temp("", "nc-*", context.temp_allocator)
+	defer os.remove_all(folder)
+	r := run({argv = {"sh", "-c", "sleep 60 & echo $!"}, directory = folder, whole = true}, context.temp_allocator)
+	testing.expect_value(t, r.exit_code, 0)
+	// Whoever is its parent now has yet to be told.
+	for i := 0; i < 500; i += 1 {
+		if run({argv = {"sh", "-c", fmt.tprintf("kill -0 %s", strings.trim_space(r.output))}}, context.temp_allocator).exit_code != 0 {
+			return
+		}
+		state := run({argv = {"ps", "-o", "stat=", "-p", strings.trim_space(r.output)}}, context.temp_allocator).output
+		if strings.has_prefix(state, "Z") {
+			return
+		}
+		time.sleep(10 * time.Millisecond)
+	}
+	testing.fail(t)
 }
 
 @(test)

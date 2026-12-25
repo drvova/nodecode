@@ -4,7 +4,7 @@ import "../organism"
 import "../snapshot"
 import "../store"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:strings"
@@ -58,7 +58,7 @@ find_changes :: proc(s: ^Session, cancel: ^bool) {
 			left[path_within(copies.path, s.folder, file.path)] = file.left
 		}
 	}
-	ours := make([dynamic]vcs.Difference)
+	ours := make([dynamic]git.Difference)
 	for d in found {
 		if as_left, known := left[d.path]; !known || as_left != "" && as_left != d.after {
 			append(&ours, d)
@@ -72,7 +72,7 @@ find_changes :: proc(s: ^Session, cancel: ^bool) {
 	for d, i in listed {
 		paths[i] = d.path
 	}
-	told: []vcs.Difference
+	told: []git.Difference
 	if told, problem = snapshot.differences(copies, span.start, span.end, paths, LISTED_LINES, LISTED_COLUMNS); problem != "" {
 		return
 	}
@@ -105,7 +105,7 @@ find_changes :: proc(s: ^Session, cancel: ^bool) {
 }
 
 @(private)
-write_change :: proc(b: ^strings.Builder, d: vcs.Difference) {
+write_change :: proc(b: ^strings.Builder, d: git.Difference) {
 	wire.str_member(b, "what", d.path)
 	wire.str_member(b, "was", d.before)
 	wire.str_member(b, "left", d.after)

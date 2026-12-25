@@ -659,8 +659,8 @@ on_turn :: proc(turn: cell.Turn) {
 // commit it is at.
 standing :: proc(root: string) -> (head, print: string) {
 	head = commit_named(root, "HEAD")
-	change, _, _ := git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", head if head != "" else NOTHING, "--")
-	names, _, _ := git(root, "ls-files", "--others", "--exclude-standard", "-z")
+	change, _, _ := asked(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", head if head != "" else NOTHING, "--")
+	names, _, _ := asked(root, "ls-files", "--others", "--exclude-standard", "-z")
 	b := strings.builder_make()
 	fmt.sbprintf(&b, "%s\n%s\n", head, change[:min(len(change), OUTPUT_LIMIT)])
 	for name in strings.split_iterator(&names, "\x00") {

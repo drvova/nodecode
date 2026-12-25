@@ -1,4 +1,4 @@
-package vcs
+package git
 
 import "core:fmt"
 import "core:strconv"

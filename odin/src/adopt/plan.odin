@@ -6,7 +6,7 @@ import "../knowledge"
 import "../profiles"
 import "../store"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -914,7 +914,7 @@ apply :: proc(plan: ^Plan) {
 		kept ||= item.kind == "memory" || item.kind == "skills"
 	}
 	if kept {
-		if warning := vcs.commit(home.path(plan.h, "odin/memory"), "import"); warning != "" {
+		if warning := git.commit(home.path(plan.h, "odin/memory"), "import"); warning != "" {
 			append(&plan.sources[0].notes, warning)
 		}
 	}

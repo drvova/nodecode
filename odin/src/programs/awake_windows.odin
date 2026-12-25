@@ -1,4 +1,4 @@
-package proc_run
+package programs
 
 import "core:sync"
 import win "core:sys/windows"

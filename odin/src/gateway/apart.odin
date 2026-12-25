@@ -1,7 +1,7 @@
 package gateway
 
 import "../sys"
-import "../vcs"
+import "../git"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -15,7 +15,7 @@ import "core:time"
 @(private)
 Apart :: struct {
 	on:         bool,
-	repository: vcs.Repository,
+	repository: git.Repository,
 	folder:     string,
 	// The files that all of them begin with.
 	start:      string,
@@ -36,10 +36,10 @@ forks_folder :: proc(g: ^Gateway) -> string {
 @(private)
 start_apart :: proc(a: ^Apart, live: ^Live, cancel: ^bool) -> (problem: string) {
 	context.allocator = context.temp_allocator
-	if a.repository, problem = vcs.repository(live.past.folder); problem != "" {
+	if a.repository, problem = git.repository(live.past.folder); problem != "" {
 		return
 	}
-	if a.start, problem = vcs.files_now(a.repository, cancel); problem != "" {
+	if a.start, problem = git.files_now(a.repository, cancel); problem != "" {
 		return
 	}
 	a.on, a.folder = true, forks_folder(live.g)
@@ -53,7 +53,7 @@ start_apart :: proc(a: ^Apart, live: ^Live, cancel: ^bool) -> (problem: string) 
 @(private)
 put_apart :: proc(a: ^Apart, id: string, cancel: ^bool) -> (folder, problem: string) {
 	path := fmt.tprintf("%s/%s", a.folder, id)
-	if problem = vcs.put_worktree(a.repository, path, "", a.start, cancel); problem != "" {
+	if problem = git.put_worktree(a.repository, path, "", a.start, cancel); problem != "" {
 		return "", strings.clone(problem)
 	}
 	append(&a.trees, path)
@@ -68,16 +68,16 @@ bring_back :: proc(a: ^Apart, n: int, well: bool) -> string {
 	path, r := a.trees[n], a.repository
 	patch := fmt.tprintf("%s.patch", path)
 	paths: []string
-	there, problem := vcs.repository(path)
+	there, problem := git.repository(path)
 	after: string
 	if problem == "" {
-		after, problem = vcs.files_now(there, begun = a.start)
+		after, problem = git.files_now(there, begun = a.start)
 	}
 	if problem == "" {
-		paths, problem = vcs.changed(r, a.start, after)
+		paths, problem = git.changed(r, a.start, after)
 	}
 	if problem == "" && len(paths) > 0 {
-		problem = vcs.write_patch(r, a.start, after, patch)
+		problem = git.write_patch(r, a.start, after, patch)
 	}
 	count := fmt.tprintf("%d file%s", len(paths), "" if len(paths) == 1 else "s")
 	switch {
@@ -90,7 +90,7 @@ bring_back :: proc(a: ^Apart, n: int, well: bool) -> string {
 	case !well:
 		return fmt.tprintf("it did not finish, so its changes were not applied: %s. They are in %s", count, patch)
 	}
-	if problem = vcs.apply_patch(r, patch); problem != "" {
+	if problem = git.apply_patch(r, patch); problem != "" {
 		return fmt.tprintf("its changes did not apply: %s. They are in %s", in_the_way(a, paths, problem), patch)
 	}
 	os.remove(patch)
@@ -105,8 +105,8 @@ bring_back :: proc(a: ^Apart, n: int, well: bool) -> string {
 in_the_way :: proc(a: ^Apart, paths: []string, otherwise: string) -> string {
 	MOST :: 3
 	reasons := make([dynamic]string)
-	now, _ := vcs.files_now(a.repository)
-	since, _ := vcs.changed(a.repository, a.start, now)
+	now, _ := git.files_now(a.repository)
+	since, _ := git.changed(a.repository, a.start, now)
 	for path in paths {
 		if by := a.changed_by[path]; by > 0 {
 			append(&reasons, fmt.tprintf("%s was changed by fork %d too", path, by))
@@ -121,7 +121,7 @@ in_the_way :: proc(a: ^Apart, paths: []string, otherwise: string) -> string {
 end_apart :: proc(a: ^Apart) {
 	for path in a.trees {
 		if path != "" {
-			vcs.drop_worktree(a.repository.top, path)
+			git.drop_worktree(a.repository.top, path)
 		}
 	}
 }
@@ -137,7 +137,7 @@ sweep_forks :: proc(g: ^Gateway) {
 		}
 		path := sys.slashes(entry.fullpath)
 		if entry.type == .Directory {
-			vcs.drop_worktree(vcs.home_of(path), path)
+			git.drop_worktree(git.home_of(path), path)
 		} else {
 			os.remove(path)
 		}

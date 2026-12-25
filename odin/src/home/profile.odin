@@ -1,6 +1,6 @@
 package home
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -125,7 +125,7 @@ link :: proc(at, to: string) -> (problem: string) {
 }
 
 copy_tree :: proc(at, to: string) -> (problem: string) {
-	r := proc_run.run({argv = {"cp", "-a", "--", at, to}, timeout = 10 * time.Minute}, context.temp_allocator)
+	r := programs.run({argv = {"cp", "-a", "--", at, to}, timeout = 10 * time.Minute}, context.temp_allocator)
 	if r.ending != .Exited || r.exit_code != 0 {
 		return fmt.aprintf("cp failed: %s", strings.trim_space(r.output) if r.ending == .Exited else fmt.tprint(r.ending))
 	}

@@ -78,14 +78,17 @@ stop :: proc(id: string, count := MOST) -> cell.Answer {
 
 // Asks the model.
 @(command = "jobs ask")
-ask :: proc(question: string) -> cell.Answer {
-	return cell.prompt(fmt.tprintf("/jobs ask %s", question), "facts")
+ask :: proc(question: string) -> cell.Reply {
+	if question == "nothing" {
+		return cell.wrong("that is no question")
+	}
+	return cell.Prompt{fmt.tprintf("/jobs ask %s", question), "facts"}
 }
 
 // Leads there.
 @(command = "leave")
-leave :: proc() -> cell.Answer {
-	return cell.go("s-1", "gone")
+leave :: proc() -> cell.Reply {
+	return cell.Go{"s-1", "gone"}
 }
 
 // Counts texts.
@@ -169,6 +172,7 @@ a_cell_is_its_procedures :: proc(t: ^testing.T) {
 	lost := command(seat, "jobs", "dance now")
 	testing.expect(t, lost.wrong && strings.has_prefix(lost.text, "there is no /jobs dance now\n/jobs: Lists"), lost.text)
 	testing.expect_value(t, command(seat, "jobs", "ask why?"), Outcome{prompt = "/jobs ask why?", facts = "facts"})
+	testing.expect_value(t, command(seat, "jobs", "ask nothing"), Outcome{text = "that is no question", wrong = true})
 	testing.expect_value(t, command(seat, "leave", ""), Outcome{text = "gone", session = "s-1"})
 	for each in ([][3]string {
 		{"jobs", `{"action":"add","name":"a","days":null,"prompt":"p"}`, "a Hourly 7 5m0s p"},
@@ -250,6 +254,7 @@ a_declaration_that_cannot_serve_is_refused :: proc(t: ^testing.T) {
 		{HEAD + "command_x :: proc() {}\n", `x.odin(7): nothing calls command_x. Without a cell.json a procedure is a part of the cell by its attribute, here @(command = "x")`},
 		{HEAD + "@(command = \"x\") a :: proc() -> cell.Answer { return \"\" }\n", "x.odin(7): a needs a comment above it that says what it does"},
 		{HEAD + "// A.\n@(command = \"x\") a :: proc() {}\n", "x.odin(8): a must answer with one cell.Answer, or a string"},
+		{HEAD + "// A.\n@(tool = \"x\") a :: proc() -> cell.Reply { return \"\" }\n", "a cell.Reply only as a command that is no tool"},
 		{HEAD + "// A.\n@(command = \"x\") a :: proc(at: ^int) -> cell.Answer { return \"\" }\n", "x.odin(8): at of a: there are no words for its type. Use string"},
 		{HEAD + "// A.\n@(command = \"x\") a :: proc(at: map[string]int) -> cell.Answer { return \"\" }\n", "x.odin(8): at of a: there are no words for its type"},
 		{HEAD + "// A.\n@(command = \"x\") a :: proc(n := len(\"abc\")) -> cell.Answer { return \"\" }\n", `x.odin(8): n of a: its default, len("abc"), must be a literal of its type`},

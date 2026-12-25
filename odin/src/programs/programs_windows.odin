@@ -1,4 +1,4 @@
-package proc_run
+package programs
 
 import "../sys"
 import "core:strings"
@@ -38,8 +38,21 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		return {ending = .Not_Started, exit_code = -1}
 	}
 	defer sys.close(from)
-	child, problem := sys.start(options.argv, options.directory, {input, to, null if options.stdout_only else to}, {.In_A_Job, .Apart}, options.environment)
+	beside, errors := sys.NONE, null if options.stdout_only else to
+	if options.errors {
+		if beside, errors, piped = sys.pipe(); !piped {
+			sys.close(to)
+			return {ending = .Not_Started, exit_code = -1}
+		}
+	}
+	defer if options.errors {
+		sys.close(beside)
+	}
+	child, problem := sys.start(options.argv, options.directory, {input, to, errors}, {.In_A_Job, .Apart}, options.environment)
 	sys.close(to)
+	if options.errors {
+		sys.close(errors)
+	}
 	if problem != "" {
 		delete(problem)
 		return refused(127, "" if options.stdout_only else "command not found\n", allocator)
@@ -48,12 +61,13 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	pipe, _ := sys.handle_of(from)
 
 	got := Taken{out = strings.builder_make(allocator)}
-	got.tail.allocator = allocator
+	got.tail.allocator, got.errors.allocator = allocator, allocator
 	ending := Ending.Exited
 	started := time.tick_now()
 	exited_at: time.Tick
 	exited, ended := false, false
-	for !(exited && ended) {
+	quiet := !options.errors
+	for !(exited && ended && quiet) {
 		there: u32
 		if !ended && !win.PeekNamedPipe(pipe, nil, 0, nil, &there, nil) {
 			ended = true
@@ -66,6 +80,21 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 			}
 		} else if exited && time.tick_since(exited_at) > DRAIN_AFTER_EXIT {
 			break
+		}
+		if options.errors {
+			// Left open at its end, for it is read no more than is there.
+			heard, _ := sys.handle_of(beside)
+			more: u32
+			quiet = exited
+			if win.PeekNamedPipe(heard, nil, 0, nil, &more, nil) && more > 0 {
+				chunk: [16384]byte
+				if n := sys.read(beside, chunk[:]); n > 0 && !take_error(&got, options, chunk[:n]) {
+					ending = .Output_Limit
+					break
+				}
+				there += more
+				quiet = false
+			}
 		}
 		if !exited && win.WaitForSingleObject(child.handle, 0) == win.WAIT_OBJECT_0 {
 			exited = true
@@ -83,7 +112,7 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 			time.sleep(LOOK_AGAIN)
 		}
 	}
-	if ending != .Exited {
+	if ending != .Exited || options.whole {
 		sys.end_job(child, KILLED)
 	}
 	win.WaitForSingleObject(child.handle, win.INFINITE)

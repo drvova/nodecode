@@ -3,7 +3,7 @@ package organism
 import "../home"
 import "../port"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -404,7 +404,7 @@ cell_on :: proc(o: ^Organism, name: string) -> (said, problem: string) {
 		}
 		unsaid: string
 		if mine {
-			vcs.commit(cell_named(o, name).folder, "turned on")
+			git.commit(cell_named(o, name).folder, "turned on")
 			if parts := without_example(cell_named(o, name)); parts != "" && bundled_named(name) == nil {
 				unsaid = fmt.tprintf("What it does was not checked for %s: no example%s says what they are to answer", parts, " in cell.json" if !cell_named(o, name).typed else "")
 			}
@@ -499,7 +499,7 @@ made :: proc(o: ^Organism, name: string) -> bool {
 	_, _, from_hub := mark_of(folder)
 	info, err := os.lstat(folder, context.temp_allocator)
 	is_link := err == nil && info.type == .Symlink
-	return !from_hub && !is_link && !vcs.is_shared(folder)
+	return !from_hub && !is_link && !git.is_shared(folder)
 }
 
 // cell_make begins one, off until its author turns it on.
@@ -530,7 +530,7 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	if problem != "" {
 		return
 	}
-	warning := vcs.commit(folder, "made")
+	warning := git.commit(folder, "made")
 	c := read_cell(o, name)
 	c.state = .Off
 	put_cell(o, c)
@@ -570,7 +570,7 @@ cell_port :: proc(o: ^Organism, folder, name: string) -> (said, problem: string)
 	if problem = set_off(o, called, true); problem != "" {
 		return
 	}
-	warning := vcs.commit(target, fmt.tprintf("ported from %s", folder[strings.last_index_byte(strings.trim_right(folder, "/"), '/') + 1:]))
+	warning := git.commit(target, fmt.tprintf("ported from %s", folder[strings.last_index_byte(strings.trim_right(folder, "/"), '/') + 1:]))
 	c := read_cell(o, called)
 	c.state = .Off
 	put_cell(o, c)
@@ -641,8 +641,8 @@ use :: proc(seat: ^Seat, tool, arguments: string) -> (text: string, known: bool)
 		return fmt.aprintf("ERROR: %s", text), true
 	}
 	said := read_outcome(text)
-	if said.wrong || said.prompt != "" || said.session != "" {
-		return fmt.aprintf("ERROR: %s", hidden(said.text) if said.wrong else "that is an answer for a person's command, and no text"), true
+	if said.wrong {
+		return fmt.aprintf("ERROR: %s", hidden(said.text)), true
 	}
 	return clipped(hidden(said.text)), true
 }

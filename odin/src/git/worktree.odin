@@ -1,6 +1,6 @@
-package vcs
+package git
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -49,7 +49,7 @@ asked :: proc(folder: string, ask: Ask, args: ..string) -> (output, problem: str
 		"GIT_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX",
 		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C", fmt.tprintf("GIT_INDEX_FILE=%s", ask.index) if ask.index != "" else "GIT_INDEX_FILE",
 	}
-	r := proc_run.run({argv = argv[:], environment = environment, timeout = GIT_LIMIT, cancel = ask.cancel, limit = LISTING_LIMIT, stdout_only = ask.parsed})
+	r := programs.run({argv = argv[:], environment = environment, timeout = GIT_LIMIT, cancel = ask.cancel, limit = LISTING_LIMIT, stdout_only = ask.parsed})
 	switch {
 	case r.ending == .Exited && r.exit_code == 0:
 		return r.output, ""

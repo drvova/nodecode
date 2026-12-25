@@ -1,6 +1,6 @@
 package tui
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:strings"
@@ -28,7 +28,7 @@ Local :: struct {
 	open:            strings.Builder,
 	over:            int,
 	ended:           bool,
-	how:             proc_run.Result,
+	how:             programs.Result,
 	// The view is closed: whoever is last to look frees it.
 	closed:          bool,
 }
@@ -41,7 +41,7 @@ run_local :: proc(argv: []string, folder, command: string) -> ^Local {
 		l.argv[i] = strings.clone(word)
 	}
 	sys.apart(l, proc(l: ^Local) {
-		how := proc_run.run({argv = l.argv, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
+		how := programs.run({argv = l.argv, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
 		free_all(context.temp_allocator)
 		closed: bool
 		{

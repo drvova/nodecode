@@ -1,7 +1,7 @@
 package tui
 
 import "../sys"
-import "../vcs"
+import "../git"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
@@ -93,16 +93,16 @@ read_changes :: proc(r: ^Reading) {
 		tell(r, fmt.aprintf("/review reads files on this machine only, and %s is not here", short_path(r.folder)))
 		return
 	}
-	at, problem := vcs.find_repository(r.folder, &r.stop)
+	at, problem := git.find_repository(r.folder, &r.stop)
 	if problem != "" {
-		tell(r, fmt.aprintf("/review %s needs a git repository", r.name) if problem == vcs.NO_REPOSITORY else problem)
+		tell(r, fmt.aprintf("/review %s needs a git repository", r.name) if problem == git.NO_REPOSITORY else problem)
 		return
 	}
-	compared: vcs.Comparison
-	files: []vcs.Changed_File
+	compared: git.Comparison
+	files: []git.Changed_File
 	more: int
-	if compared, problem = vcs.comparison(at, r.name); problem == "" {
-		files, more, problem = vcs.read_changes(at, compared)
+	if compared, problem = git.comparison(at, r.name); problem == "" {
+		files, more, problem = git.read_changes(at, compared)
 	}
 	if problem != "" {
 		tell(r, problem)
@@ -112,7 +112,7 @@ read_changes :: proc(r: ^Reading) {
 	r.files = make([]string, len(files))
 	added, removed := 0, 0
 	for file, i in files {
-		r.files[i] = vcs.path_from(at, file.path)
+		r.files[i] = git.path_from(at, file.path)
 		added += file.added
 		removed += file.removed
 		about := make([dynamic]string, context.temp_allocator)
@@ -122,7 +122,7 @@ read_changes :: proc(r: ^Reading) {
 		case 'D':
 			append(&about, "deleted")
 		case 'R':
-			append(&about, fmt.tprintf("was %s", vcs.path_from(at, file.was)))
+			append(&about, fmt.tprintf("was %s", git.path_from(at, file.was)))
 		case 'T':
 			append(&about, "of another kind now")
 		case 'U':

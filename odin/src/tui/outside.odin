@@ -1,7 +1,7 @@
 package tui
 
 import "../home"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "base:runtime"
 import "core:fmt"
@@ -83,7 +83,7 @@ run_outside :: proc(app: ^App, argv: []string, pauses := false) -> (code: int, s
 	})
 	sync.atomic_store(&outside, true)
 	sys.give_terminal_back()
-	code, started = proc_run.attend(argv, app.folder)
+	code, started = programs.attend(argv, app.folder)
 	if pauses && started && code != 0 {
 		fmt.print("\nEnter goes back to nodecode. ")
 		line: [256]byte

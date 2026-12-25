@@ -483,11 +483,5 @@ keep_cursors :: proc() -> (problem: string) {
 		fmt.sbprint(&b, place.cursor)
 	}
 	strings.write_byte(&b, '}')
-	path := fmt.tprintf("%s/cursors.json", folder)
-	beside := fmt.tprintf("%s.new", path)
-	err := os.write_entire_file(beside, strings.to_string(b), PRIVATE)
-	if err == nil {
-		err = files.replace(beside, path)
-	}
-	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
+	return files.write(fmt.tprintf("%s/cursors.json", folder), strings.to_string(b))
 }

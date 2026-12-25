@@ -2,7 +2,7 @@ package tui
 
 import "../client"
 import "../organism"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:encoding/base64"
 import "core:fmt"
@@ -62,7 +62,7 @@ MAX_PICTURE :: 20 * 1024 * 1024
 @(private)
 clipboard_picture :: proc() -> (picture: client.Picture, problem: string) {
 	for argv in sys.PICTURE_READERS {
-		r := proc_run.run({argv = argv, timeout = 10 * time.Second, stdout_only = true, limit = MAX_PICTURE}, context.temp_allocator)
+		r := programs.run({argv = argv, timeout = 10 * time.Second, stdout_only = true, limit = MAX_PICTURE}, context.temp_allocator)
 		if r.ending != .Exited || r.exit_code != 0 {
 			continue
 		}

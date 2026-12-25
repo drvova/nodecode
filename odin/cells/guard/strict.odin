@@ -523,7 +523,7 @@ HARMLESS := []string{"fmt", "strings", "strconv", "slice", "sort", "time", "math
 
 // These can, and nodecode knows them by their names alone.
 @(private)
-REACHING := []string{"os", "libc", "posix", "linux", "windows", "dynlib", "net", "nbio", "files", "intrinsics", "runtime"}
+REACHING := []string{"os", "programs", "git", "sys", "libc", "posix", "linux", "windows", "dynlib", "net", "nbio", "files", "intrinsics", "runtime"}
 
 @(private)
 BUILT_IN := []string {

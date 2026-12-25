@@ -1,4 +1,4 @@
-package vcs
+package git
 
 import "core:crypto/hash"
 import "core:fmt"

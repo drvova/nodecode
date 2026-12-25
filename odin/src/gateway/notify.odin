@@ -2,7 +2,7 @@ package gateway
 
 import "../history"
 import "../home"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "core:encoding/base64"
@@ -85,7 +85,7 @@ pop :: proc(g: ^Gateway, body: string, attached: bool) -> (warning: string) {
 	argv := notice_command(wire.array(section, "command"), body, toast)
 	nowhere := sys.nowhere()
 	defer sys.close(nowhere)
-	if proc_run.detach(argv, g.root, nowhere, nowhere, nowhere) || notice_failed {
+	if programs.detach(argv, g.root, nowhere, nowhere, nowhere) || notice_failed {
 		return ""
 	}
 	notice_failed = true

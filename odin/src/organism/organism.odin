@@ -9,9 +9,9 @@ package organism
 import "../../sdk/nc"
 import "../http"
 import "../knowledge"
-import "../proc_run"
+import "../programs"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:crypto/hash"
@@ -23,14 +23,17 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 
-// The packages evaluated code and cells import from "nodecode:".
+// The packages evaluated code and cells import from "nodecode:". Those of src are
+// the program's own as well.
 @(private)
 SDK := [?]Inside {
 	{"nc", #load_directory("../../sdk/nc")},
-	{"files", #load_directory("../../sdk/files")},
 	{"cell", #load_directory("../../sdk/cell")},
+	{"files", #load_directory("../files")},
+	{"git", #load_directory("../git")},
+	{"programs", #load_directory("../programs")},
+	{"sys", #load_directory("../sys")},
 	{"wire", #load_directory("../wire")},
-	{"sys", {{"sys.odin", #load("../sys/thread.odin")}}},
 }
 
 DEFAULT_YIELD_MS :: 30_000
@@ -245,7 +248,7 @@ create :: proc(root: string, pristine := false, ephemeral := false) -> (o: ^Orga
 			o.compiler = "odin"
 		}
 	}
-	version := proc_run.run({argv = {o.compiler, "version"}, timeout = 10 * time.Second})
+	version := programs.run({argv = {o.compiler, "version"}, timeout = 10 * time.Second})
 	if version.ending != .Exited || version.exit_code != 0 {
 		return nil, "", fmt.aprintf("nodecode evaluates Odin and needs its compiler: %q does not run. Install Odin (https://odin-lang.org/docs/install/) or set NODECODE_ODIN to it", o.compiler)
 	}
@@ -584,7 +587,7 @@ keep :: proc(e: ^Eval) -> string {
 	}
 	list := strings.join(names[:], ", ")
 	knowledge.note_use(o.ledger, "keep", "", ..names[:])
-	warning := vcs.commit(o.layer, fmt.tprintf("keep %s", list))
+	warning := git.commit(o.layer, fmt.tprintf("keep %s", list))
 	if e.generation == o.generation {
 		files, problem := read_layer(o)
 		if problem == "" {
@@ -888,7 +891,7 @@ forget_definition :: proc(o: ^Organism, name: string) -> (said: string, ok: bool
 		return fmt.aprintf("%s cannot be removed: %v", name, err), false
 	}
 	knowledge.note_use(o.ledger, "forget", "", name)
-	warning := vcs.commit(o.layer, fmt.tprintf("forget %s", name))
+	warning := git.commit(o.layer, fmt.tprintf("forget %s", name))
 	if problem = reload(o); problem != "" {
 		return problem, false
 	}

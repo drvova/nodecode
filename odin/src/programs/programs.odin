@@ -1,9 +1,9 @@
-// proc_run runs a child process in a process group of its own, with its
+// package programs runs a child process in a process group of its own, with its
 // output captured and the whole group killable from another thread.
 //
 // core:os starts processes too, but offers no process group, and killing only
 // `sh` leaves what it started running.
-package proc_run
+package programs
 
 import "core:os"
 import "core:strings"
@@ -30,6 +30,10 @@ Options :: struct {
 	cancel:    ^bool,
 	// Keeps stderr out of the output, for a caller that parses stdout.
 	stdout_only: bool,
+	// Has it apart, in the result's errors.
+	errors:    bool,
+	// What it leaves behind ends with it.
+	whole:     bool,
 	// A file to read as standard input; else the child has none.
 	input:     string,
 	// 0 is OUTPUT_LIMIT.
@@ -55,6 +59,7 @@ Ending :: enum {
 
 Result :: struct {
 	output:    string,
+	errors:    string,
 	exit_code: int,
 	ending:    Ending,
 	// Of one that spilled: the end of its output, how many bytes lie between
@@ -64,15 +69,41 @@ Result :: struct {
 	spilled:   bool,
 }
 
+TOO_MUCH :: "it printed too much"
+
+// trouble is why a program did not end by itself, or empty.
+trouble :: proc(r: Result) -> string {
+	switch r.ending {
+	case .Exited:
+	case .Not_Started:
+		return "it could not be started"
+	case .Timed_Out:
+		return "it took too long"
+	case .Cancelled:
+		return "it was stopped"
+	case .Output_Limit:
+		return TOO_MUCH
+	}
+	return ""
+}
+
 // Taken is what was read of a child's output so far.
 @(private)
 Taken :: struct {
 	out:      strings.Builder,
+	errors:   [dynamic]byte,
 	total:    int,
 	// The rest is for one that spills.
 	spilling: bool,
 	file:     ^os.File,
 	tail:     [dynamic]byte,
+}
+
+// take_error keeps what came of the errors, as far as the limit goes.
+@(private)
+take_error :: proc(t: ^Taken, options: Options, piece: []byte) -> bool {
+	append(&t.errors, ..piece)
+	return len(t.errors) <= (options.limit if options.limit > 0 else OUTPUT_LIMIT)
 }
 
 // take keeps what came, and is false when that is too much.
@@ -116,7 +147,7 @@ take :: proc(t: ^Taken, options: Options, piece: []byte) -> bool {
 // taken is the result's part of what was read. No character is split.
 @(private)
 taken :: proc(t: ^Taken) -> (r: Result) {
-	r.output = strings.to_string(t.out)
+	r.output, r.errors = strings.to_string(t.out), string(t.errors[:])
 	if !t.spilling {
 		return
 	}

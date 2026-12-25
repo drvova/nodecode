@@ -3,7 +3,7 @@ package organism
 import "../../sdk/nc"
 import "../knowledge"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:odin/tokenizer"
@@ -371,7 +371,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 		os.remove(moved_from)
 	}
 	knowledge.note_use(o.ledger, "keep", "", entry.name)
-	warning := vcs.commit(o.memory, fmt.tprintf("keep %s", entry.name))
+	warning := git.commit(o.memory, fmt.tprintf("keep %s", entry.name))
 	return fmt.aprintf("kept %s in %s%s", entry.name, path, with_line(warning)), ""
 }
 
@@ -420,7 +420,7 @@ forgotten :: proc(o: ^Organism, seat: ^Seat, name: string) -> (said: string, ok:
 		return fmt.aprintf("%s cannot be removed: %v", found.path, err), false
 	}
 	knowledge.note_use(o.ledger, "forget", "", name)
-	warning := vcs.commit(o.memory, fmt.tprintf("forget %s", name))
+	warning := git.commit(o.memory, fmt.tprintf("forget %s", name))
 	return fmt.aprintf("forgot %s; git in %s still has it%s", name, o.memory, with_line(warning)), true
 }
 

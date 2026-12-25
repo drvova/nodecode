@@ -28,8 +28,6 @@ EXTENSION := [?][2]string {
 }
 MANIFEST :: #load("browser-extension/manifest.json", string)
 
-PRIVATE :: os.Permissions{.Read_User, .Write_User}
-PRIVATE_FOLDER :: os.Permissions{.Read_User, .Write_User, .Execute_User}
 
 BACKGROUND :: "chrome:background"
 
@@ -95,7 +93,7 @@ install :: proc(folder: string) -> (problem: string) {
 		return ""
 	}
 	for file in EXTENSION {
-		if problem = write_private(folder, file[0], transmute([]byte)file[1]); problem != "" {
+		if problem = files.write(fmt.tprintf("%s/%s", folder, file[0]), file[1]); problem != "" {
 			return
 		}
 	}
@@ -113,28 +111,11 @@ secret_of :: proc(folder: string) -> (secret, problem: string) {
 			return secret, ""
 		}
 		// Read back, as another process may have made one at the same moment.
-		if problem = write_private(folder, NAME, transmute([]byte)fmt.tprintln(random_text(32, context.temp_allocator))); problem != "" {
+		if problem = files.write(fmt.tprintf("%s/%s", folder, NAME), fmt.tprintln(random_text(32, context.temp_allocator))); problem != "" {
 			return "", problem
 		}
 	}
 	return "", fmt.tprintf("%s/%s does not keep what is written to it", folder, NAME)
-}
-
-// write_private replaces a file whole, for this account's eyes only.
-@(private)
-write_private :: proc(folder, name: string, data: []byte) -> (problem: string) {
-	os.make_directory_all(folder, PRIVATE_FOLDER)
-	path := fmt.tprintf("%s/%s", folder, name)
-	beside := fmt.tprintf("%s.%s.tmp", path, random_text(4, context.temp_allocator))
-	err := os.write_entire_file(beside, data, PRIVATE)
-	if err == nil {
-		err = files.replace(beside, path)
-	}
-	if err != nil {
-		os.remove(beside)
-		return fmt.tprintf("%s cannot be written: %v", path, err)
-	}
-	return ""
 }
 
 // Asked is one call of the tool, on its way to the extension.
@@ -451,7 +432,7 @@ chrome_screenshot :: proc(call: own.Chrome_Screenshot) -> cell.Answer {
 		if err != nil || len(bytes) == 0 {
 			return failed(a, "Chrome sent no picture")
 		}
-		if problem := write_private(folder, name, bytes); problem != "" {
+		if problem := files.write(fmt.tprintf("%s/%s", folder, name), string(bytes)); problem != "" {
 			return failed(a, problem)
 		}
 		return nil

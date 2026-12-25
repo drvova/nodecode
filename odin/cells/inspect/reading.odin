@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math/rand"
 import "core:os"
 import "core:strings"
+import "nodecode:programs"
 
 // A tool's answer is cut in its middle past 32,000.
 PAGE :: 26_000
@@ -73,7 +74,7 @@ read_file :: proc(root, at, given: string, from, to: int) -> (text: string, prob
 	whole: string
 	if at != "" {
 		path := committed_path(given) or_return
-		said, code, wrong := git(root, "cat-file", "blob", fmt.tprintf("%s:%s", at, path))
+		said, code, wrong := asked(root, "cat-file", "blob", fmt.tprintf("%s:%s", at, path))
 		switch {
 		case wrong != "":
 			return "", fmt.tprintf("%s cannot be read: %s", given, wrong)
@@ -136,9 +137,9 @@ search_in :: proc(root, at, pattern, given: string) -> (text: string, problem: P
 		path = within(root, given) or_return
 	}
 	append(&words, "--", path if path != "" else ".")
-	said, code, wrong := git(root, ..words[:])
+	said, code, wrong := asked(root, ..words[:])
 	switch {
-	case wrong != "" && wrong != PRINTED_TOO_MUCH:
+	case wrong != "" && wrong != programs.TOO_MUCH:
 		return "", wrong
 	case wrong == "" && code == 1 && said == "":
 		return "nothing matches", nil
