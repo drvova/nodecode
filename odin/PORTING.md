@@ -416,7 +416,8 @@ models.dev catalog: the protocol, address, window, output limit, effort ladder
 and whether a model sees images. The catalog is one download that both builds
 share, in `~/.cache/nodecode/models.dev/`. It is fetched again behind the scenes
 when it is an hour old, and is waited for only when a provider cannot be used
-without it.
+without it. Of its several hundred sellers the models of one are read when they are first
+asked for.
 
 **The choice.** A turn runs on what its prompt named, else on the session's
 model, else on the default the session started with. A session's model is an
@@ -464,7 +465,8 @@ execution state. `general.stay_awake` turns it off.
 asks for the rest, or for less thinking where nothing else was written. What it asks is kept
 with the answer it follows (`onward` in its event) and goes behind it in each request, so it
 is no prompt: `/undo`, `/retry` and the title know only the person's. A call that was cut is
-not run, and counts as one of the two.
+not run, and counts as one of the two. `turn.assistant_message_completed` then has
+`goes-on`, by which `run`, `mcp`, a copy and `/annotate` take the parts for one answer.
 
 **Secrets do not reach the model** (`src/organism/secrets.odin`). In every result a mark
 such as `[secret OPENAI_API_KEY]` or `[secret: a private key]` takes the place of: the value
