@@ -2215,10 +2215,10 @@ class Upgraded(Chat):
         self.frame(0x81, json.dumps(message).encode())
 
     def end(self, code):
-        self.frame(0x88, struct.pack(">H", code))
         try:
+            self.frame(0x88, struct.pack(">H", code))
             self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
+        except (OSError, ValueError):
             # The other side hung up first, and do_GET closed it.
             pass
 
@@ -2235,7 +2235,7 @@ class DiscordApi(Upgraded):
     beats = []
 
     def welcome(self):
-        self.say(op=10, d={"heartbeat_interval": 300})
+        self.say(op=10, d={"heartbeat_interval": 1000})
 
     def heard(self, message):
         if message["op"] == 1:
@@ -2354,7 +2354,10 @@ def discord(run, env, root):
     DiscordApi.refused.clear()
     DiscordApi.write("wanted")
     DiscordApi.said("heard: wanted")
-    assert len(DiscordApi.beats) > 3 and DiscordApi.beats[-1] >= before, DiscordApi.beats
+    deadline = time.time() + 15
+    while len(DiscordApi.beats) < 4 or (DiscordApi.beats[-1] or 0) < before:
+        assert time.time() < deadline, DiscordApi.beats
+        time.sleep(0.05)
     assert "from a program" not in json.dumps(Provider.asked)
     stop(process)
     assert process.wait(10) == 0
@@ -5803,6 +5806,8 @@ def agents(run, env, root):
     asks = dict(env, NODECODE_PROVIDER="copilot", NODECODE_MODEL="default")
 
     def one(prompt, **more):
+        # One that still ends would answer with the settings it was started with.
+        ended(root)
         return subprocess.run([BINARY], input=prompt, env=dict(asks, **more), cwd=work, text=True, capture_output=True, timeout=60)
 
     said = one("hello")
@@ -5926,6 +5931,10 @@ class Ways(http.server.BaseHTTPRequestHandler):
         self.answer(body, "application/vnd.amazon.eventstream")
 
     def do_GET(self):
+        if self.path.startswith("/ai/"):
+            assert self.path == "/ai/v2/lm/deployments?scenarioId=orchestration&status=RUNNING" and self.headers["AI-Resource-Group"] == "mine", (self.path, self.headers)
+            at = f"http://127.0.0.1:{self.server.server_port}/deployed/d1"
+            return self.answer(json.dumps({"count": 1, "resources": [{"id": "d1", "deploymentUrl": at}]}).encode())
         assert self.path == "/listed/models" and self.headers["Authorization"] == "Bearer lk", self.path
         self.answer(json.dumps({"data": [{"id": "runs", "context_length": 4096}, {"id": "draws", "type": "image"}]}).encode())
 
@@ -5936,6 +5945,10 @@ class Ways(http.server.BaseHTTPRequestHandler):
             Ways.traded.append("google")
             assert form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["r/1"], form
             return self.answer(b'{"access_token":"gt","expires_in":3600}')
+        if self.path == "/sap/oauth/token":
+            Ways.traded.append("sap")
+            assert raw == b"grant_type=client_credentials" and self.headers["Authorization"] == "Basic " + base64.b64encode(b"sb-1!b|a:se=c/r").decode(), (raw, self.headers)
+            return self.answer(b'{"access_token":"st","expires_in":3600}')
         if self.path == "/api/v4/ai/third_party_agents/direct_access":
             Ways.traded.append("gitlab")
             if self.headers["Authorization"] != "Bearer glpat":
@@ -5949,6 +5962,16 @@ class Ways(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         Ways.asked.append(body)
+        if self.path == "/deployed/d1/v2/completion":
+            assert self.headers["Authorization"] == "Bearer st" and self.headers["AI-Resource-Group"] == "mine", self.headers
+            asked = body["config"]["modules"]["prompt_templating"]["prompt"]
+            if asked["template"][0]["role"] == "tool":
+                assert asked["template"] == [{"role": "tool", "tool_call_id": "c1", "content": "{{?said}}"}], asked["template"]
+                delta, ending = {"content": "sap heard " + body["placeholder_values"]["said"].strip()}, "stop"
+            else:
+                delta, ending = {"content": "", "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "eval", "arguments": '{"run": "nc.print(6 * 7)"}'}}]}, "tool_calls"
+            chunk = lambda delta, ending: {"request_id": "r", "final_result": {"id": "", "choices": [{"index": 0, "delta": delta, "finish_reason": ending}]}}
+            return self.stream(chunk({"role": "", "content": ""}, ""), chunk(delta, ending))
         if self.path == "/model/x/converse-stream":
             assert self.signed(raw), self.headers["Authorization"]
             last = body["messages"][-1]["content"]
@@ -5983,6 +6006,7 @@ def ways(run, env, root):
     row = {"tool_call": True, "reasoning": True, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}]}
     catalog |= {"amazon-bedrock": {"npm": "@ai-sdk/amazon-bedrock", "models": {"anthropic.claude-x": row}},
                 "google-vertex-anthropic": {"npm": "@ai-sdk/google-vertex/anthropic", "models": {"claude-x": row}},
+                "sap-ai-core": {"npm": "@jerome-benoit/sap-ai-provider", "env": ["AICORE_SERVICE_KEY"], "models": {"gpt-x": row}},
                 "gitlab": {"npm": "gitlab-ai-provider", "env": ["GITLAB_TOKEN"], "models": {"duo-chat-opus-4-6": {**row, "name": "Claude Opus 4.6"}}}}
     with open(path, "w") as f:
         json.dump(catalog, f)
@@ -6012,6 +6036,18 @@ def ways(run, env, root):
     assert "/lab heard it" in said.stdout and Ways.asked[-1]["model"] == "claude-opus-4-6", said
     said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="bad", GITLAB_INSTANCE_URL=at)
     assert "answered HTTP 401" in said.stderr and "/lab" not in said.stdout, said
+    # SAP's service key says where to sign in, and which address to ask for the one that serves.
+    with open(posixpath.join(root, "key.json"), "w") as f:
+        json.dump({"clientid": "sb-1!b|a", "clientsecret": "se=c/r", "url": at + "/sap", "serviceurls": {"AI_API_URL": at + "/ai"}}, f, indent=1)
+    said = subprocess.run([BINARY], input="what does {{?this}} mean", cwd=root, text=True, capture_output=True, timeout=60,
+                          env=dict(env, NODECODE_PROVIDER="sap-ai-core", NODECODE_MODEL="gpt-x", NODECODE_REASONING_EFFORT="high", AICORE_SERVICE_KEY=posixpath.join(root, "key.json"), AICORE_RESOURCE_GROUP="mine"))
+    assert "sap heard 42" in said.stdout, said
+    first = Ways.asked[-2]
+    assert first["placeholder_values"]["said"].endswith("what does {{?this}} mean") and first["config"]["stream"] == {"enabled": True}, first
+    asked = first["config"]["modules"]["prompt_templating"]
+    assert asked["model"] == {"name": "gpt-x", "params": {"stream_options": {"include_usage": True}, "reasoning_effort": "high"}}, asked["model"]
+    assert asked["prompt"]["tools"][0]["function"]["name"] == "eval" and first["messages_history"][0]["role"] == "system", asked
+
     # What only the vendors' own tools can sign in with, they are asked for.
     tools = posixpath.join(root, "tools")
     os.mkdir(tools)
@@ -6035,7 +6071,7 @@ def ways(run, env, root):
         assert "aws has to be there, and signed in" in said.stderr, said
 
     # It is not asked again what it will refuse again.
-    assert Ways.traded == ["google", "gitlab", "gitlab"], Ways.traded
+    assert Ways.traded == ["google", "gitlab", "gitlab", "sap"], Ways.traded
 
     # The key is all it takes to have the models of one that models.dev has none of.
     config = posixpath.join(root, ".nodecode/config.jsonc")

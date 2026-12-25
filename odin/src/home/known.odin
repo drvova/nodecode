@@ -23,6 +23,7 @@ Way :: enum {
 	Vertex,
 	Watsonx,
 	Gitlab,
+	Sap,
 }
 
 @(private)
@@ -57,6 +58,10 @@ VERTEX :: "https://${GOOGLE_VERTEX_ENDPOINT}/v1/projects/${GOOGLE_VERTEX_PROJECT
 @(private)
 VERTEX_KEY :: "a Google Cloud API key, which is good for Gemini alone, or the path of a credentials file"
 
+// The service key says which address stands in its place.
+@(private)
+SAP_ANY :: "https://api.ai.sap"
+
 @(private)
 KNOWN := []Known_Vendor {
 	{id = "aihubmix", npm = CHAT, api = "https://aihubmix.com/v1"},
@@ -82,6 +87,10 @@ KNOWN := []Known_Vendor {
 	{id = "mistral", npm = CHAT, api = "https://api.mistral.ai/v1"},
 	{id = "qvac", npm = CHAT, api = "http://localhost:11435/v1", key = "what the server was started with, or any word"},
 	{id = "salad-cloud", npm = CHAT, api = "https://ai.salad.cloud/v1"},
+	{
+		id = "sap-ai-core", way = .Sap, npm = CHAT, api = SAP_ANY + "/v2",
+		key = "the path of a service key of SAP AI Core, a JSON file",
+	},
 	{id = "togetherai", npm = CHAT, api = "https://api.together.xyz/v1"},
 	{id = "venice", npm = CHAT, api = "https://api.venice.ai/api/v1"},
 	{id = "vercel", npm = CHAT, api = "https://ai-gateway.vercel.sh/v1"},
@@ -246,6 +255,8 @@ path_of :: proc(p: Provider, base: string) -> string {
 		}
 	case .Watsonx:
 		return "/chat_stream?version=2024-10-10"
+	case .Sap:
+		return "/completion"
 	}
 	return LANES[p.dialect].path
 }

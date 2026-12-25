@@ -252,18 +252,22 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 		item.group = strings.clone("Ready" if item.here else "Add one")
 	}
 	d.beside = fmt.aprintf("%d ready", ready)
-	// Those there is a key for, those whose program is here, those most know, the rest; the account's own service
-	// ahead of its kind.
+	// Those there is a key for, those whose program is here, those most know, the
+	// rest. The account's own service leads its half: Enter on what comes first
+	// is not to start another vendor's program.
 	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {
 		place :: proc(item: Item) -> int {
 			if item.here {
 				return 0 if item.value == OWN_SERVICE else 1
 			}
-			if item.there {
+			if item.value == OWN_SERVICE {
 				return 2
 			}
+			if item.there {
+				return 3
+			}
 			at, first := slice.linear_search(FIRST_PROVIDERS, item.value)
-			return 3 + (at if first else len(FIRST_PROVIDERS))
+			return 4 + (at if first else len(FIRST_PROVIDERS))
 		}
 		return place(a) < place(b)
 	})

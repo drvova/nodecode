@@ -328,7 +328,7 @@ refused_key :: proc(h: Home, id, key: string, blanks: []Blank) -> (why: string) 
 	case .Aws:
 		// Its lists are another service's.
 		return ""
-	case .Vertex, .Watsonx, .Gitlab:
+	case .Vertex, .Watsonx, .Gitlab, .Sap:
 		headers := make([dynamic]http.Header, context.temp_allocator)
 		_, refusal := authorize(p, p.endpoint, "", &headers)
 		return refusal.why if refusal.status >= 400 && refusal.status < 500 else ""

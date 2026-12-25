@@ -441,9 +441,29 @@ that file, and so the accounts. No key comes out of the gateway again, only name
 variables the catalog names, `HF_TOKEN` for `huggingface`, unless the config gives the
 provider an address of its own. `openrouter` and `kilo` also make a key for whoever
 signs in on their page: Enter on the empty line, or `nodecode-odin login NAME`
-(`src/app/browser.odin`). Neither needs a program to be registered. The sign-ins that
-do, of Copilot, Codex, Grok and others, are not there: a program without a
-registration of its own would have to call itself another one.
+(`src/app/browser.odin`). Neither needs a program to be registered.
+
+**A vendor's own program.** Copilot, Codex, Cursor, Gemini CLI, Grok and others
+(`AGENTS`, `src/home/agents.odin`) keep their plans to their own program. A sign-in made
+here would have to call itself that program, and some vendors close accounts for it. So the
+program itself is started, in the session's folder and on the sign-in it has, and does the
+turn over the [Agent Client Protocol](https://agentclientprotocol.com)
+(`src/engine/agent.odin`). It has to be installed; `/login` says how, and has it sign in on
+the terminal. `"providers": {"NAME": {"sdk": "acp", "command": ["…"]}}` adds any other
+that speaks the protocol. What is different then:
+
+- The loop, the tools and the context are the program's. Its text and thoughts are told
+  as they come, and its calls as steps, but it has no `eval` and no cells. While a cell
+  decides over calls (`hook_tool`), such a turn is refused, for the program would not ask it.
+- What it asks permission for is allowed once, as code of the agent's own is run here.
+- It gets what is new since its last turn, or the whole conversation as text
+  when that changed or the program was started anew. Three are kept waiting at most.
+- Titles and `/btw` are not asked of it.
+- Its models are those it lists after its sign-in, and `default` is what it is set to.
+- Anthropic does not permit a Claude plan's sign-in through another program; `/login` says so.
+
+Each of the nineteen was started and answered the protocol's greeting. None was asked
+anything with an account.
 
 **Ways to a provider.** A model's own protocol and address in the catalog come before
 its provider's: many sellers have Claude behind one path and the rest behind another.
@@ -457,12 +477,15 @@ the blanks in them, and how a call is allowed (`Way`, done in `src/home/pass.odi
 | `Aws` | a Bedrock key, or a signature (SigV4) made with a key pair from the environment or a profile of `~/.aws/credentials` |
 | `Vertex` | a Google token, traded for a service account's file or what `gcloud auth application-default login` left; or a key |
 | `Watsonx`, `Gitlab` | a token traded for the key, kept until it runs out |
+| `Sap` | a token traded for a service key's file, which also says the address |
 
 Bedrock's models are asked over Converse, whose events come in binary frames
-(`src/engine/converse.odin`). Providers the catalog does not have tell their models
+(`src/engine/converse.odin`). SAP AI Core's are asked through its orchestration service
+(`src/engine/sap.odin`), whose deployment is looked up in the resource group
+`AICORE_RESOURCE_GROUP` names, or `default`. Providers the catalog does not have tell their models
 themselves (`src/home/listing.odin`), once a day. Not read: the credentials of an
 AWS machine itself. No call to Bedrock, Vertex,
-Azure, watsonx or GitLab was made with a real account; signatures are checked against
+Azure, watsonx, GitLab or SAP AI Core was made with a real account; signatures are checked against
 the vendors' own tools, and the rest against their documents.
 
 What this does not know how to sign in with, the vendor's tool does: a profile of the AWS

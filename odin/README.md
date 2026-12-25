@@ -148,6 +148,10 @@ chooses one. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 
+The plans of GitHub Copilot, Codex, Cursor, Gemini CLI and fifteen others work through the
+vendor's own program: install it, pick it in `/login`, and it does the turns on the
+sign-in it has. It brings its own tools, so nodecode's cells are not part of such a turn.
+
 Two providers can be reached in a second way, which `config.jsonc` asks for: OpenAI over
 a WebSocket that stays open, so that each step of a long task sends only what is new, and
 xAI over gRPC.

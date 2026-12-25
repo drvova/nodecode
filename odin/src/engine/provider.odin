@@ -159,6 +159,12 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	case .Openai_Completions:
 		body = completions_body(p, system, messages, tools)
 		events.handle = completions_event
+		if p.way == .Sap {
+			request := body
+			body = sap_body(p, request)
+			delete(request)
+			events.handle = sap_event
+		}
 	case .Openai_Responses:
 		if !p.websocket {
 			body = responses_body(p, system, messages, prefix, tools)

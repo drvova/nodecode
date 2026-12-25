@@ -14,6 +14,7 @@ import "core:encoding/hex"
 import "core:encoding/pem"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -88,6 +89,18 @@ authorize :: proc(p: Provider, url, body: string, headers: ^[dynamic]http.Header
 		if held, refusal = traded(p, file, cancel, google_token); refusal.why == "" {
 			bearer(headers, held.token)
 		}
+	case .Sap:
+		if p.key == NO_KEY {
+			return "", unfit("%s has no key: /login takes %s", p.id, known_vendor("sap-ai-core").key)
+		}
+		held: Held
+		if held, refusal = traded(p, p.key, cancel, sap_token); refusal.why == "" {
+			bearer(headers, held.token)
+			append(headers, ..held.headers)
+			if strings.has_prefix(url, SAP_ANY) {
+				address = strings.concatenate({held.address, url[len(SAP_ANY):]}, context.temp_allocator)
+			}
+		}
 	case .Watsonx, .Gitlab:
 		if p.key == NO_KEY {
 			return "", unfit("%s has no key: /login takes one", p.id)
@@ -105,6 +118,8 @@ authorize :: proc(p: Provider, url, body: string, headers: ^[dynamic]http.Header
 Held :: struct {
 	token:   string,
 	headers: []http.Header,
+	// Where it is good, when the key alone says that.
+	address: string,
 	until:   time.Tick,
 }
 
@@ -119,7 +134,7 @@ held_tokens: map[string]Held
 traded :: proc(p: Provider, key: string, cancel: ^http.Cancel, buy: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (Held, Refusal)) -> (held: Held, refusal: Refusal) {
 	name := fmt.tprintf("%s\x00%s", p.id, key)
 	copied :: proc(h: Held, allocator := context.allocator) -> (c: Held) {
-		c = {strings.clone(h.token, allocator), make([]http.Header, len(h.headers), allocator), h.until}
+		c = {strings.clone(h.token, allocator), make([]http.Header, len(h.headers), allocator), strings.clone(h.address, allocator), h.until}
 		for header, i in h.headers {
 			c.headers[i] = {strings.clone(header.name, allocator), strings.clone(header.value, allocator)}
 		}
@@ -140,6 +155,7 @@ traded :: proc(p: Provider, key: string, cancel: ^http.Cancel, buy: proc(p: Prov
 	}
 	if had, there := &held_tokens[name]; there {
 		delete(had.token, runtime.heap_allocator())
+		delete(had.address, runtime.heap_allocator())
 		for header in had.headers {
 			delete(header.name, runtime.heap_allocator())
 			delete(header.value, runtime.heap_allocator())
@@ -157,6 +173,7 @@ lasting :: proc(seconds: int) -> time.Tick {
 	return time.tick_add(time.tick_now(), time.Duration(max(seconds - 60, 0)) * time.Second)
 }
 
+// exchange asks for a token, or with no body for what goes with one.
 @(private)
 exchange :: proc(p: Provider, url, kind, body: string, cancel: ^http.Cancel, more: ..http.Header) -> (answer: wire.Value, refusal: Refusal) {
 	headers := make([dynamic]http.Header, context.temp_allocator)
@@ -164,7 +181,7 @@ exchange :: proc(p: Provider, url, kind, body: string, cancel: ^http.Cancel, mor
 	append(&headers, ..more)
 	text := strings.builder_make(context.temp_allocator)
 	response := http.send({
-		method = "POST", url = url, headers = headers[:], body = body, proxy = p.proxy, idle = 30 * time.Second, cancel = cancel, data = &text,
+		method = "POST" if body != "" else "GET", url = url, headers = headers[:], body = body, proxy = p.proxy, idle = 30 * time.Second, cancel = cancel, data = &text,
 		on_body = proc(data: rawptr, piece: []byte) -> bool {
 			b := (^strings.Builder)(data)
 			strings.write_bytes(b, piece)
@@ -206,9 +223,9 @@ form :: proc(pairs: ..[2]string) -> string {
 }
 
 @(private)
-oauth_token :: proc(p: Provider, url, body: string, cancel: ^http.Cancel) -> (held: Held, refusal: Refusal) {
+oauth_token :: proc(p: Provider, url, body: string, cancel: ^http.Cancel, more: ..http.Header) -> (held: Held, refusal: Refusal) {
 	answer: wire.Value
-	if answer, refusal = exchange(p, url, FORM, body, cancel); refusal.why != "" {
+	if answer, refusal = exchange(p, url, FORM, body, cancel, ..more); refusal.why != "" {
 		return
 	}
 	held = {token = wire.str(answer, "access_token"), until = lasting(wire.integer(answer, "expires_in"))}
@@ -246,11 +263,48 @@ gitlab_token :: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (held: H
 		}
 	}
 	// It says no end; half an hour is what others reckon with.
-	held = {wire.str(answer, "token"), headers[:], lasting(26 * 60)}
+	held = {token = wire.str(answer, "token"), headers = headers[:], until = lasting(26 * 60)}
 	if held.token == "" {
 		refusal = unfit("no token for %s: %s sent none. Is Duo turned on for the account?", p.id, host_of(instance))
 	}
 	return
+}
+
+// sap_token trades a service key for a token, and has the address of the
+// orchestration service that runs in the resource group.
+@(private)
+sap_token :: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (held: Held, refusal: Refusal) {
+	text := key
+	if !strings.has_prefix(strings.trim_space(key), "{") {
+		data, err := os.read_entire_file(sys.from_home(key), context.temp_allocator)
+		if err != nil {
+			return {}, unfit("%s cannot be read; %s takes %s", key, p.id, known_vendor("sap-ai-core").key)
+		}
+		text = string(data)
+	}
+	card, _ := wire.parse(text, false, context.temp_allocator)
+	id, secret := wire.str(card, "clientid"), wire.str(card, "clientsecret")
+	signs, serves := strings.trim_right(wire.str(card, "url"), "/"), strings.trim_right(wire.str(card, "serviceurls", "AI_API_URL"), "/")
+	if id == "" || secret == "" || signs == "" || serves == "" {
+		return {}, unfit("the key of %s is no service key: that has clientid, clientsecret, url and serviceurls.AI_API_URL", p.id)
+	}
+	pair := base64.encode(transmute([]byte)fmt.tprintf("%s:%s", id, secret), allocator = context.temp_allocator)
+	if held, refusal = oauth_token(p, fmt.tprintf("%s/oauth/token", signs), form({"grant_type", "client_credentials"}), cancel, {"Authorization", fmt.tprintf("Basic %s", pair)}); refusal.why != "" {
+		return
+	}
+	group := http.Header{"AI-Resource-Group", first_set(env("AICORE_RESOURCE_GROUP"), "default")}
+	held.headers = slice.clone([]http.Header{group}, context.temp_allocator)
+	answer: wire.Value
+	answer, refusal = exchange(p, fmt.tprintf("%s/v2/lm/deployments?scenarioId=orchestration&status=RUNNING", serves), "application/json", "", cancel, group, {"Authorization", fmt.tprintf("Bearer %s", held.token)})
+	if refusal.why != "" {
+		return
+	}
+	for one in wire.array(answer, "resources") {
+		if held.address = strings.trim_right(wire.str(one, "deploymentUrl"), "/"); held.address != "" {
+			return
+		}
+	}
+	return {}, unfit("%s runs no orchestration deployment in the resource group %s; start one there, or set AICORE_RESOURCE_GROUP to another", p.id, group.value)
 }
 
 @(private)
