@@ -79,6 +79,7 @@ admit :: proc(p: ^home.Provider, effort: string) -> (problem: string) {
 // came anew. The caller holds the session's work.
 @(private)
 resolve :: proc(live: ^Live, target: history.Target) -> (problem: string) {
+	context.allocator = runtime.heap_allocator()
 	home.keep_catalog()
 	news := home.catalog_count()
 	if !live.stale && live.now == target && live.catalog == news {

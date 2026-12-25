@@ -373,14 +373,28 @@ thinking_is_turned_off_as_the_model_says :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	p := home.Provider{model = "off-test", endpoint = "e", dialect = .Anthropic, effort = "off", efforts = {"low", "max"}}
 	testing.expect(t, strings.contains(anthropic_body(p, "", nil, ""), `"thinking":{"type":"disabled"}`))
-	testing.expect(t, !learn_off(p, {status = 400, detail = "max_tokens is too large"}))
-	testing.expect(t, learn_off(p, {status = 400, detail = `send "thinking": {"type": "between_tools"} instead of {"type": "disabled"}`}))
+	testing.expect(t, !learn_thinking(p, {status = 400, detail = "max_tokens is too large"}))
+	testing.expect(t, learn_thinking(p, {status = 400, detail = `send "thinking": {"type": "between_tools"} instead of {"type": "disabled"}`}))
 	testing.expect(t, strings.contains(anthropic_body(p, "", nil, ""), `"thinking":{"type":"between_tools"}`))
-	testing.expect(t, learn_off(p, {status = 400, detail = `"thinking.type.between_tools" is not supported. Use "thinking.type.adaptive"`}))
+	testing.expect(t, learn_thinking(p, {status = 400, detail = `"thinking.type.between_tools" is not supported. Use "thinking.type.adaptive"`}))
 	testing.expect(t, strings.contains(anthropic_body(p, "", nil, ""), `"effort":"low"`))
 	p.efforts = {"low", "high"}
 	p.effort, p.output = "high", 8000
 	testing.expect(t, strings.contains(anthropic_body(p, "", nil, ""), `"budget_tokens":6976`))
+}
+
+@(test)
+a_model_that_refuses_adaptive_thinking_gets_a_budget :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	// Nothing is known of it, as where the catalog is still to come.
+	p := home.Provider{model = "budget-test", endpoint = "e", dialect = .Anthropic, effort = "low"}
+	refusal := Attempt{status = 400, detail = "adaptive thinking is not supported on this model"}
+	testing.expect(t, strings.contains(anthropic_body(p, "", nil, ""), `"type":"adaptive"`))
+	testing.expect(t, learn_thinking(p, refusal))
+	testing.expect(t, strings.contains(anthropic_body(p, "", nil, ""), `"thinking":{"type":"enabled","budget_tokens":4000}`))
+	testing.expect(t, !learn_thinking(p, refusal), "it would ask the same for ever")
+	p.effort = "off"
+	testing.expect(t, !strings.contains(anthropic_body(p, "", nil, ""), `"thinking"`))
 }
 
 @(test)

@@ -33,9 +33,12 @@ thinking_budget :: proc(effort: string) -> int {
 
 // adaptive says whether a model decides for itself how much to think. Those
 // are the ones that declare a rung above high. One that nothing is known of is
-// taken for adaptive, as every current model is.
+// taken for adaptive, as every current model is, until it refuses that.
 @(private)
 adaptive :: proc(p: home.Provider) -> bool {
+	if thinking_off(p) == BUDGET {
+		return false
+	}
 	for rung in p.efforts {
 		if rung == "xhigh" || rung == "max" {
 			return true
@@ -236,11 +239,14 @@ anthropic_image :: proc(b: ^strings.Builder, image: Image) {
 	strings.write_string(b, "}}")
 }
 
-// Models disagree on how a request turns adaptive thinking off, and some always
-// think. Each names what it takes when it refuses, so that is asked once and
-// kept for as long as the process lives.
+// Models disagree on how a request turns adaptive thinking off, some always
+// think, and some have none to turn off. Each names what it takes when it refuses,
+// so that is asked once and kept for as long as the process lives.
 @(private)
 WEAKEST :: "weakest"
+// It thinks by a budget of tokens, and not where none is given.
+@(private)
+BUDGET :: "budget"
 @(private)
 off_lock: sync.Mutex
 @(private)
@@ -262,17 +268,20 @@ weakest :: proc(p: home.Provider) -> string {
 	return "low"
 }
 
-// learn_off reads such a refusal. false means it was about something else.
+// learn_thinking reads such a refusal. false means it was about something else.
 @(private)
-learn_off :: proc(p: home.Provider, answer: Attempt) -> bool {
-	if p.dialect != .Anthropic || p.effort != "off" || !adaptive(p) || answer.status != 400 {
+learn_thinking :: proc(p: home.Provider, answer: Attempt) -> bool {
+	if p.dialect != .Anthropic || !adaptive(p) || answer.status != 400 {
 		return false
 	}
-	sent := thinking_off(p)
-	if sent == WEAKEST || !names_type(answer.detail, sent) {
-		return false
+	next: string = BUDGET
+	if !strings.contains(answer.detail, "adaptive thinking is not supported") {
+		sent := thinking_off(p)
+		if p.effort != "off" || sent == WEAKEST || !names_type(answer.detail, sent) {
+			return false
+		}
+		next = "between_tools" if sent == "disabled" && names_type(answer.detail, "between_tools") else WEAKEST
 	}
-	next: string = "between_tools" if sent == "disabled" && names_type(answer.detail, "between_tools") else WEAKEST
 	sync.guard(&off_lock)
 	context.allocator = runtime.heap_allocator()
 	key := fmt.tprintf("%s %s", p.endpoint, p.model)

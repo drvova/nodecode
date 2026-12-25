@@ -1099,6 +1099,13 @@ def models(run, env, root):
     term.tty.wait()
     assert run(stdin="hello").returncode == 0
     assert Provider.asked[-1]["model"] == "thinker" and "reasoning_effort" not in Provider.asked[-1]
+    # Known ahead of a first turn.
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/context")
+    assert " of 100000 tokens" in term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
 
 
 def login(run, env, root):
@@ -3085,7 +3092,7 @@ def drive(part):
         with open(catalog, "w") as f:
             json.dump({"fake": {"npm": "@ai-sdk/openai-compatible", "models": {
                 "m": {"tool_call": True, "reasoning": False, "modalities": {"input": ["text", "image"]}},
-                "thinker": {"tool_call": True, "reasoning": True, "modalities": {"input": ["text", "image"]},
+                "thinker": {"tool_call": True, "reasoning": True, "limit": {"context": 100000}, "modalities": {"input": ["text", "image"]},
                             "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
         env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
         env.update(HOME=root, XDG_CACHE_HOME=posixpath.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
