@@ -124,6 +124,9 @@ App :: struct {
 	// Ours: the last turn a prompt of this shell began.
 	own:             string,
 	began, heard:    time.Tick,
+	// How long it has waited for the person, and since when it does again.
+	waited:          time.Duration,
+	waits_since:     time.Tick,
 	activity:        string,
 	// What the session had spent when the turn began.
 	before:          Usage,
@@ -161,14 +164,15 @@ App :: struct {
 	follow:          bool,
 	top:             int,
 	view:            View,
+	panel_hidden:    bool,
 
 	toast:           string,
 	toast_bad:       bool,
 	toast_until:     time.Tick,
 	// A failure, or more than a line: it stays until Escape or the next prompt.
+	toast_held:      bool,
 	// What the terminal's own title was last said to be.
 	said_title:      string,
-	toast_held:      bool,
 	escaped:         time.Tick,
 	quit:            bool,
 	next:            string,
@@ -409,6 +413,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.running, event.turn)
 		app.busy, app.stopping = true, false
 		app.began, app.before = app.heard, app.usage
+		app.waited, app.waits_since = 0, {}
 		keep(&app.activity, "")
 		if waited, ours := app.waiting[event.command]; ours && event.command != "" {
 			keep(&app.own, event.turn)
@@ -448,6 +453,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.activity, "streaming")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
+	case .Plan:
 	case .Rows:
 		keep(&app.status, event.text)
 		return
@@ -546,7 +552,9 @@ enter :: proc(app: ^App, state: wire.Value) {
 	}
 	clear(&app.rows)
 	app.busy, app.stopping, app.entered, app.stored = false, false, false, false
+	forget_plan(&app.transcript)
 	app.follow, app.began = true, {}
+	app.waited, app.waits_since = 0, {}
 	app.home_since = time.tick_now()
 	app.tip += 1
 	app.view.selected = false
@@ -759,6 +767,7 @@ on_questions :: proc(app: ^App, text: string) {
 		open |= app.dialog.kind == .Question && app.dialog.id == q.id
 		new |= !slice.contains(had[:], q.id)
 	}
+	mind_the_wait(app)
 	if app.dialog.kind == .Question && !open {
 		close_dialog(app)
 		new = len(app.questions) > 0
@@ -766,6 +775,28 @@ on_questions :: proc(app: ^App, text: string) {
 	if new && app.dialog.kind == .None {
 		open_dialog(app, .Question)
 	}
+}
+
+@(private)
+mind_the_wait :: proc(app: ^App) {
+	waits := false
+	for q in app.questions {
+		waits ||= q.session == app.session
+	}
+	now := time.tick_now()
+	if waits && app.waits_since == {} {
+		app.waits_since = now
+	} else if !waits && app.waits_since != {} {
+		app.waited += time.tick_diff(app.waits_since, now)
+		app.waits_since = {}
+	}
+}
+
+// worked is how long the turn that runs has been at it, but for its waits.
+@(private)
+worked :: proc(app: ^App, now: time.Tick) -> time.Duration {
+	until := app.waits_since if app.waits_since != {} else now
+	return max(time.tick_diff(app.began, until) - app.waited, 0)
 }
 
 @(private)
@@ -881,6 +912,8 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
 	{text = "/review", about = "Read what this session changed, and comment on its lines"},
+	{text = "/plan", about = "Read the plan, and comment on its steps"},
+	{text = "/panel", about = "Show or hide the panel beside the conversation, in a wide window"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
 	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
@@ -897,7 +930,7 @@ ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", 
 // The commands in the order they are looked for; the others follow by name.
 @(private)
 place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/plan", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/panel", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
 	for known, i in ORDER {
 		if known == command {
 			return i
@@ -912,7 +945,7 @@ key_of :: proc(app: ^App, command: string) -> string {
 	KEYED := [?]struct {
 		command: string,
 		action:  Action,
-	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/review", .Review}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
+	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/review", .Review}, {"/panel", .Panel}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
 	for keyed in KEYED {
 		if keys := app.keys.actions[keyed.action]; keyed.command == command && len(keys) > 0 {
 			return titled(chord_of(keys[0]))
@@ -963,6 +996,12 @@ line :: proc(app: ^App, text: string) {
 		close_dialog(app)
 		app.dialog.kind = .Local
 		app.dialog.local = run_local(argv[:], app.folder, text[1:])
+		return
+	case "plan":
+		open_plan(app)
+		return
+	case "panel":
+		turn_panel(app)
 		return
 	case "review":
 		open_review(app)
@@ -1273,6 +1312,8 @@ on_key :: proc(app: ^App, key: Key) {
 		open_dialog(app, .Find)
 	case is(k, key, .Review):
 		open_review(app)
+	case is(k, key, .Panel):
+		turn_panel(app)
 	case is(k, key, .Previous_Prompt):
 		to_prompt(app, -1)
 	case is(k, key, .Next_Prompt):

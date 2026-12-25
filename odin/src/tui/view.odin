@@ -28,6 +28,9 @@ Target :: enum {
 	Question,
 	Glint,
 	Fact,
+	// The panel's: a step of the plan, and a file that was changed.
+	Plan,
+	Changed,
 	Tab,
 	// One of a setting's.
 	Option,
@@ -85,6 +88,10 @@ MARKS := []Mark {
 	{"", {"⠸⠇", "⠺⠗", "⠿⠿", "⠺⠗"}},
 }
 
+// A turn that waits for the person stands still.
+@(private)
+WAITS := Mark{"", {"? "}}
+
 // Below this many rows there is no footer, and the composer is one line.
 @(private)
 ROOMY :: 12
@@ -106,7 +113,8 @@ draw :: proc(app: ^App) {
 	width, height := s.width, s.height
 	roomy := height >= ROOMY
 	margin := 2 if width >= 24 else 0
-	x, inner := margin, width - 2 * margin
+	panel := has_panel(app)
+	x, inner := margin, width - 2 * margin - (PANEL if panel else 0)
 
 	header, top := 1 if roomy else 0, 3 if roomy else 1
 	draw_header(app, x + 1, header, inner - 1)
@@ -142,6 +150,12 @@ draw :: proc(app: ^App) {
 		}
 		return
 	}
+	if panel {
+		draw_panel(app, width - PANEL, end if app.dialog.kind != .None && !is_sheet(app.dialog.kind) else height - 3)
+	} else if app.plan.shown && end - top > ROOMY {
+		end -= 1
+		draw_plan_line(app, x + 1, end, inner - 2)
+	}
 	draw_transcript(app, x, top, inner, max(end - top - (1 if roomy else 0), 1))
 	if is_sheet(app.dialog.kind) {
 		draw_sheet(app)
@@ -156,7 +170,9 @@ draw_header :: proc(app: ^App, x, y, width: int) {
 	}
 	parts := make([dynamic]Span, context.temp_allocator)
 	muted := p[.Muted]
-	if app.window > 0 {
+	if has_panel(app) {
+		// It says how full the context is.
+	} else if app.window > 0 {
 		full := muted
 		near, past := app.tokens * 100 >= app.window * 75, app.tokens * 100 >= app.window * 85
 		if past {
@@ -175,7 +191,7 @@ draw_header :: proc(app: ^App, x, y, width: int) {
 	u := app.usage
 	input := u.input + u.cache_read + u.cache_write
 	switch {
-	case input == 0:
+	case input == 0 || has_panel(app) && !app.developer:
 	case app.developer:
 		append(&parts, Span{fmt.tprintf("↑ %s%s", short_count(input - u.cache_read), fmt.tprintf(" (cache %s)", hit_rate(u)) if u.cache_read > 0 else ""), muted}, Span{fmt.tprintf("↓ %s", short_count(u.output)), muted})
 	case u.cache_read > 0:
@@ -323,10 +339,14 @@ turn_lines :: proc(app: ^App, width: int) -> []Line {
 		} else if verb == "" {
 			mark, verb = &MARKS[0], MARKS[0].verb
 		}
-		spent := time.tick_diff(app.began, now)
+		spent := worked(app, now)
+		waits := app.waits_since != {} && !app.stopping
+		if waits {
+			mark, verb = &WAITS, "waiting for you"
+		}
 		tail := make([dynamic]string)
-		append(&tail, fmt.tprintf(" · %s", span_of(spent)))
-		if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && verb != "evaluating" && !app.stopping {
+		append(&tail, fmt.tprintf(" · %s%s", "paused at " if waits else "", span_of(spent)))
+		if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && verb != "evaluating" && !app.stopping && !waits {
 			append(&tail, fmt.tprintf(" · quiet %ds", int(time.duration_seconds(quiet))))
 		}
 		if app.developer {
@@ -493,12 +513,13 @@ draw_transcript :: proc(app: ^App, x, y, width, height: int) {
 		draw_pinned(app, placed, x, y, width, height)
 	}
 	if total > height {
+		bar := min(x + width + 1, s.width - 1)
 		size := max(height * height / total, 1)
 		at := (height - size) * app.top / max(last, 1)
 		for row in at ..< at + size {
-			put(s, s.width - 1, y + row, "▐", {fg = p[.Muted].fg})
+			put(s, bar, y + row, "▐", {fg = p[.Muted].fg})
 		}
-		append(&v.regions, Region{s.width - 1, y, 1, height, .Scrollbar, 0, {}})
+		append(&v.regions, Region{bar, y, 1, height, .Scrollbar, 0, {}})
 	}
 }
 
@@ -1391,6 +1412,12 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 	case .Fact:
 		FACTS := [?]string{"/cells", "/generations"}
 		line(app, FACTS[r.n])
+	case .Plan:
+		open_plan(app, r.n)
+	case .Changed:
+		if files := files_of(&app.transcript); r.n < len(files) {
+			open_review(app, files[r.n].path)
+		}
 	case .Tab:
 		dialog_tab(app, r.n)
 	case .Scrollbar:

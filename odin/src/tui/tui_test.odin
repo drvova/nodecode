@@ -219,6 +219,39 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_plan_goes_when_it_is_over_or_left :: proc(t: ^testing.T) {
+	tr: Transcript
+	defer {
+		for row in tr.rows {
+			discard(row)
+		}
+		delete(tr.rows)
+		forget_plan(&tr)
+		delete(tr.plan.steps)
+	}
+	told :: proc(tr: ^Transcript, steps: string) {
+		take(tr, {kind = .Plan, steps = steps})
+	}
+	prompt :: proc(tr: ^Transcript) {
+		take(tr, {kind = .Asked, turn = "t", text = "do"})
+	}
+	// How far a plan has come is nothing without one.
+	told(&tr, `[{"kind":"plan","done":3}]`)
+	testing.expect(t, !tr.plan.shown && tr.plan.done == 0)
+	told(&tr, `[{"kind":"plan","what":"dig\nsow","done":0}]`)
+	told(&tr, `[{"kind":"plan","done":1}]`)
+	testing.expect(t, tr.plan.shown && tr.plan.done == 1 && len(tr.plan.steps) == 2)
+	prompt(&tr)
+	testing.expect(t, tr.plan.shown)
+	prompt(&tr)
+	testing.expect(t, !tr.plan.shown && len(tr.plan.steps) == 2)
+	told(&tr, `[{"kind":"plan","done":9}]`)
+	testing.expect(t, tr.plan.shown && tr.plan.done == 2)
+	prompt(&tr)
+	testing.expect(t, !tr.plan.shown && len(tr.plan.steps) == 0)
+}
+
+@(test)
 comments_on_changes_name_their_lines :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	row :: proc(kind: Row_Kind, text: string, steps: ..Step) -> ^Row {

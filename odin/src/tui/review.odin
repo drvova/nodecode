@@ -5,7 +5,7 @@ import "core:mem/virtual"
 import "core:strings"
 
 // /review: what the session's turns changed, file by file and in the order it
-// was done, as the host saw it. A comment stands under its line, and all of
+// was done, as the host saw it. /plan: the steps of the plan. A comment stands under its line, and all of
 // them go to the composer when the sheet closes, however it does.
 
 @(private)
@@ -16,6 +16,8 @@ Review_Kind :: enum {
 	Code,
 	// Lines left out, or not kept.
 	Gap,
+	// One of a plan's; its text is that step's.
+	Step,
 }
 
 @(private)
@@ -40,10 +42,12 @@ Review :: struct {
 	chosen:      int,
 	// The look is the comment on it.
 	writing:     bool,
+	// It is of the plan.
+	plan:        bool,
 }
 
 @(private)
-open_review :: proc(app: ^App) {
+open_review :: proc(app: ^App, path := "") {
 	close_dialog(app)
 	v := new(Review)
 	read_review(v, app.transcript.rows[:])
@@ -55,6 +59,29 @@ open_review :: proc(app: ^App) {
 	}
 	app.dialog.kind, app.dialog.review = .Review, v
 	stand_on_line(v, 0, 1)
+	for line, i in v.lines {
+		if path != "" && line.kind == .File && line.text == path {
+			v.whole, v.chosen, v.top = true, i, i
+		}
+	}
+}
+
+@(private)
+open_plan :: proc(app: ^App, step := 0) {
+	close_dialog(app)
+	if len(app.plan.steps) == 0 {
+		notice(app, "there is no plan; ask for one")
+		return
+	}
+	v := new(Review)
+	context.allocator = virtual.arena_allocator(&v.memory)
+	v.plan, v.whole = true, true
+	v.lines = make([]Review_Line, len(app.plan.steps))
+	for text, i in app.plan.steps {
+		v.lines[i] = {kind = .Step, text = strings.clone(text)}
+	}
+	v.chosen = clamp(step, 0, len(v.lines) - 1)
+	app.dialog.kind, app.dialog.review = .Review, v
 }
 
 @(private)
@@ -140,11 +167,15 @@ close_review :: proc(app: ^App) {
 @(private)
 review_draft :: proc(v: ^Review) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	for line in v.lines {
+	for line, i in v.lines {
 		if line.note == "" {
 			continue
 		}
-		strings.write_string(&b, "My comments on your changes:\n" if strings.builder_len(b) == 0 else "\n")
+		strings.write_string(&b, ("My comments on your plan:\n" if v.plan else "My comments on your changes:\n") if strings.builder_len(b) == 0 else "\n")
+		if v.plan {
+			fmt.sbprintf(&b, "- step %d, `%s`: %s", i + 1, line.text, line.note)
+			continue
+		}
 		file := v.files[line.file]
 		if line.kind == .File {
 			fmt.sbprintf(&b, "- %s: %s", file, line.note)
@@ -166,7 +197,7 @@ in_review :: proc(v: ^Review, line: Review_Line) -> bool {
 @(private)
 stand_on_line :: proc(v: ^Review, from, step: int) -> bool {
 	for at := from; at >= 0 && at < len(v.lines); at += step {
-		if line := v.lines[at]; (line.kind == .File || line.kind == .Code) && in_review(v, line) {
+		if line := v.lines[at]; (line.kind == .File || line.kind == .Code || line.kind == .Step) && in_review(v, line) {
 			v.chosen = at
 			return true
 		}
@@ -202,6 +233,9 @@ review_file :: proc(v: ^Review, step: int) {
 
 @(private)
 review_scope :: proc(v: ^Review, whole: bool) {
+	if v.plan {
+		return
+	}
 	v.whole = whole
 	if !in_review(v, v.lines[v.chosen]) {
 		stand_on_line(v, 0, 1)
@@ -322,7 +356,13 @@ counted :: proc(p: ^Palette, added, removed: int) -> []Span {
 draw_review :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
 	context.allocator = context.temp_allocator
-	b, rail := draw_sheet_ground(app, 180, 70, proc(width: int) -> int {return 32 if width >= 100 else 0})
+	b: Box
+	rail: int
+	if v.plan {
+		b, rail = draw_sheet_ground(app, 96, max(len(v.lines) + 15, 22))
+	} else {
+		b, rail = draw_sheet_ground(app, 180, 70, proc(width: int) -> int {return 32 if width >= 100 else 0})
+	}
 	if rail > 0 {
 		draw_review_files(app, b, rail)
 	}
@@ -330,7 +370,14 @@ draw_review :: proc(app: ^App) {
 	x := b.x + rail + pad
 	end := b.x + b.width - pad
 	at := x
+	if v.plan {
+		at = put(s, at, b.title, "Plan", p[.Title])
+		put(s, at, b.title, fmt.tprintf(" · %d of %d done", app.plan.done, len(app.plan.steps)), {fg = p[.Muted].fg}, end)
+	}
 	for name, i in ([2]string{"Last turn", "Whole session"}) {
+		if v.plan {
+			break
+		}
 		text := fmt.tprintf(" %s  %d ", name, tally(v, i == 1).files)
 		from := at
 		at = put(s, at, b.title, text, p[.Tab if v.whole == (i == 1) else .Key_Chip], end)
@@ -350,9 +397,9 @@ draw_review :: proc(app: ^App) {
 
 	if v.writing {
 		line := v.lines[v.chosen]
-		place := v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
+		place := fmt.tprintf("step %d", v.chosen + 1) if v.plan else v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
 		put(s, x, b.keys - 3, fitted(fmt.tprintf("Comment on %s", place), end - x), {fg = p[.Dialog_Accent].fg})
-		draw_search(app, x + 1, b.keys - 2, end - x - 2, "What should change here?")
+		draw_search(app, x + 1, b.keys - 2, end - x - 2, "What should be otherwise?" if v.plan else "What should change here?")
 		draw_keys(app, x, b.keys, end, {{"enter", "keep it"}, {"esc", "back"}})
 		return
 	}
@@ -363,7 +410,11 @@ draw_review :: proc(app: ^App) {
 	if v.lines[v.chosen].note != "" {
 		append(&keys, [2]string{"del", "drop it"})
 	}
-	append(&keys, [2]string{"↑↓", "line"}, [2]string{"←→", "file"}, [2]string{"tab", "last turn" if v.whole else "whole session"})
+	if v.plan {
+		append(&keys, [2]string{"↑↓", "step"})
+	} else {
+		append(&keys, [2]string{"↑↓", "line"}, [2]string{"←→", "file"}, [2]string{"tab", "last turn" if v.whole else "whole session"})
+	}
 	draw_keys(app, x, b.keys, end, keys[:])
 }
 
@@ -428,6 +479,10 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 		} else {
 			append(&rows, Line{spans = one(fitted(fmt.tprintf("       … %s", line.text), width - 1), muted)})
 		}
+	case .Step:
+		mark, tone, text := plan_mark(app, n)
+		head := with(one(fmt.tprintf("  %s ", mark), {fg = p[tone].fg}), {fmt.tprintf("%2d  ", n + 1), muted})
+		append(&rows, ..wrap(one(tabs(line.text), {fg = p[text].fg, bold = here}), width - 1, head, one(strings.repeat(" ", spans_width(head)), {})))
 	case .Code:
 		made := lay_diff_line(line.code, p, width)
 		if !here && len(made) > 1 {
@@ -494,7 +549,7 @@ draw_review_lines :: proc(app: ^App, x, y, width, rows: int) {
 				put(s, x - 1, y + i, "▌", {fg = p[.Dialog_Accent].fg})
 			}
 		}
-		if kind := v.lines[n].kind; kind == .File || kind == .Code {
+		if kind := v.lines[n].kind; kind == .File || kind == .Code || kind == .Step {
 			append(&app.view.regions, Region{x - 1, y + from, width + 1, row - from, .Dialog_Row, n, {}})
 		}
 		shown = n

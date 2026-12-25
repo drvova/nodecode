@@ -1,6 +1,7 @@
 package gateway
 
 import "../../sdk/nc"
+import "../organism"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -102,6 +103,13 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 		return strings.clone(wire.str(response, "turn_id")), ""
 	case .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About:
 		return of_sessions(g, cell, verb, arguments), ""
+	case .Plan:
+		if live != nil {
+			done, _ := strconv.parse_int(arguments[0], 10)
+			line := fmt.tprintf(`{{"type":"organism.plan","steps":[%s]}}`, organism.planned(done, arguments[1]))
+			sync.guard(&live.lock)
+			broadcast(live, line)
+		}
 	case .Notice:
 		level, _ := strconv.parse_int(arguments[1], 10)
 		notice(g, live, {cell = cell, text = arguments[0], level = nc.Level(clamp(level, 0, 2)), key = arguments[2]})

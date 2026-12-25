@@ -54,8 +54,10 @@ Row :: struct {
 	// When the log has it begun.
 	at:           time.Time,
 	took:         time.Duration,
-	// Closed: how many files the turn changed.
+	// Closed: how many files the turn changed. Closed and Ended: how long it had
+	// the person think, which took leaves out.
 	changed:      int,
+	waited:       time.Duration,
 	detail:       Detail,
 	// Whether the work of the turn this row begins is listed.
 	unfolded:     bool,
@@ -84,6 +86,7 @@ Transcript :: struct {
 	round:     int,
 	// Who gave the last answer.
 	answered:  string,
+	plan:      Plan,
 }
 
 @(private)
@@ -127,6 +130,7 @@ begin_replay :: proc(t: ^Transcript) {
 		discard(row)
 	}
 	clear(&t.rows)
+	forget_plan(t)
 }
 
 // take writes an event of the session down. Of a whole replay it is told `past`,
@@ -134,6 +138,9 @@ begin_replay :: proc(t: ^Transcript) {
 take :: proc(t: ^Transcript, event: client.Event) {
 	#partial switch event.kind {
 	case .Asked:
+		if !event.wake {
+			prompted(t)
+		}
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
 		row.clock = clock_of(event.at)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
@@ -184,12 +191,13 @@ take :: proc(t: ^Transcript, event: client.Event) {
 				row.done, row.failed = true, event.failed
 				// What the engine says of a call the turn was stopped in.
 				row.cut = strings.has_suffix(event.text, "[stopped]") || strings.has_prefix(event.text, "[not run:")
-				read_steps(row, event.steps)
+				read_steps(t, row, event.steps)
 				row.took = time.tick_since(row.began)
 				if event.past {
 					ended, _ := time.rfc3339_to_time_utc(event.at)
 					row.took = time.diff(row.at, ended)
 				}
+				row.took = max(row.took - waited(row), 0)
 				row.version += 1
 				break
 			}
@@ -213,42 +221,71 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			outcome := "failed" if event.kind == .Failed else "interrupted"
 			row := add(t, .Ended, event.turn, outcome)
 			row.clock = clock_of(event.at)
-			row.took = turn_took(t, event)
-		} else if took := turn_took(t, event); took > 0 {
-			changed := files_changed(t, event.turn)
+			row.took, row.waited = turn_took(t, event)
+		} else if took, waited := turn_took(t, event); took > 0 {
 			row := add(t, .Closed, event.turn, t.answered)
-			row.took, row.changed = took, changed
+			row.took, row.waited, row.changed = took, waited, len(files_of(t, event.turn))
+		}
+	case .Plan:
+		list, _ := wire.parse(event.steps, false, context.temp_allocator)
+		for entry in wire.array(list) {
+			take_plan(t, entry)
 		}
 	case .Note:
 		add(t, .Note, event.turn, event.text)
 	}
 }
 
+// turn_took is how long a turn worked, and how long it waited for the person.
 @(private)
-turn_took :: proc(t: ^Transcript, event: client.Event) -> time.Duration {
-	#reverse for asked in t.rows {
-		if (asked.kind == .User || asked.kind == .Note) && asked.turn == event.turn && asked.at != {} {
+turn_took :: proc(t: ^Transcript, event: client.Event) -> (took, had_waited: time.Duration) {
+	#reverse for row in t.rows {
+		if row.turn != event.turn {
+			continue
+		}
+		if row.kind == .Call {
+			had_waited += waited(row)
+		} else if (row.kind == .User || row.kind == .Note) && row.at != {} {
 			ended, _ := time.rfc3339_to_time_utc(event.at)
-			return time.diff(asked.at, ended)
+			whole := time.diff(row.at, ended)
+			// Questions put side by side are waited for at once.
+			had_waited = min(had_waited, whole)
+			return whole - had_waited, had_waited
 		}
 	}
-	return 0
+	return 0, 0
 }
 
 @(private)
-files_changed :: proc(t: ^Transcript, turn: string) -> int {
-	paths := make([dynamic]string, context.temp_allocator)
+Changed :: struct {
+	path:           string,
+	added, removed: int,
+}
+
+// files_of is what a turn changed, or all of them did, in the order it was
+// first. It is the temp allocator's.
+@(private)
+files_of :: proc(t: ^Transcript, turn := "") -> []Changed {
+	files := make([dynamic]Changed, context.temp_allocator)
 	for row in t.rows {
-		if row.kind != .Call || row.turn != turn {
+		if row.kind != .Call || turn != "" && row.turn != turn {
 			continue
 		}
-		for step in row.steps {
-			if (step.kind == .Edited || step.kind == .Created) && !slice.contains(paths[:], step.what) {
-				append(&paths, step.what)
+		steps: for step in row.steps {
+			if step.kind != .Edited && step.kind != .Created {
+				continue
 			}
+			for &file in files {
+				if file.path == step.what {
+					file.added += step.added
+					file.removed += step.removed
+					continue steps
+				}
+			}
+			append(&files, Changed{step.what, step.added, step.removed})
 		}
 	}
-	return len(paths)
+	return files[:]
 }
 
 // settle puts what the log has of an answer in place of what was streamed of it.
@@ -444,6 +481,9 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		append(&lines, Line{spans = with(one(" ×  ", p[.Danger]), {strings.to_string(b), p[.Muted]})})
 	case .Closed:
 		spans := one(fmt.aprintf(" ◇ %s%s%s", text, " · " if text != "" else "", span_of(row.took)), p[.Muted])
+		if row.waited >= time.Second {
+			spans = with(spans, {fmt.aprintf(" · waited %s for you", span_of(row.waited)), p[.Muted]})
+		}
 		if row.changed > 0 {
 			spans = with(spans, {fmt.aprintf(" · %d file%s changed ", row.changed, "" if row.changed == 1 else "s"), p[.Muted]})
 			spans = with(spans, {"/review", p[.Link]})

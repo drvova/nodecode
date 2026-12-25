@@ -38,6 +38,7 @@ nc.skill(name, sentence, body, topic = "memory", project = false)   keeps how so
 nc.forget(name)                                     takes out a definition, memory or skill
 nc.fork(..tasks, seconds = 900) -> string           up to 4 copies of this session, a task each, at once; waits for their answers
 nc.ask(title, ..choices, detail = "", seconds = 120) -> (string, bool)   asks the operator to pick one, and waits; false when nobody did
+nc.plan(..steps, done = 0)                          shows the operator your steps, the first done of them ticked; without steps it only moves done. For work of several steps: before you begin, and after each. If it is to be agreed on first, nc.ask
 nc.notice(text, level = .Info, key = "")   nc.row(key, text)   tells the operator; keeps one line on the screen
 nc.generations()   nc.rollback(number)              how your definitions and cells were before, and back to it
 nc.cells()   nc.cell_make(name, sentence)   nc.cell_on(name)   nc.cell_off(name)   parts of you with tools, settings or work of their own; read nc.help("cells") first

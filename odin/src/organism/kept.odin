@@ -59,8 +59,15 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 			return "", "a channel's cell hands over what it hears with nc.hear, which goes by the access settings"
 		}
 	}
+	if verb == .Plan {
+		if forked {
+			// The plan on the screen is the session's.
+			return "", ""
+		}
+		arguments = did_plan(e, arguments)
+	}
 	switch verb {
-	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State, .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About:
+	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State, .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About, .Plan:
 		memory: Memory
 		{
 			sync.guard(&seat.lock)
@@ -73,9 +80,13 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		if waits {
 			sync.atomic_store(&e.waiting, true)
 		}
+		began := time.tick_now()
 		text, problem = memory.request(memory.data, e.cell.name if e.cell != nil else "", verb, arguments, &e.cancel)
 		if waits {
 			sync.atomic_store(&e.waiting, false)
+		}
+		if verb == .Ask {
+			did(e, {kind = .Asked, what = fmt.tprintf("%s · %s", one_line(arguments[0], DIFF_COLUMNS / 2), text if text != "" else "no answer"), took = time.tick_since(began)})
 		}
 		sync.guard(&seat.lock)
 		seat.requests -= 1

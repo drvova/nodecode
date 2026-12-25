@@ -538,6 +538,65 @@ def screen(run, env, root):
     assert term.leave() == ""
 
 
+def plan(run, env, root):
+    """The plan of a turn, the panel beside the conversation, and what a wait for the person is."""
+    work = posixpath.join(root, "work")
+    os.makedirs(work)
+    term = Screen(env, work)
+    term.until("sessions")
+    term.keys("/plan\r")
+    term.until("there is no plan")
+    term.keys(evaluate('nc.plan("Dig", "Fill", "Sow"); nc.write_file("made.txt", "one\\n"); nc.plan(done = 1); nc.print(nc.ask("Go on?", "Yes", "No"))') + "\r")
+    # It is shown while the call still runs: a row where there is room for no more.
+    term.until("▸ Plan 2 of 3 · Fill")
+    paused = re.compile(r"waiting for you · paused at (\S+)")
+    at = paused.search(term.until(paused.search))[1]
+    time.sleep(1.5)
+    term.feed(0.1)
+    assert paused.search(term.text())[1] == at, term.text()
+    term.keys("1")
+    # The work and the wait are told apart.
+    shown = term.until(re.compile(r"◇ .* · 1 file changed /review").search)
+    assert re.search(r"· (0\.\ds|[1-9][^·]*) · waited [1-9][^·]* for you ·", shown), shown
+
+    # A wide window has it whole, beside what was changed.
+    term.resize(140, 30)
+    shown = term.until("1 of 3 done")
+    assert "✓ Dig" in shown and "▸ Fill" in shown and "○ Sow" in shown and "Plan 2 of 3" not in shown, shown
+    assert re.search(r"made\.txt +\+1", shown), shown
+    term.keys("\x1bb")
+    term.gone("○ Sow")
+    term.keys("\x1bb")
+    term.until("○ Sow")
+    term.resize(100, 30)
+    term.until("▸ Plan 2 of 3 · Fill")
+
+    # A step is commented on, and the plan is still there for the prompt that is of it.
+    term.keys("/plan\r")
+    term.until("Plan · 1 of 3 done")
+    term.keys(DOWN, DOWN, "\r")
+    term.until("Comment on step 3")
+    term.keys("only half\r")
+    term.until("✎  only half")
+    term.keys(ESC)
+    term.until("- step 3, `Sow`: only half")
+    term.keys("\r")
+    term.until("heard: - step 3, Sow: only half")
+    term.until("▸ Plan 2 of 3 · Fill")
+
+    # The log has the plan and the wait.
+    term.keys("\x04")
+    said = term.leave().split()
+    term = Screen(env, work, "resume", said[4])
+    term.until("▸ Plan 2 of 3 · Fill")
+    term.until("for you · 1 file changed")
+    term.keys("something else\r")
+    term.until("heard: something else")
+    term.gone("Plan 2 of 3")
+    term.keys("\x04")
+    term.leave()
+
+
 def pages(run, env, root):
     """What stands over the transcript: /status, /usage, /generations and /settings."""
     config = posixpath.join(root, ".nodecode/config.jsonc")
@@ -6041,7 +6100,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

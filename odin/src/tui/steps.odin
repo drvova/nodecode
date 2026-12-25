@@ -13,6 +13,8 @@ Step_Kind :: enum {
 	Edited,
 	Created,
 	Ran,
+	// The person: what took is how long they did.
+	Asked,
 }
 
 Step :: struct {
@@ -44,7 +46,7 @@ count :: proc(work: ^Work, row: ^Row) {
 said_of :: proc(work: Work) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%d step%s", work.calls, "" if work.calls == 1 else "s")
-	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Ran = "command"}) {
+	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Ran = "command", .Asked = "question"}) {
 		if n := work.did[kind]; n > 0 {
 			fmt.sbprintf(&b, " · %d %s%s", n, name, "" if n == 1 else "s")
 		}
@@ -53,7 +55,7 @@ said_of :: proc(work: Work) -> string {
 }
 
 @(private)
-read_steps :: proc(row: ^Row, text: string) {
+read_steps :: proc(t: ^Transcript, row: ^Row, text: string) {
 	forget_steps(row)
 	if text == "" {
 		return
@@ -73,6 +75,11 @@ read_steps :: proc(row: ^Row, text: string) {
 			step.kind = .Created
 		case "ran":
 			step.kind = .Ran
+		case "asked":
+			step.kind = .Asked
+		case "plan":
+			take_plan(t, entry)
+			continue
 		case "more":
 			row.unlisted = wire.integer(entry, "count")
 			continue
@@ -92,6 +99,15 @@ forget_steps :: proc(row: ^Row) {
 	}
 	delete(row.steps)
 	row.steps, row.unlisted = nil, 0
+}
+
+// waited is how long a call had the person think.
+@(private)
+waited :: proc(row: ^Row) -> (took: time.Duration) {
+	for step in row.steps {
+		took += step.took if step.kind == .Asked else 0
+	}
+	return
 }
 
 @(private)
@@ -161,7 +177,7 @@ lay_steps :: proc(row: ^Row, p: ^Palette, lines: ^[dynamic]Line, width: int, who
 			style.bg = ground
 			return style
 		}
-		verbs := [Step_Kind]string{.Read = "Read ", .Edited = "Edited ", .Created = "Created ", .Ran = "Ran "}
+		verbs := [Step_Kind]string{.Read = "Read ", .Edited = "Edited ", .Created = "Created ", .Ran = "Ran ", .Asked = "Asked "}
 		verb := p[.Foreground]
 		verb.bold = true
 		spans := with(one("   " if named || i > 0 else " ✓ ", on(p[.Success], ground)), {verbs[step.kind], on(verb, ground)})

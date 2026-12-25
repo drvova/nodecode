@@ -276,6 +276,22 @@ files as they are now: what a shell command or an editor changed is not in it. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text.
 
+**Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
+how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at
+once (`organism.plan`), and the call's record in the log keeps the last word, so a
+session that is opened again has it. It stands in the panel, or as one row over the
+composer where there is none. `/plan` or a click on it opens the steps, and comments
+on them go to the composer as those of `/review` do. A finished plan goes with the
+next prompt, an unfinished one after two that said nothing of it; `/plan` still has it.
+
+**Panel.** From 124 columns and 24 rows on, the context, the plan and the changed
+files stand beside the conversation. Alt+B or `/panel` hides it until the program
+ends. A click on a file opens `/review` at it.
+
+**Time.** What a turn took leaves out the time its questions waited for an answer,
+which is told beside it. The log records how long each question waited; turns logged
+before that count it as work.
+
 The terminal's title is the session's, after `●` while a turn runs and `?` while a
 question waits.
 

@@ -54,6 +54,8 @@ Kind :: enum {
 	// of rows, and the questions, as questions_of reads them.
 	Rows,
 	Questions,
+	// The plan, or how far it has come.
+	Plan,
 	// The commands there are changed.
 	Commands,
 	// What a command that was sent and not asked came to: text is its result.
@@ -76,7 +78,8 @@ Event :: struct {
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
 	call, name:    string,
 	failed:        bool,
-	// Result: what the call did, a JSON list or empty. See organism.stepped.
+	// Result: what the call did, a JSON list or empty. Plan: that as it is made.
+	// See organism.stepped.
 	steps:         string,
 	// Answer: the model whose it is.
 	model:         string,
@@ -448,6 +451,10 @@ hear :: proc(link: ^Link, line: string) {
 			text = fmt.tprintf("%s: %s", level, text)
 		}
 		tell(link, {kind = .Note, text = text})
+	case "organism.plan":
+		b := strings.builder_make(context.temp_allocator)
+		wire.encode(&b, wire.at(payload, "steps"))
+		tell(link, {kind = .Plan, steps = strings.to_string(b)})
 	case "organism.rows":
 		texts := make([dynamic]string, context.temp_allocator)
 		for row in wire.array(payload, "rows") {

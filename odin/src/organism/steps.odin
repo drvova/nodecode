@@ -3,6 +3,7 @@ package organism
 import "../wire"
 import "base:runtime"
 import "core:fmt"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -17,6 +18,10 @@ Step_Kind :: enum {
 	Edited,
 	Created,
 	Ran,
+	// The person, who took that long.
+	Asked,
+	// What is to be done, a line for each, of which `done` are.
+	Planned,
 	// It ended there: the result says why, after what had been printed.
 	Failed,
 }
@@ -30,6 +35,7 @@ Step :: struct {
 	// Edited, Created: hunks as diff -u writes them, cut to DIFF_LINES.
 	diff:           string,
 	exit_code:      int,
+	done:           int,
 	took:           time.Duration,
 }
 
@@ -74,10 +80,59 @@ did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff})
 }
 
+@(private)
+MOST_PLANNED :: 40
+
+// did_plan keeps the call's last word on the plan: how many steps are done, and
+// them if they are given. It answers both as the session is to be told.
+@(private)
+did_plan :: proc(e: ^Eval, arguments: []string) -> []string {
+	lines := make([dynamic]string, context.temp_allocator)
+	for step in arguments[1:] {
+		if line := one_line(step, DIFF_COLUMNS / 2); line != "" && len(lines) < MOST_PLANNED {
+			append(&lines, line)
+		}
+	}
+	done := max(strconv.parse_int(arguments[0], 10) or_else 0, 0)
+	what := strings.join(lines[:], "\n", context.temp_allocator)
+	told := make([]string, 2, context.temp_allocator)
+	told[0], told[1] = fmt.tprint(done), what
+
+	seat := e.seat
+	sync.guard(&seat.lock)
+	for &step in seat.steps {
+		if step.kind == .Planned {
+			step.done = done
+			if what != "" {
+				delete(step.what)
+				step.what = strings.clone(what)
+			}
+			return told
+		}
+	}
+	append(&seat.steps, Step{kind = .Planned, what = strings.clone(what), done = done})
+	return told
+}
+
+@(private)
+one_line :: proc(text: string, most: int) -> string {
+	return cut(strings.join(strings.fields(text, context.temp_allocator), " ", context.temp_allocator), most)
+}
+
+// planned is a plan as a step says it: see stepped.
+planned :: proc(done: int, what: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `{"kind":"plan"`)
+	wire.str_member(&b, "what", what)
+	wire.raw_member(&b, "done", fmt.tprint(done))
+	strings.write_byte(&b, '}')
+	return strings.to_string(b)
+}
+
 // stepped takes the steps since it was last asked, as a JSON list. It is empty
 // when there were none.
 stepped :: proc(seat: ^Seat) -> string {
-	NAMES := [Step_Kind]string{.Read = "read", .Edited = "edited", .Created = "created", .Ran = "ran", .Failed = "failed"}
+	NAMES := [Step_Kind]string{.Read = "read", .Edited = "edited", .Created = "created", .Ran = "ran", .Asked = "asked", .Planned = "plan", .Failed = "failed"}
 	sync.guard(&seat.lock)
 	if len(seat.steps) == 0 {
 		return ""
@@ -86,6 +141,11 @@ stepped :: proc(seat: ^Seat) -> string {
 	strings.write_byte(&b, '[')
 	for step in seat.steps {
 		wire.comma(&b)
+		if step.kind == .Planned {
+			strings.write_string(&b, planned(step.done, step.what))
+			delete(step.what)
+			continue
+		}
 		strings.write_byte(&b, '{')
 		wire.str_member(&b, "kind", NAMES[step.kind])
 		wire.str_member(&b, "what", step.what)
@@ -96,6 +156,8 @@ stepped :: proc(seat: ^Seat) -> string {
 			wire.str_member(&b, "diff", step.diff)
 		case .Ran:
 			wire.raw_member(&b, "exit", fmt.tprint(step.exit_code))
+			fallthrough
+		case .Asked:
 			wire.raw_member(&b, "ms", fmt.tprint(int(time.duration_milliseconds(step.took))))
 		}
 		strings.write_byte(&b, '}')
