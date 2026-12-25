@@ -804,6 +804,11 @@ def pages(run, env, root):
     term.until("Costliest sessions")
     term.keys("\t")
     term.until("This week, $0.99")
+    # A row for each day, the newest first, last on the page.
+    term.keys("\x1b[F")
+    term.until(re.compile(r"Days +spend +calls +from cache .*\n +Today +■{10} +\$0\.99 +2 .*\n(.* [A-Z][a-z]{2} [A-Z][a-z]{2} \d+ +□{10} +- +0 +- .*\n){6}").search)
+    term.keys("\x1b[H")
+    term.until("This week, $0.99")
     term.keys(ESC)
     term.gone("This week")
 
@@ -829,6 +834,7 @@ def pages(run, env, root):
     term.until("this session has spent $0.99 of the $1.00 allowed")
     term.keys("/models\r")
     term.until(re.compile(r"fake/m .*\$1000 in +\$10000 out").search)
+    term.until(re.compile(r"Used last *\n.*fake/m +used (just now|\dm ago) .*\$1000 in").search)
     term.until(re.compile(r"fake/thinker .*100k +price not known").search)
     term.keys(ESC)
     term.gone("price not known")

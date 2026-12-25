@@ -719,7 +719,8 @@ a note rather than guess. No home but the tests' own has been imported yet.
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
 - **`/usage` prices a call at what models.dev says for its model**, without the
-  dearer rate some have past a length. `/status` stands as it was
+  dearer rate some have past a length. For 7 and 30 days it ends with a row for
+  each day, from midnight to midnight by the local clock. `/status` stands as it was
   read: Enter on *Refresh snapshots* reads it again.
 - **`limits` holds spending back.** `session_dollars` counts a session with its
   forks, `day_dollars` every session since midnight, at the prices `/usage` goes by;
@@ -727,7 +728,9 @@ a note rather than guess. No home but the tests' own has been imported yet.
   each request, so the one that goes past a limit is still answered. Then the turn
   fails and says so, and `/retry` goes on with it once the limit is raised.
 - **`/models` says of each what the catalog does**: how many tokens it reads at once
-  and its price, where the window is wide enough.
+  and its price, where the window is wide enough. Over the rest are up to five that
+  answered last in any session, the newest first, with how long ago; a search or one
+  provider's list leaves the order as it is.
 - **`/execs` knows an evaluation by nodecode's number for it**, and keeps the last
   eight that ended for as long as the organism has the session. What `nc.sh` runs is
   shown as it prints; the code still gets it whole, at the command's end.

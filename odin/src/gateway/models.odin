@@ -206,7 +206,12 @@ list_models :: proc(g: ^Gateway) -> Answer {
 	if problem != "" {
 		return rejected("invalid_request", problem)
 	}
-	b := strings.builder_make(context.temp_allocator)
+	context.allocator = context.temp_allocator
+	used: []history.Used
+	if used, problem = history.used(g.log); problem != "" {
+		return rejected("not_done", problem)
+	}
+	b := strings.builder_make()
 	strings.write_string(&b, `"models":[`)
 	for offer in found {
 		wire.comma(&b)
@@ -221,6 +226,12 @@ list_models :: proc(g: ^Gateway) -> Answer {
 			// Dollars for a million tokens.
 			wire.raw_member(&b, "input_price", fmt.tprint(price.input))
 			wire.raw_member(&b, "output_price", fmt.tprint(price.output))
+		}
+		for u in used {
+			if u.provider == offer.provider && u.model == offer.model {
+				// When it gave its newest answer.
+				wire.str_member(&b, "used_at", u.at)
+			}
 		}
 		strings.write_byte(&b, '}')
 	}

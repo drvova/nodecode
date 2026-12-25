@@ -403,3 +403,40 @@ a_fork_spends_for_its_parent :: proc(t: ^testing.T) {
 	testing.expect_value(t, asked(log, own.id), 1)
 	testing.expect_value(t, asked(log, ""), 3)
 }
+
+@(test)
+a_day_ends_where_the_next_begins :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	asked :: proc(s: ^Session, at, model: string, kind := ANSWER, provider := "p") -> store.Event {
+		return {session = s.id, kind = kind, at = at, payload = strings.concatenate({`{"provider":"`, provider, `","model":"`, model, `","usage":{"input":5}}`})}
+	}
+	events := []store.Event {
+		asked(s, "2026-03-27T22:59:59.999Z", "before"),
+		asked(s, "2026-03-28T23:00:00.001Z", "m"),
+		asked(s, "2026-03-29T21:59:59.999Z", "m"),
+		asked(s, "2026-03-29T21:59:59.999Z", "n", SIDE_CALL),
+		asked(s, "2026-03-29T22:00:00.001Z", "m"),
+		asked(s, "2026-03-30T01:00:00.000Z", "foreign", provider = ""),
+	}
+	_, problem := store.append_events(log, events)
+	testing.expect_value(t, problem, "")
+
+	// Three days of Berlin, of which summer time cuts the second short.
+	days: [][]Calls
+	days, problem = daily(log, {"2026-03-27T23:00:00", "2026-03-28T23:00:00", "2026-03-29T22:00:00"})
+	testing.expect_value(t, problem, "")
+	if testing.expect_value(t, len(days), 3) && testing.expect_value(t, len(days[1]), 2) && testing.expect_value(t, len(days[2]), 1) {
+		testing.expect_value(t, len(days[0]), 0)
+		testing.expect_value(t, days[1][0], Calls{provider = "p", model = "m", count = 2, usage = {input = 10}})
+		testing.expect_value(t, days[1][1].model, "n")
+		testing.expect_value(t, days[2][0].count, 1)
+	}
+
+	models: []Used
+	models, problem = used(log)
+	testing.expect_value(t, problem, "")
+	if testing.expect_value(t, len(models), 2) {
+		testing.expect_value(t, models[1], Used{"p", "m", "2026-03-29T22:00:00.001Z"})
+	}
+}

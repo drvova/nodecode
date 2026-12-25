@@ -5,9 +5,11 @@ import "../history"
 import "../home"
 import "../wire"
 import "core:fmt"
+import "core:reflect"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "core:time/datetime"
 
 // What every session of this home spent over some days, at the prices the
 // models' sellers ask for their API. Whatever was really paid is not known here.
@@ -65,6 +67,8 @@ Tally :: struct {
 	since:                    time.Time,
 	all, side:                Sum,
 	models, sessions, folders: []Sum,
+	// Each day of a range of several, the newest first.
+	days:                     []Sum,
 	told:                     map[string]history.Told,
 	// How long a first word takes, in milliseconds; -1 when nothing says.
 	typical, slow:            int,
@@ -91,10 +95,18 @@ add :: proc(sum: ^Sum, c: history.Calls, price: home.Price, priced: bool) {
 tally :: proc(g: ^Gateway, range: Range) -> (t: Tally, problem: string) {
 	context.allocator = context.temp_allocator
 	t.range, t.typical, t.slow = range, -1, -1
+	// When each day of the range began, the oldest first.
+	began := make([]time.Time, RANGES[range].days)
+	stamps := make([]string, len(began))
+	for &day, i in began {
+		day = midnight(len(began) - 1 - i)
+		stamp, _ := time.time_to_rfc3339(day)
+		// As text, "00Z" is past "00.001Z", which is in the day.
+		stamps[i] = strings.trim_suffix(stamp, "Z")
+	}
 	since: string
-	if days := RANGES[range].days; days > 0 {
-		t.since = midnight(days - 1)
-		since, _ = time.time_to_rfc3339(t.since)
+	if len(began) > 0 {
+		t.since, since = began[0], stamps[0]
 	}
 	spent: history.Spending
 	if spent, problem = history.spending(g.log, since); problem != "" {
@@ -131,6 +143,21 @@ tally :: proc(g: ^Gateway, range: Range) -> (t: Tally, problem: string) {
 		named(&folders, t.told[id].folder).sessions += 1
 	}
 	t.all.sessions = len(sessions)
+	if len(began) > 1 && t.all.calls > 0 {
+		days: [][]history.Calls
+		if days, problem = history.daily(g.log, stamps); problem != "" {
+			return
+		}
+		t.days = make([]Sum, len(days))
+		for asked, i in days {
+			sum := &t.days[len(days) - 1 - i]
+			sum.name = day_name(began[i]) if i + 1 < len(days) else "Today"
+			for c in asked {
+				price, priced := home.price_of(c.provider, c.model)
+				add(sum, c, price, priced)
+			}
+		}
+	}
 	if count := len(spent.firsts); count > 0 {
 		t.typical, t.slow = spent.firsts[(count - 1) / 2], spent.firsts[(count - 1) * 9 / 10]
 	}
@@ -247,6 +274,13 @@ since_text :: proc(t: Tally) -> string {
 	return fmt.tprintf("%s %d", MONTHS[day.month - 1], day.day)
 }
 
+@(private)
+day_name :: proc(moment: time.Time) -> string {
+	day := local_clock(moment)
+	ordinal, _ := datetime.date_to_ordinal(day.date)
+	return fmt.tprintf("%s %s %d", reflect.enum_string(datetime.day_of_week(ordinal))[:3], MONTHS[day.month - 1], day.day)
+}
+
 MONTHS := [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 
 // sentences follow the headline, each where it says something.
@@ -312,6 +346,12 @@ usage_text :: proc(t: Tally) -> string {
 		fmt.sbprintf(&b, "\n%-32s %16s %8s %9s\n", "folder", "sessions", "time", "spend")
 		for f in t.folders[:min(len(t.folders), 5)] {
 			fmt.sbprintfln(&b, "%-32s %16d %8s %9s", clip(folder_tail(f.name), 32), f.sessions, took(f.ms), spend_text(f))
+		}
+	}
+	if len(t.days) > 0 {
+		fmt.sbprintf(&b, "\n%-32s %8s %6s %9s\n", "day", "calls", "cache", "spend")
+		for d in t.days {
+			fmt.sbprintfln(&b, "%-32s %8s %6s %9s", d.name, grouped(d.calls), share_text(d.usage), spend_text(d))
 		}
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
@@ -463,6 +503,12 @@ usage_facts :: proc(t: Tally) -> []Fact {
 		names[i], lasts[i] = folder_tail(f.name), wait_text(f.ms) if f.ms > 0 else "-"
 	}
 	table(&facts, "Folders", folders, "time", priced, lasts[:], names[:len(folders)], does[:])
+	// Every day of the range, those without a call too: the rows are a calendar.
+	days, shares := make([]string, len(t.days)), make([]string, len(t.days))
+	for d, i in t.days {
+		days[i], shares[i] = d.name, share_text(d.usage)
+	}
+	table(&facts, "Days", t.days, "from cache", priced, shares, days, make([]string, len(t.days)))
 	return facts[:]
 }
 

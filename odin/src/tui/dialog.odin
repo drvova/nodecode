@@ -71,6 +71,8 @@ Item :: struct {
 	heading:             bool,
 	// Sessions: how it stands.
 	state:               State,
+	// Models: when it answered last, of the few that did so last.
+	used:                string,
 }
 
 Dialog :: struct {
@@ -349,7 +351,7 @@ offer_guide :: proc(app: ^App) {
 stand_on_here :: proc(d: ^Dialog) {
 	for item, i in d.items {
 		if item.here {
-			d.at = i
+			d.at = slice.linear_search(fitting(d), i) or_else d.at
 		}
 	}
 }
@@ -363,6 +365,7 @@ clear_items :: proc(d: ^Dialog) {
 		delete(item.lead)
 		delete(item.aside)
 		delete(item.group)
+		delete(item.used)
 	}
 	clear(&d.items)
 }
@@ -486,7 +489,9 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			item := offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model)
 			item.group = strings.clone(provider)
 			item.aside = strings.clone(model_facts(entry))
+			item.used = strings.clone(wire.str(entry, "used_at"))
 		}
+		keep_last_used(d)
 		if app.model != "" && !slice.contains(taken[:], fmt.tprintf("%s/%s", app.provider, app.model)) {
 			// One the config names that neither it nor the catalog lists.
 			offer(d, fmt.tprintf("%s/%s", app.provider, app.model), app.model, "", here = true).group = strings.clone(app.provider)
@@ -555,8 +560,39 @@ fitting :: proc(d: ^Dialog) -> []int {
 	}
 	if d.kind == .Menu && len(words) > 0 {
 		rank_menu(d, found[:], words[0])
+	} else if by_use(d) {
+		slice.sort_by_with_data(found[:], used_later, d)
 	}
 	return found[:]
+}
+
+// by_use says whether the models used last are ahead of the others.
+@(private)
+by_use :: proc(d: ^Dialog) -> bool {
+	return d.kind == .Models && d.tab == 0 && len(sought_words(d)) == 0
+}
+
+// used_later has the items that say when they were used first, the newest ahead,
+// and the rest as they are in the list.
+@(private)
+used_later :: proc(i, j: int, d: rawptr) -> bool {
+	items := (^Dialog)(d).items
+	a, b := items[i].used, items[j].used
+	return a > b if a != b else i < j
+}
+
+// keep_last_used forgets when a model was used, but for the few used last.
+@(private)
+keep_last_used :: proc(d: ^Dialog) {
+	FEW :: 5
+	order := make([]int, len(d.items), context.temp_allocator)
+	for &n, i in order {
+		n = i
+	}
+	slice.sort_by_with_data(order, used_later, d)
+	for n in order[min(len(order), FEW):] {
+		keep(&d.items[n].used, "")
+	}
 }
 
 // dialog_tab shows the sessions of this folder, or all, and keeps to the one
@@ -1183,13 +1219,19 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 	group := ""
 	longest, unfolded := 0, 0
 	for item, i in shown {
-		// A model has its provider's name.
-		if over := d.items[item].group; over != group && d.kind != .Models {
+		over := d.items[item].group
+		if d.kind == .Models {
+			// Each has its provider's name; only those used last are headed.
+			over = "Used last" if by_use(d) && d.items[item].used != "" else ""
+		}
+		if over != group {
 			group = over
 			if len(list) > 0 {
 				append(&list, Shown{n = -1})
 			}
-			append(&list, Shown{n = -1, spans = one(over, {fg = p[.Muted].fg, bold = true})})
+			if over != "" {
+				append(&list, Shown{n = -1, spans = one(over, {fg = p[.Muted].fg, bold = true})})
+			}
 		}
 		if d.items[item].heading && len(list) > 0 {
 			append(&list, Shown{n = -1})
@@ -1331,12 +1373,24 @@ model_facts :: proc(entry: wire.Value) -> string {
 
 // aside_of is what stands at the right end of an item. A session that is not
 // done says so in place of its age, and one that is looked for how often it was
-// said. The names of the models go ahead of what is known of them.
+// said. The names of the models go ahead of what is known of them, and of one used
+// last, when that was goes ahead of its price.
 @(private)
 aside_of :: proc(d: ^Dialog, item: Item, room: int) -> (aside: string, tone: Tone) {
 	aside, tone = item.aside, .Muted
-	if d.kind == .Models && room < FACTS_FROM {
-		return "", tone
+	if d.kind == .Models {
+		facts := aside if room >= FACTS_FROM else ""
+		if item.used == "" || !by_use(d) {
+			return facts, tone
+		}
+		ago := fmt.tprintf("used %s", age_of(item.used))
+		left := room - item_inset(d, item) - width_of(item.group) - 1 - width_of(item.label) - 2
+		for text in ([2]string{fmt.tprintf("%s  %s", ago, strings.trim_left_space(facts)) if facts != "" else ago, ago}) {
+			if width_of(text) <= left {
+				return text, tone
+			}
+		}
+		return facts, tone
 	}
 	if d.kind != .Sessions {
 		return

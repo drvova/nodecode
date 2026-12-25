@@ -7,6 +7,7 @@ import "core:encoding/base64"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 
@@ -915,4 +916,52 @@ the_chosen_item_is_said_whole :: proc(t: ^testing.T) {
 	// What went wrong is always said whole.
 	d.items[0].bad = true
 	is(t, app, {"one two three four five", "six seven", "short", last}, 1)
+}
+
+@(test)
+the_models_used_last_come_first :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	d := &app.dialog
+	d.kind = .Models
+	add :: proc(d: ^Dialog, provider, model, used: string) {
+		item := offer(d, fmt.tprintf("%s/%s", provider, model), model, "")
+		item.group, item.used, item.aside = strings.clone(provider), strings.clone(used), strings.clone("  200k   $3.00 in  $15.00 out")
+	}
+	add(d, "a", "never", "")
+	for i in 1 ..= 6 {
+		add(d, "a" if i < 4 else "b", fmt.tprint(i), fmt.tprintf("2026-01-0%dT00:00:00.000Z", i))
+	}
+	d.items[2].here = true
+	keep_last_used(d)
+	testing.expect(t, slice.equal(fitting(d), []int{6, 5, 4, 3, 2, 0, 1}), fmt.tprint(fitting(d)))
+	stand_on_here(d)
+	testing.expect_value(t, d.at, 4)
+	testing.expect(t, slice.equal(providers_of(d), []string{"a", "b"}))
+	rows, _, _ := dialog_rows(app, fitting(d), 80)
+	// Their heading, and a row of rest before the others.
+	testing.expect_value(t, len(rows), 9)
+	testing.expect(t, rows[0].n < 0 && rows[6].n < 0 && rows[7].n == 5)
+
+	// The time and what is known of it, the time alone, or neither: the name is kept.
+	latest := d.items[6]
+	aside, _ := aside_of(d, latest, 80)
+	testing.expect(t, strings.has_prefix(aside, "used ") && strings.has_suffix(aside, "ago  200k   $3.00 in  $15.00 out"), aside)
+	aside, _ = aside_of(d, latest, 36)
+	testing.expect(t, strings.has_prefix(aside, "used ") && strings.has_suffix(aside, "ago"), aside)
+	latest.label = "a-model-with-a-long-name-1"
+	aside, _ = aside_of(d, latest, 36)
+	testing.expect_value(t, aside, "")
+	latest.label = "a-model-with-a-longer-name-of-many-words"
+	aside, _ = aside_of(d, latest, 72)
+	testing.expect(t, strings.has_suffix(aside, "ago"), aside)
+
+	// One provider's, and what is looked for, are as they were.
+	d.tab = 1
+	testing.expect(t, slice.equal(fitting(d), []int{0, 1, 2, 3}))
+	aside, _ = aside_of(d, d.items[2], 80)
+	testing.expect_value(t, aside, d.items[2].aside)
+	d.tab = 0
+	insert(&d.look, "b/")
+	testing.expect(t, slice.equal(fitting(d), []int{4, 5, 6}))
 }
