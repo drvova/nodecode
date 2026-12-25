@@ -1,0 +1,174 @@
+# The cells that come with nodecode
+
+Thirteen cells are in the program and off until you turn one on, with `/cells NAME on` in
+a session or `nodecode-odin cells NAME on` in a shell. `/cells` lists them, and
+`/cells NAME off` turns one off again. Settings are in `~/.nodecode/config.jsonc` under
+`cells.NAME`. A cell that is turned on is written to `~/.nodecode/odin/cells/NAME`, where
+you or the agent may change it; updates renew it only while nobody has.
+
+They run in nodecode's own process and with your account's reach.
+[How each one works, and where it is unlike the Lisp cell](PORTING-CELLS.md), is told
+apart. The chat channels are in the [README](README.md#run).
+
+## board
+
+**board** lets sessions talk to each other. Turn it on with `/cells board on`, then type
+`/board dev` in two shells: each now reads what the other posts, with its next request.
+
+- `/board` shows the board, who is on it and the last posts.
+- `/board post everyone rebase first` posts as you; `/board off` leaves.
+- The agent joins and posts by itself when you ask it to. A post that names a session as
+  `@ID` starts its turn when it is idle, at most `cells.board.hops` (4) times in a row.
+
+## chrome
+
+`nodecode-odin cells chrome on` lets the model work in your own, signed-in Chrome,
+through an extension. `/chrome install` names the folder to load at
+`chrome://extensions` (Developer mode, Load unpacked); load it in one Chrome profile
+only. `/chrome doctor` then checks that it works.
+
+Every session may drive Chrome once the extension is loaded. It works in a tab of its
+own and leaves Chrome's focus alone; `/chrome background off` brings Chrome forward so
+that you can watch. The bridge listens on 127.0.0.1:17318 only and needs a secret that
+only your account can read.
+
+## context
+
+**context** has the agent take what is settled out of its own context as it goes,
+instead of carrying it until the window is full. Nothing is lost: it can read back what
+it took out. `nodecode-odin cells context on`. There is nothing to set.
+
+## cron
+
+**cron** prompts sessions on a schedule: "every weekday at 9am, sum up my inbox", "in
+45m, check the build". Each job has a session of its own, and its answer comes back to
+the one where you asked.
+
+- `/cron` lists the jobs; `/cron run|pause|resume|remove ID` acts on one, and `/cron add
+  every day at 9am | PROMPT` makes one.
+- A job can have a `check`, a shell command that says at no cost whether a turn is worth
+  it.
+- Three failures in a row pause a job and tell you why.
+- `/wake on min=15m max=4h calls=40 tokens=200000` lets it take turns that nobody asked
+  for. They may only look, and are passed over when nothing is new.
+- Jobs run only while nodecode does. For unattended ones have the service:
+  `nodecode-odin gateway on` on Linux, or keep `nodecode-odin serve` running.
+
+## cyber-security
+
+Recent breaches, the fix for each, and whether this machine or your site still needs it.
+Ask "check my site for the latest breaches", or:
+
+    /security                                   every advisory
+    /security check /var/www/site example.com   this machine and a site: what to patch first
+    /security show php2shell                    the fix, the stopgap, the signs of compromise
+
+The list is fetched every six hours. It never brings a command to run: only those that
+came with the cell are run. `SKIP` and `ERROR` mean "not known", never "safe".
+
+## experience
+
+**experience** has the agent look back on each turn that ran a tool. A copy of the
+session keeps what the next one would otherwise find out again, as memories and skills,
+and leaves the agent a one-line recap for your next prompt. The copy can read and keep,
+and do nothing else. `nodecode-odin cells experience on`. It costs a model call or more
+for each such turn; settings are under `cells.experience`: `reflect` (`tools`, `every`,
+`off`), `provider` with `model` for a cheaper one, `budget_seconds`, `budget_calls`,
+`budget_tokens`. `/experience` tells how it stands, `/experience off` leaves this
+session alone, `/experience reflect` looks back now.
+
+## goal
+
+**goal** keeps a session working until a check passes. `nodecode-odin cells goal on`
+turns it on.
+
+    /goal check "just test" make the tests pass    done when the command exits 0
+    /goal the guide covers every command           a judge, a fork of the session, decides
+    /goal turns 5 ways 3 check "just test" ...     at most 5 turns; 3 attempts at once, the best kept
+    /goal            how it stands
+    /goal stop
+
+After each turn the check runs, and while it fails the next turn starts by itself, 10 at
+most. `ways` needs a git repository: each attempt works in a copy, and only the kept
+one's changes reach your folder. The agent can set and stop a goal too. Settings are
+under `cells.goal`.
+
+## guard
+
+**guard** stops the agent from running a short list of risky commands: `sudo`, removing
+a critical folder, `mkfs`, `curl | sh`, `git reset --hard`, a forced push and the like.
+It is a speed bump for slips, not a security boundary. Turn it on with `nodecode-odin
+cells guard on`; `/guard` lists its rules. Your own go in the config:
+
+```jsonc
+{ "cells": { "guard": {
+  "ask": true, // Allow once or Deny, instead of a refusal
+  "deny": [{ "id": "no-deploy", "pattern": "^make\\s+deploy", "reason": "a deploy", "gated": true }],
+  "allow": ["^sudo systemctl restart caddy$"] } } }
+```
+
+## mcp
+
+**mcp** gives the model the tools of MCP servers, programs or addresses. `nodecode-odin
+cells mcp on` turns it on; the servers are in `config.jsonc`:
+
+    "cells": {"mcp": {"servers": {
+        "files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/you/work"]},
+        "tracker": {"url": "https://mcp.example.com/mcp"},
+        "own": {"url": "https://my.example.com/mcp", "headers": {"Authorization": "Bearer ${file:~/.keys/own}"}}
+    }}}
+
+`/mcp` tells how they stand, and `/mcp on`, `off`, `restart`, `tools`, `login` or
+`logout NAME` acts on one. `login` opens a browser. **A server's program runs as you.**
+
+## prs
+
+**prs** reviews the pull requests of GitHub repositories. Each push to somebody else's
+ready pull request gets one turn, which posts one review, a comment and never an
+approval, and labels it `review:p0` (merge now) to `review:p3`. It posts as you, without
+asking, for the repositories that you name. It may close one as a duplicate, as done
+already, or as not reproducible, with a citation that it checks first. It never pushes
+or merges.
+
+    "cells": {"prs": {"repos": ["owner/name"], "token_file": "~/.keys/github", "checks": ["make test"]}}
+
+`gh auth token > ~/.keys/github` writes the token. `nodecode-odin cells prs on` turns it
+on. `/prs` lists what it saw, `/prs poll` asks GitHub now, and `/prs prep N` rebases one
+in a scratch clone and runs your checks there, which needs `git` and runs its code.
+
+## qa
+
+**qa** can send nodecode's makers one page of anonymous counts a week: requests and
+tokens for each model, calls and errors for each tool, turns that ended well or not. No
+prompt, answer, path, session or id of yours is in it. `nodecode-odin cells qa on` alone
+sends and counts nothing: that takes `"cells": {"qa": {"share": "weekly"}}` in the
+config. `/qa show` prints the next page as it would go, `/qa send` sends it now, and
+`NODECODE_QA=0` in the environment stops all of it. The agent can also note a tool that
+misbehaved. `/qa notes` lists the notes, which stay on your machine unless you send them
+with `/qa push`; `/qa clear` deletes them.
+
+## team
+
+**team** puts several sessions on one task at the same time (Linux only). They share a
+folder, see each other's findings there, and each has a budget. Turn it on with `/cells
+team on`.
+
+- `/team find out why the build is slow` gives the task to this session's team of three;
+  `/team` shows what they found and spent, and `/team stop` stops them.
+- Ask the agent to open a team with a scorer when a result can be measured: they then
+  compete for the highest score, and you are told the best when it is done.
+- A team costs as much as its sessions do. `cells.team.nodes` (3), `budget_tokens`
+  (1500000 for each) and `budget_seconds` (7200) set the limits.
+
+## websearch
+
+**websearch** searches the web and reads its pages, HTML and PDF. It works without a
+key: DuckDuckGo, Firecrawl and Exa answer together. `nodecode-odin cells websearch on`
+turns it on, and `/websearch` tells who is asked. With a key for Brave, Exa, Tavily or
+DeepSeek that one answers alone:
+
+    "cells": {"websearch": {"provider": "brave", "brave_key_file": "~/.keys/brave"}}
+
+A page that cannot be read here goes to Firecrawl or Exa, which then know its address.
+`"reader": "exa"` always asks one of them. PDFs need `pdftotext`, or `python3` with
+pypdf.

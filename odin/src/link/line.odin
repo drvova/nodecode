@@ -285,7 +285,10 @@ pulse :: proc(l: ^Link) {
 		free_all(context.temp_allocator)
 		{
 			sync.guard(&l.lock)
-			sync.cond_wait_with_timeout(&l.changed, &l.lock, max(time.Second, PING - time.tick_since(pinged)))
+			// The line may have come up since the last look, when nobody waited to hear it.
+			if !is_owed(l) {
+				sync.cond_wait_with_timeout(&l.changed, &l.lock, max(time.Second, PING - time.tick_since(pinged)))
+			}
 		}
 		if time.tick_since(pinged) >= PING {
 			pinged = time.tick_now()
@@ -298,6 +301,12 @@ pulse :: proc(l: ^Link) {
 	}
 }
 
+// is_owed says that a report is due. The caller holds the lock.
+@(private)
+is_owed :: proc(l: ^Link) -> bool {
+	return l.up && (l.reported != l.machine || time.tick_diff(time.tick_now(), l.report_at) <= 0)
+}
+
 // report tells nodecode.ai the machine's name at the relay, when a sign-in left
 // this home known there.
 @(private)
@@ -306,7 +315,7 @@ report :: proc(l: ^Link) {
 	machine: string
 	{
 		sync.guard(&l.lock)
-		if !l.up || l.reported == l.machine && time.tick_diff(time.tick_now(), l.report_at) > 0 {
+		if !is_owed(l) {
 			return
 		}
 		machine = strings.clone(l.machine)

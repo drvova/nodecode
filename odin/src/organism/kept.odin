@@ -50,13 +50,17 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 			append(&joined, ..arguments)
 			arguments = joined[:]
 		}
+	case .Session_Begin, .Session_Prompt, .Session_Stop:
+		if e.cell == nil {
+			return "", "only a cell begins, prompts and stops sessions; for the task at hand there is nc.fork"
+		}
 	case .Submit:
 		if e.cell != nil && is_channel(e.cell) {
 			return "", "a channel's cell hands over what it hears with nc.hear, which goes by the access settings"
 		}
 	}
 	switch verb {
-	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State:
+	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State, .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About:
 		memory: Memory
 		{
 			sync.guard(&seat.lock)

@@ -107,13 +107,22 @@ turn_ended :: proc(g: ^Gateway, session, turn: string, failure := "") {
 // words_of is a session's first prompt without the line nodecode put before it.
 @(private)
 words_of :: proc(g: ^Gateway, session, prompt: string) -> string {
+	if !in_room(g, session) {
+		return prompt
+	}
+	_, _, words := strings.partition(prompt, "\n")
+	return words
+}
+
+// in_room says that a session answers in a chat room.
+@(private)
+in_room :: proc(g: ^Gateway, session: string) -> bool {
 	for c in opened(g) {
 		if channel.room_of(c, session, context.temp_allocator) != "" {
-			_, _, words := strings.partition(prompt, "\n")
-			return words
+			return true
 		}
 	}
-	return prompt
+	return false
 }
 
 // of_channel is what a channel's cell asks. The organism let nobody else.

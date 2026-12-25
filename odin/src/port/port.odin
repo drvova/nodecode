@@ -734,7 +734,7 @@ hook :: proc(p: ^Port, source: Source, clause: Form) {
 		return
 	}
 	if clause.items[1].text != ":tool" {
-		note(p, "It hooks `%s`, which has no hook here: `%s`. There is hook_tool, before a call, and hook_prompt.", slice_of(source, clause.items[1]), one_line(slice_of(source, clause)))
+		note(p, "It hooks `%s`, which has no hook here: `%s`. There is hook_tool, before a call, hook_prompt, hook_news, before a request, and hook_turn, after a turn.", slice_of(source, clause.items[1]), one_line(slice_of(source, clause)))
 		return
 	}
 	if p.taken["hook_tool"] {
@@ -848,7 +848,7 @@ KEYWORDS := []string {
 	"dynamic", "auto_cast", "cast", "transmute", "distinct", "using", "context", "or_else", "or_return", "or_break",
 	"or_continue", "asm", "matrix", "nil", "true", "false", "string", "int", "len", "make", "new", "delete", "append", "min", "max", "own", "nc",
 	// What nodecode looks for by name in a cell.
-	"run", "stop", "hook_tool", "hook_prompt",
+	"run", "stop", "hook_tool", "hook_prompt", "hook_news", "hook_turn",
 	// What the procedures written here call what they are given.
 	"call", "args", "arguments",
 }

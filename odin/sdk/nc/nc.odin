@@ -72,6 +72,12 @@ Verb :: enum i32 {
 	Outgoing,
 	Delivered,
 	Channel_State,
+	Session_Begin,
+	Session_Prompt,
+	Session_Stop,
+	Session_About,
+	Sessions,
+	Turn_About,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -104,6 +110,12 @@ enter :: proc "contextless" (host: ^Host_Api) -> runtime.Context {
 	ctx := runtime.default_context()
 	ctx.assertion_failure_proc = failed
 	return ctx
+}
+
+// leave is what it defers: the thread ends with the call, and what the module
+// allocated for the moment would stay for good.
+leave :: proc() {
+	runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
 }
 
 @(private)
@@ -267,6 +279,59 @@ session :: proc() -> string {
 // submit gives a session a prompt, as if a person had, and answers its turn's id.
 submit :: proc(prompt: string, session := "") -> string {
 	return request(.Submit, session, prompt)
+}
+
+// The rest on sessions is for cells. What it answers as JSON, nodecode:wire reads.
+// The host keeps none of it, so a run may ask for ever if it frees its own.
+
+// session_begin makes a session, or with `from` a fork of one, as it stands or
+// at `turn`, and answers its id. An empty folder is that one's, or the cell's
+// own. An empty provider and model are what the operator has set. One that is
+// apart is for a task alone: like a fork's, what it defines stays its own.
+session_begin :: proc(title: string, folder := "", from := "", turn := "", provider := "", model := "", apart := false) -> (session, problem: string) {
+	return halves(request(.Session_Begin, title, folder, from, turn, provider, model, "yes" if apart else ""))
+}
+
+// session_prompt gives a session a prompt and answers its turn's id. It waits
+// for the turn that runs, or cuts in with steer. After `seconds` the turn's
+// calls are refused, so that the model answers with what it has.
+session_prompt :: proc(session, prompt: string, steer := false, seconds := 0) -> (turn, problem: string) {
+	return halves(request(.Session_Prompt, session, prompt, "yes" if steer else "", fmt.tprint(seconds)))
+}
+
+// session_stop ends the turn that runs, and answers its id; empty when none did.
+session_stop :: proc(session: string) -> string {
+	return taken(request(.Session_Stop, session))
+}
+
+// session_about is {"id","folder","title","parent","cell","apart","room",
+// "turn","working","waiting","provider","model"}: cell began it, room says that it
+// answers in a chat room, turn is where it stands, waiting counts the prompts behind the one that runs. It is empty when
+// the session cannot be opened.
+session_about :: proc(session: string) -> string {
+	return taken(request(.Session_About, session))
+}
+
+// sessions is a list of {"id","folder","title","at","turns","cell","open"}, the
+// last used first.
+sessions :: proc(limit := 20) -> string {
+	return taken(request(.Sessions, fmt.tprint(limit)))
+}
+
+// turn_about is {"id","session","stage","cell","wake","prompt","answer",
+// "reason","began","ended","rounds","calls"}. stage is waiting, withdrawn,
+// running, completed, failed or cancelled; cell asked for it; rounds have
+// provider, model, milliseconds, input, output, cache_read and cache_write;
+// calls have tool, milliseconds and failed. It is empty for a turn unknown.
+turn_about :: proc(turn: string) -> string {
+	return taken(request(.Turn_About, turn))
+}
+
+// halves is an answer of the host that is one thing, or why there is none.
+@(private)
+halves :: proc(said: string) -> (first, problem: string) {
+	first, _, problem = strings.partition(taken(said), "\n")
+	return
 }
 
 Level :: enum {

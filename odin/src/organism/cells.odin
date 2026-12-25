@@ -18,7 +18,7 @@ import "core:time"
 // it is on: an Odin package and a cell.json that says what it is. What the
 // package names this way is found by its name, as in the layer:
 //
-//   command_NAME, hook_prompt, hook_tool    as the layer's
+//   command_NAME, hook_prompt and the other hooks    as the layer's
 //   tool_NAME   proc(arguments: string) -> string   a tool of the model's own
 //   run         proc()   on a thread of its own, from when the cell is turned on
 //   stop        proc()   before it is turned off
@@ -358,6 +358,9 @@ stop_cells :: proc(o: ^Organism) {
 cell_on :: proc(o: ^Organism, name: string) -> (said, problem: string) {
 	{
 		sync.guard(&o.lock)
+		if problem = bring(o, name); problem != "" {
+			return
+		}
 		if !slice.contains(cell_names(o), name) {
 			return "", fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
 		}
@@ -670,6 +673,40 @@ hooked :: proc(seat: ^Seat, prompt: string) -> (text: string, warnings: []string
 	return text, troubles[:]
 }
 
+// news asks every hook_news what the model is to be told: "start" as a turn
+// begins, "round" with the results of its calls.
+news :: proc(seat: ^Seat, at: string) -> (text: string, warnings: []string) {
+	b := strings.builder_make()
+	troubles := make([dynamic]string)
+	for h in hooks(seat.organism, HOOK_NEWS) {
+		said, ok := called(seat, h.module, h.cell, HOOK_NEWS, at, CALL_LIMIT)
+		if !ok {
+			append(&troubles, fmt.aprintf("%s hook_news is passed over: %s", owner(h), said))
+			continue
+		}
+		if said = strings.trim_space(said); said != "" {
+			fmt.sbprintf(&b, "%s<harness kind=\"%s\">\n%s\n</harness>", "\n" if strings.builder_len(b) > 0 else "", h.cell.name if h.cell != nil else "news", said)
+		}
+	}
+	return strings.to_string(b), troubles[:]
+}
+
+// hears says whether anything wants to know of a turn's end.
+hears :: proc(o: ^Organism) -> bool {
+	return len(hooks(o, HOOK_TURN)) > 0
+}
+
+// turn_ended tells every hook_turn of a turn, as JSON.
+turn_ended :: proc(seat: ^Seat, turn: string) -> (warnings: []string) {
+	troubles := make([dynamic]string)
+	for h in hooks(seat.organism, HOOK_TURN) {
+		if said, ok := called(seat, h.module, h.cell, HOOK_TURN, turn, CALL_LIMIT); !ok {
+			append(&troubles, fmt.aprintf("%s hook_turn failed: %s", owner(h), said))
+		}
+	}
+	return troubles[:]
+}
+
 Command :: struct {
 	name, about: string,
 }
@@ -734,6 +771,12 @@ cells :: proc(o: ^Organism) -> []Cell_Row {
 	for name in cell_names(o) {
 		append(&rows, row_of(o, name))
 	}
+	for b in BUNDLED {
+		if manifest, found := offered(o, b); found {
+			append(&rows, Cell_Row{name = b.name, about = strings.clone(wire.str(manifest, "description")), state = "off", origin = "comes with nodecode"})
+		}
+	}
+	slice.sort_by(rows[:], proc(a, b: Cell_Row) -> bool {return a.name < b.name})
 	return rows[:]
 }
 
@@ -807,6 +850,11 @@ cells_text :: proc(o: ^Organism) -> string {
 cell_text :: proc(o: ^Organism, name: string) -> string {
 	sync.guard(&o.lock)
 	if !slice.contains(cell_names(o), name) {
+		if b := bundled_named(name); b != nil {
+			if manifest, found := offered(o, b^); found {
+				return fmt.aprintf("%s: %s\noff, comes with nodecode. /cells %s on turns it on", name, wire.str(manifest, "description"), name)
+			}
+		}
 		return fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
 	}
 	b := strings.builder_make()

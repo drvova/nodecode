@@ -1,0 +1,34 @@
+{
+  "name": "cron",
+  "description": "Prompts sessions on a schedule, and brings each answer back to the session that made the job",
+  "settings": {
+    "timeout_minutes": {"type": "integer", "default": 10, "minimum": 1, "maximum": 1440, "doc": "how long a fire's turn may work before its calls are refused; a job may have a limit of its own"},
+    "pause_after_failures": {"type": "integer", "default": 3, "minimum": 0, "doc": "failed fires in a row that pause a job and tell the session that made it; 0 never pauses"},
+    "check_timeout_seconds": {"type": "integer", "default": 60, "minimum": 1, "maximum": 3600, "doc": "how long a job's check may run before it is killed and counts as failed"},
+    "timezone": {"type": "string", "default": "", "doc": "the zone of every clock time, such as Europe/Berlin; empty is the system's"},
+    "wake_tools": {"type": "array", "items": {"type": "string"}, "default": ["web_search", "web_fetch"], "doc": "the tools of other cells that a wake may call: only what reads"},
+    "wake_folders": {"type": "array", "items": {"type": "string"}, "default": [], "doc": "folders whose changed files are news to a wake, each without what is under it"}
+  },
+  "commands": {
+    "cron": "the jobs: /cron, or show, runs, run, pause, resume or remove with a job's id, or add SCHEDULE | PROMPT",
+    "wake": "turns that nobody types: /wake, or on min=15m max=4h calls=40, off, now"
+  },
+  "tools": {
+    "cron": {
+      "description": "Schedules prompts. add takes schedule and prompt: \"30m\" or \"every 2h\" (recurring), \"in 45m\", \"at 17:30\" or \"2026-09-10T09:00\" (once), \"every day at 9am\", \"weekdays at 9:30\", \"every mon,wed at 18:00\", or five-field cron, in local time. Each job runs in a session of its own, and a fire's whole answer comes to this session as its next prompt: never wait or poll for it, end your turn. Jobs run only while a nodecode process does. nc.help(\"cron\") has the rest: checks, limits, wakes.",
+      "parameters": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["add", "list", "show", "runs", "edit", "pause", "resume", "remove", "run", "next_wake"]},
+        "id": {"type": "string", "description": "the job; not for add and list"},
+        "schedule": {"type": "string", "description": "for next_wake: how long until then, such as 2h"},
+        "prompt": {"type": "string", "description": "whole in itself: the job's session knows nothing of this one"},
+        "name": {"type": "string"},
+        "folder": {"type": "string", "description": "where it works; this session's unless given"},
+        "check": {"type": "string", "description": "a shell command run before each fire, at no cost: exit 0 fires with its output, 1 lets it pass. With edit, \"\" drops it"},
+        "minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "description": "a fire's time limit"},
+        "provider": {"type": "string"},
+        "model": {"type": "string"},
+        "note": {"type": "string", "description": "run: what this fire is told besides; next_wake: why then"}
+      }, "required": ["action"], "additionalProperties": false}
+    }
+  }
+}

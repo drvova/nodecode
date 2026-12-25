@@ -160,6 +160,17 @@ them. The declarations are a part of JSON Schema; the model is shown the rest of
 it too, but nodecode does not check it. A secret is named in
 the config by a file or a variable, and no other cell or definition can read it.
 
+**A cell may work in sessions of its own.** `nc.session_begin` makes one, new or a fork of
+another at some turn, and `nc.session_prompt` gives it a prompt with a limit on its time.
+Such a prompt is recorded with the cell that gave it and is shown as that cell's.
+`hook_turn` hears how every turn ended, and `hook_news` adds to what the model reads next.
+Definitions of the layer cannot begin or prompt sessions, only cells.
+
+**Some come with nodecode**: the channels, and the thirteen of [CELLS.md](CELLS.md). They
+are in the program and are written to the home when they are turned on. An update renews
+a copy that nobody edited. [PORTING-CELLS.md](PORTING-CELLS.md) says how each is unlike the
+Lisp one.
+
 **The start of a port.** `cells port FOLDER` reads a Lisp cell without running
 it. Sections, contracts, tools, commands, help and constants become `cell.json`,
 Odin and `SKILL.md`. Functions are not translated: `PORT.md` holds the source of
@@ -437,9 +448,9 @@ a note rather than guess. No home but the tests' own has been imported yet.
   layer and its sessions. They stay in the home they are in, and an archive says
   nothing of them. A profile made here has the settings, memories, keys and cells
   of this build.
-- **Import brings no servers, bots or schedules.** Nothing here runs the first and
-  the last, and a bot answers for one program at a time, so it is set up anew. The
-  report names them. It copies no Lisp memories from before knowledge cells
+- **Import brings no servers, bots or schedules.** The report names them. The cells `mcp`
+  and `cron` run the first and the last once they are set up by hand, and a bot
+  answers for one program at a time, so it is set up anew. It copies no Lisp memories from before knowledge cells
   either, and takes over no other agent's gateway.
 - **Import runs once.** In Lisp a watch goes on taking in what is new.
 - **The first start does not turn the gateway on.** In Lisp it does. Here only
@@ -506,9 +517,8 @@ a note rather than guess. No home but the tests' own has been imported yet.
   or taken out with `nodecode-odin forget NAME`. Lisp skips the one file.
 - **Loaded libraries stay mapped** until the process ends.
 - **On `anthropic`, effort without a known ladder is sent as adaptive thinking.**
-  A model in neither the catalog nor the config that takes only a thinking
-  budget needs its `reasoning_options` in the config, with no rung above `high`.
-  How a model wants thinking turned off is learned from its first refusal.
+  One that takes only a thinking budget refuses that once, and is given a budget
+  from then on. How a model wants thinking turned off is learned from its first refusal.
 - **Left opens the list of sessions** over the session. In Lisp a fresh session
   stands behind it.
 - **The full screen shows no images, and its links cannot be clicked.** An

@@ -132,7 +132,7 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(problem, "trip needs weather"), problem)
 	changed, _ := strings.replace_all(WEATHER_SOURCE, "Oslo", "Bergen")
 	write(o, "weather/weather.odin", changed)
-	testing.expect(t, cells(o)[1].changed)
+	testing.expect(t, strings.contains(cell_text(o, "weather"), "its files changed"))
 	_, problem = cell_on(o, "weather")
 	testing.expect_value(t, problem, "")
 	said, _ = call(seat, "command_trip", "")
@@ -293,7 +293,7 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	// Removed, and brought back at its commit by a rollback.
 	said: string
 	said, problem = cell_remove(o, "lsp")
-	testing.expect(t, problem == "" && len(cells(o)) == 0, problem, said)
+	testing.expect(t, problem == "" && !strings.contains(cells_text(o), "lsp"), problem, said)
 	said, problem = rollback(o, 1)
 	testing.expect(t, problem == "" && defines(o, "command_lsp"), problem, said)
 	// One edited here is not taken away.

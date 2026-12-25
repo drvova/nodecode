@@ -127,7 +127,11 @@ parse_url :: proc(text: string) -> (url: Url, ok: bool) {
 	}
 	slash := strings.index_any(rest, "/?#")
 	authority := rest if slash < 0 else rest[:slash]
-	url.path = "/" if slash < 0 else rest[slash:]
+	// The fragment is the reader's own, and goes to nobody.
+	url.path, _, _ = strings.partition("" if slash < 0 else rest[slash:], "#")
+	if !strings.has_prefix(url.path, "/") {
+		url.path = strings.concatenate({"/", url.path}, context.temp_allocator)
+	}
 	if at := strings.last_index_byte(authority, '@'); at >= 0 {
 		url.user, authority = authority[:at], authority[at + 1:]
 	}
