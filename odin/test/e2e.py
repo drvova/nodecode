@@ -5945,8 +5945,8 @@ def accounts(run, env, root):
     term.gone("Sign in ·")
 
     def asked():
-        term.keys("hello\r")
         count = len(Keyed.keys)
+        term.keys("hello\r")
         term.until(lambda _: len(Keyed.keys) > count)
         term.gone("esc stops")
         return Keyed.keys[count]
@@ -6109,7 +6109,8 @@ def questions(run, env, root):
     term.until("heard: not now")
     # A cell is turned on from its list.
     term.keys(evaluate('nc.print(nc.cell_make("lamp", "Lights up."))') + "\r")
-    term.until("has cell.json")
+    # On Windows the line may break behind the long name of the folder.
+    term.until(re.compile(r"has\s+cell\.json").search)
     term.gone("esc stops")
     term.keys("/cells\r")
     term.until("Search cells")
