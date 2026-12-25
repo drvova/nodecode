@@ -149,6 +149,15 @@ prints one object at the end, also when it failed: `session`, `turn`, `state`,
 `answer`, `reason`, `usage` and `seconds`. A question gets no answer, unless a
 shell open elsewhere gives one, and stderr says that it was asked.
 
+**Completion** (`src/app/complete.odin`): `completions bash|zsh|fish|powershell`
+prints a script that asks `nodecode-odin __complete WORDS...` on Tab, the last
+word being the one typed. It answers with a candidate a line, a tab and a few
+words about it: commands out of the usage, flags, profiles, models, efforts, the
+20 newest sessions and cells. It starts no process and uses no network, reads the
+log without a file made or a lock waited for (`store.peek`), ends within 200 ms,
+and has nothing to say on any trouble. The installers print the line to add and
+touch nobody's shell files.
+
 **A session** has a thread that runs its turns one after the other. Prompts that
 come meanwhile wait in the log, so a restart keeps them. A steering prompt goes
 ahead of them, and the turn that runs ends for it at its next round. When a

@@ -31,6 +31,8 @@ OPEN_READWRITE :: 0x2
 @(private)
 OPEN_CREATE :: 0x4
 @(private)
+OPEN_URI :: 0x40
+@(private)
 OPEN_FULLMUTEX :: 0x10000
 
 // Tells sqlite3_bind_text to copy the text before it returns.

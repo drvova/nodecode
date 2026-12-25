@@ -1,5 +1,6 @@
 package organism
 
+import "../home"
 import "../vcs"
 import "../wire"
 import "base:runtime"
@@ -102,6 +103,26 @@ offered :: proc(o: ^Organism, b: Bundled) -> (manifest: wire.Value, found: bool)
 		}
 	}
 	return
+}
+
+// cells_in lists a home's cells and those that come with the program, by name and
+// what they are for. It is for who has no organism, and changes nothing.
+cells_in :: proc(root: string) -> []Cell_Row {
+	o := Organism {
+		cells_folder = fmt.aprintf("%s/odin/cells", root),
+	}
+	rows := make([dynamic]Cell_Row)
+	names, _ := cells_there(&o)
+	for name in names {
+		manifest, _ := home.read_settings({root = o.cells_folder}, fmt.tprintf("%s/cell.json", name), false)
+		append(&rows, Cell_Row{name = name, about = wire.str(manifest, "description")})
+	}
+	for b in BUNDLED {
+		if manifest, found := offered(&o, b); found {
+			append(&rows, Cell_Row{name = b.name, about = wire.str(manifest, "description")})
+		}
+	}
+	return rows[:]
 }
 
 @(private)

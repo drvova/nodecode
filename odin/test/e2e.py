@@ -7734,6 +7734,106 @@ def once(run, env, root):
     assert ran.stdout == "heard: alone\n" and "session" not in ran.stderr, ran
 
 
+def completes(run, env, root):
+    """Tab: what __complete offers, that it leaves no trace, and the scripts that ask it."""
+    ran = run("run", "tidal \x07charts")
+    session = re.search(r"--session (s-\S+)", ran.stderr)[1]
+    os.makedirs(posixpath.join(root, ".nodecode/profiles/work"))
+    lay(root, {".nodecode/odin/cells/tides/cell.json": '{"description": "High and low water"}'})
+
+    def ask(*words, **more):
+        # On a busy machine it may give up for the time, which is silence too.
+        for _ in range(5):
+            ran = subprocess.run([BINARY, "__complete", *words], env={**env, **more}, cwd=root, encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            assert (ran.returncode, ran.stderr) == (0, ""), ran
+            if ran.stdout:
+                break
+        return dict(line.split("\t") for line in ran.stdout.splitlines())
+
+    def seen():
+        """Every file there is, but SQLite's index of a log that somebody has open."""
+        return {at: (os.stat(at).st_size, os.stat(at).st_mtime_ns) for folder, _, names in os.walk(root) for at in (os.path.join(folder, name) for name in names) if not at.endswith("-shm")}
+
+    ended(root)
+    for with_shell in (False, True):
+        if with_shell:
+            shell = Terminal(env, root)
+            shell.until("› ")
+        before = seen()
+        first = ask("")
+        assert {"run", "resume", "cells", "completions"} <= set(first) and "__complete" not in first and all(first.values()), first
+        assert first == ask('""') == ask() and list(ask("comp")) == ["completions"]
+        assert list(ask("run", "--m")) == ["--model"] and list(ask("--prof")) == ["--profile"]
+        assert ask("run", "-m", "fake/") == {"fake/m": "m", "fake/thinker": "thinker"} and ask("run", "-m", "anth") == {}
+        assert ask("run", "-m", "fake/thinker", "-e", "") == dict.fromkeys(("off", "low", "high"), "fake/thinker")
+        for words in (("run", "--session", ""), ("resume", ""), ("-p", "default", "rpc", session[:4])):
+            assert ask(*words) == {session: "tidal charts"}, ask(*words)
+        assert list(ask("-p", "")) == ["default", "work"] and ask("run", "-p", "w") == {"work": "a profile"}
+        assert ask("-p", "work", "resume", "") == {}
+        assert ask("cells", "ti") == {"tides": "High and low water"} and "guard" in ask("cells", "")
+        assert list(ask("completions", "")) == ["bash", "zsh", "fish", "powershell"]
+        assert ask("run", "--", "-") == ask("run", "wo") == ask("run", "--seconds", "") == {}
+        assert seen() == before
+    shell.say("/quit")
+    shell.tty.wait()
+    ended(root)
+
+    # Any trouble is nothing to offer.
+    nowhere = posixpath.join(root, "none")
+    log = posixpath.join(root, ".nodecode/odin/history.db")
+    for words in (("run", "-m", ""), ("run", "-e", ""), ("resume", ""), ("cells", "")):
+        assert ask(*words, NODECODE_HOME=nowhere) == {}
+    assert not os.path.exists(nowhere)
+    held = sqlite3.connect(log, isolation_level=None)
+    held.execute("pragma locking_mode = exclusive")
+    held.execute("begin exclusive")
+    assert ask("resume", "") == {}
+    held.execute("rollback")
+    held.close()
+    lay(root, {"broken/config.jsonc": "{", "broken/odin/history.db": "no log"})
+    for words in (("run", "-m", ""), ("run", "-e", ""), ("resume", "")):
+        assert ask(*words, NODECODE_HOME=posixpath.join(root, "broken")) == {}
+    lay(root, {"garbled/odin/history.db": "no log"})
+    assert ask("resume", "", NODECODE_HOME=posixpath.join(root, "garbled")) == {}
+
+    # The scripts.
+    refused = run("completions", "tcsh")
+    assert refused.returncode == 2 and "bash, zsh, fish or powershell" in refused.stderr and run("completions").returncode == 2
+    scripts = {}
+    for name in ("bash", "zsh", "fish", "powershell"):
+        scripts[name] = run("completions", name).stdout
+        assert "nodecode-odin completions " + name in scripts[name], scripts[name]
+        file = posixpath.join(root, "script." + name)
+        with open(file, "w", newline="\n") as f:
+            f.write(scripts[name])
+        if name != "powershell" and not WINDOWS and shutil.which(name):
+            checked = subprocess.run([name, "-n", file], capture_output=True, text=True)
+            assert (checked.returncode, checked.stderr) == (0, ""), checked
+    parser = "powershell" if WINDOWS else shutil.which("pwsh")
+    if parser:
+        look = "$wrong = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('%s', [ref]$null, [ref]$wrong); $wrong | Out-String; exit $wrong.Count"
+        checked = subprocess.run([parser, "-NoProfile", "-Command", look % posixpath.join(root, "script.powershell")], capture_output=True, text=True)
+        assert checked.returncode == 0, checked
+    if WINDOWS:
+        return
+
+    # Bash takes a ':' for the end of a word, and wants only what is behind it.
+    with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
+        config = f.read()
+    with open(posixpath.join(root, ".nodecode/config.jsonc"), "w") as f:
+        f.write(config.replace('"api_key": "k",', '"api_key": "k", "models": [{"id": "gemma:2b"}, {"id": "gemma:9b"}],', 1))
+    for line, words, wanted in (
+        ("nodecode-odin run -m fake/ge", ("nodecode-odin", "run", "-m", "fake/ge"), ["fake/gemma:2b", "fake/gemma:9b"]),
+        ("nodecode-odin run -m fake/gemma:", ("nodecode-odin", "run", "-m", "fake/gemma", ":"), ["2b", "9b"]),
+        ("nodecode-odin run -m fake/gemma:9", ("nodecode-odin", "run", "-m", "fake/gemma", ":", "9"), ["9b"]),
+        ("nodecode-odin run -m ", ("nodecode-odin", "run", "-m", ""), None),
+        ("nodecode-odin comp", ("nodecode-odin", "comp"), ["completions"]),
+    ):
+        asked = "source %s/script.bash; COMP_LINE=$1 COMP_POINT=${#1}; shift; COMP_WORDS=(\"$@\") COMP_CWORD=$(($# - 1)); _nodecode_odin; printf '%%s\\n' \"${COMPREPLY[@]}\"" % root
+        ran = subprocess.run(["bash", "--norc", "-c", asked, "bash", line, *words], env={**env, "PATH": os.path.dirname(os.path.abspath(BINARY)) + ":" + env["PATH"]}, capture_output=True, text=True)
+        assert ran.stderr == "" and (ran.stdout.splitlines() == wanted if wanted else "fake/gemma:2b" in ran.stdout), ran
+
+
 def drafts(run, env, root):
     """What was typed and not sent is there again, and is nowhere once it was sent."""
     folder = posixpath.join(root, ".nodecode/odin/drafts")
@@ -7915,7 +8015,7 @@ def written(run, env, root):
     assert program.leave() == 0
 
 
-PARTS = {part.__name__: part for part in (shell, screen, written, drafts, once, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, written, drafts, once, completes, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

@@ -98,6 +98,7 @@ odin/build/nodecode-odin doctor          # checks the home, the compiler and the
 odin/build/nodecode-odin                 # the full-screen shell; --line for the one line by line
 echo "a prompt" | odin/build/nodecode-odin
 odin/build/nodecode-odin run WORDS       # one prompt, its answer on stdout; `help` tells of its flags and exit codes
+odin/build/nodecode-odin completions bash   # Tab for all this; also zsh, fish and powershell
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached

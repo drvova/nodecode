@@ -65,6 +65,8 @@ organism all the others share, and it ends with the last of them.
   import [WORLD]  bring over what other agents keep here; it says what it would do,
                   and --yes does it; import help
   update [LABEL | --check]   move this install to the newest release, or to LABEL
+  completions SHELL   the script that has Tab complete all this, in bash, zsh, fish
+                  or powershell; its first lines say where it goes
   help            print this
   --version       print the version
 
@@ -122,6 +124,10 @@ Options :: struct {
 
 main :: proc() {
 	sys.begin()
+	if len(os.args) > 1 && os.args[1] == "__complete" {
+		// Ahead of all that could start another process.
+		complete_words(os.args[2:])
+	}
 	if problem := release.launch(); problem != "" {
 		quit(1, "%s", problem)
 	}
@@ -132,6 +138,12 @@ main :: proc() {
 		if word == "run" {
 			if options = arguments(words[:i]); options.command == "" {
 				run_prompt(options, words[i + 1:])
+			}
+			break
+		}
+		if word == "completions" {
+			if options = arguments(words[:i]); options.command == "" {
+				print_completions(words[i + 1:])
 			}
 			break
 		}

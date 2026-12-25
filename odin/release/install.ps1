@@ -87,5 +87,6 @@ function Install-NodecodeOdin([string]$From, [string]$Version, [string]$Beside) 
     [Environment]::SetEnvironmentVariable('NODECODE_ODIN_INSTALL', $null, 'User')
   }
   Say 'run it with: nodecode-odin'
+  Say 'completions, in your $PROFILE: nodecode-odin completions powershell | Out-String | Invoke-Expression'
 }
 Install-NodecodeOdin $From $Version $PSScriptRoot
