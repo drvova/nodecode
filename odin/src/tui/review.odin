@@ -41,6 +41,11 @@ Review_Line :: struct {
 	note:           string,
 	// Said: it is code; a blank line stood before it.
 	literal, apart: bool,
+	// Its place among the lines where a diff is stacked, and where it has two
+	// sides: there a line that went is followed by the one that came for it.
+	places:         [2]int,
+	// The next line stands beside it, or the last one does. Only with two sides.
+	leads, follows: bool,
 }
 
 @(private)
@@ -54,6 +59,10 @@ Review :: struct {
 	// The line stood on, by its place.
 	chosen:      int,
 	rail:        Rail,
+	// How wide each side of a diff is, or 0 where it is stacked.
+	side:        int,
+	// How wide the lines are.
+	width:       int,
 	// The look is the comment on it.
 	writing:     bool,
 	of:          Review_Of,
@@ -193,19 +202,68 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 			about := Review_Line{kind = .Change, file = i, turn = edit.turn, added = edit.step.added, removed = edit.step.removed}
 			about.text = edit.asked if edit.step.kind == .Edited else fmt.aprintf("new file · %s", edit.asked) if edit.asked != "" else "new file"
 			append(&lines, about)
-			kept := 0
-			for code in diff_lines(strings.clone(edit.step.diff)) {
+			kept, first := 0, len(lines)
+			diff := diff_lines(strings.clone(edit.step.diff))
+			for code in diff {
 				code := code
 				code.fresh = edit.step.kind == .Created
 				append(&lines, Review_Line{kind = .Code if code.sign != 0 else .Gap, file = i, turn = edit.turn, code = code})
 				kept += int(code.sign == '+' || code.sign == '-')
+			}
+			place := first
+			for pair in pair_up(diff) {
+				both := pair[0] >= 0 && pair[1] >= 0 && pair[0] != pair[1]
+				for n, end in pair {
+					if n < 0 || end == 1 && !both && pair[0] >= 0 {
+						continue
+					}
+					line := &lines[first + n]
+					line.places[1], line.leads, line.follows = place, both && end == 0, both && end == 1
+					place += 1
+				}
 			}
 			if left := edit.step.added + edit.step.removed - kept; left > 0 {
 				append(&lines, Review_Line{kind = .Gap, file = i, turn = edit.turn, text = fmt.aprintf("%d more changed line%s: the log keeps the first of a long change", left, "" if left == 1 else "s")})
 			}
 		}
 	}
+	for &line, i in lines {
+		line.places[0] = i
+		if line.kind != .Code && line.kind != .Gap || line.text != "" {
+			line.places[1] = i
+		}
+	}
 	v.files, v.lines = files[:], lines[:]
+}
+
+// arrange_review has the lines in the order they are read in: with two sides,
+// row by row and from the left to the right.
+@(private)
+arrange_review :: proc(v: ^Review, width, side: int) {
+	v.width = width
+	was, is := int(v.side > 0), int(side > 0)
+	v.side = side
+	if was == is || v.of != .Changes {
+		return
+	}
+	v.chosen, v.top = v.lines[v.chosen].places[is], v.lines[v.top].places[is]
+	lines := slice.clone(v.lines, context.temp_allocator)
+	for line in lines {
+		v.lines[line.places[is]] = line
+	}
+}
+
+// switch_layout goes to the other one, and has it kept.
+@(private)
+switch_layout :: proc(app: ^App) {
+	v := app.dialog.review
+	layout := Diff_Layout.Stacked if v.side > 0 else .Side_By_Side
+	if layout == .Side_By_Side && side_of(layout, v.width) == 0 {
+		notice(app, "the window is too narrow for side by side", bad = true)
+		return
+	}
+	use_layout(app, DIFF_LAYOUTS[layout])
+	send(app, .Setting, "change_setting", {"setting", "general." + DIFF_LAYOUT}, {"text", DIFF_LAYOUTS[layout]}, text = "general." + DIFF_LAYOUT)
 }
 
 // close_review leaves the comments in the composer, under what was typed there.
@@ -376,9 +434,14 @@ review_key :: proc(app: ^App, key: Key) {
 	case .Rune:
 		if is(&app.keys, key, .Review) {
 			close_dialog(app)
+		} else if key == SWITCH_LAYOUT && v.of == .Changes {
+			switch_layout(app)
 		}
 	}
 }
+
+@(private)
+SWITCH_LAYOUT :: Key{code = .Rune, r = 's'}
 
 // review_click is a click on a tab, a file, or a line: again, it comments.
 @(private)
@@ -496,7 +559,7 @@ draw_review :: proc(app: ^App) {
 	}
 	append(&hints, Hint{sign = "↑↓", does = "step" if v.of == .Plan else "line"})
 	if v.of == .Changes {
-		append(&hints, Hint{sign = "←→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"))
+		append(&hints, Hint{sign = "←→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"), hint(SWITCH_LAYOUT, "stacked" if v.side > 0 else "side by side"))
 	}
 	append(&hints, hint(escape, "close" if tally(v, true).notes == 0 else "comments to the message"))
 	draw_hints(app, b, hints[:])
@@ -534,13 +597,42 @@ draw_review_files :: proc(app: ^App, x, y, width, rows: int) {
 	draw_scroll(app, .Review_Files, x, x + width, y, rows, top, len(seen))
 }
 
+// beside_last says whether a line has no rows of its own, but the last one's.
+@(private)
+beside_last :: proc(v: ^Review, n: int) -> bool {
+	return v.side > 0 && v.lines[n].follows
+}
+
 // review_rows is a line as it is drawn. Only the one stood on is told whole:
 // each of the others has one row, and one for its comment.
 @(private)
 review_rows :: proc(app: ^App, n, width: int) -> []Line {
+	v := app.dialog.review
+	line := v.lines[n]
+	if v.side == 0 || line.kind != .Code || line.code.fresh {
+		return line_rows(app, n, line, width)
+	}
+	context.allocator = context.temp_allocator
+	switch {
+	case line.follows:
+		// It is on the rows of the one it follows.
+		return nil
+	case line.leads:
+		return abreast(line_rows(app, n, line, v.side), line_rows(app, n + 1, v.lines[n + 1], v.side), v.side)
+	case line.code.sign == '-':
+		return abreast(line_rows(app, n, line, v.side), nil, v.side)
+	case line.code.sign == '+':
+		return abreast(nil, line_rows(app, n, line, v.side), v.side)
+	}
+	was := line
+	was.code, was.note = as_was(line.code), ""
+	return abreast(line_rows(app, n, was, v.side), line_rows(app, n, line, v.side), v.side)
+}
+
+@(private)
+line_rows :: proc(app: ^App, n: int, line: Review_Line, width: int) -> []Line {
 	p, v := &app.palette, app.dialog.review
 	context.allocator = context.temp_allocator
-	line := v.lines[n]
 	here := n == v.chosen
 	rows := make([dynamic]Line)
 	muted := Style{fg = p[.Muted].fg}
@@ -604,7 +696,7 @@ pull_review :: proc(app: ^App, first, rows, width: int) {
 	v.top = 0
 	left := first
 	for line, n in v.lines {
-		if in_review(v, line) {
+		if in_review(v, line) && !beside_last(v, n) {
 			v.top = n
 			if left == 0 {
 				break
@@ -634,24 +726,31 @@ draw_review_lines :: proc(app: ^App, edge, y, wide, rows: int) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
 	// Ahead of the lines is the cursor's column, and behind them the scroll bar's.
 	x, width := edge + 2, max(wide - 4, 1)
+	arrange_review(v, width, side_of(app.diffs, width) if v.of == .Changes else 0)
 	if first, ok := pulled(app, .Review_Lines); ok {
 		pull_review(app, first, rows, width)
 	}
 	// The heading over the one stood on comes with it, where that is near.
-	v.top = min(v.top, max(v.chosen - 2, 0))
+	stood := v.chosen - int(beside_last(v, v.chosen))
+	v.top = min(v.top, max(stood - 2, 0))
 	taken := 0
-	for n := v.chosen; n >= v.top; n -= 1 {
+	for n := stood; n >= v.top; n -= 1 {
 		if !in_review(v, v.lines[n]) {
 			continue
 		}
-		if taken += len(review_rows(app, n, width)); taken > rows && n < v.chosen {
+		if taken += len(review_rows(app, n, width)); taken > rows && n < stood {
 			v.top = n + 1
 			break
 		}
 	}
+	v.top += int(beside_last(v, v.top))
 	row, shown := 0, v.top
 	for n in v.top ..< len(v.lines) {
 		if !in_review(v, v.lines[n]) {
+			continue
+		}
+		if beside_last(v, n) {
+			shown = n
 			continue
 		}
 		made := review_rows(app, n, width)
@@ -674,18 +773,27 @@ draw_review_lines :: proc(app: ^App, edge, y, wide, rows: int) {
 			draw_spans(app, x, y + row, x + width, line.spans)
 			row += 1
 		}
+		// The sides are lines of their own to stand on, but for an unchanged one's.
+		line := v.lines[n]
+		right := edge + v.side + SPLIT
+		sided := v.side > 0 && line.kind == .Code && !line.code.fresh
 		if n == v.chosen {
-			put(s, edge, y + from, CHOSEN, {fg = p[.Accent].fg})
+			put(s, right if sided && line.code.sign == '+' else edge, y + from, CHOSEN, {fg = p[.Accent].fg})
+		} else if line.leads && sided && n + 1 == v.chosen {
+			put(s, right, y + from, CHOSEN, {fg = p[.Accent].fg})
 		}
-		if can_comment(v.lines[n].kind) {
+		if sided && line.leads {
+			append(&app.view.regions, Region{edge, y + from, right - edge, row - from, .Dialog_Row, n, {}}, Region{right, y + from, v.side + 2, row - from, .Dialog_Row, n + 1, {}})
+		} else if can_comment(line.kind) {
 			append(&app.view.regions, Region{edge, y + from, width + 2, row - from, .Dialog_Row, n, {}})
 		}
 		shown = n
 	}
 	before, after := 0, 0
 	for line, n in v.lines {
-		before += int(n < v.top && in_review(v, line))
-		after += int(n > shown && in_review(v, line))
+		counts := in_review(v, line) && !beside_last(v, n)
+		before += int(n < v.top && counts)
+		after += int(n > shown && counts)
 	}
 	if before + after > 0 {
 		draw_scroll(app, .Review_Lines, edge, x + width + 1, y, rows, before, max(before + row + after, rows + 1))

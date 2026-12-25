@@ -243,6 +243,7 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app.keys = read_keys(app.home)
 	app.theme = strings.clone(chosen_theme(app.home, app.ground))
 	app.blue_orange = wire.str(app.home.config, "general", "diff_colors") == BLUE_ORANGE
+	use_layout(app, wire.str(app.home.config, "general", DIFF_LAYOUT))
 	repaint(app)
 	if problem = take_terminal(); problem != "" {
 		return

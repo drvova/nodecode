@@ -820,6 +820,65 @@ a_changed_line_keeps_its_code_colours_and_marks_what_changed :: proc(t: ^testing
 }
 
 @(test)
+a_diff_has_two_sides_where_there_is_room_or_as_it_is_asked_for :: proc(t: ^testing.T) {
+	testing.expect_value(t, side_of(.Auto, 112), 0)
+	testing.expect_value(t, side_of(.Auto, 113), 55)
+	testing.expect_value(t, side_of(.Side_By_Side, 63), 30)
+	testing.expect_value(t, side_of(.Side_By_Side, 62), 0)
+	testing.expect_value(t, side_of(.Stacked, 300), 0)
+
+	context.allocator = context.temp_allocator
+	step := Step{kind = .Edited, what = "a.odin", added = 4, removed = 3, diff = "@@ -6 +6 @@\n six\n-a one\n-gone\n+a two\n same\n+new\n@@ -20 +20 @@\n-x\n+y\n+z\n"}
+	lines := diff_lines(step.diff)
+	p, _ := palette_named({}, DEFAULT_THEME, {})
+	shown := strings.builder_make()
+	for pair in pair_up(lines) {
+		for row in lay_pair(lines, pair, &p, 14, "odin", 2) {
+			for span in row.spans {
+				strings.write_string(&shown, span.text)
+			}
+			strings.write_string(&shown, "|\n")
+		}
+	}
+	testing.expect_value(t, strings.to_string(shown), ` 6   six          6   six      |
+ 7 − a one        7 + a two    |
+ 8 − gone                      |
+ 9   same         8   same     |
+                  9 + new      |
+ ⋮   10 unchanged lines|
+20 − x           20 + y        |
+                 21 + z        |
+`)
+
+	// The lines of a review go row by row, and back, with what was said of them.
+	call := Row{kind = .Call, steps = make([dynamic]Step)}
+	append(&call.steps, step)
+	v: Review
+	defer virtual.arena_destroy(&v.memory)
+	read_review(&v, {&call})
+	said :: proc(v: ^Review) -> string {
+		b := strings.builder_make()
+		for line in v.lines[2:] {
+			strings.write_string(&b, line.code.text if line.kind == .Code else "...")
+			strings.write_byte(&b, ' ')
+		}
+		return strings.to_string(b)
+	}
+	STACKED :: "six a one gone a two same new ... x y z "
+	testing.expect_value(t, said(&v), STACKED)
+	v.chosen = 5
+	v.lines[5].note = "why"
+	arrange_review(&v, 100, 48)
+	testing.expect_value(t, said(&v), "six a one a two gone same new ... x y z ")
+	testing.expect_value(t, v.chosen, 4)
+	testing.expect_value(t, v.lines[4].note, "why")
+	testing.expect(t, beside_last(&v, 4) && !beside_last(&v, 5))
+	arrange_review(&v, 100, 0)
+	testing.expect_value(t, said(&v), STACKED)
+	testing.expect_value(t, v.chosen, 5)
+}
+
+@(test)
 diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
 	DIFFS :: bit_set[Tone]{.Added, .Removed}
 	for name in theme_names({}) {
