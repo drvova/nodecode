@@ -436,7 +436,7 @@ channels :: proc(g: ^Gateway, line: string) -> Answer {
 		return rejected("not_done", "channels takes nothing, NAME, pair NAME CODE, or unpair NAME ID")
 	}
 	b := strings.builder_make(context.temp_allocator)
-	rows := organism.cells(g.body)
+	rows, _ := organism.cells(g.body)
 	for name, i in names {
 		fmt.sbprintf(&b, "%s%s: ", "\n" if i > 0 else "", name)
 		state, trouble := "", ""

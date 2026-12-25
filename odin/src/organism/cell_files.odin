@@ -14,21 +14,32 @@ import "core:strings"
 
 // What a cell's folder says of it.
 
-// cell_names is the folders there are, in order.
 @(private)
 cell_names :: proc(o: ^Organism) -> []string {
+	names, _ := cells_there(o)
+	return names
+}
+
+// cells_there is the folders there are, in order. That they cannot be read is
+// not that there are none.
+@(private)
+cells_there :: proc(o: ^Organism) -> (found: []string, problem: string) {
 	entries, err := os.read_all_directory_by_path(o.cells_folder, context.temp_allocator)
 	if err != nil {
-		return nil
+		return nil, fmt.aprintf("%s cannot be read: %v", o.cells_folder, err)
 	}
 	names := make([dynamic]string, context.temp_allocator)
 	for entry in entries {
-		if entry.name[0] != '.' && os.is_directory(fmt.tprintf("%s/%s", o.cells_folder, entry.name)) {
+		if entry.name[0] == '.' {
+			continue
+		}
+		// A link is asked where it leads.
+		if entry.type == .Directory || (entry.type != .Regular && os.is_directory(fmt.tprintf("%s/%s", o.cells_folder, entry.name))) {
 			append(&names, strings.clone(entry.name, context.temp_allocator))
 		}
 	}
 	slice.sort(names[:])
-	return names[:]
+	return names[:], ""
 }
 
 // digest_of names a folder's files by what is in them, and counts the links

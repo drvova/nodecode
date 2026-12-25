@@ -5921,8 +5921,8 @@ def questions(run, env, root):
     term.keys("2")
     term.until("heard: not now")
     # A cell is turned on from its list.
-    term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
-    term.until("lamp")
+    term.keys(evaluate('nc.print(nc.cell_make("lamp", "Lights up."))') + "\r")
+    term.until("has cell.json")
     term.gone("esc stops")
     term.keys("/cells\r")
     term.until("Search cells")
