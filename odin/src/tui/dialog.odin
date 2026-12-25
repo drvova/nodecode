@@ -884,3 +884,379 @@ day_of :: proc(at: string) -> string {
 		return that
 	}
 }
+
+// draw_dialog stands where the composer does, as wide as the screen, and
+// answers its first row.
+@(private)
+draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
+	s, p := &app.screen, &app.palette
+	d := &app.dialog
+	panel := p[.Composer].bg
+	x := 4 if s.width >= 24 else 1
+	right := s.width - x
+	gap := 1 if roomy && bottom - top >= ROOMY else 0
+	// Beside the sessions or the themes there is one of them, where both have room.
+	beside_list := (d.kind == .Sessions || d.kind == .Themes) && s.width >= WIDE && gap > 0
+	if beside_list {
+		right = x + (right - x) * 11 / 20
+	}
+	width := right - x
+	about := &DIALOGS[d.kind]
+
+	lines: []string
+	shown: []int
+	title := d.title if d.kind == .Answer else fmt.tprintf(about.title, len(d.items)) if strings.contains(about.title, "%d") else about.title
+	if d.kind == .Local {
+		sync.lock(&d.local.lock)
+		lines = d.local.lines[:]
+		title = fmt.tprintf("! %s · %s", d.local.command, local_state(d.local))
+	} else if d.kind == .Exec {
+		lines = d.exec.lines
+		title = fmt.tprintf("Exec %d", d.exec.id)
+	} else {
+		shown = fitting(d)
+	}
+	beside := d.beside
+	defer if d.kind == .Local {
+		sync.unlock(&d.local.lock)
+	}
+	searches := about.look != "" || d.naming != ""
+	told: []Line
+	if d.kind == .Context {
+		told = context_lines(app, width)
+	} else if d.kind == .Exec {
+		beside, told = exec_told(app, width)
+	} else if says := fmt.tprintf("%s/%s", app.provider, app.model) if d.kind == .Effort else fmt.tprintf("Now: %s", app.title if app.title != "" else app.session) if d.kind == .Rename else about.about; says != "" && roomy {
+		told = make([]Line, 2, context.temp_allocator)
+		context.allocator = context.temp_allocator
+		told[0] = {spans = one(fitted(says, width), p[.Muted])}
+	}
+	if d.kind == .Question {
+		title = fmt.tprintf("%s · %s", d.title, span_of(max(time.tick_diff(time.tick_now(), d.expires), 0)))
+		if d.session != "" && d.session != app.session {
+			title = fmt.tprintf("%s · session %s", title, d.session)
+		}
+		if d.detail != "" {
+			context.allocator = context.temp_allocator
+			told = wrap(one(tabs(strings.trim_space(d.detail)), p[.Foreground]), width)
+			// What is to be allowed is to be read whole, as far as there is room.
+			if room := max(bottom - top - 2 - 5 * gap - len(d.items), 3); len(told) > room {
+				told = told[:room]
+				told[room - 1] = {spans = one("… the rest does not fit here", p[.Danger])}
+			}
+			if gap > 0 {
+				// Apart from the answers.
+				apart := make([]Line, len(told) + 1)
+				copy(apart, told)
+				told = apart
+			}
+		}
+	}
+
+	// A heading takes a row above the items it is over.
+	Shown :: struct {
+		heading: string,
+		n:       int,
+	}
+	list := make([dynamic]Shown, context.temp_allocator)
+	d.at = clamp(d.at, 0, max(len(shown) - 1, 0))
+	chosen := 0
+	group := ""
+	for item, i in shown {
+		if over := d.items[item].group; over != group {
+			group = over
+			append(&list, Shown{over, i})
+		}
+		if i == d.at {
+			chosen = len(list)
+		}
+		append(&list, Shown{"", i})
+	}
+	streams := d.kind == .Local || d.kind == .Exec
+	count := len(lines) if streams else len(list)
+
+	chrome := 2 + 4 * gap + len(told) + (1 + gap if searches else 0)
+	reach := bottom - top - gap
+	// How things stand is to be seen at once, where there is room.
+	most := reach if d.full || d.kind == .Status else max(s.height / 2, chrome + 3)
+	d.rows = clamp(min(count, most - chrome), 1, max(reach - chrome, 1))
+	if d.full {
+		d.rows = max(reach - chrome, 1)
+	} else if beside_list {
+		d.rows = clamp(PREVIEWED - chrome, d.rows, max(reach - chrome, 1))
+	}
+	y := max(bottom - d.rows - chrome, 0)
+	fill(s, 0, y, s.width, bottom - y, panel)
+	row := y + gap
+	if beside_list && d.at < len(shown) {
+		if d.kind == .Themes {
+			draw_sample(app, right + 2, y, s.width - right - 2, bottom - y)
+		} else {
+			draw_preview(app, d.items[shown[d.at]], right + 2, y, s.width - right - 2, bottom - y)
+		}
+	}
+
+	if d.kind == .Sessions || d.kind == .Usage {
+		at := x - 1
+		tabs := make([dynamic]string, context.temp_allocator)
+		if d.kind == .Usage {
+			at = put(s, x, row, title, p[.Muted]) + 2
+			for range in gateway.RANGES {
+				append(&tabs, fmt.tprintf(" %s ", range.name))
+			}
+			EVERY :: "every session"
+			put(s, right - len(EVERY), row, EVERY, p[.Muted])
+		} else {
+			here := 0
+			for item in d.items {
+				here += 0 if item.elsewhere else 1
+			}
+			append(&tabs, fmt.tprintf(" This folder  %d ", here), fmt.tprintf(" All  %d ", len(d.items)))
+		}
+		for text, i in tabs {
+			end := put(s, at, row, text, p[.Tab if d.tab == i else .Key_Chip])
+			append(&app.view.regions, Region{at, row, end - at, 1, .Tab, i, {}})
+			at = end + 2
+		}
+	} else {
+		accent := p[.Dialog_Accent]
+		at := put(s, x, row, fitted(title, width), accent)
+		if d.kind == .Context {
+			put(s, at + 1, row, short_count(app.tokens), p[.Muted], right)
+		}
+		if beside != "" {
+			put(s, at + 2, row, beside, p[.Muted], right)
+		}
+	}
+	row += 1 + gap
+	if searches {
+		look := said(&d.look)
+		if len(look) == 0 {
+			put(s, x, row, fitted("The new name" if d.naming != "" else about.look, width), p[.Muted])
+		}
+		put(s, x, row, look, p[.Foreground], right)
+		s.cursor_x, s.cursor_y = min(x + width_of(look[:d.look.at]), right), row
+		row += 1 + gap
+	}
+	for text_line in told {
+		at := x
+		for span in text_line.spans {
+			at = put(s, at, row, span.text, span.style)
+		}
+		row += 1
+	}
+
+	hints := x
+	keys :: proc(app: ^App, x: ^int, y, right: int, key: Key, does: string) {
+		if x^ + width_of(chord_of(key)) + width_of(does) + 3 <= right {
+			x^ = chip(app, x^, y, key, does)
+		}
+	}
+	hint_row := bottom - 1 - gap
+	if streams {
+		// top counts from the end here, which it follows at 0.
+		d.top = clamp(d.top, 0, max(count - d.rows, 0))
+		from := max(count - d.rows - d.top, 0)
+		for text, i in lines[from:min(from + d.rows, count)] {
+			why := d.kind == .Exec && from + i >= count - d.exec.why
+			put(s, x, row + i, text, p[.Danger if why else .Foreground], right - 1)
+		}
+		if d.kind == .Exec && count == 0 {
+			put(s, x, row, "(no output yet)" if d.exec.running else "(no output)", p[.Muted])
+		}
+		if count > d.rows {
+			draw_bar(app, right - 1, row, d.rows, count, from)
+		}
+		if text, bad := said_now(app); d.kind == .Exec && app.toast != "" {
+			put(s, x, hint_row, fitted(text, width), p[.Danger if bad else .Muted])
+			return y - gap + 1 if gap > 0 else y
+		}
+		if d.kind == .Exec {
+			if d.exec.running {
+				keys(app, &hints, hint_row, right, {.Rune, 'x', {.Ctrl}}, "interrupt")
+			}
+		} else if d.local.ended {
+			keys(app, &hints, hint_row, right, {code = .Enter}, "to the composer")
+		} else {
+			keys(app, &hints, hint_row, right, {.Rune, 'x', {.Ctrl}}, "stop")
+		}
+		keys(app, &hints, hint_row, right, {code = .Escape}, "close")
+		return y - gap + 1 if gap > 0 else y
+	}
+
+	if chosen < d.top {
+		// Its heading comes with it.
+		d.top = chosen - 1 if chosen > 0 && list[chosen - 1].heading != "" else chosen
+	}
+	if first := slice.linear_search_proc(d.items[:], proc(item: Item) -> bool {return !item.still}) or_else 0; d.kind == .Status && d.at <= first {
+		d.top = 0
+	}
+	d.top = clamp(max(d.top, chosen - d.rows + 1), 0, max(count - d.rows, 0))
+	if count == 0 && d.kind != .Context && d.kind != .Rename {
+		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", p[.Muted], right)
+	}
+	end := right - (2 if count > d.rows else 0)
+	names := 0
+	for entry in list {
+		if entry.heading == "" {
+			item := d.items[shown[entry.n]]
+			names = max(names, width_of(item.label))
+		}
+	}
+	names = min(names, width * (3 if d.kind == .Tree || d.kind == .History || d.kind == .Sessions || d.kind == .Menu else 2) / 4)
+	for entry, i in list[d.top:min(d.top + d.rows, len(list))] {
+		if entry.heading != "" {
+			style := p[.Muted]
+			style.bold = true
+			put(s, x, row + i, entry.heading, style)
+			continue
+		}
+		item := d.items[shown[entry.n]]
+		here := entry.n == d.at
+		if here && d.kind != .Status && d.kind != .Usage {
+			fill(s, x - 1, row + i, end - x + 1, 1, p[.Panel_Lift].bg)
+			put(s, x - 1, row + i, "▌", {fg = p[.Dialog_Accent].fg})
+		}
+		at := x
+		if d.kind == .Status || d.kind == .Usage {
+			mark := "!" if item.bad else ">" if here else " "
+			put(s, at, row + i, mark, {fg = p[.Danger if item.bad else .Dialog_Accent].fg})
+			at += 2
+		}
+		if about.marks {
+			put(s, at, row + i, "●" if item.here else " ", {fg = p[.Success].fg})
+			at += 2
+		}
+		if d.kind == .Sessions {
+			state := STATES[item.state]
+			at = put(s, at, row + i, state.mark, {fg = p[state.tone].fg}) + 1
+		}
+		if item.lead != "" {
+			quiet := Style{fg = p[.Chrome if here else .Muted].fg}
+			if d.kind == .Tree {
+				at = put(s, at, row + i, item.lead[:TREE_CLOCK], quiet)
+				at = put(s, at, row + i, item.lead[TREE_CLOCK:], {fg = p[.Dialog_Accent].fg}) + 2
+			} else {
+				at = put(s, at, row + i, item.lead, quiet) + 2
+			}
+		}
+		if d.kind == .Tree && item.here {
+			at = put(s, at, row + i, " HEAD ", {fg = p[.Canvas].bg, bg = p[.Dialog_Accent].fg, bold = true}) + 2
+		}
+		tail := end
+		if item.aside != "" {
+			tail = end - width_of(item.aside)
+			put(s, tail, row + i, item.aside, {fg = p[.Chrome if here else .Muted].fg})
+			if d.kind == .Sessions && item.state != .Done {
+				put(s, tail, row + i, STATES[item.state].word, {fg = p[STATES[item.state].tone].fg})
+			}
+			tail -= 2
+		}
+		label := p[.Dialog_Accent if here else .Muted if item.still else .Foreground]
+		label.bg = {}
+		if d.kind == .Tree {
+			label = {fg = p[.Title if here else .Foreground].fg, bold = here}
+		}
+		put(s, at, row + i, cut_to(item.label, min(names if item.about != "" else max(int), tail - at)), label, tail)
+		if from := at + names + 2; item.about != "" && from < tail {
+			put(s, from, row + i, cut_to(item.about, tail - from), {fg = p[.Danger if item.bad else .Muted].fg}, tail)
+		}
+		append(&app.view.regions, Region{x - 1, row + i, end - x + 1, 1, .Dialog_Row, entry.n, {}})
+	}
+	if count > d.rows {
+		draw_bar(app, right - 1, row, d.rows, count, d.top)
+	}
+	if d.kind == .Question {
+		s.cursor_x, s.cursor_y = x - 1, row + chosen - d.top
+	}
+
+	if text, bad := said_now(app); app.toast != "" {
+		line, _, _ := strings.partition(text, "\n")
+		put(s, x, hint_row, fitted(line, width), p[.Danger if bad else .Muted])
+		return y - gap + 1 if gap > 0 else y
+	}
+	if about.enter != "" {
+		keys(app, &hints, hint_row, right, {code = .Enter}, "name it" if d.naming != "" else about.enter)
+	}
+	if d.kind == .Sessions && d.naming == "" {
+		keys(app, &hints, hint_row, right, {code = .Tab}, "all" if d.tab == 0 else "this folder")
+		if key := app.keys.actions[.Rename]; len(key) > 0 {
+			keys(app, &hints, hint_row, right, key[0], "rename")
+		}
+		if key := app.keys.actions[.Pin]; len(key) > 0 {
+			keys(app, &hints, hint_row, right, key[0], "pin")
+		}
+	}
+	if d.kind == .Execs && d.at < len(d.items) && d.items[d.at].here {
+		keys(app, &hints, hint_row, right, {.Rune, 'x', {.Ctrl}}, "interrupt")
+	}
+	if d.kind == .Usage {
+		keys(app, &hints, hint_row, right, {code = .Tab}, "range")
+	}
+	keys(app, &hints, hint_row, right, {code = .Escape}, "later" if d.kind == .Question else "close")
+	if len(list) > 1 && hints + 20 <= right {
+		hints = put(s, hints, hint_row, " ↑↓ ", p[.Key_Chip])
+		hints = put(s, hints, hint_row, " navigate", p[.Muted]) + 2
+	}
+	if key := app.keys.actions[.Toggle_Dialog_Fullscreen]; len(key) > 0 && (d.full || count > d.rows && reach > d.rows + chrome) {
+		keys(app, &hints, hint_row, right, key[0], "restore" if d.full else "full screen")
+	}
+	return y - gap + 1 if gap > 0 else y
+}
+
+// context_lines draw the window as a field of cells, each the same share of
+// it, with what takes them beside.
+@(private)
+context_lines :: proc(app: ^App, width: int) -> []Line {
+	COLUMNS, ROWS :: 40, 5
+	context.allocator = context.temp_allocator
+	p := &app.palette
+	muted := p[.Muted]
+	whole := app.window if app.window > 0 else max(app.tokens, 1)
+	// The parts are estimates, and the whole is what the provider counted.
+	tools, past := app.tool_tokens, app.past_tokens
+	if over := tools + past; over > app.tokens {
+		tools, past = tools * app.tokens / over, past * app.tokens / over
+	}
+	Part :: struct {
+		name:   string,
+		tokens: int,
+		color:  Color,
+	}
+	parts := [?]Part {
+		{"standing prompt", app.tokens - tools - past, p[.Link].fg},
+		{fmt.tprintf("tools · %d", app.tool_count), tools, p[.Tool].fg},
+		{"history", past, p[.Success].fg},
+		{"free", max(whole - app.tokens, 0), p[.Track].bg},
+	}
+	lines := make([dynamic]Line)
+	about := fmt.tprintf("%s/%s · window %s", app.provider, app.model, short_count(app.window)) if app.window > 0 else fmt.tprintf("%s/%s · window unknown · set context_window for it in config.jsonc", app.provider, app.model)
+	if app.window > 0 {
+		about = fmt.tprintf("%s · the oldest turns leave past %s", about, short_count(app.window * 85 / 100))
+	}
+	append(&lines, Line{spans = one(fitted(about, width), muted)}, Line{})
+	columns := COLUMNS if width >= COLUMNS + 38 else 0
+	for row in 0 ..< ROWS {
+		spans := make([dynamic]Span)
+		for column in 0 ..< columns {
+			at := (row * COLUMNS + column) * whole / (ROWS * COLUMNS)
+			color := parts[3].color
+			upto := 0
+			for part in parts {
+				upto += part.tokens
+				if at < upto {
+					color = part.color
+					break
+				}
+			}
+			append(&spans, Span{"▀", {fg = color}})
+		}
+		if row < len(parts) && (row < 3 || app.window > 0) {
+			part := parts[row]
+			tenths := part.tokens * 1000 / whole
+			append(&spans, Span{"     " if columns > 0 else "", {}}, Span{"██", {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), p[.Foreground]}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
+		}
+		append(&lines, Line{spans = spans[:]})
+	}
+	return lines[:]
+}
