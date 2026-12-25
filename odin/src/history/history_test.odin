@@ -371,3 +371,35 @@ spending_sums_what_was_asked_since :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, len(sums.calls) + len(sums.turns) + len(sums.firsts), 0)
 }
+
+@(test)
+a_fork_spends_for_its_parent :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	answer := engine.Message{role = .Assistant, text = "1", provider = "p", model = "m", usage = {input = 7}}
+	record_all(t, s, {role = .User, text = "one"}, answer)
+	_, problem := finish(s, .Completed, "")
+	testing.expect_value(t, problem, "")
+	own: ^Session
+	own, problem = fork(s)
+	testing.expect_value(t, problem, "")
+	helper: ^Session
+	helper, problem = branch(s)
+	testing.expect_value(t, problem, "")
+	for other in ([]^Session{own, helper}) {
+		load(other, new(engine.Session))
+		record_all(t, other, {role = .User, text = "two"}, answer)
+	}
+	testing.expect_value(t, payer(own), own.id)
+	testing.expect_value(t, payer(helper), s.id)
+	asked :: proc(log: ^store.Store, of: string) -> (count: int) {
+		sums, _ := calls(log, "", of)
+		for c in sums {
+			count += c.count
+		}
+		return
+	}
+	testing.expect_value(t, asked(log, s.id), 2)
+	testing.expect_value(t, asked(log, own.id), 1)
+	testing.expect_value(t, asked(log, ""), 3)
+}

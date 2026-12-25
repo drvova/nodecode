@@ -69,6 +69,8 @@ Live :: struct {
 	// How the last turn ended. Guarded by work.
 	ending:       engine.Ending,
 	problem:      string,
+	// The limits that were said to be near. The turn's thread alone has it.
+	near:         bit_set[Limit],
 }
 
 @(private)
@@ -301,7 +303,7 @@ run_session :: proc(live: ^Live) {
 @(private)
 run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	sync.guard(&live.work)
-	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, voided = on_voided}
+	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, barred = on_request, voided = on_voided}
 	ending: engine.Ending
 	target := prompt.origin.target if prompt.origin.turn != "" else live.past.asked
 	problem := resolve(live, wanted(live, target))

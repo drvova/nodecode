@@ -122,7 +122,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.History  = {"History · %d", "Search prompts", "to composer", false, ""},
 	.Sessions = {"Sessions", "Search names, folders and what was said", "open", false, ""},
 	.Tree     = {"Session tree", "Search checkpoints", "go there", false, ""},
-	.Models   = {"Models", "Search models", "select", true, ""},
+	.Models   = {"Models", "Search models; prices are for a million tokens", "select", true, ""},
 	.Effort   = {"Reasoning effort", "", "select", true, ""},
 	.Themes   = {"Themes", "Search themes", "select", true, ""},
 	.Cells    = {"Cells", "Search cells", "on or off", true, ""},
@@ -483,7 +483,9 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			provider, model := wire.str(entry, "provider"), wire.str(entry, "model")
 			append(&taken, fmt.tprintf("%s/%s", provider, model))
 			name := wire.str(entry, "name")
-			offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model).group = strings.clone(provider)
+			item := offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model)
+			item.group = strings.clone(provider)
+			item.aside = strings.clone(model_facts(entry))
 		}
 		if app.model != "" && !slice.contains(taken[:], fmt.tprintf("%s/%s", app.provider, app.model)) {
 			// One the config names that neither it nor the catalog lists.
@@ -907,6 +909,9 @@ Shown :: struct {
 // Beside the sessions or the themes there is one of them, where both have room.
 @(private)
 RAIL :: 26
+// From this width on a model's row has room for what is known of it.
+@(private)
+FACTS_FROM :: 70
 
 // draw_dialog stands at the end of those rows, or as a sheet in all of them,
 // and answers its first.
@@ -1193,7 +1198,7 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 		append(&list, Shown{n = i, about = said.about})
 		from := item_inset(d, said^) + names + 2
 		// The scroll bar's columns are kept free.
-		aside, _ := aside_of(d, said^)
+		aside, _ := aside_of(d, said^, width)
 		room := width - 2 - from - (width_of(aside) + 2 if aside != "" else 0)
 		if room < READABLE || width_of(said.about) <= room {
 			continue
@@ -1303,11 +1308,36 @@ item_name :: proc(app: ^App, item: Item, here: bool) -> []Span {
 	return spans[:]
 }
 
-// aside_of is what stands at the right end of an item. A session that is not
-// done says so in place of its age, and one that is looked for how often it was said.
+// model_facts is how much a model reads at once and what a million tokens cost
+// in and out, each in a column of its own; nothing where neither is known.
 @(private)
-aside_of :: proc(d: ^Dialog, item: Item) -> (aside: string, tone: Tone) {
+model_facts :: proc(entry: wire.Value) -> string {
+	money :: proc(entry: wire.Value, key: string) -> string {
+		if wire.at(entry, key) == nil {
+			return ""
+		}
+		price := wire.number(entry, key)
+		text := fmt.tprintf("%.3f", price)
+		return fmt.tprintf("$%s", strings.trim_suffix(strings.trim_suffix(text, "0"), ".00"))
+	}
+	window := wire.integer(entry, "window")
+	input, output := money(entry, "input_price"), money(entry, "output_price")
+	if window <= 0 && input == "" {
+		return ""
+	}
+	costs := fmt.tprintf("%7s in %7s out", input, output) if input != "" else fmt.tprintf("%22s", "price not known")
+	return fmt.tprintf("%6s %s", short_count(window) if window > 0 else "", costs)
+}
+
+// aside_of is what stands at the right end of an item. A session that is not
+// done says so in place of its age, and one that is looked for how often it was
+// said. The names of the models go ahead of what is known of them.
+@(private)
+aside_of :: proc(d: ^Dialog, item: Item, room: int) -> (aside: string, tone: Tone) {
 	aside, tone = item.aside, .Muted
+	if d.kind == .Models && room < FACTS_FROM {
+		return "", tone
+	}
 	if d.kind != .Sessions {
 		return
 	}
@@ -1351,7 +1381,7 @@ draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y
 		}
 	}
 	tail := end
-	if aside, tone := aside_of(d, item); aside != "" {
+	if aside, tone := aside_of(d, item, end - x); aside != "" {
 		tail = end - width_of(aside)
 		put(s, tail, y, aside, {fg = p[tone].fg})
 		tail -= 2

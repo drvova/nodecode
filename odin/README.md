@@ -119,7 +119,8 @@ files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
 off. `/export` writes the session to a Markdown file. `/help` lists the rest.
 
 `/status` says how the organism stands and `/usage` what was spent, today or
-over 7 or 30 days. `/settings` has every setting of nodecode, its cells and its
+over 7 or 30 days. `/settings limits` caps what a session or a day may spend.
+`/settings` has every setting of nodecode, its cells and its
 channels, and writes `config.jsonc` as you change them. `/generations` shows how
 nodecode came to be as it is, and goes back to any point of it.
 

@@ -74,6 +74,9 @@ asked_title :: proc(live: ^Live, prompt: string) -> string {
 	if problem != "" {
 		return ""
 	}
+	if why, _ := over_limit(live); why != "" {
+		return ""
+	}
 	own := wanted(live, {})
 	configured := wire.at(h.config, "general", "auxiliary_model")
 	targets := [2]history.Target{

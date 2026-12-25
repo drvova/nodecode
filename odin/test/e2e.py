@@ -784,6 +784,33 @@ def pages(run, env, root):
     term.until("This week, $0.99")
     term.keys(ESC)
     term.gone("This week")
+
+    # Past a limit nothing is asked; raised, the turn that ended for it goes on.
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"general": {', '"limits": {"session_dollars": 0.5}, "general": {', 1))
+    asked = len(Provider.asked)
+    term.keys("is it lit\r")
+    term.until("this session has spent $0.99 of the $0.50 allowed")
+    assert len(Provider.asked) == asked, Provider.asked[asked:]
+    term.keys("/settings limits\r")
+    term.until("A session may spend")
+    term.keys("\r")
+    term.until("ctrl+u")
+    term.keys("\x15" "1\r")
+    term.until("1 dollars")
+    term.keys("\x03")
+    term.gone("A session may spend")
+    term.keys("/retry\r")
+    term.until("heard: is it lit")
+    term.until("this session has spent $0.99 of the $1.00 allowed")
+    term.keys("/models\r")
+    term.until(re.compile(r"fake/m .*\$1000 in +\$10000 out").search)
+    term.until(re.compile(r"fake/thinker .*100k +price not known").search)
+    term.keys(ESC)
+    term.gone("price not known")
+
     term.keys("/usage never\r")
     term.until("no range by that name")
     term.keys("/status\r")

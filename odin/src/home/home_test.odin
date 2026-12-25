@@ -151,6 +151,8 @@ the_catalog_fills_what_the_config_leaves_out :: proc(t: ^testing.T) {
 		strings.write_string(&listed, strings.concatenate({o.provider, "/", o.model, " "}))
 	}
 	testing.expect_value(t, strings.to_string(listed), "maker/big maker/small relay/maker/big ")
+	testing.expect_value(t, offers(h)[0].window, 9000)
+	testing.expect_value(t, offers(h)[0].price, nil)
 
 	h = with(`{"failover": {"chain": [{"provider": "maker", "model": "big"}, {"provider": "typo", "model": "x"}, {}], "on": ["refusal", "rain"], "first_token_seconds": 1.5}}`)
 	f, warning := failover(h)
