@@ -2750,6 +2750,383 @@ def cron(run, env, root):
     process.wait(20)
 
 
+def context(run, env, root):
+    """The standing rule on editing the context: there while the cell is on, and its calls do as it says."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/context")
+    shutil.copytree(os.path.join(HERE, "../cells/context"), folder)
+    said = run("cells", "context", "on")
+    assert "context is on" in said.stdout, said
+    system = lambda: Provider.asked[-1]["messages"][0]["content"]
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("a level")
+    term.until("heard: a level")
+    term.until("› ")
+    first = system()
+    assert first.count("edit your context at useful checkpoints") == 1, first
+    # The call as the rule writes it: the first exchange goes, but for what keep names.
+    term.say(evaluate("""
+import "core:strconv"
+import "core:strings"
+seqs := make([dynamic]int)
+for line in strings.split_lines(nc.window())[1:] {
+	seq, _ := strconv.parse_int(strings.fields(line)[0])
+	append(&seqs, seq)
+}
+nc.print(nc.window_drop(seqs[0], seqs[1], keep = {seqs[0]}, note = "level one is cleared"))"""))
+    term.until("heard: 1 messages")
+    term.until("› ")
+    left = json.dumps(Provider.asked[-1]["messages"][1:])
+    assert "level one is cleared" in left and "a level" in left and "heard: a level" not in left, left
+    # Every request has it in the same words, so that the provider's cache holds.
+    assert system() == first
+    term.say("/cells context off")
+    term.until("context is off")
+    term.say("without it")
+    term.until("heard: without it")
+    assert "useful checkpoints" not in system()
+    term.until("› ")
+    checked(env, root, "context")
+
+
+class Mirror(Provider):
+    """The model that looks back: one call for each round, as given, and then its answer."""
+
+    asked = []
+    calls = []
+    answer = "it is said"
+    # How long it thinks before it answers, and what may let it go on sooner.
+    wait = 0
+    go = threading.Event()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Mirror.asked.append(body)
+        # What stands behind the reflection's prompt is its own.
+        at = max(i for i, m in enumerate(body["messages"]) if m["role"] == "user")
+        done = sum(m["role"] == "tool" for m in body["messages"][at:])
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if done < len(Mirror.calls):
+            name, arguments = Mirror.calls[done]
+            self.event(choices=[{"delta": {"tool_calls": [{"index": 0, "id": f"c{done}", "function": {"name": name, "arguments": json.dumps(arguments)}}]}}])
+            self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
+        else:
+            Mirror.go.wait(Mirror.wait)
+            self.event(choices=[{"delta": {"content": Mirror.answer}}])
+            self.event(choices=[{"delta": {}, "finish_reason": "stop"}])
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def experience(run, env, root):
+    """A fork looks back on a turn that ran a tool, keeps what it may, and its recap comes with the next prompt."""
+    shutil.copytree(os.path.join(HERE, "../cells/experience"), posixpath.join(root, ".nodecode/odin/cells/experience"))
+    mirror = Server(("127.0.0.1", 0), Mirror)
+    threading.Thread(target=mirror.serve_forever, daemon=True).start()
+    path = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text.replace('"providers": {', f'"providers": {{"mirror": {{"sdk": "openai-completions", "api_key": "k", "base_url": "http://127.0.0.1:{mirror.server_port}/v1"}},', 1))
+    settings(root, experience={"provider": "mirror", "model": "glass"})
+    said = run("cells", "experience", "on")
+    assert "experience is on" in said.stdout, said
+    kept = posixpath.join(root, ".nodecode/odin/data/experience/state.json")
+
+    def state(wanted, seconds=20):
+        """What the cell has stored, once `wanted` holds for it."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if os.path.exists(kept):
+                with open(kept) as f:
+                    text = f.read()
+                now = json.loads(text)
+                if wanted(now):
+                    return now
+            time.sleep(0.05)
+        raise AssertionError(f"not so: {text if os.path.exists(kept) else 'nothing is stored'}")
+
+    def prompt():
+        return Provider.asked[-1]["messages"][-1]["content"]
+
+    waits = lambda now: any(o["recap"] for o in now["origins"])
+    term = Terminal(env, root)
+    term.until("› ")
+    newest = lambda now: {o["newest"] for o in now["origins"]}
+
+    def turn(line, heard):
+        """A turn, until the cell has heard that it ended."""
+        before = newest(state(lambda now: True)) if os.path.exists(kept) else set()
+        term.say(line)
+        term.until("heard: " + heard)
+        term.until("› ")
+        state(lambda now: newest(now) - before)
+
+    # One that ran no tool is not looked back on; the next, which did, comes after it on the same thread.
+    turn("quiet", "quiet")
+    outside = posixpath.join(root, "outside")
+    Mirror.calls = [
+        ("eval", {"run": 'nc.print(nc.remember("tide-table", "High water is at six.", nc.text("why"), kind = "project", project = true))', "strings": {"why": "evidence: the table"}}),
+        ("eval", {"run": f'nc.write_file("{outside}", "x")'}),
+        ("eval", {"run": "nc.print(1)", "define": "mine :: proc() -> int { return 1 }"}),
+        ("nosuch", {}),
+    ]
+    Mirror.answer = "We read the table; the tide is at six.\nA second line."
+    turn(evaluate("nc.print(6 * 7)"), "42")
+    now = state(waits)
+    assert [o["recap"] for o in now["origins"]] == ["We read the table; the tide is at six."], now
+    assert all(body["model"] == "glass" for body in Mirror.asked) and len(Mirror.asked) == 5, Mirror.asked
+    first = Mirror.asked[0]["messages"]
+    assert "[experience] The turn above just ended." in json.dumps(first[-1]) and "6 * 7" in json.dumps(first[:-1]), first
+    results = [m["content"] for m in Mirror.asked[-1]["messages"] if m["role"] == "tool"][-4:]
+    assert "tide-table" in results[0] and "ERROR" not in results[0], results
+    assert "nc.write_file is something else" in results[1] and "define is something else" in results[2] and "nosuch is something else" in results[3], results
+    assert not os.path.exists(outside) and not os.path.exists(posixpath.join(root, ".nodecode/odin/layer/mine.odin"))
+    assert "High water is at six." in run(stdin=evaluate('nc.print(nc.help("tide-table"))')).stdout
+    # That one ran a tool too.
+    state(lambda now: len(now["origins"]) == 2 and all(o["recap"] for o in now["origins"]))
+
+    # The session is told once, and not in the operator's words.
+    turn("and now", "and now")
+    told = prompt()
+    assert '<harness kind="experience">\n[experience] recap of the turn above.' in told and "the tide is at six.\n</harness>" in told, told
+    assert "not the operator's words" in told and told.rsplit("\n", 1)[-1] == "and now" and "A second line" not in told, told
+    turn("and then", "and then")
+    assert "[experience]" not in prompt(), prompt()
+    # Neither quiet turns nor reflections were looked back on.
+    assert len(Mirror.asked) == 10 and len(state(lambda now: now["told"] == 1)["origins"]) == 2, Mirror.asked
+    term.say("/experience")
+    said = term.until("the last recap here: We read the table")
+    assert "recaps: 1 told" in said, said
+
+    # A recap that comes after the operator moved on is dropped.
+    Mirror.calls, Mirror.answer, Mirror.wait = [], "too late", 30
+    before = len(Mirror.asked)
+    turn(evaluate("nc.print(1)"), "1")
+    deadline = time.time() + 20
+    while len(Mirror.asked) == before:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    turn("moving on", "moving on")
+    Mirror.go.set()
+    state(lambda now: any(d["why"] == "the session went on" for d in now["dropped"]))
+    turn("still here", "still here")
+    assert "too late" not in prompt(), prompt()
+
+    # Off for this session, but by hand all the same. What is urgent is shown to the operator too.
+    term.say("/experience off")
+    term.until("experience: off for this session")
+    before = len(Mirror.asked)
+    turn(evaluate("nc.print(2)"), "2")
+    Mirror.wait, Mirror.answer = 0, "ATTENTION: the disk is full"
+    term.say("/experience reflect")
+    term.until("looks back on the last turn")
+    term.until("the disk is full")
+    assert len(Mirror.asked) == before + 1, Mirror.asked[before:]
+
+    # Turned off in the middle of one, it leaves none that runs on unheld. The recap that waits outlasts it.
+    Mirror.wait, Mirror.answer = 30, "never said"
+    Mirror.go.clear()
+    before = len(Mirror.asked)
+    term.say("/experience reflect")
+    term.until("looks back on the last turn")
+    deadline = time.time() + 20
+    while len(Mirror.asked) == before:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    child = next(o["child"] for o in state(lambda now: any(o["child_turn"] for o in now["origins"]))["origins"] if o["child"])
+    term.say("/cells experience off")
+    term.until("experience is off")
+    log = sqlite3.connect(posixpath.join(root, ".nodecode/odin/history.db"))
+    deadline = time.time() + 10
+    while not log.execute("select 1 from events where session = ? and kind = 'turn.cancelled'", (child,)).fetchone():
+        assert time.time() < deadline
+        time.sleep(0.05)
+    log.close()
+    Mirror.go.set()
+    term.say("/cells experience on")
+    term.until("experience is on")
+    state(lambda now: not any(o["child"] for o in now["origins"]) and any(d["why"] == "stopped" for d in now["dropped"]))
+    term.say("the last")
+    term.until("heard: the last")
+    assert "the disk is full" in prompt() and "never said" not in prompt(), prompt()
+    term.until("› ")
+
+    # So does one that nodecode ended under: the next stops it, and drops what it was to say.
+    Mirror.go.clear()
+    before = len(Mirror.asked)
+    term.say("/experience reflect")
+    term.until("looks back on the last turn")
+    deadline = time.time() + 20
+    while len(Mirror.asked) == before:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    os.kill(organism(root), signal.SIGTERM if WINDOWS else signal.SIGKILL)
+    Mirror.go.set()
+    # The shell that lost it starts the next.
+    state(lambda now: not any(o["child"] for o in now["origins"]) and any(d["why"] == "stopped" and d["count"] == 2 for d in now["dropped"]))
+    checked(env, root, "experience")
+
+
+class Collector(Chat):
+    """Where the page of counts goes, on this machine."""
+
+    refused = {}
+    pages = []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        Collector.pages.append((self.path, body, self.headers))
+        status, answer = self.refused.get(self.path, (200, {}))
+        self.reply(status, **answer)
+
+
+def qa(run, env, root):
+    """Nothing is counted or sent until it is asked for, and what is shown is what goes."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/qa")
+    shutil.copytree(os.path.join(HERE, "../cells/qa"), folder)
+    with open(folder + "/cell.json") as f:
+        assert json.load(f)["settings"]["share"]["default"] == "never"
+    settings(root, qa={"url": Collector.serve() + "/"})
+    data = posixpath.join(root, ".nodecode/odin/data/qa")
+
+    def begin():
+        """A shell whose organism has the cell on, and the environment as it is now."""
+        term = Terminal(env, root)
+        term.until("› ")
+        if not os.path.isdir(data):
+            term.say("/cells qa on")
+            term.until("qa is on")
+        return term
+
+    def leave(term):
+        term.say("/quit")
+        term.tty.wait()
+        ended(root)
+
+    def ask(term, line):
+        """What /qa answers, whole: a line that nothing knows ends it."""
+        term.say(line)
+        term.until("qa: ")
+        term.say("/nosuch")
+        return term.until("there is no /nosuch").replace("\r", "")
+
+    def shown(term):
+        return re.search(r'^\{"report".*\}$', ask(term, "/qa show"), re.M)[0]
+
+    def told(term, wanted, seconds=20):
+        """Asks how it stands until it says so."""
+        deadline = time.time() + seconds
+        while wanted not in (said := ask(term, "/qa")):
+            assert time.time() < deadline, said
+        return said
+
+    # As it comes: off, nothing on disk, and the page says it is empty.
+    term = begin()
+    term.say(evaluate('nc.print("private one")'))
+    term.until("heard: private one")
+    term.until("› ")
+    assert "not sharing" in ask(term, "/qa")
+    assert "nothing goes" in ask(term, "/qa show") and json.loads(shown(term))["rounds"] == []
+    assert "not sharing" in ask(term, "/qa send")
+    # A note is kept here all the same.
+    term.say('call report_issue: {"tool":"eval","symptom":"broken"}')
+    term.until("heard: ERROR, not run: symptom must be one of")
+    term.until("› ")
+    term.say('call report_issue: {"tool":"eval","symptom":"timeout","note":"' + "private note " * 30 + '"}')
+    term.until("heard: noted, thanks")
+    term.until("› ")
+    assert sorted(os.listdir(data)) == ["notes.json"], os.listdir(data)
+    assert Collector.pages == []
+
+    # Chosen, it counts from then on. What was before is not in the page, and neither is any text.
+    settings(root, qa={"share": "weekly"})
+    told(term, "sharing weekly with http://127.0.0.1")
+    term.say(evaluate('nc.print("private two")'))
+    term.until("heard: private two")
+    term.until("› ")
+    term.say('call nosuch: {}')
+    term.until("heard: ERROR")
+    term.until("› ")
+    told(term, "2 turns counted")
+    page = shown(term)
+    assert "private" not in page and root not in page, page
+    counts = json.loads(page)
+    assert counts["turns"] == {"completed": 2, "cancelled": 0, "failed": {}} and counts["issues"] == [], page
+    assert [(r["provider"], r["model"], r["requests"]) for r in counts["rounds"]] == [("fake", "m", 4)], page
+    assert [(t["tool"], t["calls"], t["errors"]) for t in counts["tools"]] == [("eval", 1, 0), ("nosuch", 1, 1)], page
+    assert counts["version"] == run("--version").stdout.strip(), page
+    # What this build cannot know is not there, not even as nothing.
+    assert "crashes" not in counts and not {"retries", "fallbacks", "ttft_ms"} & set(counts["rounds"][0]), page
+
+    # Refused, the same page stays; taken, it was byte for byte the one shown, and the next begins behind it.
+    Collector.refused["/api/qa"] = 400, {"error": "rounds.0: no"}
+    assert "did not take the page: HTTP 400: rounds.0: no" in ask(term, "/qa send")
+    assert shown(term) == page and "last refused: HTTP 400" in ask(term, "/qa")
+    Collector.refused.clear()
+    assert "sent the page" in ask(term, "/qa send")
+    assert [(path, body) for path, body, _ in Collector.pages] == [("/api/qa", page)] * 2, Collector.pages
+    assert Collector.pages[0][2]["Content-Type"] == "application/json"
+    assert "nothing is counted" in ask(term, "/qa send") and len(Collector.pages) == 2
+    after = json.loads(shown(term))
+    assert after["since"] == counts["until"] and after["nonce"] != counts["nonce"] and after["rounds"] == [], after
+
+    # The notes' text goes by hand alone, once, with nothing that says whose it is.
+    assert "private note" in ask(term, "/qa notes")
+    assert "pushed 1 notes" in ask(term, "/qa push") and "no unpushed notes" in ask(term, "/qa push")
+    path, body, _ = Collector.pages.pop()
+    sent = json.loads(body)
+    assert path == "/api/qa/notes" and list(sent["notes"][0]) == ["tool", "symptom", "note", "provider", "model"], sent
+    assert len(sent["notes"][0]["note"]) == 280, sent
+    term.say("hello")
+    term.until("heard: hello")
+    term.until("› ")
+    told(term, "1 turns counted")
+    leave(term)
+
+    # NODECODE_QA=0 goes before the setting: a page long due stays, and no hand sends it.
+    with open(data + "/window.json") as f:
+        window = json.load(f)
+    window["sent"] -= 8 * 24 * 3600
+    with open(data + "/window.json", "w") as f:
+        json.dump(window, f)
+    Collector.pages.clear()
+    env["NODECODE_QA"] = "0"
+    term = begin()
+    for verb in ("", " send", " push"):
+        assert "NODECODE_QA" in ask(term, "/qa" + verb)
+    term.say("uncounted")
+    term.until("heard: uncounted")
+    term.until("› ")
+    leave(term)
+    assert Collector.pages == []
+
+    # Without it the page goes by itself, once.
+    del env["NODECODE_QA"]
+    term = begin()
+    deadline = time.time() + 20
+    while not Collector.pages:
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert json.loads(Collector.pages[0][1])["turns"]["completed"] == 1, Collector.pages
+    told(term, "next page in 6 days 23 hours")
+    # Taken back, the choice takes the counts along.
+    term.say("one more")
+    term.until("heard: one more")
+    term.until("› ")
+    told(term, "1 turns counted")
+    settings(root, qa={"share": "never"})
+    told(term, "not sharing")
+    deadline = time.time() + 20
+    while os.path.exists(data + "/window.json") or os.path.exists(data + "/turns.jsonl"):
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert len(Collector.pages) == 1 and "cleared 1 notes" in ask(term, "/qa clear")
+    leave(term)
+    checked(env, root, "qa")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -4329,7 +4706,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
