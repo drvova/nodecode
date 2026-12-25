@@ -26,6 +26,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:sync"
+import "core:thread"
 import "core:time"
 
 // Moves when a client built before cannot talk to a gateway built after.
@@ -197,13 +198,15 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 	started := time.tick_now()
 	told := started
 	settled := false
-	traced := started
+	thread.create_and_start_with_poly_data(g, trace, self_cleanup = true)
 	for !sync.atomic_load(&g.stopping) {
+		sync.atomic_store(&trace_stage, 1)
 		ready := sys.wait({g.wake.from, g.listener} if g.listener != sys.NONE else {g.wake.from}, time.Second)
 		if 0 in ready {
 			sys.hush(g.wake)
 		}
 		if 1 in ready {
+			sync.atomic_store(&trace_stage, 2)
 			if fd := sys.accept(g.listener); fd != sys.NONE {
 				peer_start(g, fd)
 			} else {
@@ -211,6 +214,7 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 				time.sleep(50 * time.Millisecond)
 			}
 		}
+		sync.atomic_store(&trace_stage, 3)
 		if time.tick_since(told) > PULSE {
 			// A lock that is never let go is the end of it, whatever else runs.
 			sync.guard(&g.lock)
@@ -221,22 +225,11 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 				break
 			}
 		}
-		if g.used && time.tick_since(traced) > 2 * time.Second {
-			traced = time.tick_now()
-			if sync.try_lock(&g.lock) {
-				fmt.eprintfln("TRACE %v peers %d while_used %v", time.tick_since(started), len(g.peers), g.while_used)
-				for p in g.peers {
-					fmt.eprintfln("TRACE  over %v follows %d beside %d", p.over, len(p.follows), len(p.beside))
-				}
-				sync.unlock(&g.lock)
-			} else {
-				fmt.eprintln("TRACE lock held")
-			}
-		}
 		if !settled && time.tick_since(started) > SETTLED {
 			settled = true
 			organism.settled(g.root)
 		}
+		sync.atomic_store(&trace_stage, 4)
 		if g.while_used {
 			sync.guard(&g.lock)
 			if len(g.peers) == 0 && (g.used || time.tick_since(started) > FIRST_CLIENT) {
@@ -245,6 +238,28 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 		}
 	}
 	close(g)
+}
+
+trace_stage: int
+
+trace :: proc(g: ^Gateway) {
+	for {
+		time.sleep(2 * time.Second)
+		if !g.used {
+			continue
+		}
+		stage := sync.atomic_load(&trace_stage)
+		if sync.try_lock(&g.lock) {
+			fmt.eprintfln("TRACE %v stage %d peers %d", time.now(), stage, len(g.peers))
+			for p in g.peers {
+				fmt.eprintfln("TRACE  over %v at %s", p.over, p.trace)
+			}
+			sync.unlock(&g.lock)
+		} else {
+			fmt.eprintfln("TRACE %v stage %d lock held", time.now(), stage)
+		}
+		free_all(context.temp_allocator)
+	}
 }
 
 // busy says whether a turn, a /btw or background work runs. The caller holds the lock. A prompt

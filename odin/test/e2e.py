@@ -6576,7 +6576,7 @@ def main():
     # Side by side: each has its own home, provider and organism. They wait more than
     # they work, but with all at once the limits inside them are missed.
     failed = False
-    RUNS = [*PARTS, *["cells"] * 60] if WINDOWS else [*PARTS]
+    RUNS = [name for _ in range(6) for at, part in enumerate(PARTS) for name in ([part, "cells"] if at % 4 == 0 else [part])] if WINDOWS else [*PARTS]
     with concurrent.futures.ThreadPoolExecutor(3 * os.cpu_count()) as pool:
         for name, (said, passed) in zip(RUNS, pool.map(played, RUNS)):
             if not passed:
