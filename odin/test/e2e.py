@@ -1625,6 +1625,45 @@ def crew(run, env, root):
     assert told("/crew about " + judge, '"model":"m"}')["apart"]
 
 
+def context(run, env, root):
+    """The standing rule on editing the context: there while the cell is on, and its calls do as it says."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/context")
+    shutil.copytree(os.path.join(HERE, "../cells/context"), folder)
+    said = run("cells", "context", "on")
+    assert "context is on" in said.stdout, said
+    system = lambda: Provider.asked[-1]["messages"][0]["content"]
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("a level")
+    term.until("heard: a level")
+    term.until("› ")
+    first = system()
+    assert first.count("edit your context at useful checkpoints") == 1, first
+    # The call as the rule writes it: the first exchange goes, but for what keep names.
+    term.say(evaluate("""
+import "core:strconv"
+import "core:strings"
+seqs := make([dynamic]int)
+for line in strings.split_lines(nc.window())[1:] {
+	seq, _ := strconv.parse_int(strings.fields(line)[0])
+	append(&seqs, seq)
+}
+nc.print(nc.window_drop(seqs[0], seqs[1], keep = {seqs[0]}, note = "level one is cleared"))"""))
+    term.until("heard: 1 messages")
+    term.until("› ")
+    left = json.dumps(Provider.asked[-1]["messages"][1:])
+    assert "level one is cleared" in left and "a level" in left and "heard: a level" not in left, left
+    # Every request has it in the same words, so that the provider's cache holds.
+    assert system() == first
+    term.say("/cells context off")
+    term.until("context is off")
+    term.say("without it")
+    term.until("heard: without it")
+    assert "useful checkpoints" not in system()
+    term.until("› ")
+    checked(env, root, "context")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3199,7 +3238,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, context)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
