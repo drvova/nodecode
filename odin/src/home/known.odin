@@ -62,7 +62,7 @@ KNOWN := []Known_Vendor {
 	{id = "aihubmix", npm = CHAT, api = "https://aihubmix.com/v1"},
 	{
 		id = "amazon-bedrock", way = .Aws, npm = "@ai-sdk/amazon-bedrock", api = "https://bedrock-runtime.${AWS_REGION}.amazonaws.com",
-		env = {"AWS_BEARER_TOKEN_BEDROCK", AWS_PAIR}, key = "a Bedrock API key, or ACCESS_KEY_ID:SECRET_ACCESS_KEY",
+		env = {"AWS_BEARER_TOKEN_BEDROCK", AWS_PAIR}, key = "a Bedrock API key, ACCESS_KEY_ID:SECRET_ACCESS_KEY, or profile:NAME for one of the AWS CLI",
 	},
 	{id = "azure", way = .Azure, npm = RESPONSES, api = "https://${AZURE_RESOURCE_NAME}.openai.azure.com/openai/v1"},
 	{id = "azure-cognitive-services", way = .Azure, npm = RESPONSES, api = "https://${AZURE_COGNITIVE_SERVICES_RESOURCE_NAME}.cognitiveservices.azure.com/openai/v1"},
@@ -323,8 +323,16 @@ lying_about :: proc(home: Home, v: ^Vendor) -> (key, from: string) {
 		if file == "" {
 			file = fmt.tprintf("%s/.aws/credentials", sys.own_home())
 		}
-		if pair := aws_profile(file, first_set(env("AWS_PROFILE"), "default")); pair != "" {
+		profile := first_set(env("AWS_PROFILE"), "default")
+		if pair := aws_profile(file, profile); pair != "" {
 			return pair, file
+		}
+		file = env("AWS_CONFIG_FILE")
+		if file == "" {
+			file = fmt.tprintf("%s/.aws/config", sys.own_home())
+		}
+		if aws_signs_in(file, profile) {
+			return strings.concatenate({AWS_PROFILE, profile}), file
 		}
 	case .Vertex:
 		file := fmt.tprintf("%s/.config/gcloud/%s", sys.own_home(), GCLOUD_KEY)
@@ -363,37 +371,46 @@ aws_pair :: proc(id, secret, token: string) -> string {
 	return strings.join({id, secret, token}, ":") if token != "" else strings.join({id, secret}, ":")
 }
 
-// aws_profile reads a profile's keys. One that is had by signing in or from
-// another role has none in this file, and is not read.
+// AWS_PROFILE begins a key that is a profile of the AWS CLI: its keys are had by
+// signing in, from a role or from a program, and the CLI is asked for them.
+@(private)
+AWS_PROFILE :: "profile:"
+
+// aws_profile reads a profile's keys, where the file has them.
 @(private)
 aws_profile :: proc(file, profile: string) -> string {
-	data, err := os.read_entire_file(file, context.temp_allocator)
-	if err != nil {
-		return ""
+	lines := aws_section(file, profile)
+	return aws_pair(lines["aws_access_key_id"], lines["aws_secret_access_key"], lines["aws_session_token"])
+}
+
+// aws_signs_in says whether the CLI knows how to come by a profile's keys.
+@(private)
+aws_signs_in :: proc(file, profile: string) -> bool {
+	lines := aws_section(file, profile if profile == "default" else fmt.tprintf("profile %s", profile))
+	for name in ([]string{"sso_session", "sso_start_url", "login_session", "role_arn", "credential_process"}) {
+		if lines[name] != "" {
+			return true
+		}
 	}
+	return false
+}
+
+// aws_section is what one section of a file of the AWS CLI says.
+@(private)
+aws_section :: proc(file, section: string) -> map[string]string {
+	lines := make(map[string]string, context.temp_allocator)
+	data, _ := os.read_entire_file(file, context.temp_allocator)
 	within := false
-	id, secret, token: string
 	text := string(data)
 	for row in strings.split_lines_iterator(&text) {
 		line := strings.trim_space(row)
 		if strings.has_prefix(line, "[") {
-			within = strings.trim_space(strings.trim_suffix(line[1:], "]")) == profile
-			continue
-		}
-		name, _, value := strings.partition(line, "=")
-		if !within {
-			continue
-		}
-		switch strings.to_lower(strings.trim_space(name), context.temp_allocator) {
-		case "aws_access_key_id":
-			id = strings.trim_space(value)
-		case "aws_secret_access_key":
-			secret = strings.trim_space(value)
-		case "aws_session_token":
-			token = strings.trim_space(value)
+			within = strings.trim_space(strings.trim_suffix(line[1:], "]")) == section
+		} else if name, _, value := strings.partition(line, "="); within {
+			lines[strings.to_lower(strings.trim_space(name), context.temp_allocator)] = strings.trim_space(value)
 		}
 	}
-	return aws_pair(id, secret, token)
+	return lines
 }
 
 @(private)

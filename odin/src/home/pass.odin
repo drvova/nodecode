@@ -1,6 +1,7 @@
 package home
 
 import "../http"
+import "../proc_run"
 import "../sys"
 import "../wire"
 import "base:runtime"
@@ -13,6 +14,7 @@ import "core:encoding/hex"
 import "core:encoding/pem"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -58,7 +60,12 @@ authorize :: proc(p: Provider, url, body: string, headers: ^[dynamic]http.Header
 	case .Cloudflare:
 		append(headers, http.Header{"cf-aig-authorization", fmt.tprintf("Bearer %s", p.key)})
 	case .Aws:
-		if strings.contains(p.key, ":") {
+		if strings.has_prefix(p.key, AWS_PROFILE) {
+			held: Held
+			if held, refusal = traded(p, p.key, cancel, aws_keys); refusal.why == "" {
+				refusal = sign_aws(held.token, method, url, body, headers, time.now())
+			}
+		} else if strings.contains(p.key, ":") {
 			refusal = sign_aws(p.key, method, url, body, headers, time.now())
 		} else if p.key == NO_KEY {
 			refusal = unfit("%s has no key: /login takes a Bedrock API key, or ACCESS_KEY_ID:SECRET_ACCESS_KEY", p.id)
@@ -272,8 +279,45 @@ google_token :: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (held: H
 			cancel,
 		)
 	case:
-		return {}, unfit("%s is of the kind %q: only service_account and authorized_user are read", key, kind)
+		// Another cloud's sign-in, or a role taken on: Google's own tool knows them all.
+		held, refusal = told_by(p, {"gcloud", "auth", "application-default", "print-access-token"}, fmt.tprintf("GOOGLE_APPLICATION_CREDENTIALS=%s", key))
+		// It says no end. One lasts an hour, and it makes a new one each time.
+		held.until = lasting(45 * 60)
+		return
 	}
+}
+
+// aws_keys is the pair a profile of the AWS CLI has now, as sign_aws takes it.
+@(private)
+aws_keys :: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (held: Held, refusal: Refusal) {
+	if held, refusal = told_by(p, {"aws", "configure", "export-credentials", "--profile", key[len(AWS_PROFILE):], "--format", "process"}); refusal.why != "" {
+		return
+	}
+	said, _ := wire.parse(held.token, false, context.temp_allocator)
+	held.token = aws_pair(wire.str(said, "AccessKeyId"), wire.str(said, "SecretAccessKey"), wire.str(said, "SessionToken"))
+	if held.token == "" {
+		return {}, unfit("the AWS CLI gave no keys for %s", key)
+	}
+	// Those without an end are asked for again now and then all the same.
+	seconds := 3600
+	if end, read := time.rfc3339_to_time_utc(wire.str(said, "Expiration")); read > 0 {
+		seconds = int(time.duration_seconds(time.diff(time.now(), end)))
+	}
+	held.until = lasting(seconds)
+	return
+}
+
+// told_by is what a vendor's own tool says, which holds a sign-in that is not read here.
+@(private)
+told_by :: proc(p: Provider, words: []string, environment: ..string) -> (held: Held, refusal: Refusal) {
+	// Some of these are scripts there, which only a shell runs.
+	SHELL := []string{"cmd.exe", "/d", "/c"} when ODIN_OS == .Windows else []string{}
+	argv := slice.concatenate([][]string{SHELL, words}, context.temp_allocator)
+	quiet := proc_run.run({argv = argv, environment = environment, timeout = time.Minute, stdout_only = true}, context.temp_allocator)
+	if said := strings.trim_space(quiet.output); quiet.ending == .Exited && quiet.exit_code == 0 && said != "" {
+		return {token = said}, {}
+	}
+	return {}, unfit("no key for %s from `%s`: %s has to be there, and signed in", p.id, strings.join(words, " ", context.temp_allocator), words[0])
 }
 
 // google_claim is what a service account trades for a token: who it is and what

@@ -55,6 +55,7 @@ logins_answer :: proc(h: home.Home, only, text: string) -> Answer {
 		wire.raw_member(&b, "in_use", "true" if l.in_use else "false")
 		wire.str_member(&b, "key", l.key)
 		list(&b, "accounts", l.accounts)
+		list(&b, "places", l.places)
 		list(&b, "blanks", l.blanks)
 		strings.write_byte(&b, '}')
 	}

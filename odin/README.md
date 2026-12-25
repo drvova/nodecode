@@ -179,7 +179,8 @@ of the session, which `/sessions` lists.
 
 A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by
-default and `profile help` lists the rest. The Lisp build sees the same ones.
+default and `profile help` lists the rest. In a session `/profile` lists them, goes on in
+another, and makes and deletes them. The Lisp build sees the same ones.
 
 `web` opens a page with the same sessions in a browser on this machine. Whoever
 has its link can do what you can, so keep it to yourself; `web off` voids it.

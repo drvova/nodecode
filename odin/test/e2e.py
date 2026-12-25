@@ -5840,6 +5840,28 @@ def ways(run, env, root):
     assert "/lab heard it" in said.stdout and Ways.asked[-1]["model"] == "claude-opus-4-6", said
     said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="bad", GITLAB_INSTANCE_URL=at)
     assert "answered HTTP 401" in said.stderr and "/lab" not in said.stdout, said
+    # What only the vendors' own tools can sign in with, they are asked for.
+    tools = posixpath.join(root, "tools")
+    os.mkdir(tools)
+    process = json.dumps({"Version": 1, "AccessKeyId": "ID", "SecretAccessKey": "SECRET", "SessionToken": "T/=", "Expiration": "2099-01-01T00:00:00Z"})
+    for name, says in {"aws": process, "gcloud": "gt"}.items():
+        with open(posixpath.join(tools, name + (".cmd" if WINDOWS else "")), "w") as f:
+            f.write(f"@echo {says}\n" if WINDOWS else f"#!/bin/sh\necho '{says}'\n")
+        os.chmod(posixpath.join(tools, name + (".cmd" if WINDOWS else "")), 0o755)
+    with open(posixpath.join(root, "config"), "w") as f:
+        f.write("[default]\nregion = eu-west-1\n[profile sso]\nsso_session = mine\nregion = eu-west-1\n")
+    with open(posixpath.join(root, "other.json"), "w") as f:
+        json.dump({"type": "external_account"}, f)
+    signed_in = dict(AWS_REGION="eu-west-1", AWS_ACCESS_KEY_ID="", AWS_SHARED_CREDENTIALS_FILE=posixpath.join(root, "none"), AWS_CONFIG_FILE=posixpath.join(root, "config"))
+    beside = dict(PATH=tools + os.pathsep + env["PATH"])
+    said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_PROFILE="sso", **signed_in, **beside)
+    assert "bedrock heard 42" in said.stdout, said
+    said = asks("google-vertex-anthropic", "claude-x", "/vertex", GOOGLE_APPLICATION_CREDENTIALS=posixpath.join(root, "other.json"), **beside)
+    assert "/vertex heard it" in said.stdout, said
+    if not shutil.which("aws"):
+        said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_PROFILE="sso", **signed_in)
+        assert "aws has to be there, and signed in" in said.stderr, said
+
     # It is not asked again what it will refuse again.
     assert Ways.traded == ["google", "gitlab", "gitlab"], Ways.traded
 
@@ -5900,11 +5922,11 @@ def accounts(run, env, root):
     shown = term.until("your account, in a browser")
     # Those there is a key for, and those most know; the rest when asked for.
     assert "Groq" in shown and "Seller" not in shown and "Acme" not in shown, shown
-    assert re.search(r"Tokens .*\$TOK_SECRET", shown), shown
+    assert re.search(r"Ready\n(.*\n)*.*Tokens +key from \$TOK_SECRET.*\n(.*\n)*.*Add one\n(.*\n)*.*Groq", shown), shown
     term.keys("odd")
     term.until("Nothing matches")
     term.keys("\x15", "acme")
-    term.until("Acme Models  acme · 1 model")
+    term.until(re.compile(r"Acme Models .*1 model").search)
     term.keys("\r")
     term.until("Add a key · Acme Models")
     term.until("Type ACME_REGION")
@@ -6178,8 +6200,27 @@ def profiles(run, env, root):
     term.keys("/profile switch gone\r")
     term.until("there is no profile gone")
     term.keys("/profile\r")
-    term.until("● default")
-    term.until("profiles/work")
+    term.until(re.compile(r"● default .*starts by default · in use").search)
+    term.until(re.compile(r"work +fake/m .*(just now|ago)").search)
+    # Another is made, has a launch run it, and is deleted at the second press.
+    term.keys("side", "\r")
+    term.until("Like this one")
+    term.keys(DOWN, "\r")
+    term.until("side is there")
+    side = posixpath.join(base, "profiles/side")
+    assert not os.path.exists(posixpath.join(side, "config.jsonc")) and os.path.exists(side)
+    term.keys("\t")
+    term.until(re.compile(r"side .*starts by default · never used").search)
+    assert runs_in() == "side"
+    term.keys("\x18")
+    term.until("Press Ctrl+X again to delete side")
+    assert os.path.exists(side)
+    term.keys("\x18")
+    term.until("deleted side")
+    assert not os.path.exists(side) and runs_in() == "default"
+    # Not the one it runs in.
+    term.keys("\x1b[H", "\x18")
+    term.until("the default profile is")
     term.keys(ESC)
     term.gone("Search profiles")
     term.keys("/profile switch work\r")

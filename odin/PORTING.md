@@ -432,7 +432,8 @@ over, and every provider that can be reached with a key (see below). Before
 anything is typed there are only those with a key and those most know. A key is asked
 for with what the provider's address needs beside it, shown as stars, and saved unless
 the provider answers 401 to it: other refusals say nothing certain. A provider can have
-several accounts, each by a name. `auth.json` has the one in use under `api_keys.ID`,
+several accounts, each by a name, and the list has those with a key under a heading of their
+own. `auth.json` has the one in use under `api_keys.ID`,
 where the Lisp build reads it, and the others under `other_keys.ID.NAME`; a switch
 counts from each session's next turn, and Ctrl+X, twice, forgets one. Profiles share
 that file, and so the accounts. No key comes out of the gateway again, only names
@@ -459,10 +460,15 @@ the blanks in them, and how a call is allowed (`Way`, done in `src/home/pass.odi
 
 Bedrock's models are asked over Converse, whose events come in binary frames
 (`src/engine/converse.odin`). Providers the catalog does not have tell their models
-themselves (`src/home/listing.odin`), once a day. Not read: AWS single sign-on, roles
-and machine credentials, and Google's external accounts. No call to Bedrock, Vertex,
+themselves (`src/home/listing.odin`), once a day. Not read: the credentials of an
+AWS machine itself. No call to Bedrock, Vertex,
 Azure, watsonx or GitLab was made with a real account; signatures are checked against
 the vendors' own tools, and the rest against their documents.
+
+What this does not know how to sign in with, the vendor's tool does: a profile of the AWS
+CLI that signs in on a page, takes a role or runs a program is asked for with `aws configure
+export-credentials` (`profile:NAME` as the key names one), and a Google file of any other kind
+with `gcloud auth application-default print-access-token`. The tool has to be there.
 
 **What carries a call.** Most go over HTTP/1.1 with server-sent events. Two others are
 asked for in `config.jsonc`, each by a provider's entry:
@@ -544,7 +550,10 @@ active profile moves nothing that runs.
 `src/profiles` has one table of what a home holds and what happens to each part
 when a profile is made or exported. A new one gets a copy of the settings and of
 the hub's cells, and links to the memories and keys of the one it is made from.
-`profile` runs in the launcher, with no organism. Both builds use the same homes,
+`profile` runs in the launcher, with no organism. `/profile` in the full screen lists
+each with its model, when it was used and which one starts by default (Tab), makes one
+with the settings of this one, an empty one or a full copy, and deletes one at the second
+Ctrl+X, unless something runs in it. Both builds use the same homes,
 so `delete` looks for a process or a service of either.
 
 ## The background service
@@ -807,9 +816,8 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **`/tree` lists the start too**, and `/models` is one list with a heading for each
   provider: it has no tabs for the other roles, whose model `/settings` picks, and adds no
   provider or key.
-- **`/evict` offers no turn to pick, `/gateway` sets up no channel and `/profile`
-  makes no profile** from their dialogs. `/settings` and
-  `nodecode-odin profile create` do the last two.
+- **`/evict` offers no turn to pick and `/gateway` sets up no channel** from their
+  dialogs. `/settings` does the last.
 - **The web page is the conversation and what goes with it**: sessions, the
   composer with pictures and commands, the model, questions, cells and remote
   access. It has no pages for settings, channels, schedules, MCP servers or

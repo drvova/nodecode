@@ -72,7 +72,7 @@ LOG :: "odin/history.db"
 @(private)
 RESERVED := []string{"default", "profiles", "nodecode", "test", "tmp", "root", "sudo", "serve", "trial", "setup", "import", "profile", "gateway", "resume", "warm", "warm-dump", "web"}
 
-@(private)
+// Kind is what a new profile has of the one it is made from.
 Kind :: enum {
 	Like,
 	Blank,
@@ -95,26 +95,63 @@ names :: proc() -> []string {
 	return names[:]
 }
 
+// Profile is what there is to say of one.
+Profile :: struct {
+	name, root:    string,
+	// What it was made for, in the words of who made it.
+	about:         string,
+	// The provider and the model of a new session in it.
+	model:         string,
+	// Runs when a launch names none.
+	active:        bool,
+	// Its keys are another home's, by a link.
+	shares:        bool,
+	// The process that serves it, 0 when none does.
+	served_by:     int,
+	// When its log was written last; the zero time for one that never ran.
+	used:          time.Time,
+}
+
+// all is every profile, in the order of names. The texts are the temp allocator's.
+all :: proc() -> []Profile {
+	context.allocator = context.temp_allocator
+	active := home.active()
+	found := make([dynamic]Profile)
+	for name in names() {
+		p := Profile{name = name, root = home.root_of(name), active = name == active}
+		log := fmt.tprintf("%s/%s", p.root, LOG)
+		p.served_by = store.holder(log)
+		p.used, _ = os.modification_time_by_path(log)
+		if info, err := os.lstat(fmt.tprintf("%s/auth.json", p.root), context.allocator); err == nil {
+			p.shares = info.type == .Symlink
+		}
+		said, _ := home.read_settings({root = p.root}, MANIFEST, true)
+		p.about = wire.str(said, "description")
+		settings, _ := home.read_settings({root = p.root}, home.CONFIG, true)
+		if model := wire.at(settings, "general", "default_model"); wire.str(model, "model") != "" {
+			p.model = fmt.tprintf("%s/%s", wire.str(model, "provider"), wire.str(model, "model"))
+		}
+		append(&found, p)
+	}
+	return found[:]
+}
+
 @(private)
 list :: proc(own: string) -> string {
-	names := names()
-	active := home.active()
 	b := strings.builder_make()
-	for name in names {
-		root := home.root_of(name, context.temp_allocator)
-		fmt.sbprintf(&b, "%s %s  %s", "*" if root == own else " ", name, root)
-		if pid := store.holder(fmt.tprintf("%s/%s", root, LOG)); pid != 0 {
-			fmt.sbprintf(&b, "  served by process %d", pid)
+	for p, i in all() {
+		if i > 0 {
+			strings.write_byte(&b, '\n')
 		}
-		if name == active {
+		fmt.sbprintf(&b, "%s %s  %s", "*" if p.root == own else " ", p.name, p.root)
+		if p.served_by != 0 {
+			fmt.sbprintf(&b, "  served by process %d", p.served_by)
+		}
+		if p.active {
 			strings.write_string(&b, "  runs by default")
 		}
-		said, _ := home.read_settings({root = root}, MANIFEST, true)
-		if about := wire.str(said, "description"); about != "" {
-			fmt.sbprintf(&b, "  - %s", about)
-		}
-		if name != names[len(names) - 1] {
-			strings.write_byte(&b, '\n')
+		if p.about != "" {
+			fmt.sbprintf(&b, "  - %s", p.about)
 		}
 	}
 	return strings.to_string(b)
@@ -158,7 +195,7 @@ staging :: proc() -> (folder, problem: string) {
 	return made, ""
 }
 
-@(private)
+// create makes a profile from another, or from the one this runs in.
 create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: string) {
 	root: string
 	if root, problem = vacant(name); problem != "" {
@@ -267,7 +304,7 @@ runs_with :: proc(name: string) -> string {
 	return text
 }
 
-@(private)
+// remove deletes a profile that nothing runs in, its whole home.
 remove :: proc(own, name: string) -> (said, problem: string) {
 	root: string
 	if root, problem = deletable(own, name); problem != "" {
@@ -297,7 +334,6 @@ remove :: proc(own, name: string) -> (said, problem: string) {
 }
 
 // deletable refuses to take away a home that something runs in, or would.
-@(private)
 deletable :: proc(own, name: string) -> (root, problem: string) {
 	if name == home.DEFAULT_PROFILE {
 		folder, _ := home.base(context.temp_allocator)
@@ -322,7 +358,7 @@ deletable :: proc(own, name: string) -> (root, problem: string) {
 	return
 }
 
-@(private)
+// use has a launch that names no profile run this one.
 use :: proc(name: string) -> (said, problem: string) {
 	if _, problem = known(name); problem != "" {
 		return

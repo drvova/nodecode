@@ -20,6 +20,8 @@ Login :: struct {
 	from:       string,
 	// The names of the saved ones, the one in use first. With a from none is.
 	accounts:   []string,
+	// What each filled the blanks of the address with.
+	places:     []string,
 	// Whether the first of them is in use.
 	in_use:     bool,
 	// What its address needs beside the key.
@@ -96,6 +98,17 @@ logins :: proc(home: Home, only := "") -> []Login {
 		}
 		l.models = max(l.models, len(wire.array(entry, "models")))
 		l.accounts, l.in_use = accounts_of(home, id)
+		l.places = make([]string, len(l.accounts))
+		for name, i in l.accounts {
+			kept := wire.at(home.auth, "api_keys", id) if i == 0 && l.in_use else wire.at(home.auth, "other_keys", id, name)
+			filled := make([dynamic]string, context.temp_allocator)
+			for blank in l.blanks {
+				if value := wire.str(kept, "vars", blank); value != "" {
+					append(&filled, value)
+				}
+			}
+			l.places[i] = strings.join(filled[:], " · ")
+		}
 		l.from = source_of(c, home, id)
 		l.in_use &= l.from == ""
 		append(&found, l)

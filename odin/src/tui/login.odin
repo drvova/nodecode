@@ -214,20 +214,22 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 	row :: proc(d: ^Dialog, login: wire.Value) {
 		id, name := wire.str(login, "id"), wire.str(login, "name")
 		if id == OWN_SERVICE {
-			offer(d, id, "nodecode.ai", "your account, in a browser", here = has_key(login)).aside = strings.clone("signed in" if has_key(login) else "")
+			offer(d, id, "nodecode.ai", "signed in" if has_key(login) else "your account, in a browser", here = has_key(login))
 			return
 		}
-		about := id
-		if models := wire.integer(login, "models"); models > 0 {
-			about = fmt.tprintf("%s · %d model%s", id, models, "" if models == 1 else "s")
+		about := "in a browser, or with a key" if wire.at(login, "browser").(bool) or_else false else ""
+		if accounts := wire.array(login, "accounts"); wire.str(login, "from") != "" {
+			about = fmt.tprintf("key from %s", wire.str(login, "from"))
+		} else if len(accounts) == 1 {
+			name_of_one := wire.str(accounts[0])
+			// One that nobody gave a name.
+			about = "1 account" if name_of_one == "default" else name_of_one
+		} else if len(accounts) > 1 {
+			about = fmt.tprintf("%s · %d accounts", wire.str(accounts[0]), len(accounts))
 		}
 		item := offer(d, id, name, about, here = has_key(login))
-		if accounts := wire.array(login, "accounts"); wire.str(login, "from") != "" {
-			item.aside = strings.clone(wire.str(login, "from"))
-		} else if len(accounts) == 1 {
-			item.aside = strings.clone(wire.str(accounts[0]))
-		} else if len(accounts) > 1 {
-			item.aside = fmt.aprintf("%s · %d accounts", wire.str(accounts[0]), len(accounts))
+		if models := wire.integer(login, "models"); models > 0 {
+			item.aside = fmt.aprintf("%d model%s", models, "" if models == 1 else "s")
 		}
 	}
 	for login in wire.array(response, "logins") {
@@ -240,15 +242,18 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 		offer(d, OWN_SERVICE, "nodecode.ai", "your account, in a browser")
 	}
 	delete(d.beside)
-	d.beside = fmt.aprintf("%d providers", len(d.items))
-	// The account's own service, those there is a key for, those most know, the rest.
+	ready := 0
+	for &item in d.items {
+		ready += int(item.here)
+		item.group = strings.clone("Ready" if item.here else "Add one")
+	}
+	d.beside = fmt.aprintf("%d ready", ready)
+	// Those there is a key for, those most know, the rest; the account's own service
+	// ahead of its kind.
 	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {
 		place :: proc(item: Item) -> int {
-			if item.value == OWN_SERVICE {
-				return 0
-			}
 			if item.here {
-				return 1
+				return 0 if item.value == OWN_SERVICE else 1
 			}
 			at, first := slice.linear_search(FIRST_PROVIDERS, item.value)
 			return 2 + (at if first else len(FIRST_PROVIDERS))
@@ -274,10 +279,13 @@ fill_accounts :: proc(app: ^App, login: wire.Value) {
 	if from := wire.str(login, "from"); from != "" {
 		offer(d, "", from, "in use; it is changed there, not here", here = true).still = true
 	}
+	places := wire.array(login, "places")
 	for account, i in wire.array(login, "accounts") {
-		offer(d, wire.str(account), wire.str(account), "", here = i == 0 && in_use)
+		now := i == 0 && in_use
+		offer(d, wire.str(account), wire.str(account), wire.str(places[i]) if i < len(places) else "", here = now).aside = strings.clone("in use" if now else "")
 	}
-	offer(d, "", "Add an account", "")
+	offer(d, "", "+ Add an account", "")
+	keep(&d.beside, wire.str(login, "page"))
 	d.at = 0
 	stand_on_here(d)
 }
@@ -320,7 +328,7 @@ drop_account :: proc(app: ^App) {
 
 // told_of_login is what stands over the rows of an account's dialogs.
 @(private)
-told_of_login :: proc(app: ^App, width: int) -> []Line {
+told_of_login :: proc(app: ^App, width: int, roomy: bool) -> []Line {
 	d, p := &app.dialog, &app.palette
 	context.allocator = context.temp_allocator
 	lines := make([dynamic]Line)
@@ -333,6 +341,11 @@ told_of_login :: proc(app: ^App, width: int) -> []Line {
 	if d.kind == .Accounts {
 		if name, on := stood_account(d); on && d.detail == name {
 			add(&lines, fmt.tprintf("Press Ctrl+X again to forget %s here. The key itself stays good.", name), {fg = p[.Danger].fg}, width)
+		} else if d.beside != "" {
+			add(&lines, fmt.tprintf("About its models and keys: %s", d.beside), muted, width)
+		}
+		if roomy && len(lines) > 0 {
+			append(&lines, Line{})
 		}
 		return lines[:]
 	}
