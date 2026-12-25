@@ -226,6 +226,8 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		request = proc "c" (call: rawptr, verb: nc.Verb, arguments: [^]string, count: i64) -> string {
 			e := entered(call)
 			context = runtime.default_context()
+			// A run's thread asks for as long as its cell is on.
+			runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 			text, problem := requested(e, verb, arguments[:count])
 			entered(call)
 			if problem != "" {

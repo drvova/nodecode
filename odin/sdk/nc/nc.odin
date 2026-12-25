@@ -282,6 +282,7 @@ submit :: proc(prompt: string, session := "") -> string {
 }
 
 // The rest on sessions is for cells. What it answers as JSON, nodecode:wire reads.
+// The host keeps none of it, so a run may ask for ever if it frees its own.
 
 // session_begin makes a session, or with `from` a fork of one, as it stands or
 // at `turn`, and answers its id. An empty folder is that one's, or the cell's
@@ -300,7 +301,7 @@ session_prompt :: proc(session, prompt: string, steer := false, seconds := 0) ->
 
 // session_stop ends the turn that runs, and answers its id; empty when none did.
 session_stop :: proc(session: string) -> string {
-	return request(.Session_Stop, session)
+	return taken(request(.Session_Stop, session))
 }
 
 // session_about is {"id","folder","title","parent","cell","apart","turn",
@@ -308,13 +309,13 @@ session_stop :: proc(session: string) -> string {
 // stands, waiting counts the prompts behind the one that runs. It is empty when
 // the session cannot be opened.
 session_about :: proc(session: string) -> string {
-	return request(.Session_About, session)
+	return taken(request(.Session_About, session))
 }
 
 // sessions is a list of {"id","folder","title","at","turns","cell","open"}, the
 // last used first.
 sessions :: proc(limit := 20) -> string {
-	return request(.Sessions, fmt.tprint(limit))
+	return taken(request(.Sessions, fmt.tprint(limit)))
 }
 
 // turn_about is {"id","session","stage","cell","wake","prompt","answer",
@@ -323,13 +324,13 @@ sessions :: proc(limit := 20) -> string {
 // provider, model, milliseconds, input, output, cache_read and cache_write;
 // calls have tool, milliseconds and failed. It is empty for a turn unknown.
 turn_about :: proc(turn: string) -> string {
-	return request(.Turn_About, turn)
+	return taken(request(.Turn_About, turn))
 }
 
 // halves is an answer of the host that is one thing, or why there is none.
 @(private)
 halves :: proc(said: string) -> (first, problem: string) {
-	first, _, problem = strings.partition(said, "\n")
+	first, _, problem = strings.partition(taken(said), "\n")
 	return
 }
 

@@ -28,25 +28,34 @@ of_sessions :: proc(g: ^Gateway, cell: string, verb: nc.Verb, arguments: []strin
 	case .Session_Prompt:
 		turn, problem := prompt_for(g, cell, arguments)
 		return fmt.aprintf("%s\n%s", turn, problem)
-	case .Sessions:
-		return sessions_json(g, clamp(strconv.parse_int(arguments[0], 10) or_else 20, 1, 1000))
-	case .Turn_About:
-		text, _ := history.turn_text(g.log, arguments[0])
-		return text
-	}
-	live, problem := find(g, arguments[0])
-	if problem != "" {
-		return ""
-	}
-	defer let_go(live)
-	if verb == .Session_Stop {
+	case .Session_Stop:
+		live, problem := find(g, arguments[0])
+		if problem != "" {
+			return ""
+		}
+		defer let_go(live)
 		sync.guard(&live.lock)
 		if live.running != "" {
 			http.stop(&live.cancel)
 		}
 		return strings.clone(live.running)
 	}
-	return session_json(live)
+	context.allocator = context.temp_allocator
+	text: string
+	#partial switch verb {
+	case .Sessions:
+		text = sessions_json(g, clamp(strconv.parse_int(arguments[0], 10) or_else 20, 1, 1000))
+	case .Turn_About:
+		text, _ = history.turn_text(g.log, arguments[0])
+	case .Session_About:
+		live, problem := find(g, arguments[0])
+		if problem != "" {
+			return ""
+		}
+		defer let_go(live)
+		text = session_json(live)
+	}
+	return strings.clone(text, runtime.heap_allocator())
 }
 
 @(private)
@@ -182,6 +191,7 @@ tell_cells :: proc(live: ^Live, turn: string) {
 		// Whoever stopped the turn did not stop this.
 		http.ready(&live.cancel)
 	}
+	context.allocator = context.temp_allocator
 	text, problem := history.turn_text(live.g.log, turn)
 	if problem != "" || text == "" {
 		return

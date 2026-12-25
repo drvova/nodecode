@@ -294,7 +294,8 @@ enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target:
 			return rejected("turn_mismatch", "expected_turn_id is not the active turn")
 		}
 		running = live.running != ""
-		waits = live.working || len(live.queue) > 0
+		// A cell that asks what became of its prompt is to find it at once.
+		waits = live.working || len(live.queue) > 0 || cell != ""
 	}
 	origin := history.Origin{turn = strings.clone(turn) if turn != "" else history.new_turn(), command = strings.clone(command), wake = cell != "", cell = strings.clone(cell), target = target}
 	waiting := history.Waiting{origin, strings.clone(text), images}
