@@ -1,6 +1,5 @@
 package prs
 
-import own "declared:prs"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -9,6 +8,7 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:files"
+import "nodecode:git"
 import "nodecode:nc"
 import "nodecode:sys"
 import "nodecode:wire"
@@ -87,28 +87,35 @@ put_off :: proc(session: string) -> (key: string) {
 	if key != "" {
 		nc.row("green", "", session)
 		save_greens()
-		own.again(.green)
+		cell.again(look_at_checks)
 	}
 	return
 }
 
-greening :: proc(words: []string) -> cell.Answer {
+// Has the checks no more watched for this session.
+// example: -> no checks are watched for this session
+@(command = "prs green off")
+green_off :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	if key := put_off(nc.session()); key != "" {
+		return fmt.tprintf("the checks of %s are not watched any more", key)
+	}
+	return "no checks are watched for this session"
+}
+
+// Has your own pull request fixed until its checks pass, and pushes.
+// which: N, or owner/name#N; without it that of the branch that is checked out
+// wrong: five -> five is no issue or pull request
+// wrong: -> this folder has no remote "origin"
+@(command = "prs green")
+green :: proc(which := "") -> cell.Answer {
+	context.allocator = context.temp_allocator
+	repo, n, ok := target(which)
+	if which != "" && !ok {
+		return cell.wrong(NO_TARGET, which)
+	}
 	about := cell.session()
-	if len(words) == 1 && words[0] == "off" {
-		if key := put_off(about.id); key != "" {
-			return fmt.tprintf("the checks of %s are not watched any more", key)
-		}
-		return "no checks are watched for this session"
-	}
-	n: int
-	repo: string
-	if len(words) > 0 {
-		ok: bool
-		if repo, n, ok = target(words[0]); !ok || len(words) > 1 {
-			return "/prs green [N], or /prs green off"
-		}
-	}
-	if key, state, found := green_of(about.id, about.folder); found && state != .Stopped {
+	if key, watched, found := green_of(about.id, about.folder); found && watched != .Stopped {
 		return fmt.tprintf("the checks of %s are watched here already; /prs green off ends that", key)
 	}
 	said, problem := begin(about, repo, n)
@@ -121,14 +128,17 @@ begin :: proc(about: cell.Session, given: string, number: int) -> (said: string,
 	folder := about.folder
 	origin := here("") or_return
 	branch := branch_of(folder) or_return
-	if changed := git(folder, "status", "--porcelain") or_return; strings.trim_space(changed) != "" {
+	r := git.Repository{top = folder, cancel = cell.off()}
+	if changed, unread := git.read_states(r); unread != "" {
+		return "", unread
+	} else if len(changed) > 0 {
 		return "", "there are changes here that are not committed; commit them or put them aside first"
 	}
 	whole := asked(fmt.tprintf("/repos/%s", origin)) or_return
 	if wire.str(whole.value, "default_branch") == branch {
 		return "", fmt.tprintf("%s is the default branch of %s, and nothing is pushed there", branch, origin)
 	}
-	head := head_of(folder) or_return
+	head := git.commit_of(r, "HEAD")
 	switch on_remote := remote_head(folder, branch) or_return; on_remote {
 	case "":
 		return "", fmt.tprintf("the branch %s is not on origin; push it first", branch)
@@ -178,7 +188,7 @@ begin :: proc(about: cell.Session, given: string, number: int) -> (said: string,
 			g.off ||= answer != GO
 		}
 		save_greens()
-		own.again(.green)
+		cell.again(look_at_checks)
 		sync.atomic_sub(&questions, 1)
 	}) {
 		sync.atomic_sub(&questions, 1)
@@ -186,11 +196,6 @@ begin :: proc(about: cell.Session, given: string, number: int) -> (said: string,
 		return "", "the system has no thread to ask on"
 	}
 	return fmt.tprintf("the checks of %s are watched once you agree", key), nil
-}
-
-head_of :: proc(folder: string) -> (sha: string, problem: Problem) {
-	said := git(folder, "rev-parse", "HEAD") or_return
-	return strings.trim_space(said), nil
 }
 
 // remote_head is where a branch is on origin, or empty when it is not there.
@@ -205,7 +210,8 @@ remote_head :: proc(folder, branch: string) -> (sha: string, problem: Problem) {
 	return "", nil
 }
 
-every_green :: proc() {
+@(every = "5s")
+look_at_checks :: proc() {
 	context.allocator = context.temp_allocator
 	all := make([dynamic]^Green)
 	{
@@ -458,7 +464,7 @@ become_state :: proc(g: ^Green, state: State) {
 // log_of is how the log of a job ends, or empty when it cannot be had. GitHub
 // answers with another host's address, to which nc.http does not take the token.
 log_of :: proc(repo: string, job: int) -> string {
-	r := nc.http(fmt.tprintf("%s/repos/%s/actions/jobs/%d/logs", strings.trim_right(own.settings().api, "/"), repo, job), headers = headers_now(), seconds = 30)
+	r := nc.http(fmt.tprintf("%s/repos/%s/actions/jobs/%d/logs", strings.trim_right(cell.settings(Settings).api, "/"), repo, job), headers = headers_now(), seconds = 30)
 	if r.status != 200 {
 		return ""
 	}
@@ -516,15 +522,13 @@ push :: proc(g: ^Green) {
 		over(g, "%s is not checked out any more; still failing: %s", g.branch, g.failing)
 		return
 	}
-	head: string
-	if head, problem = head_of(g.folder); problem == nil && head == g.sha {
+	head := git.commit_of({top = g.folder, cancel = cell.off()}, "HEAD")
+	if head == g.sha {
 		over(g, "nothing was committed for it; still failing: %s", g.failing)
 		return
 	}
 	on_remote: string
-	if problem == nil {
-		on_remote, problem = remote_head(g.folder, g.branch)
-	}
+	on_remote, problem = remote_head(g.folder, g.branch)
 	if problem == nil && on_remote != g.sha {
 		over(g, "somebody else pushed to %s, so what was committed here is not pushed", g.branch)
 		return
