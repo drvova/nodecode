@@ -1,0 +1,181 @@
+// cyber_security reads a feed of recent advisories and says which of them this
+// machine, or a site's folder on it, still needs the patch for.
+//
+// The feed is data. It is fetched, and an unattended job writes it from the
+// news, so it decides which advisories there are and what a version means, and
+// never which program runs: see runnable.
+package cyber_security
+
+import own "declared:cyber-security"
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+import "core:time"
+import "nodecode:nc"
+
+ended: bool
+
+// A command is answered within 30 seconds, and a tool within 10 minutes.
+COMMAND_TIME :: 24 * time.Second
+TOOL_TIME :: 5 * time.Minute
+
+run :: proc() {
+	context.allocator = context.temp_allocator
+	for !sync.atomic_load(&ended) {
+		refresh()
+		read := time.tick_now()
+		wait := hours()
+		for tenths := 1; !sync.atomic_load(&ended) && time.tick_since(read) < wait; tenths += 1 {
+			time.sleep(100 * time.Millisecond)
+			if tenths % 600 == 0 {
+				free_all(context.temp_allocator)
+				wait = hours()
+			}
+		}
+		free_all(context.temp_allocator)
+	}
+}
+
+hours :: proc() -> time.Duration {
+	return time.Duration(own.settings().refresh_hours) * time.Hour
+}
+
+stop :: proc() {
+	sync.atomic_store(&ended, true)
+	for sync.atomic_load(&in_flight) > 0 {
+		time.sleep(5 * time.Millisecond)
+	}
+}
+
+refresh :: proc() {
+	url := own.settings().feed_url
+	r := nc.http(url, seconds = 15)
+	take(&latest, url, r.status, r.body, r.failure, time.now())
+}
+
+tool_security :: proc(call: own.Security_Call) -> string {
+	context.allocator = context.temp_allocator
+	dir, host := call.dir.? or_else "", call.host.? or_else ""
+	switch call.action {
+	case "report":
+		return checked(dir, host, TOOL_TIME)
+	case "show":
+		return show(current(&latest), call.id.? or_else "", here(dir, host, 0))
+	}
+	return list(current(&latest))
+}
+
+command_security :: proc(args: string) -> string {
+	context.allocator = context.temp_allocator
+	words := strings.fields(args)
+	if len(words) == 0 {
+		return fmt.tprintf("%s\n%s", list(current(&latest)), USAGE)
+	}
+	switch words[0] {
+	case "check":
+		dir, host, problem := places(words[1:])
+		return fmt.tprintf("%s\n%s", problem, USAGE) if problem != "" else checked(dir, host, COMMAND_TIME)
+	case "show":
+		return show(current(&latest), words[1] if len(words) > 1 else "", here("", "", 0))
+	case "refresh":
+		refresh()
+		return current(&latest).status
+	}
+	return fmt.tprintf("%s is not one of its choices\n%s", words[0], USAGE)
+}
+
+USAGE :: `/security show ID           one advisory: the fix, the stopgap, the signs
+/security check [DIR] [HOST]  this machine, and a site: its folder, its public name
+/security refresh           read the feed again`
+
+// places tells a folder from a host name, in any order.
+places :: proc(words: []string) -> (dir, host, problem: string) {
+	for word in words {
+		switch {
+		case strings.contains_any(word, `/\`) && dir == "":
+			dir = word
+		case strings.contains(word, ".") && !strings.contains_any(word, `/\`) && host == "":
+			host = word
+		case:
+			return "", "", fmt.tprintf("%s is neither a folder like /var/www/site nor a host like example.com, or it is one too many", word)
+		}
+	}
+	return
+}
+
+// here is this machine as the checks see it.
+here :: proc(dir, host: string, limit: time.Duration) -> Machine {
+	return {dir = whole_path(dir), host = host, shipped = shipped_commands(), run = run_program, windows = ODIN_OS == .Windows, deadline = time.tick_add(time.tick_now(), limit)}
+}
+
+checked :: proc(dir, host: string, limit: time.Duration) -> string {
+	m := here(dir, host, limit)
+	if problem := folder_problem(m.dir); problem != "" {
+		return fmt.tprintf("nothing was checked: %s", problem)
+	}
+	return report(current(&latest), &m)
+}
+
+in_flight: int
+
+PROGRAM_TIME :: 20 * time.Second
+OUTPUT_LIMIT :: 1_000_000
+
+Job :: struct {
+	argv:            []string,
+	directory:       string,
+	limit:           time.Duration,
+	output, errors:  [dynamic]byte,
+	code:            int,
+	problem:         string,
+	done:            bool,
+}
+
+// run_program runs words with no shell of ours, from a folder that holds nothing:
+// Python looks for modules where it stands, and that may be a stranger's project.
+// The words run on a thread of the cell's own, as the caller's may be stopped at
+// any moment, and nobody would then end what it had started.
+run_program :: proc(argv: []string, limit: time.Duration) -> Ran {
+	program, how := program_path(argv[0])
+	if how != .Found {
+		return {missing = how == .Missing, problem = "" if how == .Missing else "it is a script here, which is not run"}
+	}
+	heap := runtime.heap_allocator()
+	job := new(Job, heap)
+	job.argv = make([]string, len(argv), heap)
+	for word, i in argv {
+		job.argv[i] = strings.clone(word if i > 0 else program, heap)
+	}
+	job.directory = strings.clone(nc.data(), heap)
+	job.limit = min(limit, PROGRAM_TIME)
+	sync.atomic_add(&in_flight, 1)
+	if sync.atomic_load(&ended) || thread.create_and_start_with_poly_data(job, proc(job: ^Job) {
+			perform(job)
+			sync.atomic_store(&job.done, true)
+			sync.atomic_sub(&in_flight, 1)
+		}, self_cleanup = true) == nil {
+		sync.atomic_sub(&in_flight, 1)
+		return {problem = "it could not be started"}
+	}
+	for !sync.atomic_load(&job.done) {
+		time.sleep(2 * time.Millisecond)
+	}
+	ran := Ran {
+		output  = strings.clone(string(job.output[:])),
+		errors  = strings.clone(string(job.errors[:])),
+		code    = job.code,
+		problem = job.problem,
+		missing = job.code == 127 && job.problem == "",
+	}
+	for word in job.argv {
+		delete(word, heap)
+	}
+	delete(job.argv, heap)
+	delete(job.directory, heap)
+	delete(job.output)
+	delete(job.errors)
+	free(job, heap)
+	return ran
+}

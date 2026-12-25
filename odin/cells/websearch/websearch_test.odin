@@ -119,7 +119,7 @@ test_duckduckgo_hits :: proc(t: ^testing.T) {
 
 @(test)
 test_local_addresses :: proc(t: ^testing.T) {
-	for url in ([]string{"http://localhost:3000/x", "http://127.0.0.1", "https://10.1.2.3/a", "http://172.20.0.1/", "http://192.168.1.1:80", "http://169.254.169.254/latest", "http://[::1]:8080/", "http://[fd00::1]/", "http://u:p@nas/", "http://printer.local/", "http://2130706433/", "http://build.corp?x"}) {
+	for url in ([]string{"http://localhost:3000/x", "http://127.0.0.1", "https://10.1.2.3/a", "http://172.20.0.1/", "http://192.168.1.1:80", "http://169.254.169.254/latest", "http://[::1]:8080/", "http://[fd00::1]/", "http://u:p@nas/", "http://printer.local/", "http://2130706433/", "http://127.1/", "http://0x7f.0.0.1/", "http://build.corp?x"}) {
 		testing.expect(t, is_local(url), url)
 	}
 	for url in ([]string{"https://example.com/", "http://172.32.0.1/", "https://8.8.8.8", "http://[2606:4700::1]/", "https://a.b/?u=http://localhost/"}) {

@@ -96,9 +96,12 @@ is_local :: proc(url: string) -> bool {
 	}
 	host, _, _ = strings.partition(host, ":")
 	host = strings.trim_suffix(host, ".")
-	// Also as a browser reads them: 127.1, 0x7f000001.
-	if a, ok := net.parse_ip4_address(host, allow_non_decimal = true); ok {
+	if a, ok := net.parse_ip4_address(host); ok {
 		return a[0] == 0 || a[0] == 10 || a[0] == 127 || a[0] == 169 && a[1] == 254 || a[0] == 172 && a[1] & 0xf0 == 16 || a[0] == 192 && a[1] == 168 || a[0] == 100 && a[1] & 0xc0 == 64
+	}
+	if last := host[strings.last_index_byte(host, '.') + 1:]; last != "" && last[0] >= '0' && last[0] <= '9' {
+		// An address in one of its other forms, as 127.1 or 0x7f000001. No name ends so.
+		return true
 	}
 	for end in ([]string{".localhost", ".local", ".internal", ".lan", ".home", ".home.arpa", ".intranet", ".corp"}) {
 		if strings.has_suffix(host, end) {
