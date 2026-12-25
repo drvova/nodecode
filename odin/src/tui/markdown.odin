@@ -45,7 +45,10 @@ markdown :: proc(text: string, width: int, p: ^Palette, short := 0) -> []Line {
 			}
 			blank(&lines)
 			whole(&lines, short)
-			code_block(&lines, source[first:i], indent, strings.to_lower(language, context.temp_allocator), width, i < len(source), p)
+			// A diagram is drawn when it is over, if it can be.
+			if i == len(source) || language != "mermaid" || !diagram(&lines, source[first:i], width, p) {
+				code_block(&lines, source[first:i], indent, strings.to_lower(language, context.temp_allocator), width, i < len(source), p)
+			}
 			i += 1
 			if i < len(source) && strings.trim_space(source[i]) != "" {
 				blank(&lines)
