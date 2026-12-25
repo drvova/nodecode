@@ -133,6 +133,14 @@ keep_listing :: proc(id, text: string) {
 	if root, ok := wire.parse(text, false, context.temp_allocator); !ok || len(wire.array(root, "data")) == 0 {
 		return
 	}
+	keep_list(id, text)
+}
+
+@(private)
+keep_list :: proc(id, text: string) {
+	if had, err := os.read_entire_file(listing_file(id), context.temp_allocator); err == nil && string(had) == text {
+		return
+	}
 	// One that cannot be kept is asked for again.
 	if write_private(listing_file(id), text) == "" {
 		keys_changed()

@@ -511,7 +511,7 @@ def screen(run, env, root):
     term.keys(ESC)
     term.until("/clear")
     term.keys("sess")
-    term.until(lambda text: "▌ command  /sessions" in text)
+    term.until(lambda text: "› command  /sessions" in text)
     term.keys("\r")
     # A session is found by what was said in it, which its name does not have.
     term.until("Search names, folders and what was said")
@@ -547,9 +547,9 @@ def screen(run, env, root):
     term.keys("?")
     term.until("Start here")
     term.keys("sessions")
-    term.until("▌ /sessions")
+    term.until("› /sessions")
     term.keys("\x7f" * 8, "alt+/")
-    term.until(lambda text: any("▌ /find" in row and "Alt+/" in row for row in text.split("\n")))
+    term.until(lambda text: any("› /find" in row and "Alt+/" in row for row in text.split("\n")))
     term.keys("\r")
     term.until("/find")
     term.gone("Look and find")
@@ -586,13 +586,13 @@ def screen(run, env, root):
     # What stays behind is said first, and Escape goes back to where one stood.
     term.until("Leaves 3 turns, which the tree keeps")
     term.until("Session tree · to turn 1")
-    term.until("▌ Conversation and files")
+    term.until("› Conversation and files")
     term.keys(ESC)
-    term.until(re.compile(r"▌ .*look at @src").search)
+    term.until(re.compile(r"› .*look at @src").search)
     term.keys("\r")
-    term.until("▌ Conversation and files")
+    term.until("› Conversation and files")
     term.resize(40, 14)
-    shown = term.until("▌ Conversation and")
+    shown = term.until("› Conversation and")
     assert "Leaves 3 turns" in shown and "  Conversation only" in shown, shown
     term.resize(100, 30)
     term.keys(DOWN, "\r")
@@ -606,7 +606,7 @@ def screen(run, env, root):
     term.keys(ESC)
     term.until(" turns · ")
     term.keys("look at\r")
-    term.until("▌ Conversation and files")
+    term.until("› Conversation and files")
     term.keys("\r")
     term.until("files put back: made.txt")
     term.gone("heard: 1")
@@ -2215,10 +2215,10 @@ class Upgraded(Chat):
         self.frame(0x81, json.dumps(message).encode())
 
     def end(self, code):
-        self.frame(0x88, struct.pack(">H", code))
         try:
+            self.frame(0x88, struct.pack(">H", code))
             self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
+        except (OSError, ValueError):
             # The other side hung up first, and do_GET closed it.
             pass
 
@@ -2235,7 +2235,7 @@ class DiscordApi(Upgraded):
     beats = []
 
     def welcome(self):
-        self.say(op=10, d={"heartbeat_interval": 300})
+        self.say(op=10, d={"heartbeat_interval": 1000})
 
     def heard(self, message):
         if message["op"] == 1:
@@ -2354,7 +2354,10 @@ def discord(run, env, root):
     DiscordApi.refused.clear()
     DiscordApi.write("wanted")
     DiscordApi.said("heard: wanted")
-    assert len(DiscordApi.beats) > 3 and DiscordApi.beats[-1] >= before, DiscordApi.beats
+    deadline = time.time() + 15
+    while len(DiscordApi.beats) < 4 or (DiscordApi.beats[-1] or 0) < before:
+        assert time.time() < deadline, DiscordApi.beats
+        time.sleep(0.05)
     assert "from a program" not in json.dumps(Provider.asked)
     stop(process)
     assert process.wait(10) == 0
@@ -4966,11 +4969,12 @@ class SlackApi(Upgraded):
     refused = {}
     address = None
     acked = []
-    opened = 0
+    greeted = None
     last = 0
 
     def welcome(self):
         self.say(type="hello", num_connections=1)
+        SlackApi.greeted = self
 
     def heard(self, message):
         SlackApi.acked.append(message["envelope_id"])
@@ -4992,7 +4996,6 @@ class SlackApi(Upgraded):
         if self.headers["Authorization"] != ("Bearer xapp-good" if app else "Bearer xoxb-good"):
             self.reply(200, ok=False, error="invalid_auth")
         elif app:
-            SlackApi.opened += 1
             self.reply(200, ok=True, url=SlackApi.address.replace("http", "ws") + "/link")
         elif self.path == "/auth.test":
             self.reply(200, ok=True, user="nc", user_id="U0", bot_id="B0")
@@ -5040,13 +5043,12 @@ def slack(run, env, root):
     SlackApi.said("Stopped.")
 
     # Slack moves the connection now and then, and what is not acknowledged it sends again.
-    before = SlackApi.opened
-    SlackApi.socket.say(type="disconnect", reason="refresh_requested")
+    before = SlackApi.greeted
+    before.say(type="disconnect", reason="refresh_requested")
     deadline = time.time() + 15
-    while SlackApi.opened == before or SlackApi.socket.close_connection is None:
+    while SlackApi.greeted is before:
         assert time.time() < deadline
         time.sleep(0.05)
-    time.sleep(0.3)
     SlackApi.refused["/chat.postMessage"] = 503, {"ok": False, "error": "service_unavailable"}
     SlackApi.write("after it moved")
     time.sleep(0.5)
@@ -5711,6 +5713,181 @@ def browser_keys(run, env, root):
     assert auth()["api_keys"]["openrouter"] == {"key": "from-page", "account": "default"}, auth()
 
 
+AGENT = """
+import json, os, sys
+
+model, sessions, turns, waiting, vouched = "small", 0, [], None, "stdio" not in sys.argv
+
+def say(**message):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\\n")
+    sys.stdout.flush()
+
+def update(what, **more):
+    say(method="session/update", params={"sessionId": "s%d" % sessions, "update": {"sessionUpdate": what, **more}})
+
+def options():
+    return [{"id": "which", "name": "Model", "category": "model", "type": "select", "currentValue": model,
+             "options": [{"group": "g", "name": "G", "options": [{"value": "small", "name": "Small"}, {"value": "large", "name": "Large One"}]}]}]
+
+note = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "heard"), "a")
+print("a word of its own, which is no message")
+for line in sys.stdin:
+    note.write(line)
+    note.flush()
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params")
+    if method == "initialize":
+        sys.stderr.write("it complains\\n")
+        say(id=m["id"], result={"protocolVersion": 1, "agentCapabilities": {"promptCapabilities": {"image": True}}, "authMethods": [{"id": "a page"}, {"id": "cached_token"}]})
+    elif method == "authenticate":
+        vouched = params["methodId"] == "cached_token"
+        say(id=m["id"], result={})
+    elif method == "session/new":
+        if not vouched or not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "signed-in")):
+            say(id=m["id"], error={"code": -32000, "message": "Authentication required"})
+            continue
+        sessions += 1
+        turns = []
+        say(id=m["id"], result={"sessionId": "s%d" % sessions, "configOptions": options()})
+    elif method == "session/set_config_option":
+        model = params["value"]
+        say(id=m["id"], result={"configOptions": options()})
+    elif method == "session/prompt":
+        text = params["prompt"][0]["text"]
+        turns.append(text)
+        waiting = m["id"]
+        if text.split()[-1] == "die":
+            sys.exit(3)
+        if text.split()[-1] == "linger":
+            update("agent_message_chunk", content={"type": "text", "text": "lingering"})
+            continue
+        update("agent_thought_chunk", content={"type": "text", "text": "let me see"})
+        update("agent_message_chunk", content={"type": "text", "text": "I look."})
+        update("tool_call", toolCallId="t", title="Read notes.txt", kind="read", status="pending")
+        say(id="p1", method="session/request_permission", params={"sessionId": "s%d" % sessions, "toolCall": {"toolCallId": "t"},
+            "options": [{"optionId": "always", "name": "Always", "kind": "allow_always"}, {"optionId": "once", "name": "Yes", "kind": "allow_once"}]})
+    elif method == "session/cancel":
+        say(id=waiting, result={"stopReason": "cancelled"})
+    elif m.get("id") == "p1":
+        assert m["result"] == {"outcome": {"outcome": "selected", "optionId": "once"}}, m
+        say(id=7, method="fs/read_text_file", params={})
+    elif m.get("id") == 7:
+        assert m["error"]["code"] == -32601, m
+        update("agent_message_chunk", content={"type": "text", "text": "turn %d on %s in %s" % (len(turns), model, os.path.basename(os.getcwd()))})
+        say(id=waiting, result={"stopReason": "end_turn", "usage": {"inputTokens": 9, "outputTokens": 4}})
+"""
+
+
+def agents(run, env, root):
+    """The vendors whose own program does the turn: found on the path, signed in on the terminal, and told only what is new."""
+    tools, work = posixpath.join(root, "tools"), posixpath.join(root, "work")
+    os.makedirs(tools)
+    os.makedirs(work)
+    script = posixpath.join(tools, "agent.py")
+    with open(script, "w") as f:
+        f.write(AGENT)
+
+    def tool(name, *words):
+        path = posixpath.join(tools, name + (".cmd" if WINDOWS else ""))
+        with open(path, "w") as f:
+            line = subprocess.list2cmdline([sys.executable, *words])
+            f.write(f"@{line} %*\n" if WINDOWS else f'#!/bin/sh\nexec {line} "$@"\n')
+        os.chmod(path, 0o755)
+
+    def heard():
+        with open(posixpath.join(tools, "heard")) as f:
+            return [json.loads(line) for line in f]
+
+    # Only the fake ones are to be found, whatever this machine has.
+    env = dict(env, PATH=tools + os.pathsep + env["PATH"])
+    said = subprocess.run([BINARY, "login", "junie"], env=env, cwd=work, text=True, capture_output=True, timeout=60)
+    assert said.returncode == 1 and "`junie`, which is not on this machine: https://" in said.stderr, said
+    tool("copilot", script)
+    asks = dict(env, NODECODE_PROVIDER="copilot", NODECODE_MODEL="default")
+
+    def one(prompt, **more):
+        # One that still ends would answer with the settings it was started with.
+        ended(root)
+        return subprocess.run([BINARY], input=prompt, env=dict(asks, **more), cwd=work, text=True, capture_output=True, timeout=60)
+
+    said = one("hello")
+    assert "copilot is not signed in; `nodecode-odin login copilot` does that" in said.stderr, said
+    signed_in = posixpath.join(tools, "signed-in")
+    open(signed_in, "w").close()
+    # Any other program that speaks the protocol, by the config.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"providers": {', '"providers": {"mine": {"sdk": "acp", "command": ' + json.dumps([sys.executable, script]) + "}, "))
+    said = one("hello", NODECODE_PROVIDER="mine")
+    assert "turn 1 on small in work" in said.stdout, said
+    said = one("hello", NODECODE_PROVIDER="mine", NODECODE_MODEL="huge")
+    assert "mine has no model huge; it has small, large" in said.stderr, said
+    # One that has to be told to take the sign-in it has.
+    tool("grok", script)
+    said = one("hello", NODECODE_PROVIDER="grok")
+    assert "turn 1 on small in work" in said.stdout, said
+    # What decides over calls is not asked by it, so it does not run.
+    shutil.copytree(posixpath.join(HERE, "../cells/guard"), posixpath.join(root, ".nodecode/odin/cells/guard"))
+    turned = run("cells", "guard", "on")
+    assert "guard is on" in turned.stdout, turned
+    said = one("hello", NODECODE_PROVIDER="mine")
+    assert "runs its own without asking it" in said.stderr and "turn 1" not in said.stdout, said
+    run("cells", "guard", "off")
+    os.remove(signed_in)
+
+    signs = posixpath.join(tools, "signs.py")
+    with open(signs, "w") as f:
+        f.write(f"""import os, sys
+if sys.argv[1:] == ["login"]:
+    open({signed_in!r}, "w")
+    print("a page of its own")
+else:
+    os.execv(sys.executable, [sys.executable, {script!r}]) if os.name != "nt" else sys.exit(__import__("subprocess").call([sys.executable, {script!r}]))
+""")
+    tool("copilot", signs)
+
+    term = Screen(env, work)
+    term.until("▌ ")
+    term.keys("/login\r")
+    shown = term.until(re.compile(r"GitHub Copilot CLI +its own program, copilot").search)
+    assert "Junie" not in shown and "Cursor" not in shown, shown
+    term.keys("junie")
+    term.until("1 found")
+    term.keys("\r")
+    term.until("which is not on this machine")
+    term.keys("/login\r")
+    term.until("GitHub Copilot CLI")
+    term.keys("copilot cli\r")
+    term.until("signed in")
+    term.keys("/models\r")
+    shown = term.until("Large One")
+    term.keys("large one\r")
+    term.until("copilot/large")
+    term.keys("first thing\r")
+    shown = term.until("turn 1 on large in work")
+    assert "I look." in shown and "1 step" in shown, shown
+    term.keys("second thing\r")
+    term.until("turn 2 on large in work")
+    prompts = [m["params"]["prompt"] for m in heard() if m.get("method") == "session/prompt"]
+    assert prompts[-1][0]["text"].endswith("second thing") and "first thing" not in prompts[-1][0]["text"], prompts
+    # Stopped, it goes on in the same session.
+    term.keys("linger\r")
+    term.until("lingering")
+    term.keys(ESC)
+    term.until("[stopped here]")
+    term.keys("third thing\r")
+    term.until("turn 4 on large in work")
+    # One that is gone is begun anew, and told what was said.
+    term.keys("die\r")
+    term.until("ended in the middle of its work")
+    term.keys("fourth thing\r")
+    term.until("turn 1 on large in work")
+    told = [m["params"]["prompt"] for m in heard() if m.get("method") == "session/prompt"][-1][0]["text"]
+    assert "This conversation began without you" in told and "first thing" in told and told.endswith("fourth thing"), told
+
+
 class Ways(http.server.BaseHTTPRequestHandler):
     """The services that know who asks in a way of their own: each checks that, and answers in its protocol."""
 
@@ -5754,6 +5931,10 @@ class Ways(http.server.BaseHTTPRequestHandler):
         self.answer(body, "application/vnd.amazon.eventstream")
 
     def do_GET(self):
+        if self.path.startswith("/ai/"):
+            assert self.path == "/ai/v2/lm/deployments?scenarioId=orchestration&status=RUNNING" and self.headers["AI-Resource-Group"] == "mine", (self.path, self.headers)
+            at = f"http://127.0.0.1:{self.server.server_port}/deployed/d1"
+            return self.answer(json.dumps({"count": 1, "resources": [{"id": "d1", "deploymentUrl": at}]}).encode())
         assert self.path == "/listed/models" and self.headers["Authorization"] == "Bearer lk", self.path
         self.answer(json.dumps({"data": [{"id": "runs", "context_length": 4096}, {"id": "draws", "type": "image"}]}).encode())
 
@@ -5764,6 +5945,10 @@ class Ways(http.server.BaseHTTPRequestHandler):
             Ways.traded.append("google")
             assert form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["r/1"], form
             return self.answer(b'{"access_token":"gt","expires_in":3600}')
+        if self.path == "/sap/oauth/token":
+            Ways.traded.append("sap")
+            assert raw == b"grant_type=client_credentials" and self.headers["Authorization"] == "Basic " + base64.b64encode(b"sb-1!b|a:se=c/r").decode(), (raw, self.headers)
+            return self.answer(b'{"access_token":"st","expires_in":3600}')
         if self.path == "/api/v4/ai/third_party_agents/direct_access":
             Ways.traded.append("gitlab")
             if self.headers["Authorization"] != "Bearer glpat":
@@ -5777,6 +5962,16 @@ class Ways(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         Ways.asked.append(body)
+        if self.path == "/deployed/d1/v2/completion":
+            assert self.headers["Authorization"] == "Bearer st" and self.headers["AI-Resource-Group"] == "mine", self.headers
+            asked = body["config"]["modules"]["prompt_templating"]["prompt"]
+            if asked["template"][0]["role"] == "tool":
+                assert asked["template"] == [{"role": "tool", "tool_call_id": "c1", "content": "{{?said}}"}], asked["template"]
+                delta, ending = {"content": "sap heard " + body["placeholder_values"]["said"].strip()}, "stop"
+            else:
+                delta, ending = {"content": "", "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "eval", "arguments": '{"run": "nc.print(6 * 7)"}'}}]}, "tool_calls"
+            chunk = lambda delta, ending: {"request_id": "r", "final_result": {"id": "", "choices": [{"index": 0, "delta": delta, "finish_reason": ending}]}}
+            return self.stream(chunk({"role": "", "content": ""}, ""), chunk(delta, ending))
         if self.path == "/model/x/converse-stream":
             assert self.signed(raw), self.headers["Authorization"]
             last = body["messages"][-1]["content"]
@@ -5811,6 +6006,7 @@ def ways(run, env, root):
     row = {"tool_call": True, "reasoning": True, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}]}
     catalog |= {"amazon-bedrock": {"npm": "@ai-sdk/amazon-bedrock", "models": {"anthropic.claude-x": row}},
                 "google-vertex-anthropic": {"npm": "@ai-sdk/google-vertex/anthropic", "models": {"claude-x": row}},
+                "sap-ai-core": {"npm": "@jerome-benoit/sap-ai-provider", "env": ["AICORE_SERVICE_KEY"], "models": {"gpt-x": row}},
                 "gitlab": {"npm": "gitlab-ai-provider", "env": ["GITLAB_TOKEN"], "models": {"duo-chat-opus-4-6": {**row, "name": "Claude Opus 4.6"}}}}
     with open(path, "w") as f:
         json.dump(catalog, f)
@@ -5840,8 +6036,42 @@ def ways(run, env, root):
     assert "/lab heard it" in said.stdout and Ways.asked[-1]["model"] == "claude-opus-4-6", said
     said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="bad", GITLAB_INSTANCE_URL=at)
     assert "answered HTTP 401" in said.stderr and "/lab" not in said.stdout, said
+    # SAP's service key says where to sign in, and which address to ask for the one that serves.
+    with open(posixpath.join(root, "key.json"), "w") as f:
+        json.dump({"clientid": "sb-1!b|a", "clientsecret": "se=c/r", "url": at + "/sap", "serviceurls": {"AI_API_URL": at + "/ai"}}, f, indent=1)
+    said = subprocess.run([BINARY], input="what does {{?this}} mean", cwd=root, text=True, capture_output=True, timeout=60,
+                          env=dict(env, NODECODE_PROVIDER="sap-ai-core", NODECODE_MODEL="gpt-x", NODECODE_REASONING_EFFORT="high", AICORE_SERVICE_KEY=posixpath.join(root, "key.json"), AICORE_RESOURCE_GROUP="mine"))
+    assert "sap heard 42" in said.stdout, said
+    first = Ways.asked[-2]
+    assert first["placeholder_values"]["said"].endswith("what does {{?this}} mean") and first["config"]["stream"] == {"enabled": True}, first
+    asked = first["config"]["modules"]["prompt_templating"]
+    assert asked["model"] == {"name": "gpt-x", "params": {"stream_options": {"include_usage": True}, "reasoning_effort": "high"}}, asked["model"]
+    assert asked["prompt"]["tools"][0]["function"]["name"] == "eval" and first["messages_history"][0]["role"] == "system", asked
+
+    # What only the vendors' own tools can sign in with, they are asked for.
+    tools = posixpath.join(root, "tools")
+    os.mkdir(tools)
+    process = json.dumps({"Version": 1, "AccessKeyId": "ID", "SecretAccessKey": "SECRET", "SessionToken": "T/=", "Expiration": "2099-01-01T00:00:00Z"})
+    for name, says in {"aws": process, "gcloud": "gt"}.items():
+        with open(posixpath.join(tools, name + (".cmd" if WINDOWS else "")), "w") as f:
+            f.write(f"@echo {says}\n" if WINDOWS else f"#!/bin/sh\necho '{says}'\n")
+        os.chmod(posixpath.join(tools, name + (".cmd" if WINDOWS else "")), 0o755)
+    with open(posixpath.join(root, "config"), "w") as f:
+        f.write("[default]\nregion = eu-west-1\n[profile sso]\nsso_session = mine\nregion = eu-west-1\n")
+    with open(posixpath.join(root, "other.json"), "w") as f:
+        json.dump({"type": "external_account"}, f)
+    signed_in = dict(AWS_REGION="eu-west-1", AWS_ACCESS_KEY_ID="", AWS_SHARED_CREDENTIALS_FILE=posixpath.join(root, "none"), AWS_CONFIG_FILE=posixpath.join(root, "config"))
+    beside = dict(PATH=tools + os.pathsep + env["PATH"])
+    said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_PROFILE="sso", **signed_in, **beside)
+    assert "bedrock heard 42" in said.stdout, said
+    said = asks("google-vertex-anthropic", "claude-x", "/vertex", GOOGLE_APPLICATION_CREDENTIALS=posixpath.join(root, "other.json"), **beside)
+    assert "/vertex heard it" in said.stdout, said
+    if not shutil.which("aws"):
+        said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_PROFILE="sso", **signed_in)
+        assert "aws has to be there, and signed in" in said.stderr, said
+
     # It is not asked again what it will refuse again.
-    assert Ways.traded == ["google", "gitlab", "gitlab"], Ways.traded
+    assert Ways.traded == ["google", "gitlab", "gitlab", "sap"], Ways.traded
 
     # The key is all it takes to have the models of one that models.dev has none of.
     config = posixpath.join(root, ".nodecode/config.jsonc")
@@ -5900,11 +6130,11 @@ def accounts(run, env, root):
     shown = term.until("your account, in a browser")
     # Those there is a key for, and those most know; the rest when asked for.
     assert "Groq" in shown and "Seller" not in shown and "Acme" not in shown, shown
-    assert re.search(r"Tokens .*\$TOK_SECRET", shown), shown
+    assert re.search(r"Ready\n(.*\n)*.*Tokens +key from \$TOK_SECRET.*\n(.*\n)*.*Add one\n(.*\n)*.*Groq", shown), shown
     term.keys("odd")
     term.until("Nothing matches")
     term.keys("\x15", "acme")
-    term.until("Acme Models  acme · 1 model")
+    term.until(re.compile(r"Acme Models .*1 model").search)
     term.keys("\r")
     term.until("Add a key · Acme Models")
     term.until("Type ACME_REGION")
@@ -5962,7 +6192,7 @@ def accounts(run, env, root):
     term.keys("\r")
     term.until("Accounts · Acme Models")
     term.keys("\x1b[B")
-    term.until(re.compile(r"▌ +default").search)
+    term.until(re.compile(r"› +default").search)
     term.keys("\r")
     term.until("default from the next turn on")
     term.keys(ESC)
@@ -6008,9 +6238,9 @@ def context_looked_into(run, env, root):
 
     click("% of ", last=True)
     shown = term.until("standing prompt")
-    assert "never filled" in shown and not re.search(r"standing prompt +0 ", shown) and "▌ ■ standing prompt" in shown, shown
+    assert "never filled" in shown and not re.search(r"standing prompt +0 ", shown) and "› ■ standing prompt" in shown, shown
     term.keys("\x1b[A")
-    term.until("▌ ▤ history")
+    term.until("› ▤ history")
     click("▤ history")
     shown = term.until("a result to find")
     assert "Context · history · 6" in shown and "the first prompt" in shown, shown
@@ -6023,7 +6253,7 @@ def context_looked_into(run, env, root):
     term.keys(ESC)
     term.until("Context · history · 6")
     term.keys(ESC)
-    term.until("▌ ▤ history")
+    term.until("› ▤ history")
     term.keys("\x1b[A", "\r")
     term.until("Context · tools · 1")
     term.keys("\r")
@@ -6033,7 +6263,7 @@ def context_looked_into(run, env, root):
     term.keys(ESC)
     term.until("Context · tools · 1")
     term.keys(ESC)
-    term.until("▌ ▣ tools")
+    term.until("› ▣ tools")
     term.keys("\x1b[A", "\r")
     term.until("Context · prompt · ")
     term.until("instructions")
@@ -6095,7 +6325,7 @@ def questions(run, env, root):
     term.until("a question waits")
     term.until("? 1 needs you")
     term.keys("\x13")
-    term.until(re.compile(r"▌ \? .* needs you").search)
+    term.until(re.compile(r"› \? .* needs you").search)
     term.until("You asked")
     term.keys(ESC)
     term.gone("You asked")
@@ -6178,8 +6408,27 @@ def profiles(run, env, root):
     term.keys("/profile switch gone\r")
     term.until("there is no profile gone")
     term.keys("/profile\r")
-    term.until("● default")
-    term.until("profiles/work")
+    term.until(re.compile(r"● default .*starts by default · in use").search)
+    term.until(re.compile(r"work +fake/m .*(just now|ago)").search)
+    # Another is made, has a launch run it, and is deleted at the second press.
+    term.keys("side", "\r")
+    term.until("Like this one")
+    term.keys(DOWN, "\r")
+    term.until("side is there")
+    side = posixpath.join(base, "profiles/side")
+    assert not os.path.exists(posixpath.join(side, "config.jsonc")) and os.path.exists(side)
+    term.keys("\t")
+    term.until(re.compile(r"side .*starts by default · never used").search)
+    assert runs_in() == "side"
+    term.keys("\x18")
+    term.until("Press Ctrl+X again to delete side")
+    assert os.path.exists(side)
+    term.keys("\x18")
+    term.until("deleted side")
+    assert not os.path.exists(side) and runs_in() == "default"
+    # Not the one it runs in.
+    term.keys("\x1b[H", "\x18")
+    term.until("the default profile is")
     term.keys(ESC)
     term.gone("Search profiles")
     term.keys("/profile switch work\r")
@@ -7189,7 +7438,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

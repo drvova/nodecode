@@ -1,5 +1,6 @@
 package tui
 
+import "../engine"
 import "../wire"
 import "core:fmt"
 import "core:slice"
@@ -49,6 +50,17 @@ count :: proc(work: ^Work, row: ^Row) {
 	for step in row.steps {
 		work.did[step.kind] += 1
 	}
+}
+
+// told_steps is how many calls another program made, which are told only among
+// its thoughts.
+@(private)
+told_steps :: proc(thought: string) -> (count: int) {
+	rest := thought
+	for line in strings.split_lines_iterator(&rest) {
+		count += int(strings.has_prefix(line, engine.STEP))
+	}
+	return
 }
 
 @(private)

@@ -20,6 +20,8 @@ Login :: struct {
 	from:       string,
 	// The names of the saved ones, the one in use first. With a from none is.
 	accounts:   []string,
+	// What each filled the blanks of the address with.
+	places:     []string,
 	// Whether the first of them is in use.
 	in_use:     bool,
 	// What its address needs beside the key.
@@ -30,6 +32,12 @@ Login :: struct {
 	key:        string,
 	// Whether it makes one for whoever signs in on its page.
 	browser:    bool,
+	// The program that has the sign-in, and takes no key from here. "" when keys do.
+	program:    string,
+	// Whether that program is on this machine.
+	there:      bool,
+	// What is to be known of that program: how to get it, or what its vendor asks.
+	mind:       string,
 }
 
 // Page is how a provider's own page hands a key to this program.
@@ -75,7 +83,14 @@ logins :: proc(home: Home, only := "") -> []Login {
 			continue
 		}
 		entry, sold_by := wire.at(home.config, "providers", id), vendor(c, id)
-		if _, problem := dialect_of(id, entry, nil, sold_by); problem != "" {
+		dialect, problem := dialect_of(id, entry, nil, sold_by)
+		if problem != "" {
+			continue
+		}
+		if dialect == .Acp {
+			if a := agent_named(id); a != nil {
+				append(&found, agent_login(a^))
+			}
 			continue
 		}
 		l := Login{id = strings.clone(id), name = strings.clone(id), browser = browser_page(id) != .None}
@@ -96,12 +111,37 @@ logins :: proc(home: Home, only := "") -> []Login {
 		}
 		l.models = max(l.models, len(wire.array(entry, "models")))
 		l.accounts, l.in_use = accounts_of(home, id)
+		l.places = make([]string, len(l.accounts))
+		for name, i in l.accounts {
+			kept := wire.at(home.auth, "api_keys", id) if i == 0 && l.in_use else wire.at(home.auth, "other_keys", id, name)
+			filled := make([dynamic]string, context.temp_allocator)
+			for blank in l.blanks {
+				if value := wire.str(kept, "vars", blank); value != "" {
+					append(&filled, value)
+				}
+			}
+			l.places[i] = strings.join(filled[:], " · ")
+		}
 		l.from = source_of(c, home, id)
 		l.in_use &= l.from == ""
 		append(&found, l)
 	}
 	slice.sort_by(found[:], proc(a, b: Login) -> bool {return a.id < b.id})
 	return found[:]
+}
+
+@(private)
+agent_login :: proc(a: Agent) -> (l: Login) {
+	l.id, l.name, l.page, l.program = strings.clone(a.id), strings.clone(a.name), strings.clone(a.page), strings.clone(a.signs[0])
+	l.mind = strings.clone(a.mind)
+	l.there = is_there(a)
+	switch {
+	case !l.there:
+		l.mind = strings.clone(how_to_get(a))
+	case is_met(a):
+		l.from = fmt.aprintf("its own program, %s", a.signs[0])
+	}
+	return
 }
 
 @(private)
@@ -288,7 +328,7 @@ refused_key :: proc(h: Home, id, key: string, blanks: []Blank) -> (why: string) 
 	case .Aws:
 		// Its lists are another service's.
 		return ""
-	case .Vertex, .Watsonx, .Gitlab:
+	case .Vertex, .Watsonx, .Gitlab, .Sap:
 		headers := make([dynamic]http.Header, context.temp_allocator)
 		_, refusal := authorize(p, p.endpoint, "", &headers)
 		return refusal.why if refusal.status >= 400 && refusal.status < 500 else ""

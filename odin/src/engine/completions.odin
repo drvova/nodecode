@@ -40,7 +40,7 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message, 
 	// A host in thinking mode wants reasoning_content on every assistant message
 	// once one had it. Mistral's schema has no such field and refuses it.
 	reasoned := false
-	if !strings.contains(p.endpoint, "mistral.ai/") && !strings.contains(p.endpoint, "/publishers/mistralai/") {
+	if p.way != .Sap && !strings.contains(p.endpoint, "mistral.ai/") && !strings.contains(p.endpoint, "/publishers/mistralai/") {
 		for m in messages {
 			reasoned |= len(m.thinking) > 0
 		}

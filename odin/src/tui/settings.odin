@@ -784,7 +784,6 @@ draw_settings :: proc(app: ^App) {
 	if !searching {
 		rail := 20 if b.width >= 80 else 13
 		draw_rail(app, b.x, y, rows, rail)
-		draw_split(app, b.x + rail + 1, y - 1, y + rows)
 		x = b.x + rail + 3
 	}
 	draw_page(app, x, y, end, rows)

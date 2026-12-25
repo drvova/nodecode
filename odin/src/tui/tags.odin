@@ -144,7 +144,7 @@ words_at :: proc(s: ^Screen, from, to, y: int) -> int {
 	}
 	for x in max(from, 0) ..< min(to, s.width) {
 		cell := &s.cells[y * s.width + x]
-		if !blank(cell) && string(cell.glyph[:cell.len]) != "▌" {
+		if glyph := string(cell.glyph[:cell.len]); !blank(cell) && glyph != EDGE && glyph != CHOSEN {
 			return x
 		}
 	}

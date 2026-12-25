@@ -50,10 +50,13 @@ LANES := [Dialect]Lane {
 	.Xai = {
 		name = "xai-grpc", path = "/xai_api.Chat/GetCompletionChunk", endpoint = "https://api.x.ai/xai_api.Chat/GetCompletionChunk",
 	},
+	.Acp = {
+		name = ACP, npm = {ACP},
+	},
 }
 
 @(private)
-SDKS :: "openai-completions, openai-responses, anthropic, google, bedrock-converse or xai-grpc"
+SDKS :: "openai-completions, openai-responses, anthropic, google, bedrock-converse, xai-grpc or acp"
 
 @(private)
 lane_named :: proc(name: string) -> (d: Dialect, ok: bool) {
@@ -70,7 +73,7 @@ lane_named :: proc(name: string) -> (d: Dialect, ok: bool) {
 // environment says of the address, the key and the window is the other's.
 // Its texts live as long as the home's do.
 provider :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: Provider, problem: string) {
-	if p, problem = described(home, id, model, stand_in); problem == "" {
+	if p, problem = described(home, id, model, stand_in); problem == "" && p.dialect != .Acp {
 		p.key, problem = credential(home, p, stand_in)
 	}
 	return
@@ -158,6 +161,17 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 		if its != nil && its.window > 0 {
 			p.window = its.window
 		}
+	}
+	if p.dialect == .Acp {
+		// Its window, its limits and its loop are its own.
+		if p.command = command_of(p.id, entry); len(p.command) == 0 {
+			return {}, fmt.aprintf(`providers.%s names no command: set providers.%s.command to the words that start it, such as ["my-agent", "acp"]`, p.id, p.id)
+		}
+		p.window, p.output, p.watch = 0, 0, .Off
+		if effort := first_set(env("NODECODE_REASONING_EFFORT"), wire.str(home.config, "general", "default_model", "effort")); effort != "auto" {
+			p.effort = effort
+		}
+		return p, ""
 	}
 	// What the person wrote of the model stands ahead of what the catalog says.
 	if tokens := wire.integer(pinned, "context_window"); tokens > 0 {
@@ -533,7 +547,7 @@ offers :: proc(home: Home) -> []Offer {
 	}
 	for id, entry in wire.object(home.config, "providers") {
 		// One with an address of its own may need no key.
-		if wire.str(entry, "api_key") != "" || wire.str(entry, "base_url") != "" || env(key_name(id)) != "" {
+		if wire.str(entry, "sdk") == ACP || wire.str(entry, "api_key") != "" || wire.str(entry, "base_url") != "" || env(key_name(id)) != "" {
 			add(&ids, id)
 		}
 	}
@@ -554,7 +568,7 @@ offers :: proc(home: Home) -> []Offer {
 				add(&ids, v.id)
 			}
 		}
-		if key, _ := lying_about(home, &v); key != "" {
+		if key, _ := lying_about(home, &v); key != "" || (v.npm == ACP && agent_offers(home, v.id)) {
 			add(&ids, v.id)
 		}
 	}
@@ -577,6 +591,9 @@ offers :: proc(home: Home) -> []Offer {
 			}
 		}
 		if sold_by == nil {
+			if len(listed) == 0 && wire.str(entry, "sdk") == ACP {
+				append(&found, Offer{provider = strings.clone(id), model = strings.clone(AGENT_MODEL), name = strings.clone(AGENT_MODEL)})
+			}
 			continue
 		}
 		next: for m in sold_by.models {

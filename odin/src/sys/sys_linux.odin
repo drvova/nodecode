@@ -328,3 +328,20 @@ NO_READER :: ", or neither wl-paste nor xclip to read it"
 link :: proc(at, to: string) -> bool {
 	return os.symlink(at, to) == nil
 }
+
+// has_program says whether a program can be run by its name.
+has_program :: proc(name: string) -> bool {
+	runs :: proc(path: string) -> bool {
+		return os.is_file(path) && posix.access(strings.clone_to_cstring(path, context.temp_allocator), {.X_OK}) == .OK
+	}
+	if strings.contains_rune(name, '/') {
+		return runs(name)
+	}
+	folders := os.get_env("PATH", context.temp_allocator)
+	for folder in strings.split_iterator(&folders, ":") {
+		if runs(strings.join({folder if folder != "" else ".", name}, "/", context.temp_allocator)) {
+			return true
+		}
+	}
+	return false
+}

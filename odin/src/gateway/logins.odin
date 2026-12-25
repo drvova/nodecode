@@ -54,7 +54,11 @@ logins_answer :: proc(h: home.Home, only, text: string) -> Answer {
 		wire.raw_member(&b, "browser", "true" if l.browser else "false")
 		wire.raw_member(&b, "in_use", "true" if l.in_use else "false")
 		wire.str_member(&b, "key", l.key)
+		wire.str_member(&b, "program", l.program)
+		wire.str_member(&b, "mind", l.mind)
+		wire.raw_member(&b, "there", "true" if l.there else "false")
 		list(&b, "accounts", l.accounts)
+		list(&b, "places", l.places)
 		list(&b, "blanks", l.blanks)
 		strings.write_byte(&b, '}')
 	}
@@ -76,6 +80,9 @@ change_login :: proc(g: ^Gateway, kind: string, command: wire.Value) -> Answer {
 		return rejected("unknown_provider", fmt.tprintf("there is no provider %q that a key can be saved for", id))
 	}
 	it := known[0]
+	if it.program != "" {
+		return rejected("not_done", fmt.tprintf("%s signs in through its own program, %s: nodecode-odin login %s", it.name, it.program, id))
+	}
 	said: string
 	switch kind {
 	case "save_login":

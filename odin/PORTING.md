@@ -304,7 +304,8 @@ generations. Other terminals were studied for ideas, none for its looks.
   do not overwhelm. The others come with the first letters typed, or with a word of what
   they do; found that way, Enter puts one in the prompt and does not run it. Models and
   themes come into the menu with the words too. `/help` has everything.
-- `▌` stands before what the person says, typed or sent. Code stands along a rail
+- `▌` stands before what the person says, typed or sent, and `›` before the row of a
+  list that is stood on. The one other upright bar is the thumb of what scrolls. Code stands along a rail
   that names its language.
 - One accent, for what is alive or can be acted on; the rest is shades of one ink.
 - What the model does stands along a thin rail (`│`), whose colour says how it goes: a
@@ -432,7 +433,8 @@ over, and every provider that can be reached with a key (see below). Before
 anything is typed there are only those with a key and those most know. A key is asked
 for with what the provider's address needs beside it, shown as stars, and saved unless
 the provider answers 401 to it: other refusals say nothing certain. A provider can have
-several accounts, each by a name. `auth.json` has the one in use under `api_keys.ID`,
+several accounts, each by a name, and the list has those with a key under a heading of their
+own. `auth.json` has the one in use under `api_keys.ID`,
 where the Lisp build reads it, and the others under `other_keys.ID.NAME`; a switch
 counts from each session's next turn, and Ctrl+X, twice, forgets one. Profiles share
 that file, and so the accounts. No key comes out of the gateway again, only names
@@ -440,9 +442,29 @@ that file, and so the accounts. No key comes out of the gateway again, only name
 variables the catalog names, `HF_TOKEN` for `huggingface`, unless the config gives the
 provider an address of its own. `openrouter` and `kilo` also make a key for whoever
 signs in on their page: Enter on the empty line, or `nodecode-odin login NAME`
-(`src/app/browser.odin`). Neither needs a program to be registered. The sign-ins that
-do, of Copilot, Codex, Grok and others, are not there: a program without a
-registration of its own would have to call itself another one.
+(`src/app/browser.odin`). Neither needs a program to be registered.
+
+**A vendor's own program.** Copilot, Codex, Cursor, Gemini CLI, Grok and others
+(`AGENTS`, `src/home/agents.odin`) keep their plans to their own program. A sign-in made
+here would have to call itself that program, and some vendors close accounts for it. So the
+program itself is started, in the session's folder and on the sign-in it has, and does the
+turn over the [Agent Client Protocol](https://agentclientprotocol.com)
+(`src/engine/agent.odin`). It has to be installed; `/login` says how, and has it sign in on
+the terminal. `"providers": {"NAME": {"sdk": "acp", "command": ["…"]}}` adds any other
+that speaks the protocol. What is different then:
+
+- The loop, the tools and the context are the program's. Its text and thoughts are told
+  as they come, and its calls as steps, but it has no `eval` and no cells. While a cell
+  decides over calls (`hook_tool`), such a turn is refused, for the program would not ask it.
+- What it asks permission for is allowed once, as code of the agent's own is run here.
+- It gets what is new since its last turn, or the whole conversation as text
+  when that changed or the program was started anew. Three are kept waiting at most.
+- Titles and `/btw` are not asked of it.
+- Its models are those it lists after its sign-in, and `default` is what it is set to.
+- Anthropic does not permit a Claude plan's sign-in through another program; `/login` says so.
+
+Each of the nineteen was started and answered the protocol's greeting. None was asked
+anything with an account.
 
 **Ways to a provider.** A model's own protocol and address in the catalog come before
 its provider's: many sellers have Claude behind one path and the rest behind another.
@@ -456,13 +478,21 @@ the blanks in them, and how a call is allowed (`Way`, done in `src/home/pass.odi
 | `Aws` | a Bedrock key, or a signature (SigV4) made with a key pair from the environment or a profile of `~/.aws/credentials` |
 | `Vertex` | a Google token, traded for a service account's file or what `gcloud auth application-default login` left; or a key |
 | `Watsonx`, `Gitlab` | a token traded for the key, kept until it runs out |
+| `Sap` | a token traded for a service key's file, which also says the address |
 
 Bedrock's models are asked over Converse, whose events come in binary frames
-(`src/engine/converse.odin`). Providers the catalog does not have tell their models
-themselves (`src/home/listing.odin`), once a day. Not read: AWS single sign-on, roles
-and machine credentials, and Google's external accounts. No call to Bedrock, Vertex,
-Azure, watsonx or GitLab was made with a real account; signatures are checked against
+(`src/engine/converse.odin`). SAP AI Core's are asked through its orchestration service
+(`src/engine/sap.odin`), whose deployment is looked up in the resource group
+`AICORE_RESOURCE_GROUP` names, or `default`. Providers the catalog does not have tell their models
+themselves (`src/home/listing.odin`), once a day. Not read: the credentials of an
+AWS machine itself. No call to Bedrock, Vertex,
+Azure, watsonx, GitLab or SAP AI Core was made with a real account; signatures are checked against
 the vendors' own tools, and the rest against their documents.
+
+What this does not know how to sign in with, the vendor's tool does: a profile of the AWS
+CLI that signs in on a page, takes a role or runs a program is asked for with `aws configure
+export-credentials` (`profile:NAME` as the key names one), and a Google file of any other kind
+with `gcloud auth application-default print-access-token`. The tool has to be there.
 
 **What carries a call.** Most go over HTTP/1.1 with server-sent events. Two others are
 asked for in `config.jsonc`, each by a provider's entry:
@@ -544,7 +574,10 @@ active profile moves nothing that runs.
 `src/profiles` has one table of what a home holds and what happens to each part
 when a profile is made or exported. A new one gets a copy of the settings and of
 the hub's cells, and links to the memories and keys of the one it is made from.
-`profile` runs in the launcher, with no organism. Both builds use the same homes,
+`profile` runs in the launcher, with no organism. `/profile` in the full screen lists
+each with its model, when it was used and which one starts by default (Tab), makes one
+with the settings of this one, an empty one or a full copy, and deletes one at the second
+Ctrl+X, unless something runs in it. Both builds use the same homes,
 so `delete` looks for a process or a service of either.
 
 ## The background service
@@ -807,9 +840,8 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **`/tree` lists the start too**, and `/models` is one list with a heading for each
   provider: it has no tabs for the other roles, whose model `/settings` picks, and adds no
   provider or key.
-- **`/evict` offers no turn to pick, `/gateway` sets up no channel and `/profile`
-  makes no profile** from their dialogs. `/settings` and
-  `nodecode-odin profile create` do the last two.
+- **`/evict` offers no turn to pick and `/gateway` sets up no channel** from their
+  dialogs. `/settings` does the last.
 - **The web page is the conversation and what goes with it**: sessions, the
   composer with pictures and commands, the model, questions, cells and remote
   access. It has no pages for settings, channels, schedules, MCP servers or

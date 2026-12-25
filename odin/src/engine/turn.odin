@@ -205,7 +205,10 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			}
 		}
 		answer: Attempt
-		{
+		if p.dialect == .Acp {
+			answer = by_agent(s, p^, observer)
+			problem = answer.detail
+		} else {
 			request := window(s, p^)
 			defer delete(request)
 			waits := route.at < len(s.failover.chain) && (route.at > 0 || .Slow_Start in s.failover.on)
@@ -260,6 +263,9 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		}
 		if answer.finish == .Refused {
 			return .Failed, "the model refused this request"
+		}
+		if p.dialect == .Acp && http.is_stopped(s.cancel) {
+			return .Cancelled, ""
 		}
 		if len(answer.message.calls) == 0 {
 			if answer.finish == .Length {

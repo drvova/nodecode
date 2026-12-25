@@ -474,7 +474,6 @@ draw_review :: proc(app: ^App) {
 	RAIL_FILES :: 30
 	if v.of == .Changes && s.width >= WIDE {
 		draw_review_files(app, x, y, RAIL_FILES, bottom - y)
-		draw_split(app, x + RAIL_FILES + 1, y - 1, bottom)
 		x += RAIL_FILES + 3
 	}
 	rows := max(bottom - y, 1)
@@ -637,9 +636,7 @@ draw_review_lines :: proc(app: ^App, edge, y, wide, rows: int) {
 			row += 1
 		}
 		if n == v.chosen {
-			for i in from ..< row {
-				put(s, edge, y + i, CHOSEN if i == from else "┃", {fg = p[.Accent].fg})
-			}
+			put(s, edge, y + from, CHOSEN, {fg = p[.Accent].fg})
 		}
 		if can_comment(v.lines[n].kind) {
 			append(&app.view.regions, Region{edge, y + from, width + 2, row - from, .Dialog_Row, n, {}})

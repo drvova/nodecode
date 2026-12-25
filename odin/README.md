@@ -148,6 +148,10 @@ chooses one. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 
+The plans of GitHub Copilot, Codex, Cursor, Gemini CLI and fifteen others work through the
+vendor's own program: install it, pick it in `/login`, and it does the turns on the
+sign-in it has. It brings its own tools, so nodecode's cells are not part of such a turn.
+
 Two providers can be reached in a second way, which `config.jsonc` asks for: OpenAI over
 a WebSocket that stays open, so that each step of a long task sends only what is new, and
 xAI over gRPC.
@@ -179,7 +183,8 @@ of the session, which `/sessions` lists.
 
 A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by
-default and `profile help` lists the rest. The Lisp build sees the same ones.
+default and `profile help` lists the rest. In a session `/profile` lists them, goes on in
+another, and makes and deletes them. The Lisp build sees the same ones.
 
 `web` opens a page with the same sessions in a browser on this machine. Whoever
 has its link can do what you can, so keep it to yourself; `web off` voids it.

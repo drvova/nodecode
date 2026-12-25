@@ -2,8 +2,6 @@ package tui
 
 import "../client"
 import "../gateway"
-import "../home"
-import "../profiles"
 import "../sys"
 import "../wire"
 import "core:fmt"
@@ -34,6 +32,7 @@ Dialog_Kind :: enum {
 	Evict,
 	Gateway,
 	Profiles,
+	New_Profile,
 	Rename,
 	// What fills the model's window: its parts, and what one of them holds.
 	Context,
@@ -85,6 +84,8 @@ Item :: struct {
 	used:                string,
 	// Something is being written in it.
 	draft:               bool,
+	// Login: its program is on this machine.
+	there:               bool,
 	// Tree: how many turns a move there leaves behind.
 	leaves:              int,
 }
@@ -161,10 +162,11 @@ DIALOGS := [Dialog_Kind]struct {
 	.Evict    = {"Evict context", "", "evict", false, "Drop the oldest turns from what the model is sent; the transcript keeps them"},
 	.Gateway  = {"Gateway", "", "do it", false, "This organism kept running by the operating system: in the background, at every login"},
 	.Profiles = {"Profiles", "Search profiles", "go on in it", true, ""},
+	.New_Profile = {"New profile", "Name it, such as work", "make it", false, ""},
 	.Rename   = {"Name this session", "Type a new name", "name it", false, ""},
 	.Context  = {"Context", "", "look inside", false, ""},
 	.Held     = {"Context", "Search what it holds", "read it", false, ""},
-	.Login    = {"Sign in", "Search every provider by its name", "sign in", true, ""},
+	.Login    = {"Sign in", "Search", "sign in", true, ""},
 	.Accounts = {"", "", "use it", true, ""},
 	.Key      = {"", "Paste the API key", "next", false, ""},
 	.Status   = {"Status", "", "details / refresh", false, ""},
@@ -228,10 +230,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		offer(d, "off", "Turn it off", "stop it, and stop starting it at login")
 		offer(d, "logs", "Its recent log", "the last lines it wrote")
 	case .Profiles:
-		for name in profiles.names() {
-			root := home.root_of(name, context.temp_allocator)
-			offer(d, name, name, short_path(root), here = root == app.home.root)
-		}
+		fill_profiles(app)
 	case .Find:
 		app.view.sought = app.view.first + app.view.height - 1
 		clear(&app.view.found)
@@ -640,10 +639,11 @@ fitting :: proc(d: ^Dialog) -> []int {
 		}
 		// A part of the help named as a command is, Sessions, is not to bring all it has.
 		// A model is looked for as it is shown, by its provider and its name.
-		group := "" if d.kind == .Help else item.value if d.kind == .Models else item.group
+		group := "" if d.kind == .Help else item.value if d.kind == .Models || d.kind == .Login else item.group
 		text := strings.to_lower(strings.join({item.lead, item.label, item.about, item.aside, group}, " ", context.temp_allocator), context.temp_allocator)
 		for word in words {
-			if !strings.contains(text, word) && mention_of(d, item) == nil {
+			// There is always another profile to make.
+			if !strings.contains(text, word) && mention_of(d, item) == nil && (d.kind != .Profiles || item.value != "") {
 				continue next
 			}
 		}
@@ -651,7 +651,7 @@ fitting :: proc(d: ^Dialog) -> []int {
 	}
 	if d.kind == .Login && len(words) == 0 {
 		for at := len(found) - 1; at >= 0; at -= 1 {
-			if item := d.items[found[at]]; !item.here && !slice.contains(FIRST_PROVIDERS, item.value) {
+			if item := d.items[found[at]]; !item.here && !item.there && !slice.contains(FIRST_PROVIDERS, item.value) {
 				ordered_remove(&found, at)
 			}
 		}
@@ -795,6 +795,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 		d.full = !d.full
 	case key.code == .Tab && d.kind == .Sessions && d.naming == "":
 		dialog_tab(app, 1 - d.tab)
+	case key.code == .Tab && d.kind == .Profiles:
+		default_profile(app)
 	case key.code == .Tab && d.kind == .Usage:
 		dialog_tab(app, (d.tab + (len(gateway.Range) - 1 if .Shift in key.mods else 1)) % len(gateway.Range))
 	case d.kind == .Models && (key.code == .Tab || len(d.look.text) == 0 && (key.code == .Left || key.code == .Right)):
@@ -812,6 +814,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 	     is(k, key, .History_Dialog) && d.kind == .History:
 		if d.kind == .Accounts {
 			open_dialog(app, .Login)
+		} else if d.kind == .New_Profile {
+			open_dialog(app, .Profiles)
 		} else if d.kind == .Key {
 			// To the accounts, if there are any.
 			if slice.contains(d.form.asks[:], ASK_NAME) {
@@ -856,6 +860,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 		stop_exec(app)
 	case d.kind == .Accounts && (ctrl && key.r == 'x' || key.code == .Delete):
 		drop_account(app)
+	case d.kind == .Profiles && ctrl && key.r == 'x':
+		drop_profile(app)
 	case d.kind == .Question:
 		if n := int(key.r - '1'); key.code == .Rune && key.mods == {} && n >= 0 && n < len(d.items) {
 			d.at = n
@@ -877,7 +883,7 @@ dialog_key :: proc(app: ^App, key: Key) {
 		if key.code == .Rune || key.code == .Backspace || key.code == .Delete || key.code == .Left || key.code == .Right {
 			edit(&d.look, key)
 		}
-		if len(d.look.text) != length && d.naming == "" {
+		if len(d.look.text) != length && d.naming == "" && d.kind != .New_Profile {
 			d.at, d.top = 0, 0
 			preview_theme(app)
 		}
@@ -911,9 +917,18 @@ dialog_choose :: proc(app: ^App) {
 		}
 		return
 	}
-	if d.kind == .Key {
+	#partial switch d.kind {
+	case .Key:
 		take_key(app)
 		return
+	case .New_Profile:
+		make_profile(app)
+		return
+	case .Profiles:
+		if stood_profile(d) == "" {
+			open_new_profile(app, strings.trim_space(said(&d.look)))
+			return
+		}
 	}
 	if d.kind == .Accounts {
 		choose_account(app)
@@ -1057,19 +1072,7 @@ short_path :: proc(path: string) -> string {
 @(private)
 age_of :: proc(at: string) -> string {
 	moment, read := time.rfc3339_to_time_utc(at)
-	if read == 0 {
-		return ""
-	}
-	minutes := int(time.duration_minutes(time.since(moment)))
-	switch {
-	case minutes < 1:
-		return "just now"
-	case minutes < 60:
-		return fmt.tprintf("%dm ago", minutes)
-	case minutes < 24 * 60:
-		return fmt.tprintf("%dh ago", minutes / 60)
-	}
-	return fmt.tprintf("%dd ago", minutes / 60 / 24)
+	return ago(moment) if read > 0 else ""
 }
 
 // day_of is the day of a stamp, as it is called today.
@@ -1187,9 +1190,6 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	b := draw_box(app, y, bottom - y, title, gap > 0)
 	row := b.y
 
-	if split > 0 {
-		draw_split(app, split, b.y - 1, b.y + b.height)
-	}
 	if rail {
 		draw_providers(app, b.x, b.y, b.height)
 	} else if aside && d.at < len(shown) {
@@ -1217,12 +1217,12 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	}
 	if searches {
 		end := right
-		if len(d.look.text) > 0 && d.naming == "" && d.kind != .Rename && d.kind != .Key {
+		if len(d.look.text) > 0 && d.naming == "" && d.kind != .Rename && d.kind != .New_Profile && d.kind != .Key {
 			found := fmt.tprintf("%d found", len(shown))
 			end = max(right - width_of(found) - 2, x + 1)
 			put(s, end + 2, row, found, muted, right)
 		}
-		draw_search(app, x, row, end, "The new name" if d.naming != "" else key_look(d) if d.kind == .Key else about.look)
+		draw_search(app, x, row, end, "The new name" if d.naming != "" else key_look(d) if d.kind == .Key else fmt.tprintf("Search all %d providers", len(d.items)) if d.kind == .Login && len(d.items) > 0 else about.look)
 		row += 1 + gap
 	}
 	for text_line, i in told {
@@ -1361,7 +1361,10 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 		told := context_lines(app, width)
 		return told[:min(len(told), max(rows, 0))]
 	case .Accounts, .Key:
-		told := told_of_login(app, width)
+		told := told_of_login(app, width, roomy)
+		return told[:min(len(told), max(rows, 0))]
+	case .Profiles:
+		told := told_of_profiles(app, width, roomy)
 		return told[:min(len(told), max(rows, 0))]
 	case .Exec:
 		return exec_told(app, width)
@@ -1427,6 +1430,9 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 		if d.kind == .Models {
 			// Each has its provider's name; only those used last are headed.
 			over = "Used last" if by_use(d) && d.items[item].used != "" else ""
+		} else if d.kind == .Login && len(sought_words(d)) > 0 {
+			// They come by how well they fit.
+			over = ""
 		}
 		if over != group {
 			group = over
@@ -1497,7 +1503,7 @@ item_inset :: proc(d: ^Dialog, item: Item) -> int {
 // sought_words are those that an item is looked for by.
 @(private)
 sought_words :: proc(d: ^Dialog) -> []string {
-	if d.naming != "" {
+	if d.naming != "" || d.kind == .New_Profile {
 		return nil
 	}
 	return strings.fields(strings.to_lower(said(&d.look), context.temp_allocator), context.temp_allocator)
@@ -1761,6 +1767,8 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 		enter = "add"
 	} else if on && name != "" {
 		append(&hints, hint(stop, "forget"))
+	} else if d.kind == .Profiles && stood_profile(d) == "" {
+		enter = "make one"
 	}
 	if enter != "" {
 		append(&hints, hint({code = .Enter}, enter))
@@ -1778,6 +1786,10 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 		}
 	case .Usage:
 		append(&hints, hint({code = .Tab}, "range"))
+	case .Profiles:
+		if stood_profile(d) != "" {
+			append(&hints, hint({code = .Tab}, "make default"), hint(stop, "delete"))
+		}
 	case .Execs:
 		if d.at < len(d.items) && d.items[d.at].here {
 			append(&hints, hint(stop, "interrupt"))
@@ -1786,7 +1798,7 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 	if !is_sheet(d.kind) && (d.full || over) {
 		of(&hints, k.actions[.Toggle_Dialog_Fullscreen], "restore" if d.full else "full screen")
 	}
-	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "back" if d.within > 0 || d.kind == .Accounts || d.kind == .Key else "close"))
+	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "back" if d.within > 0 || d.kind == .Accounts || d.kind == .Key || d.kind == .New_Profile else "close"))
 	return hints[:]
 }
 
@@ -1860,7 +1872,7 @@ context_lines :: proc(app: ^App, width: int) -> []Line {
 			part := parts[row]
 			tenths := part.tokens * 1000 / whole
 			chosen := row == app.dialog.at
-			append(&spans, Span{"   " if columns > 0 else "", {}}, Span{"▌ " if chosen else "  ", {fg = p[.Accent].fg}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), {fg = p[.Foreground].fg, bold = chosen}}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
+			append(&spans, Span{"   " if columns > 0 else "", {}}, Span{CHOSEN + " " if chosen else "  ", {fg = p[.Accent].fg}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), {fg = p[.Foreground].fg, bold = chosen}}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
 		}
 		append(&lines, Line{spans = spans[:]})
 	}
