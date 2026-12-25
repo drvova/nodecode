@@ -5296,8 +5296,8 @@ def qa(run, env, root):
     """Nothing is counted or sent until it is asked for, and what is shown is what goes."""
     folder = posixpath.join(root, ".nodecode/odin/cells/qa")
     shutil.copytree(os.path.join(HERE, "../cells/qa"), folder)
-    with open(folder + "/cell.json") as f:
-        assert json.load(f)["settings"]["share"]["default"] == "never"
+    with open(folder + "/qa.odin") as f:
+        assert re.search(r'share: +Share +`default:"never"', f.read())
     settings(root, qa={"url": Collector.serve() + "/"})
     data = posixpath.join(root, ".nodecode/odin/data/qa")
 
