@@ -154,7 +154,7 @@ prints a script that asks `nodecode-odin __complete WORDS...` on Tab, the last
 word being the one typed. It answers with a candidate a line, a tab and a few
 words about it: commands out of the usage, flags, profiles, models, efforts, the
 20 newest sessions and cells. It starts no process and uses no network, reads the
-log without a file made or a lock waited for (`store.peek`), ends within a second,
+log without a file made or a lock waited for (`store.peek`), ends within 200 ms,
 and has nothing to say on any trouble. The installers print the line to add and
 touch nobody's shell files.
 

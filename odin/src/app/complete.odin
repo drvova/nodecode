@@ -15,11 +15,9 @@ import "core:time"
 // Completion on Tab. A shell's script only asks `__complete` with the words so
 // far, so that nothing in it can age.
 
-// A person waits for it behind a key. Nearly all is there in a few milliseconds;
-// the catalog of models alone takes some 150 on a fast machine, and a slow one is
-// to offer them too.
+// A person waits for it behind a key.
 @(private)
-COMPLETE_WITHIN :: 900 * time.Millisecond
+COMPLETE_WITHIN :: 180 * time.Millisecond
 
 @(private)
 SESSIONS_OFFERED :: 20
