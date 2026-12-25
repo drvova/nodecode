@@ -3099,6 +3099,7 @@ def qa(run, env, root):
     Collector.pages.clear()
     env["NODECODE_QA"] = "0"
     term = begin()
+    told(term, "NODECODE_QA")
     for verb in ("", " send", " push"):
         assert "NODECODE_QA" in ask(term, "/qa" + verb)
     term.say("uncounted")
@@ -5367,8 +5368,8 @@ def drive(part):
     """Runs one part in a home of its own."""
     server = Server(("127.0.0.1", 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    # What still runs in it on Windows cannot be removed, and goes with the machine.
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=WINDOWS) as root:
+    # What a compiler that lost its nodecode still writes there cannot be removed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
         root = os.path.realpath(root).replace("\\", "/")
         home = posixpath.join(root, ".nodecode")
         os.makedirs(home)

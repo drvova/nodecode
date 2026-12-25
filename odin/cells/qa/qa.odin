@@ -192,7 +192,7 @@ standing :: proc() -> string {
 
 // veto is why nothing goes, whatever is set.
 veto :: proc() -> string {
-	return "off by NODECODE_QA, so nothing is counted or sent" if version != "" else "it could not learn its version and environment, so nothing is counted or sent"
+	return "off by NODECODE_QA, so nothing is counted or sent" if version != "" else "it does not know its version and environment yet, so nothing is counted or sent"
 }
 
 show :: proc() -> (said, problem: string) {

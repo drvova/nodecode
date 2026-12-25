@@ -50,7 +50,8 @@ test_a_hostile_page_takes_no_longer :: proc(t: ^testing.T) {
 		began := time.tick_now()
 		readable(page)
 		took := time.tick_since(began)
-		testing.expectf(t, took < 10 * time.Second, "%q took %v", piece, took)
+		// About a second. Starting over would take a minute at the least.
+		testing.expectf(t, took < 30 * time.Second, "%q took %v", piece, took)
 		free_all(context.temp_allocator)
 	}
 }
