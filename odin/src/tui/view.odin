@@ -987,7 +987,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	}
 	keys(app, &hints, hint_row, {code = .Escape}, "later" if d.kind == .Question else "close")
 	if len(list) > 1 && hints + 20 <= s.width - 4 {
-		hints = put(s, hints, hint_row, " up/down ", p[.Key_Chip])
+		hints = put(s, hints, hint_row, " ↑↓ ", p[.Key_Chip])
 		hints = put(s, hints, hint_row, " navigate", p[.Muted]) + 2
 	}
 	if key := app.keys.actions[.Toggle_Dialog_Fullscreen]; len(key) > 0 && (d.full || count > d.rows && reach > d.rows + chrome) {
