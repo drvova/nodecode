@@ -855,13 +855,13 @@ def plan(run, env, root):
     term.until(lambda text: not docked(text))
 
     # Beside the scroll bar each prompt has a tick now, which says how its turn went
-    # when pointed at, and a click goes there.
+    # when pointed at, and a click goes there. The first one is lower down in the
+    # taller window, which may still be drawn after this one has its new size.
     term.resize(100, 14)
-    term.until(lambda _: "━" in term.bar(-2) and "─" in term.bar(-2))
-    tick = term.bar(-2).index("━")
-    term.mouse(("point", 98, tick))
+    term.until(lambda _: term.bar(-2).startswith("━") and "─" in term.bar(-2))
+    term.mouse(("point", 98, 0))
     term.until(" · changed 1 file · ")
-    term.click(98, tick)
+    term.click(98, 0)
     term.until("↓ below")
     term.mouse(("point", 0, 13))
     term.gone(" · changed 1 file · ")
