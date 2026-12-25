@@ -1,8 +1,12 @@
 package tui
 
+import "../gateway"
+import "../home"
+import "../profiles"
 import "../sys"
 import "../wire"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -20,17 +24,32 @@ Dialog_Kind :: enum {
 	Effort,
 	Themes,
 	Cells,
+	Viewport,
+	Evict,
+	Gateway,
+	Profiles,
+	Rename,
+	// What fills the model's window.
+	Context,
+	// What a command answered, where that is more than a line.
+	Answer,
 	// What the organism asks the person. Its look is not typed in: a number chooses.
 	Question,
 	Local,
 }
 
 Item :: struct {
-	// What Enter gives; what is shown; what stands at the right.
+	// What Enter gives; what is shown; what is said of it beside.
 	value, label, about: string,
+	// What stands ahead of the label, and at the right end.
+	lead, aside:         string,
+	// What heads it and those after it that have the same.
+	group:               string,
 	// The one in use.
 	here:                bool,
-	depth:               int,
+	bad:                 bool,
+	// Of another folder than the session's.
+	elsewhere:           bool,
 }
 
 Dialog :: struct {
@@ -40,6 +59,8 @@ Dialog :: struct {
 	look:    Editor,
 	at, top: int,
 	full:    bool,
+	// Sessions: 0 this folder's, 1 all.
+	tab:     int,
 	// F2: the look is the new name of this session.
 	naming:  string,
 	local:   ^Local,
@@ -49,22 +70,37 @@ Dialog :: struct {
 	theme:   string,
 	// Question: which, all it says, and when it came up under the person's hands.
 	id, session, title, detail: string,
+	// Muted, beside the title.
+	beside:  string,
 	expires, came: time.Tick,
 }
 
+// What a dialog is headed by, what its search asks for if it has one, what
+// Enter does, whether the item in use is marked, and what is said of it all.
 @(private)
-DIALOG_TITLES := [Dialog_Kind]string {
-	.None     = "",
-	.Help     = "Keys and commands",
-	.History  = "Prompts",
-	.Sessions = "Sessions",
-	.Tree     = "Turns",
-	.Models   = "Models",
-	.Effort   = "Effort",
-	.Themes   = "Themes",
-	.Cells    = "Cells",
-	.Question = "",
-	.Local    = "",
+DIALOGS := [Dialog_Kind]struct {
+	title, look, enter: string,
+	marks:              bool,
+	about:              string,
+} {
+	.None     = {},
+	.Help     = {"Shortcuts (%d)", "Type to search shortcuts…", "to composer", false, ""},
+	.History  = {"History (%d)", "Type to search prompts…", "to composer", false, ""},
+	.Sessions = {"Sessions", "Search names and folders", "open", false, ""},
+	.Tree     = {"Session tree", "Search checkpoints", "navigate", false, ""},
+	.Models   = {"Models", "Search models", "select", true, ""},
+	.Effort   = {"Reasoning effort", "", "select", true, ""},
+	.Themes   = {"Themes", "Search themes", "keep", true, ""},
+	.Cells    = {"Cells", "Search cells", "on or off", true, ""},
+	.Viewport = {"Viewport", "", "select", true, "Ctrl+O switches them too"},
+	.Evict    = {"Evict context", "", "evict", false, "Drop the oldest turns from what the model is sent; the transcript keeps them"},
+	.Gateway  = {"Gateway", "", "do it", false, "This organism kept running by the operating system: in the background, at every login"},
+	.Profiles = {"Profiles", "Search profiles", "go on in it", true, ""},
+	.Rename   = {"Name this session", "Type a new name", "name it", false, ""},
+	.Context  = {"Context", "", "", false, ""},
+	.Answer   = {"Answer", "Search", "copy", false, ""},
+	.Question = {"", "", "answer", false, ""},
+	.Local    = {},
 }
 
 @(private)
@@ -78,35 +114,57 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 	d.kind = kind
 	#partial switch kind {
 	case .Help:
+		for command in app.commands {
+			offer(d, command.text, command.text, command.about)
+		}
 		for about, action in ACTIONS {
 			chords := make([dynamic]string, context.temp_allocator)
 			for key in app.keys.actions[action] {
-				append(&chords, chord_of(key))
+				append(&chords, titled(chord_of(key)))
 			}
 			if len(chords) > 0 {
-				offer(d, "", strings.join(chords[:], ", ", context.temp_allocator), about.about)
+				offer(d, "", strings.join(chords[:], " / ", context.temp_allocator), about.about)
 			}
 		}
 		for pair in ([][2]string{
-			{"esc", "interrupt the turn; twice when none runs, the session's turns"},
-			{"ctrl+c", "clear the composer, then interrupt the turn, then quit"},
-			{"left", "with an empty composer, pick a session"},
-			{"@", "complete a file's path"},
-			{"!command", "run a command here, beside the session"},
+			{"Esc", "Interrupt the turn; twice when none runs, the session tree"},
+			{"Ctrl+C", "Clear the composer, then interrupt the turn, then quit"},
+			{"Left", "With an empty composer, pick a session"},
+			{"@", "Complete a file's path"},
+			{"!command", "Run a command here, beside the session"},
 		}) {
 			offer(d, "", pair[0], pair[1])
 		}
 		for bound in app.keys.lines {
-			offer(d, "", chord_of(bound.key), bound.line)
-		}
-		for command in app.commands {
-			offer(d, command.text, command.text, command.about)
+			offer(d, "", titled(chord_of(bound.key)), bound.line)
 		}
 	case .History:
 		for prompt in app.prompts {
-			line, _, rest := strings.partition(strings.trim_space(prompt), "\n")
-			offer(d, prompt, line, fmt.tprintf("+%d lines", strings.count(rest, "\n") + 1) if rest != "" else "")
+			first, _, rest := strings.partition(strings.trim_space(prompt), "\n")
+			offer(d, prompt, first, fmt.tprintf("+%d lines", strings.count(rest, "\n") + 1) if rest != "" else "")
 		}
+	case .Viewport:
+		offer(d, "standard", "Standard", "each call as its name, input and output on a click", here = !app.developer)
+		offer(d, "developer", "Developer", "every call with its code, its output previewed", here = app.developer)
+	case .Evict:
+		offer(d, "50", "Half the history", "50% of the retained turns, oldest first")
+		offer(d, "25", "A quarter of it", "25% of the retained turns, oldest first")
+		offer(d, "75", "Three quarters of it", "75% of the retained turns, oldest first")
+		offer(d, "100", "All of it that can go", "100% of the retained turns, oldest first")
+	case .Gateway:
+		offer(d, "status", "Where it stands", "serving or not, and whether it starts at login")
+		offer(d, "on", "Turn it on", "run it in the background from now on, and at every login")
+		offer(d, "restart", "Restart it", "on this build, with the config as it is now")
+		offer(d, "off", "Turn it off", "stop it, and stop starting it at login")
+		offer(d, "logs", "Its recent log", "the last lines it wrote")
+	case .Profiles:
+		for name in profiles.names() {
+			root := home.root_of(name, context.temp_allocator)
+			offer(d, name, name, short_path(root), here = root == app.home.root)
+		}
+	case .Rename:
+		d.naming = strings.clone(app.session)
+		set_text(&d.look, app.title)
 	case .Sessions:
 		d.loading = true
 		send(app, .Sessions, "list_sessions")
@@ -133,9 +191,9 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 			offer(d, choice, fmt.tprintf("%d  %s", i + 1, choice), "")
 		}
 	case .Effort:
-		offer(d, "default", "default", "as the settings or the model have it")
+		offer(d, "default", "Default", "Use the provider default", here = app.effort == "")
 		for rung in app.efforts {
-			offer(d, rung, rung, "", here = rung == app.effort)
+			offer(d, rung, rung, "Answer without reasoning." if rung == "off" || rung == "none" else "", here = rung == app.effort)
 		}
 		if len(app.efforts) == 0 {
 			close_dialog(app)
@@ -152,8 +210,33 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 }
 
 @(private)
-offer :: proc(d: ^Dialog, value, label, about: string, here := false, depth := 0) {
-	append(&d.items, Item{strings.clone(value), strings.clone(label), strings.clone(about), here, depth})
+offer :: proc(d: ^Dialog, value, label, about: string, here := false) -> (item: ^Item) {
+	append(&d.items, Item{value = strings.clone(value), label = strings.clone(label), about = strings.clone(about), here = here})
+	return &d.items[len(d.items) - 1]
+}
+
+// open_answer shows what a command answered as a list, a line each.
+@(private)
+open_answer :: proc(app: ^App, asked, text: string) {
+	close_dialog(app)
+	d := &app.dialog
+	d.kind = .Answer
+	for text_line in wrap(one(tabs(text), {}), max(app.screen.width - 9, 20)) {
+		said := strings.trim_right_space(plain_text(text_line))
+		offer(d, strings.trim_space(said), said, "")
+	}
+	d.title = strings.clone(asked)
+}
+
+// titled is a chord as a list of them names it: Ctrl+S.
+@(private)
+titled :: proc(chord: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< len(chord) {
+		first := i == 0 || chord[i - 1] == '+' && len(chord) > 1
+		strings.write_byte(&b, chord[i] - 32 if first && len(chord) > 1 && chord[i] >= 'a' && chord[i] <= 'z' else chord[i])
+	}
+	return strings.to_string(b)
 }
 
 @(private)
@@ -171,6 +254,9 @@ clear_items :: proc(d: ^Dialog) {
 		delete(item.value)
 		delete(item.label)
 		delete(item.about)
+		delete(item.lead)
+		delete(item.aside)
+		delete(item.group)
 	}
 	clear(&d.items)
 }
@@ -194,6 +280,7 @@ close_dialog :: proc(app: ^App) {
 	delete(d.session)
 	delete(d.title)
 	delete(d.detail)
+	delete(d.beside)
 	d^ = {items = d.items, look = d.look, full = d.full}
 }
 
@@ -211,9 +298,20 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			id, folder := wire.str(entry, "id"), wire.str(entry, "working_directory")
 			running := wire.at(entry, "running").(bool) or_else false
 			title := wire.str(entry, "title")
-			offer(d, id, title if title != "" else id, fmt.tprintf("%s%s · %s", "running · " if running else "", short_path(folder), age_of(wire.str(entry, "updated_at"))), here = id == app.session)
+			turns := wire.integer(entry, "turns")
+			item := offer(d, id, title if title != "" else id, "running" if running else "", here = id == app.session)
+			item.elsewhere = folder != app.where_
+			item.lead = fmt.aprintf("%8s", age_of(wire.str(entry, "updated_at")))
+			item.aside = fmt.aprintf("%s%d turn%s", fmt.tprintf("%s · ", short_path(folder)) if item.elsewhere else "", turns, "" if turns == 1 else "s")
+			item.group = strings.clone(day_of(wire.str(entry, "updated_at")))
 		}
 		if first {
+			d.tab = 0
+			for i in fitting(d) {
+				if d.items[i].here {
+					d.at = i
+				}
+			}
 			stand_on_here(d)
 		}
 	case .Turns:
@@ -221,20 +319,48 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			return
 		}
 		clear_items(d)
-		offer(d, "0", "the start", "")
+		turns := wire.array(response, "turns")
+		// Where a branch begins, and whether a turn is one's last.
+		MARKS :: 7
+		start := offer(d, "0", "The start", "")
+		start.lead = fmt.aprintf("%*s", 7 + MARKS, "")
 		at_start := true
-		depths := make([dynamic]int, context.temp_allocator)
-		append(&depths, 0)
-		for turn in wire.array(response, "turns") {
+		depths, follows := make([]int, len(turns) + 1, context.temp_allocator), make([]bool, len(turns) + 1, context.temp_allocator)
+		lines := 0
+		clock, first: string
+		for turn in turns {
 			number, parent := wire.integer(turn, "number"), wire.integer(turn, "parent")
-			// A turn that does not follow the one before it is a branch, and moves in.
-			depth := depths[min(parent, len(depths) - 1)] + (0 if parent == number - 1 else 1)
-			append(&depths, depth)
-			head := wire.at(turn, "head").(bool) or_else false
+			// The first after a turn goes on in its line; the others branch off it.
+			branches := follows[parent]
+			follows[parent] = true
+			depths[number] = min(depths[parent] + (1 if branches else 0), 12)
+			head, shown := wire.at(turn, "head").(bool) or_else false, wire.at(turn, "shown").(bool) or_else false
 			at_start &= !head
-			shown := wire.at(turn, "shown").(bool) or_else false
-			offer(d, fmt.tprint(number), wire.str(turn, "prompt"), "here" if head else "" if shown else "left behind", here = head, depth = min(depth, 12))
+			state := wire.str(turn, "state")
+			marks := strings.builder_make(context.temp_allocator)
+			for _ in 0 ..< depths[number] - (1 if branches else 0) {
+				strings.write_string(&marks, "  ")
+			}
+			strings.write_string(&marks, "╰─" if branches && depths[number] > 0 else "")
+			strings.write_string(&marks, "◉  HEAD " if head else "●" if shown && state == "completed" else "◦")
+			for width_of(strings.to_string(marks)) < MARKS {
+				strings.write_byte(&marks, ' ')
+			}
+			item := offer(d, fmt.tprint(number), wire.str(turn, "prompt"), "", here = head)
+			_, _, at := strings.partition(gateway.local_time(wire.str(turn, "at")), " ")
+			item.lead = fmt.aprintf("%5s  %s", at if at != clock else "", strings.to_string(marks))
+			first = at if first == "" else first
+			clock = at
+			calls := wire.integer(turn, "calls")
+			took := time.Duration(wire.integer(turn, "took_ms")) * time.Millisecond
+			said := fmt.tprintf("%d call%s", calls, "" if calls == 1 else "s") if calls > 0 else ""
+			item.aside = fmt.aprintf("%s  %-9s%8s", state if state != "completed" else "", said, span_of(took) if state != "" else "running")
 		}
+		for i in 1 ..= len(turns) {
+			lines += 0 if follows[i] else 1
+		}
+		delete(d.beside)
+		d.beside = fmt.aprintf("%d turn%s · %d line%s · %s → %s", len(turns), "" if len(turns) == 1 else "s", lines, "" if lines == 1 else "s", first, clock) if len(turns) > 0 else ""
 		d.items[0].here = at_start
 		stand_on_here(d)
 	case .Models:
@@ -242,10 +368,16 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			return
 		}
 		clear_items(d)
+		taken := make([dynamic]string, context.temp_allocator)
 		for entry in wire.array(response, "models") {
 			provider, model := wire.str(entry, "provider"), wire.str(entry, "model")
+			append(&taken, fmt.tprintf("%s/%s", provider, model))
 			name := wire.str(entry, "name")
-			offer(d, fmt.tprintf("%s/%s", provider, model), fmt.tprintf("%s/%s", provider, model), name if name != model else "", here = provider == app.provider && model == app.model)
+			offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model).group = strings.clone(provider)
+		}
+		if !slice.contains(taken[:], fmt.tprintf("%s/%s", app.provider, app.model)) {
+			// One the config names that neither it nor the catalog lists.
+			offer(d, fmt.tprintf("%s/%s", app.provider, app.model), app.model, "", here = true).group = strings.clone(app.provider)
 		}
 		stand_on_here(d)
 	case .Cells:
@@ -256,8 +388,15 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		for entry in wire.array(response, "cells") {
 			name, state := wire.str(entry, "name"), wire.str(entry, "state")
 			changed := wire.at(entry, "changed").(bool) or_else false
-			offer(d, name, name, fmt.tprintf("%s%s · %s", state, ", changed since" if changed else "", wire.str(entry, "description")), here = state == "on")
+			problem := wire.str(entry, "problem")
+			item := offer(d, name, name, problem if problem != "" else wire.str(entry, "description"), here = state == "on" && !changed)
+			item.bad = problem != ""
+			item.aside = strings.clone("changed since" if changed else "")
+			item.group = strings.clone("On" if state == "on" else "Off")
 		}
+	}
+	if kind == .Cells {
+		slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {return a.group == "On" && b.group != "On"})
 	}
 	d.loading = false
 }
@@ -272,7 +411,10 @@ fitting :: proc(d: ^Dialog) -> []int {
 		words = nil
 	}
 	next: for item, i in d.items {
-		text := strings.to_lower(strings.concatenate({item.label, " ", item.about}, context.temp_allocator), context.temp_allocator)
+		if d.kind == .Sessions && d.tab == 0 && item.elsewhere {
+			continue
+		}
+		text := strings.to_lower(strings.join({item.label, item.about, item.aside, item.group}, " ", context.temp_allocator), context.temp_allocator)
 		for word in words {
 			if !strings.contains(text, word) {
 				continue next
@@ -283,10 +425,25 @@ fitting :: proc(d: ^Dialog) -> []int {
 	return found[:]
 }
 
+// dialog_tab shows the sessions of this folder, or all, and keeps to the one
+// it stood on where that is there too.
+@(private)
+dialog_tab :: proc(app: ^App, tab: int) {
+	d := &app.dialog
+	shown := fitting(d)
+	stood := shown[d.at] if d.at < len(shown) else -1
+	d.tab, d.at, d.top = tab, 0, 0
+	for n, i in fitting(d) {
+		if n == stood {
+			d.at = i
+		}
+	}
+}
+
 @(private)
 dialog_type :: proc(app: ^App, text: string) {
 	d := &app.dialog
-	if d.kind == .Local || d.kind == .Question {
+	if DIALOGS[d.kind].look == "" && d.naming == "" {
 		return
 	}
 	insert(&d.look, text)
@@ -331,7 +488,9 @@ dialog_key :: proc(app: ^App, key: Key) {
 	switch {
 	case is(k, key, .Toggle_Dialog_Fullscreen):
 		d.full = !d.full
-	case key.code == .Escape && d.naming != "":
+	case key.code == .Tab && d.kind == .Sessions && d.naming == "":
+		dialog_tab(app, 1 - d.tab)
+	case key.code == .Escape && d.naming != "" && d.kind == .Sessions:
 		keep(&d.naming, "")
 		empty(&d.look)
 	case key.code == .Escape && len(d.look.text) > 0:
@@ -370,7 +529,7 @@ dialog_key :: proc(app: ^App, key: Key) {
 			keep(&d.naming, item.value)
 			set_text(&d.look, item.label)
 		}
-	case d.kind != .Local:
+	case DIALOGS[d.kind].look != "" || d.naming != "":
 		length := len(d.look.text)
 		if key.code == .Rune || key.code == .Backspace || key.code == .Delete || key.code == .Left || key.code == .Right {
 			edit(&d.look, key)
@@ -404,6 +563,10 @@ dialog_choose :: proc(app: ^App) {
 	if d.naming != "" {
 		name := strings.trim_space(said(&d.look))
 		send(app, .Rename, "slash", {"line", fmt.tprintf("rename %s", name)}, session = d.naming)
+		if d.kind == .Rename {
+			close_dialog(app)
+			return
+		}
 		keep(&d.naming, "")
 		empty(&d.look)
 		return
@@ -418,7 +581,7 @@ dialog_choose :: proc(app: ^App) {
 		send(app, .Answer, "answer_question", {"question_id", d.id}, {"answer", value}, session = d.session)
 	}
 	if kind == .Cells {
-		on := d.items[shown[d.at]].here && !strings.contains(d.items[shown[d.at]].about, ", changed since")
+		on := d.items[shown[d.at]].here
 		notice(app, fmt.tprintf("turning %s %s", value, "off" if on else "on"))
 		send(app, .Cell, "slash", {"line", fmt.tprintf("cells %s %s", value, "off" if on else "on")})
 		return
@@ -447,6 +610,17 @@ dialog_choose :: proc(app: ^App) {
 		line(app, fmt.tprintf("/models %s", value))
 	case .Effort:
 		line(app, fmt.tprintf("/effort %s", value))
+	case .Viewport:
+		line(app, fmt.tprintf("/details %s", value))
+	case .Evict:
+		line(app, fmt.tprintf("/evict %s", value))
+	case .Gateway:
+		line(app, fmt.tprintf("/gateway %s", value))
+	case .Profiles:
+		line(app, fmt.tprintf("/profile switch %s", value))
+	case .Answer:
+		copy_text(value)
+		notice(app, "copied")
 	}
 }
 
@@ -470,11 +644,32 @@ age_of :: proc(at: string) -> string {
 	minutes := int(time.duration_minutes(time.since(moment)))
 	switch {
 	case minutes < 1:
-		return "now"
+		return "just now"
 	case minutes < 60:
-		return fmt.tprintf("%dm", minutes)
+		return fmt.tprintf("%dm ago", minutes)
 	case minutes < 24 * 60:
-		return fmt.tprintf("%dh", minutes / 60)
+		return fmt.tprintf("%dh ago", minutes / 60)
 	}
-	return fmt.tprintf("%dd", minutes / 60 / 24)
+	return fmt.tprintf("%dd ago", minutes / 60 / 24)
+}
+
+// day_of is the day of a stamp, as it is called today.
+@(private)
+day_of :: proc(at: string) -> string {
+	day :: proc(at: string) -> string {
+		date, _, _ := strings.partition(gateway.local_time(at), " ")
+		return date
+	}
+	stamp :: proc(back: time.Duration) -> string {
+		text, _ := time.time_to_rfc3339(time.time_add(time.now(), -back), allocator = context.temp_allocator)
+		return day(text)
+	}
+	switch that := day(at); that {
+	case stamp(0):
+		return "Today"
+	case stamp(24 * time.Hour):
+		return "Yesterday"
+	case:
+		return that
+	}
 }

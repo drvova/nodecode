@@ -9,15 +9,18 @@ Span :: struct {
 
 // Line is one row of the screen, as wide as it was laid out for.
 Line :: struct {
-	spans: []Span,
+	spans:  []Span,
 	// It goes on the line before: a copy joins the two again.
-	soft:  bool,
+	soft:   bool,
 	// And the break was within a word.
-	glued: bool,
-	// The whole row's, where it is set.
-	bg:    Color,
+	glued:  bool,
+	// The row's from column `from` on, where it is set.
+	bg:     Color,
+	from:   int,
+	// How many of its first columns are no words of it: a copy leaves them.
+	gutter: int,
 	// Shown at the right end.
-	aside: string,
+	aside:  string,
 }
 
 @(private)
@@ -29,8 +32,8 @@ Piece :: struct {
 
 // wrap lays spans out in lines of a width, broken between words where it can.
 // A newline breaks too. The first line begins with `first`, the others with
-// `rest`.
-wrap :: proc(spans: []Span, width: int, first: []Span = nil, rest: []Span = nil) -> []Line {
+// `rest`. The first leaves `short` columns free.
+wrap :: proc(spans: []Span, width: int, first: []Span = nil, rest: []Span = nil, short := 0) -> []Line {
 	lines := make([dynamic]Line)
 	row := make([dynamic]Piece, context.temp_allocator)
 	used, space := 0, -1
@@ -50,7 +53,7 @@ wrap :: proc(spans: []Span, width: int, first: []Span = nil, rest: []Span = nil)
 			}
 			it := glyphs(part)
 			for glyph, wide in next_glyph(&it) {
-				if used + wide > room {
+				if used + wide > (max(room - short, 4) if len(lines) == 0 else room) {
 					if glyph == " " {
 						// It is the break itself.
 						end(&lines, row[:], first if len(lines) == 0 else rest, soft, glued)

@@ -437,19 +437,31 @@ state :: proc(live: ^Live) -> Answer {
 	if problem != "" && p.id == "" {
 		p.id, p.model, p.reasons = target.provider, target.model, .No
 	}
-	occupied: int
+	occupied, tools, past, tool_count: int
 	{
 		c := &live.conversation
 		sync.guard(&c.lock)
 		occupied = engine.occupancy(c, "")
+		tools, past = engine.weights(c)
+		// The one that evaluates is always there.
+		tool_count = len(c.tools) + 1
 		if c.provider.id == p.id && c.provider.model == p.model && c.provider.window > 0 {
 			// It may have been learned from a refusal since.
 			p.window = c.provider.window
 		}
 	}
 	spent, _ := history.spent(live.past)
-	sync.guard(&live.lock)
 	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, `"elsewhere":%d`, running_beside(live))
+	if title == "" {
+		// The first screen tells what this home has.
+		installed := 0
+		for c in organism.cells(live.g.body) {
+			installed += 1 if c.state == "on" else 0
+		}
+		fmt.sbprintf(&b, `,"cells":%d,"generations":%d`, installed, len(organism.generation_numbers(live.g.body)))
+	}
+	sync.guard(&live.lock)
 	if live.running != "" {
 		wire.str_member(&b, "turn_id", live.running)
 	}
@@ -464,7 +476,7 @@ state :: proc(live: ^Live) -> Answer {
 	wire.str_member(&b, "title", title)
 	wire.str_member(&b, "admission_state", "active" if live.running != "" else "ready")
 	wire.member(&b, "cursor")
-	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d}}`, cursor, target_member(p), occupied, p.window)
+	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d,"tools":%d,"tool_count":%d,"history":%d}}`, cursor, target_member(p), occupied, p.window, tools, tool_count, past)
 	fmt.sbprintf(&b, `,"usage":{{"input":%d,"output":%d,"cache_read":%d,"cache_write":%d}}`, spent.input, spent.output, spent.cache_read, spent.cache_write)
 	strings.write_string(&b, `,"pending_prompts":[`)
 	for prompt in live.queue {
@@ -477,6 +489,20 @@ state :: proc(live: ^Live) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("session state", strings.to_string(b))
+}
+
+// running_beside is how many sessions other than this one run a turn.
+@(private)
+running_beside :: proc(live: ^Live) -> (count: int) {
+	g := live.g
+	sync.guard(&g.lock)
+	for _, other in g.sessions {
+		if other != nil && other != live {
+			sync.guard(&other.lock)
+			count += 1 if other.running != "" else 0
+		}
+	}
+	return
 }
 
 @(private)
@@ -524,6 +550,7 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 		wire.str_member(&b, "working_directory", entry.folder)
 		wire.str_member(&b, "title", entry.title)
 		wire.str_member(&b, "updated_at", entry.at)
+		wire.raw_member(&b, "turns", entry.turns)
 		if live := g.sessions[entry.id]; live != nil {
 			sync.guard(&live.lock)
 			if live.running != "" {

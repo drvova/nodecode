@@ -1,5 +1,6 @@
 package tui
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
@@ -13,6 +14,32 @@ Color :: struct {
 Style :: struct {
 	fg, bg:                          Color,
 	bold, italic, underline, struck: bool,
+	// Which of `links` a click goes to; 0 is none.
+	link:                            int,
+}
+
+// links are the addresses that lines show, each once and for good: a cell only
+// holds its number. The shell's one thread has them.
+@(private)
+links: [dynamic]string
+
+@(private)
+link_to :: proc(address: string) -> int {
+	if !strings.has_prefix(address, "http://") && !strings.has_prefix(address, "https://") && !strings.has_prefix(address, "file://") {
+		return 0
+	}
+	for i in 0 ..< len(address) {
+		if address[i] <= ' ' || address[i] >= 0x7f {
+			return 0
+		}
+	}
+	for known, i in links {
+		if known == address {
+			return i + 1
+		}
+	}
+	append(&links, strings.clone(address, runtime.heap_allocator()))
+	return len(links)
 }
 
 // A longer cluster, such as a family of emoji, shows as its first rune.
@@ -225,6 +252,9 @@ flush :: proc(s: ^Screen) -> string {
 			if at_x != x || at_y != y {
 				fmt.sbprintf(b, "\x1b[%d;%dH", y + 1, x + 1)
 			}
+			if link := cell.style.link; link != style.link || !styled && link != 0 {
+				fmt.sbprintf(b, "\x1b]8;;%s\x1b\\", links[link - 1] if link != 0 else "")
+			}
 			if !styled || style != cell.style {
 				write_style(b, cell.style, s.profile)
 				style, styled = cell.style, true
@@ -235,6 +265,9 @@ flush :: proc(s: ^Screen) -> string {
 		}
 	}
 	copy(s.there, s.cells)
+	if style.link != 0 {
+		strings.write_string(b, "\x1b]8;;\x1b\\")
+	}
 	strings.write_string(b, "\x1b[0m")
 	if s.cursor_x >= 0 {
 		fmt.sbprintf(b, "\x1b[%d;%dH\x1b[?25h", s.cursor_y + 1, s.cursor_x + 1)

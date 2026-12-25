@@ -192,6 +192,10 @@ list_turns :: proc(live: ^Live) -> Answer {
 		fmt.sbprint(&b, t.parent)
 		wire.raw_member(&b, "shown", "true" if t.shown else "false")
 		wire.raw_member(&b, "head", "true" if t.head else "false")
+		wire.str_member(&b, "at", t.at)
+		wire.str_member(&b, "state", t.state)
+		wire.member(&b, "calls")
+		fmt.sbprintf(&b, `%d,"took_ms":%d`, t.calls, int(time.duration_milliseconds(t.took)))
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')

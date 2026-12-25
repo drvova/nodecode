@@ -41,7 +41,6 @@ Row :: struct {
 @(private)
 CELL_ROW :: "cell:"
 
-@(private)
 generation_numbers :: proc(o: ^Organism) -> []int {
 	entries, _ := os.read_all_directory_by_path(fmt.tprintf("%s/odin/generations", o.root), context.temp_allocator)
 	numbers := make([dynamic]int, context.temp_allocator)
