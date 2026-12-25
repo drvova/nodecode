@@ -11,7 +11,7 @@ import "core:strings"
 // is a file or a folder as a person writes it in the folder `from`; empty is
 // that folder. A file that is there already is replaced.
 export :: proc(link: ^Link, asked, from: string) -> (said: string, ok: bool) {
-	response, problem := ask(link, "export", link.session)
+	response, problem := ask(link, .export, link.session)
 	if problem != "" {
 		return problem, false
 	}

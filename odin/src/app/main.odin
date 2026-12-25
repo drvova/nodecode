@@ -9,6 +9,7 @@ import "../commands"
 import "../gateway"
 import "../history"
 import "../home"
+import "../messages"
 import "../programs"
 import "../profiles"
 import "../release"
@@ -68,9 +69,9 @@ WORDS := #partial [commands.Name]proc(l: ^Launch) {
 	.add         = add_cell,
 	.profile     = manage_profiles,
 	.profiles    = manage_profiles,
-	.channels    = proc(l: ^Launch) {ask_line(l, "channels")},
+	.channels    = proc(l: ^Launch) {ask_line(l, .channels)},
 	.web         = web_page,
-	.link        = proc(l: ^Launch) {ask_line(l, "link")},
+	.link        = proc(l: ^Launch) {ask_line(l, .link)},
 	.gateway     = manage_gateway,
 	.import_     = proc(l: ^Launch) {managed(adopt.command(home_of(l), l.rest))},
 	.update      = proc(l: ^Launch) {managed(release.command(home_of(l), l.rest))},
@@ -250,12 +251,12 @@ ask_organism :: proc(l: ^Launch) {
 	line := strings.trim_space(fmt.tprintf("%s %s", commands.name_of(l.command.?), strings.join(l.rest, " ", context.temp_allocator)))
 	folder := folder_here()
 	link := line_link(l)
-	said, problem := client.ask(link, "organism", "", {"line", line}, {"cwd", folder})
+	said, problem := client.ask(link, .organism, "", {"line", line}, {"cwd", folder})
 	tell(link, said, problem)
 }
 
 @(private)
-ask_line :: proc(l: ^Launch, kind: string) {
+ask_line :: proc(l: ^Launch, kind: messages.Ask) {
 	link := line_link(l)
 	said, problem := client.ask(link, kind, "", {"line", strings.join(l.rest, " ", context.temp_allocator)})
 	tell(link, said, problem)
@@ -367,7 +368,7 @@ web_page :: proc(l: ^Launch) {
 	print := .print in l.given.flags
 	folder := folder_here()
 	link := line_link(l)
-	said, problem := client.ask(link, "web", "", {"cwd", folder}, {"line", verb})
+	said, problem := client.ask(link, .web, "", {"cwd", folder}, {"line", verb})
 	address := wire.str(said, "address")
 	if problem != "" || address == "" {
 		fmt.println(plain(wire.str(said, "text")) if problem == "" else plain(problem))
@@ -395,7 +396,7 @@ web_page :: proc(l: ^Launch) {
 add_cell :: proc(l: ^Launch) {
 	name := strings.trim_prefix(l.rest[0], "nc://")
 	link := line_link(l)
-	entry, problem := client.ask(link, "add_cell", "", {"name", name})
+	entry, problem := client.ask(link, .add_cell, "", {"name", name})
 	if problem != "" {
 		fmt.println(plain(problem))
 		leave(link, false)
@@ -412,7 +413,7 @@ add_cell :: proc(l: ^Launch) {
 		}
 	}
 	said: wire.Value
-	if said, problem = client.ask(link, "add_cell", "", {"name", name}, {"commit", wire.str(entry, "commit")}); problem != "" {
+	if said, problem = client.ask(link, .add_cell, "", {"name", name}, {"commit", wire.str(entry, "commit")}); problem != "" {
 		fmt.println(plain(problem))
 		leave(link, false)
 	}

@@ -35,7 +35,7 @@ ask_execs :: proc(app: ^App, opening := false) {
 	d := &app.dialog
 	d.loading, d.asked = true, time.tick_now()
 	id := d.exec.id if d.exec != nil else 0
-	send(app, .Execs, "list_execs", raw = fmt.tprintf(`"exec_id":%d`, id), text = "open" if opening else "")
+	send(app, .Execs, .list_execs, raw = fmt.tprintf(`"exec_id":%d`, id), text = "open" if opening else "")
 }
 
 // pulse_execs keeps an open view as things are. It answers when to come again,
@@ -174,6 +174,6 @@ stop_exec :: proc(app: ^App) {
 	} else {
 		return
 	}
-	send(app, .Stop_Exec, "interrupt_exec", raw = fmt.tprintf(`"exec_id":%s`, id))
+	send(app, .Stop_Exec, .interrupt_exec, raw = fmt.tprintf(`"exec_id":%s`, id))
 	notice(app, fmt.tprintf("Interrupt requested (exec %s)", id))
 }

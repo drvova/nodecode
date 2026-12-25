@@ -251,7 +251,7 @@ pulse_sessions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 	}
 	d.asked = now
 	if !app.lost {
-		send(app, .Sessions, "list_sessions")
+		send(app, .Sessions, .list_sessions)
 	}
 	return EVERY
 }
@@ -316,7 +316,7 @@ seek_mentions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 		return left
 	}
 	keep(&m.asked, words)
-	send(app, .Mentions, "search_sessions", {"words", words})
+	send(app, .Mentions, .search_sessions, {"words", words})
 	return -1
 }
 
@@ -370,7 +370,7 @@ want_preview :: proc(app: ^App, item: Item) {
 		return
 	}
 	v.asked, v.stale = strings.clone(item.value), false
-	send(app, .Preview, "preview_session", session = item.value)
+	send(app, .Preview, .preview_session, session = item.value)
 }
 
 @(private)

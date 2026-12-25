@@ -466,7 +466,7 @@ switch_layout :: proc(app: ^App) {
 		return
 	}
 	use_layout(app, DIFF_LAYOUTS[layout])
-	send(app, .Setting, "change_setting", {"setting", "general." + DIFF_LAYOUT}, {"text", DIFF_LAYOUTS[layout]}, text = "general." + DIFF_LAYOUT)
+	send(app, .Setting, .change_setting, {"setting", "general." + DIFF_LAYOUT}, {"text", DIFF_LAYOUTS[layout]}, text = "general." + DIFF_LAYOUT)
 }
 
 // close_review leaves the comments in the composer, under what was typed there.

@@ -212,14 +212,14 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 			item.lead, item.aside = strings.clone("command"), strings.clone(key_of(app, command.text))
 		}
 		d.loading = true
-		send(app, .Sessions, "list_sessions")
-		send(app, .Models, "list_models")
+		send(app, .Sessions, .list_sessions)
+		send(app, .Models, .list_models)
 		for name in theme_names(app.home) {
 			offer(d, name, name, "in use" if name == app.theme else "").lead = strings.clone("  theme")
 		}
 	case .Help:
 		offer_guide(app)
-		send(app, .Commands, "list_commands")
+		send(app, .Commands, .list_commands)
 	case .History:
 		for prompt in app.prompts {
 			first, _, rest := strings.partition(strings.trim_space(prompt), "\n")
@@ -250,19 +250,19 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		set_text(&d.look, app.title)
 	case .Sessions:
 		d.loading, d.asked = true, time.tick_now()
-		send(app, .Sessions, "list_sessions")
+		send(app, .Sessions, .list_sessions)
 	case .Tree:
 		d.loading = true
-		send(app, .Turns, "list_turns")
+		send(app, .Turns, .list_turns)
 	case .Models:
 		d.loading = true
-		send(app, .Models, "list_models")
+		send(app, .Models, .list_models)
 	case .Login:
 		d.loading = true
-		send(app, .Logins, "list_logins")
+		send(app, .Logins, .list_logins)
 	case .Cells:
 		d.loading = true
-		send(app, .Cells, "list_cells")
+		send(app, .Cells, .list_cells)
 	case .Status:
 		d.beside = strings.clone("serving organism")
 		ask_facts(app)
@@ -317,9 +317,9 @@ ask_facts :: proc(app: ^App) {
 	d := &app.dialog
 	d.loading = true
 	if d.kind == .Status {
-		send(app, .Facts, "overview")
+		send(app, .Facts, .overview)
 	} else {
-		send(app, .Facts, "usage", {"range", gateway.RANGES[gateway.Range(d.tab)].word})
+		send(app, .Facts, .usage, {"range", gateway.RANGES[gateway.Range(d.tab)].word})
 	}
 }
 
@@ -451,13 +451,13 @@ close_dialog :: proc(app: ^App) {
 	}
 	if d.kind == .Beside && d.loading {
 		// Nobody waits for it any more.
-		client.send(app.link, client.command("stop_beside", d.session))
+		client.send(app.link, client.command(.stop_beside, d.session))
 	}
 	if d.local != nil {
 		close_local(d.local)
 		if app.model == "" {
 			// An import may have brought one.
-			send(app, .State, "get_state")
+			send(app, .State, .get_state)
 		}
 	}
 	if d.exec != nil {
@@ -920,7 +920,7 @@ dialog_key :: proc(app: ^App, key: Key) {
 		}
 	case is(k, key, .Pin) && d.kind == .Sessions && d.naming == "":
 		if shown := fitting(d); d.at < len(shown) {
-			send(app, .Rename, "slash", {"line", "pin"}, session = d.items[shown[d.at]].value)
+			send(app, .Rename, .slash, {"line", "pin"}, session = d.items[shown[d.at]].value)
 		}
 	case d.kind == .Sessions && d.naming == "" && len(d.look.text) == 0 && (key.code == .Left || key.code == .Right):
 		fold_forks(d, key.code == .Left)
@@ -989,7 +989,7 @@ dialog_choose :: proc(app: ^App) {
 	}
 	if d.naming != "" {
 		name := strings.trim_space(said(&d.look))
-		send(app, .Rename, "slash", {"line", fmt.tprintf("rename %s", name)}, session = d.naming)
+		send(app, .Rename, .slash, {"line", fmt.tprintf("rename %s", name)}, session = d.naming)
 		if d.kind == .Rename {
 			close_dialog(app)
 			return
@@ -1005,7 +1005,7 @@ dialog_choose :: proc(app: ^App) {
 	kind := d.kind
 	value := strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
 	if kind == .Question {
-		send(app, .Answer, "answer_question", {"question_id", d.id}, {"answer", value}, session = d.session)
+		send(app, .Answer, .answer_question, {"question_id", d.id}, {"answer", value}, session = d.session)
 	}
 	if kind == .Context {
 		open_held(app, d.at)
@@ -1017,13 +1017,13 @@ dialog_choose :: proc(app: ^App) {
 	}
 	if kind == .Held {
 		d.stood = shown[d.at]
-		send(app, .Held, "list_context", {"of", CONTEXT_PARTS[d.within - 1]}, {"entry", value}, text = d.items[d.stood].label)
+		send(app, .Held, .list_context, {"of", CONTEXT_PARTS[d.within - 1]}, {"entry", value}, text = d.items[d.stood].label)
 		return
 	}
 	if kind == .Cells {
 		on := d.items[shown[d.at]].here
 		notice(app, fmt.tprintf("turning %s %s", value, "off" if on else "on"))
-		send(app, .Cell, "slash", {"line", fmt.tprintf("cells %s %s", value, "off" if on else "on")})
+		send(app, .Cell, .slash, {"line", fmt.tprintf("cells %s %s", value, "off" if on else "on")})
 		return
 	}
 	if kind == .Status || kind == .Usage {
@@ -1049,7 +1049,7 @@ dialog_choose :: proc(app: ^App) {
 		open_settings(app, setting)
 		if kind == .Models {
 			app.dialog.settings.changing += 1
-			send(app, .Setting, "change_setting", {"setting", setting}, {"text", value}, text = setting)
+			send(app, .Setting, .change_setting, {"setting", setting}, {"text", value}, text = setting)
 		}
 		return
 	}
@@ -1918,7 +1918,7 @@ open_held :: proc(app: ^App, part: int, stood := 0) {
 	close_dialog(app)
 	d := &app.dialog
 	d.kind, d.within, d.stood, d.loading = .Held, part + 1, stood, true
-	send(app, .Held, "list_context", {"of", CONTEXT_PARTS[part]})
+	send(app, .Held, .list_context, {"of", CONTEXT_PARTS[part]})
 }
 
 // context_lines draw the window as a field of cells, each the same share of

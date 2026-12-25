@@ -119,7 +119,7 @@ mcp_call :: proc(m: ^Mcp, id: string, message: wire.Value) {
 		m.began = time.tick_now()
 	}
 	// The turn may be over before this returns, so the events find the call by its command.
-	if _, problem := ask(m.link, "start_turn", m.link.session, id = command, raw = prompt_member(prompt)); problem != "" && problem != WENT {
+	if _, problem := ask(m.link, .start_turn, m.link.session, id = command, raw = prompt_member(prompt)); problem != "" && problem != WENT {
 		sync.guard(&m.lock)
 		if m.command == command {
 			mcp_answer(m, problem, true)
@@ -147,7 +147,7 @@ mcp_answer :: proc(m: ^Mcp, text: string, failed := false) {
 @(private = "file")
 cancel :: proc(m: ^Mcp) {
 	if m.turn != "" {
-		send(m.link, command("cancel_turn", m.link.session, {"turn_id", m.turn}))
+		send(m.link, command(.cancel_turn, m.link.session, {"turn_id", m.turn}))
 	}
 }
 

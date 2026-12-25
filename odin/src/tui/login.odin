@@ -81,7 +81,7 @@ open_accounts :: proc(app: ^App, provider: string) {
 	d := &app.dialog
 	d.kind, d.loading = .Accounts, true
 	d.id, d.title = id, title
-	send(app, .Logins, "list_logins", {"provider", id})
+	send(app, .Logins, .list_logins, {"provider", id})
 }
 
 @(private)
@@ -136,7 +136,7 @@ take_key :: proc(app: ^App) {
 		}
 	}
 	strings.write_byte(&b, '}')
-	send(app, .Login, "save_login", {"provider", f.provider}, {"account", account}, {"key", key}, raw = strings.to_string(b), text = f.provider)
+	send(app, .Login, .save_login, {"provider", f.provider}, {"account", account}, {"key", key}, raw = strings.to_string(b), text = f.provider)
 }
 
 // ask_key_again begins the form anew after a key was not taken.
@@ -341,10 +341,10 @@ choose_account :: proc(app: ^App) {
 		sign_in(app, id)
 	} else if name, is_account := stood_account(d); is_account {
 		if !d.items[d.at].here {
-			send(app, .Login, "use_login", {"provider", d.id}, {"account", name}, text = d.id)
+			send(app, .Login, .use_login, {"provider", d.id}, {"account", name}, text = d.id)
 		}
 	} else if d.at < len(d.items) && !d.items[d.at].still {
-		send(app, .Add_Login, "list_logins", {"provider", d.id})
+		send(app, .Add_Login, .list_logins, {"provider", d.id})
 	}
 }
 
@@ -361,7 +361,7 @@ drop_account :: proc(app: ^App) {
 		return
 	}
 	keep(&d.detail, "")
-	send(app, .Login, "drop_login", {"provider", d.id}, {"account", name}, text = d.id)
+	send(app, .Login, .drop_login, {"provider", d.id}, {"account", name}, text = d.id)
 }
 
 // told_of_login is what stands over the rows of an account's dialogs.

@@ -167,9 +167,9 @@ run_prompt :: proc(l: ^Launch) {
 	// Of this session alone: the settings are not touched.
 	switch {
 	case f.model != "":
-		_, problem = client.ask(r.link, "select_model", r.link.session, {"provider", f.provider}, {"model", f.model}, {"effort", f.effort})
+		_, problem = client.ask(r.link, .select_model, r.link.session, {"provider", f.provider}, {"model", f.model}, {"effort", f.effort})
 	case f.effort != "":
-		_, problem = client.ask(r.link, "select_effort", r.link.session, {"effort", f.effort})
+		_, problem = client.ask(r.link, .select_effort, r.link.session, {"effort", f.effort})
 	}
 	if problem != "" {
 		finish(r, .Misused, problem)
@@ -179,7 +179,7 @@ run_prompt :: proc(l: ^Launch) {
 	client.follow(r.link, wire.integer(state, "cursor"))
 	r.command = client.new_command()
 	taken: wire.Value
-	if taken, problem = client.ask(r.link, "start_turn", r.link.session, id = r.command, raw = client.prompt_member(prompt)); problem != "" && problem != client.WENT {
+	if taken, problem = client.ask(r.link, .start_turn, r.link.session, id = r.command, raw = client.prompt_member(prompt)); problem != "" && problem != client.WENT {
 		finish(r, .Failed, problem, state)
 	}
 	code := attend_run(r, wire.str(taken, "turn_id"))
@@ -240,10 +240,10 @@ attend_run :: proc(r: ^Run, taken: string) -> Code {
 	}
 	// It may wait behind another turn of the session.
 	if turn != "" {
-		client.send(r.link, client.command("cancel_turn", r.link.session, {"turn_id", turn}))
+		client.send(r.link, client.command(.cancel_turn, r.link.session, {"turn_id", turn}))
 	} else {
-		client.send(r.link, client.command("withdraw_prompt", r.link.session, {"prompt_id", taken}))
-		client.send(r.link, client.command("cancel_turn", r.link.session, {"turn_id", taken}))
+		client.send(r.link, client.command(.withdraw_prompt, r.link.session, {"prompt_id", taken}))
+		client.send(r.link, client.command(.cancel_turn, r.link.session, {"turn_id", taken}))
 	}
 	asked := time.tick_now()
 	sync.guard(&r.lock)
@@ -266,7 +266,7 @@ finish :: proc(r: ^Run, code: Code, reason: string, state: wire.Value = nil) -> 
 	now: wire.Value
 	if f.json && r.turn != "" {
 		// Without the lock: the link's thread needs it to hear the answer.
-		now, _ = client.ask(r.link, "get_state", session)
+		now, _ = client.ask(r.link, .get_state, session)
 	}
 	sync.lock(&r.lock)
 	if r.unread {

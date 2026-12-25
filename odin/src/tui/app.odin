@@ -5,6 +5,7 @@ package tui
 
 import "../client"
 import "../home"
+import "../messages"
 import "../sys"
 import "../wire"
 import "base:runtime"
@@ -270,7 +271,7 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 		sweep_drafts(app.home)
 	}
 	enter(app, state)
-	send(app, .Prompts, "list_prompts")
+	send(app, .Prompts, .list_prompts)
 	loop(app)
 	save_draft(app)
 	sys.give_terminal_back()
@@ -475,7 +476,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		} else if app.began == {} {
 			app.began = app.heard
 		}
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 		return
 	case .Lost:
 		save_draft(app)
@@ -546,9 +547,9 @@ on_news :: proc(app: ^App, event: client.Event) {
 		on_questions(app, event.text)
 		return
 	case .Commands:
-		send(app, .Commands, "list_commands")
+		send(app, .Commands, .list_commands)
 		if app.dialog.kind == .Cells {
-			send(app, .Cells, "list_cells")
+			send(app, .Cells, .list_cells)
 		}
 		return
 	case .Note:
@@ -569,7 +570,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 	}
 	take(&app.transcript, event)
 	if !event.past && (event.kind == .Answer || event.kind == .Completed || event.kind == .Failed || event.kind == .Cancelled) {
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 	}
 }
 
@@ -700,8 +701,8 @@ enter :: proc(app: ^App, state: wire.Value, with_draft := false) {
 	forget_files(&app.files)
 	clear_board(app)
 	on_state(app, state)
-	send(app, .Recent, "list_sessions", {"cwd", app.where_})
-	send(app, .Commands, "list_commands")
+	send(app, .Recent, .list_sessions, {"cwd", app.where_})
+	send(app, .Commands, .list_commands)
 	client.follow(app.link, 0)
 }
 
@@ -720,7 +721,7 @@ switch_to :: proc(app: ^App, id: string, with_draft := false) {
 
 // send asks the gateway for something, whose answer is news like any other.
 @(private)
-send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", request := "", session := "") {
+send :: proc(app: ^App, kind: Asked, command: messages.Ask, members: ..[2]string, raw := "", text := "", request := "", session := "") {
 	id := client.new_command()
 	session := session if session != "" else app.session
 	if !client.send(app.link, client.command(command, session, ..members, id = id, raw = raw), id) {
@@ -765,7 +766,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 		if waited.kind == .Prompt && wire.str(result, "code") == "turn_mismatch" {
 			// The turn it was to steer ended first.
-			send(app, .Prompt, "start_turn", raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
+			send(app, .Prompt, .start_turn, raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
 			return
 		}
 		message := wire.str(result, "message")
@@ -818,7 +819,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		on_line(app, waited, response)
 	case .Rename:
 		notice(app, wire.str(response, "text"))
-		send(app, .Sessions, "list_sessions")
+		send(app, .Sessions, .list_sessions)
 	case .Commands:
 		take_commands(app, wire.array(response, "commands"))
 	case .Words:
@@ -849,7 +850,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 	case .Cell:
 		notice(app, wire.str(response, "text"))
 		if app.dialog.kind == .Cells {
-			send(app, .Cells, "list_cells")
+			send(app, .Cells, .list_cells)
 		}
 	case .Generations:
 		if app.dialog.kind == .Generations {
@@ -861,8 +862,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 	case .Go_Back:
 		went_back(app, wire.str(response, "text"), true)
-		send(app, .State, "get_state")
-		send(app, .Commands, "list_commands")
+		send(app, .State, .get_state)
+		send(app, .Commands, .list_commands)
 	case .Execs:
 		fill_execs(app, waited.text != "", response)
 	case .Stop_Exec:
@@ -876,11 +877,11 @@ on_reply :: proc(app: ^App, id, text: string) {
 	case .Setting, .Reset:
 		setting_changed(app, waited.kind, waited.text, response, "")
 		// The model a new session starts on may be another.
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 	case .Beside:
 		beside_answered(app, waited.request, wire.str(response, "text"))
 		// It was paid for.
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 	case .Answer:
 	}
 }
@@ -1129,9 +1130,9 @@ on_line :: proc(app: ^App, asked: Waiting, response: wire.Value) {
 	} else {
 		open_answer(app, asked.text, text)
 	}
-	send(app, .State, "get_state")
+	send(app, .State, .get_state)
 	// A command may have been kept, or forgotten.
-	send(app, .Commands, "list_commands")
+	send(app, .Commands, .list_commands)
 }
 
 @(private)
@@ -1181,7 +1182,7 @@ submit :: proc(app: ^App, queue := false) {
 	app.at_prompt = 0
 	switch {
 	case is_line && len(pictures) > 0 && strings.has_prefix(text, ERRAND):
-		send(app, .Line, "slash", {"line", text[1:]}, raw = request, text = text)
+		send(app, .Line, .slash, {"line", text[1:]}, raw = request, text = text)
 		return
 	case is_line:
 		line(app, text)
@@ -1200,10 +1201,10 @@ submit :: proc(app: ^App, queue := false) {
 		wire.str_member(&b, "expected_turn_id", app.running)
 		strings.write_byte(&b, ',')
 		strings.write_string(&b, request[len(OPEN):])
-		send(app, .Prompt, "steer_turn", raw = strings.to_string(b), text = draft, request = request)
+		send(app, .Prompt, .steer_turn, raw = strings.to_string(b), text = draft, request = request)
 		return
 	}
-	send(app, .Prompt, "start_turn", raw = request, text = draft)
+	send(app, .Prompt, .start_turn, raw = request, text = draft)
 }
 
 // release submits what was held for a session that has begun, one of which may
@@ -1300,7 +1301,7 @@ interrupt :: proc(app: ^App) {
 	app.stopping = true
 	// With a prompt waiting it only makes way: what was asked stays asked.
 	raw := `"retract":true` if app.own == app.running && len(app.queue) == 0 else ""
-	client.send(app.link, client.command("cancel_turn", app.session, {"turn_id", app.running}, raw = raw))
+	client.send(app.link, client.command(.cancel_turn, app.session, {"turn_id", app.running}, raw = raw))
 }
 
 @(private)
@@ -1440,7 +1441,7 @@ on_key :: proc(app: ^App, key: Key) {
 	case is(k, key, .Next_Effort):
 		next_effort(app)
 	case is(k, key, .Previous_Model):
-		send(app, .Line, "previous_model")
+		send(app, .Line, .previous_model)
 	case is(k, key, .Retry):
 		line(app, "/retry")
 	case is(k, key, .Previous_Prompt):
@@ -1463,7 +1464,7 @@ on_key :: proc(app: ^App, key: Key) {
 		app.quit = true
 	case is(k, key, .History_Previous):
 		if bare && len(app.queue) > 0 {
-			send(app, .Withdraw, "withdraw_prompt", {"prompt_id", app.queue[len(app.queue) - 1].id})
+			send(app, .Withdraw, .withdraw_prompt, {"prompt_id", app.queue[len(app.queue) - 1].id})
 		} else if !up_or_down(e, app.view.draft_width, -1) {
 			recall(app, 1)
 		}
@@ -1479,7 +1480,7 @@ on_key :: proc(app: ^App, key: Key) {
 			}
 			if said(e) == "/" {
 				// A file may have come, or changed.
-				send(app, .Commands, "list_commands")
+				send(app, .Commands, .list_commands)
 			}
 		}
 	}

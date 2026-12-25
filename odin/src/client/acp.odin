@@ -203,7 +203,7 @@ new_session :: proc(a: ^Acp, id: string, params: wire.Value) {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "sessionId", s.id)
-	state, _ := ask(a.link, "get_state", s.id)
+	state, _ := ask(a.link, .get_state, s.id)
 	wire.raw_member(&b, "configOptions", config_options(a, wire.at(state, "target")))
 	strings.write_byte(&b, '}')
 	respond(id, strings.to_string(b))
@@ -228,7 +228,7 @@ load_session :: proc(a: ^Acp, id: string, params: wire.Value, history: bool) {
 
 @(private = "file")
 list_sessions :: proc(a: ^Acp, id: string, params: wire.Value) {
-	found, problem := ask(a.link, "list_sessions", "", {"cwd", wire.str(params, "cwd")})
+	found, problem := ask(a.link, .list_sessions, "", {"cwd", wire.str(params, "cwd")})
 	if problem != "" {
 		respond_error(id, INTERNAL_ERROR, problem)
 		return
@@ -279,7 +279,7 @@ close_session :: proc(a: ^Acp, id: string, params: wire.Value) {
 @(private = "file")
 config_options :: proc(a: ^Acp, target: wire.Value) -> string {
 	provider, model, effort := wire.str(target, "provider"), wire.str(target, "model"), wire.str(target, "effort")
-	found, _ := ask(a.link, "list_models", "")
+	found, _ := ask(a.link, .list_models, "")
 	models := wire.array(found, "models")
 	b := strings.builder_make(context.temp_allocator)
 	option :: proc(b: ^strings.Builder, value, name: string) {
@@ -372,14 +372,14 @@ set_option :: proc(a: ^Acp, id: string, params: wire.Value) {
 	case value == "":
 		problem = "value is required"
 	case option == "effort":
-		chosen, problem = ask(a.link, "select_effort", session, {"effort", "" if value == "default" else value})
+		chosen, problem = ask(a.link, .select_effort, session, {"effort", "" if value == "default" else value})
 	case:
 		provider, _, model := strings.partition(value, "/")
 		if provider == "" || model == "" {
 			problem = fmt.tprintf("%q names no model: the value is PROVIDER/MODEL", value)
 			break
 		}
-		chosen, problem = ask(a.link, "select_model", session, {"provider", provider}, {"model", model})
+		chosen, problem = ask(a.link, .select_model, session, {"provider", provider}, {"model", model})
 	}
 	if problem != "" {
 		respond_error(id, INVALID_PARAMS, problem)
@@ -468,7 +468,7 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 		sys.apart(line, run_slash)
 		return
 	}
-	if _, refused := ask(s.link, "start_turn", s.id, id = command, raw = prompt_member(text, pictures)); refused != "" && refused != WENT {
+	if _, refused := ask(s.link, .start_turn, s.id, id = command, raw = prompt_member(text, pictures)); refused != "" && refused != WENT {
 		sync.guard(&a.lock)
 		if s.command == command {
 			respond_error(s.prompt, INTERNAL_ERROR, refused)
@@ -480,7 +480,7 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 @(private = "file")
 is_command :: proc(a: ^Acp, session, text: string) -> bool {
 	name := strings.fields(text, context.temp_allocator)[0][1:]
-	found, _ := ask(a.link, "list_commands", session)
+	found, _ := ask(a.link, .list_commands, session)
 	for c in wire.array(found, "commands") {
 		if wire.str(c, "name") == name {
 			return true
@@ -498,7 +498,7 @@ Slash_Line :: struct {
 @(private = "file")
 run_slash :: proc(line: ^Slash_Line) {
 	s := line.s
-	response, refused := ask(s.link, "slash", s.id, {"line", line.text}, id = line.command)
+	response, refused := ask(s.link, .slash, s.id, {"line", line.text}, id = line.command)
 	said := refused if refused != "" else wire.str(response, "text")
 	if wire.str(response, "session_id") != "" {
 		said = fmt.tprintf("%s. Open it from the editor's list of threads", said)
@@ -523,7 +523,7 @@ cancel_prompt :: proc(s: ^Editor_Session) {
 	}
 	s.cancelled = true
 	if s.turn != "" {
-		send(s.link, command("cancel_turn", s.id, {"turn_id", s.turn}))
+		send(s.link, command(.cancel_turn, s.id, {"turn_id", s.turn}))
 	}
 }
 
@@ -560,7 +560,7 @@ chunk :: proc(s: ^Editor_Session, kind, text: string) {
 
 @(private = "file")
 offer_commands :: proc(s: ^Editor_Session) {
-	found, _ := ask(s.a.link, "list_commands", s.id)
+	found, _ := ask(s.a.link, .list_commands, s.id)
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"sessionUpdate":"available_commands_update","availableCommands":[`)
 	for c in wire.array(found, "commands") {
@@ -596,7 +596,7 @@ session_event :: proc(data: rawptr, event: Event) {
 		opening = session_told(s, event)
 	}
 	if opening != "" {
-		state, _ := ask(s.a.link, "get_state", s.id)
+		state, _ := ask(s.a.link, .get_state, s.id)
 		respond(opening, fmt.tprintf(`{{"configOptions":%s}}`, config_options(s.a, wire.at(state, "target"))))
 		offer_commands(s)
 	}

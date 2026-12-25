@@ -5,6 +5,7 @@ import "../engine"
 import "../history"
 import "../home"
 import "../http"
+import "../messages"
 import "../organism"
 import "../release"
 import "../store"
@@ -18,13 +19,9 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 
-// The commands, with the Lisp gateway's answers and codes. create_session,
-// list_sessions, list_commands, list_kept, list_models, list_turns, list_prompts, export,
-// select_model, previous_model, select_effort, organism, usage, overview, list_generations,
-// way_back, go_back, list_settings, change_setting, reset_settings, list_cells, list_context,
-// list_logins, save_login, use_login, drop_login,
-// add_cell, web, link, channels, channel_form, channel_setup, slash and
-// stop_beside are this port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
+// The commands, with the Lisp gateway's answers and codes. Of messages.Ask, those of a
+// turn, of an exec, navigate_checkpoint, get_state and answer_question are that one's. The
+// others are this port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
 
 @(private)
 Status :: enum {
@@ -43,7 +40,8 @@ Answer :: struct {
 // About is which command a result is of.
 @(private)
 About :: struct {
-	command, correlation, session, kind: string,
+	command, correlation, session: string,
+	kind:                          messages.Ask,
 }
 
 @(private)
@@ -59,7 +57,7 @@ accepted :: proc(message: string, response := "") -> Answer {
 // refusal is the frame for a line that is no command.
 refusal :: proc(message: string, code := "invalid_command", session := "") -> string {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"sync_protocol_error"`)
+	begin(&b, .Refusal)
 	if session != "" {
 		wire.str_member(&b, "session_id", session)
 	}
@@ -73,7 +71,8 @@ refusal :: proc(message: string, code := "invalid_command", session := "") -> st
 @(private)
 hello :: proc(g: ^Gateway) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&b, `{{"type":"gateway_connect_ack","protocol":%d,"pid":%d`, PROTOCOL, os.get_pid())
+	begin(&b, .Hello)
+	fmt.sbprintf(&b, `,"protocol":%d,"pid":%d`, PROTOCOL, os.get_pid())
 	wire.str_member(&b, "version", g.version)
 	warning := g.warning
 	if said := release.standing(&g.releases); said != "" {
@@ -86,141 +85,194 @@ hello :: proc(g: ^Gateway) -> string {
 	return frame("", strings.to_string(b))
 }
 
+// Asked is one command. id is what its result is told under.
+@(private)
+Asked :: struct {
+	g:           ^Gateway,
+	command:     wire.Value,
+	id, session: string,
+	// The session's, for a command that has to have one.
+	live:        ^Live,
+}
+
+@(private)
+word :: proc(a: ^Asked, member: string) -> string {
+	return wire.str(a.command, member)
+}
+
+// OBEYS is how each command is carried out.
+@(private)
+OBEYS := [messages.Ask]struct {
+	in_session: bool,
+	run:        proc(a: ^Asked) -> Answer,
+} {
+	// It has no result: see subscribe.
+	.set_session_subscriptions = {},
+	.create_session      = {false, proc(a: ^Asked) -> Answer {return create_session(a.g, &a.session, word(a, "cwd"))}},
+	.list_sessions       = {false, proc(a: ^Asked) -> Answer {return list_sessions(a.g, word(a, "cwd"))}},
+	.preview_session     = {false, proc(a: ^Asked) -> Answer {return preview_session(a.g, a.session)}},
+	.search_sessions     = {false, proc(a: ^Asked) -> Answer {return search_sessions(a.g, word(a, "words"))}},
+	.list_commands       = {false, proc(a: ^Asked) -> Answer {
+		if a.session == "" {
+			return list_commands(a.g, "")
+		}
+		live, problem := find(a.g, a.session)
+		if problem != "" {
+			return rejected("unknown_session", problem)
+		}
+		defer let_go(live)
+		return list_commands(a.g, live.past.folder)
+	}},
+	.list_models         = {false, proc(a: ^Asked) -> Answer {return list_models(a.g)}},
+	.list_logins         = {false, proc(a: ^Asked) -> Answer {return list_logins(a.g, word(a, "provider"))}},
+	.save_login          = {false, proc(a: ^Asked) -> Answer {return change_login(a.g, .save_login, a.command)}},
+	.use_login           = {false, proc(a: ^Asked) -> Answer {return change_login(a.g, .use_login, a.command)}},
+	.drop_login          = {false, proc(a: ^Asked) -> Answer {return change_login(a.g, .drop_login, a.command)}},
+	.reread_logins       = {false, proc(_: ^Asked) -> Answer {
+		// Another program of the home's changed them, as `login` does.
+		home.keys_changed()
+		return accepted("logins", `"text":"signed in"`)
+	}},
+	.list_prompts        = {false, proc(a: ^Asked) -> Answer {return list_prompts(a.g.log)}},
+	.organism            = {false, proc(a: ^Asked) -> Answer {
+		name, _, args := strings.partition(word(a, "line"), " ")
+		known, there := commands.named(name)
+		if !there || SLASHES[known].keeps == nil {
+			return rejected("unknown_command", fmt.tprintf("the organism has no %q to do", name))
+		}
+		seat := organism.sit(a.g.body, word(a, "cwd"))
+		defer organism.leave(seat)
+		said, done := SLASHES[known].keeps(seat, strings.trim_space(args))
+		return answered(said) if done else rejected("not_done", said)
+	}},
+	.usage               = {false, proc(a: ^Asked) -> Answer {return usage_page(a.g, word(a, "range"), a.session)}},
+	.overview            = {false, proc(a: ^Asked) -> Answer {return facts_answer(overview(a.g, a.session), "")}},
+	.list_generations    = {false, proc(a: ^Asked) -> Answer {return list_generations(a.g)}},
+	.way_back            = {false, proc(a: ^Asked) -> Answer {return way_back(a.g, wire.integer(a.command, "number"))}},
+	.go_back             = {false, proc(a: ^Asked) -> Answer {return go_back(a.g, wire.integer(a.command, "number"))}},
+	.list_settings       = {false, proc(a: ^Asked) -> Answer {return list_settings(a.g)}},
+	.change_setting      = {false, proc(a: ^Asked) -> Answer {return change_setting(a.g, word(a, "setting"), wire.at(a.command, "text"))}},
+	.reset_settings      = {false, proc(a: ^Asked) -> Answer {return reset_settings(a.g)}},
+	.web                 = {false, proc(a: ^Asked) -> Answer {return web_page(a.g, word(a, "cwd"), word(a, "line"))}},
+	.channels            = {false, proc(a: ^Asked) -> Answer {return channels(a.g, word(a, "line"))}},
+	.channel_form        = {false, proc(a: ^Asked) -> Answer {return channel_form(a.g, word(a, "name"))}},
+	.channel_setup       = {false, proc(a: ^Asked) -> Answer {return channel_setup(a.g, word(a, "name"), wire.at(a.command, "secrets"))}},
+	.link                = {false, proc(a: ^Asked) -> Answer {return link_page(a.g, word(a, "line"))}},
+	.list_cells          = {false, proc(a: ^Asked) -> Answer {return list_cells(a.g)}},
+	.add_cell            = {false, proc(a: ^Asked) -> Answer {return add_cell(a.g, word(a, "name"), word(a, "commit"))}},
+	.answer_question     = {false, proc(a: ^Asked) -> Answer {return answer_question(a.g, word(a, "question_id"), a.session, word(a, "answer"))}},
+	.start_turn          = {true, proc(a: ^Asked) -> Answer {return submit(a.live, a.command, a.id, false)}},
+	.steer_turn          = {true, proc(a: ^Asked) -> Answer {return submit(a.live, a.command, a.id, true)}},
+	.withdraw_prompt     = {true, proc(a: ^Asked) -> Answer {return withdraw(a.live, word(a, "prompt_id"))}},
+	.cancel_turn         = {true, proc(a: ^Asked) -> Answer {
+		turn := wire.str(a.command, "turn_id")
+		if turn == "" {
+			return rejected("invalid_request", "session_id and turn_id are required")
+		}
+		{
+			sync.guard(&a.live.lock)
+			if a.live.running != turn {
+				return rejected("turn_mismatch", "turn_id is not the active turn")
+			}
+			a.live.retract = wire.at(a.command, "retract").(bool) or_else false
+			http.stop(&a.live.cancel)
+		}
+		return accepted("cancellation requested", turn_member(turn))
+	}},
+	.list_execs          = {true, proc(a: ^Asked) -> Answer {return list_execs(a.live, wire.integer(a.command, "exec_id"))}},
+	.interrupt_exec      = {true, proc(a: ^Asked) -> Answer {
+		exec, found := wire.integer(a.command, "exec_id")
+		if !found {
+			return rejected("invalid_request", "session_id and exec_id are required")
+		}
+		if !organism.interrupt(a.live.seat, exec) {
+			return rejected("unknown_exec", "no background exec with that id")
+		}
+		return accepted("interrupt requested")
+	}},
+	.navigate_checkpoint = {true, proc(a: ^Asked) -> Answer {return navigate(a.live, a.command)}},
+	.get_state           = {true, proc(a: ^Asked) -> Answer {return state(a.live)}},
+	.slash               = {true, proc(a: ^Asked) -> Answer {
+		// Only an errand has pictures.
+		_, images, problem := prompt_of(a.live.g, a.command)
+		if problem != "" {
+			return rejected("invalid_request", problem)
+		}
+		return slash(a.live, wire.str(a.command, "line"), images, a.id)
+	}},
+	.stop_beside         = {true, proc(a: ^Asked) -> Answer {return stop_beside(a.live)}},
+	.select_model        = {true, proc(a: ^Asked) -> Answer {return select_model(a.live, word(a, "provider"), word(a, "model"), word(a, "effort"))}},
+	.previous_model      = {true, proc(a: ^Asked) -> Answer {return previous_model(a.live)}},
+	.select_effort       = {true, proc(a: ^Asked) -> Answer {return select_effort(a.live, word(a, "effort"))}},
+	.list_turns          = {true, proc(a: ^Asked) -> Answer {return list_turns(a.live)}},
+	.list_context        = {true, proc(a: ^Asked) -> Answer {return list_context(a.live, word(a, "of"), word(a, "entry"))}},
+	.list_kept           = {true, proc(a: ^Asked) -> Answer {return list_kept(a.live.seat)}},
+	.export              = {true, proc(a: ^Asked) -> Answer {return export_session(a.live)}},
+}
+
 @(private)
 obey :: proc(peer: ^Peer, line: string) {
 	command, ok := wire.parse(line, false, context.temp_allocator)
-	kind := wire.str(command, "type")
+	name := wire.str(command, "type")
+	kind, known := messages.asked(name)
 	switch {
 	case !ok || !wire.is_object(command):
 		send(peer, refusal("a command is one JSON object"))
 		return
-	case kind == "":
+	case name == "":
 		send(peer, refusal("type must be a non-empty string"))
 		return
-	case kind == "set_session_subscriptions":
+	case !known:
+		send(peer, refusal(fmt.tprintf("%s is not a command", name)))
+		return
+	case kind == .set_session_subscriptions:
 		subscribe(peer, command)
 		return
 	}
-	id := wire.str(command, "command_id")
+	a := Asked{g = peer.g, command = command, id = wire.str(command, "command_id"), session = wire.str(command, "session_id")}
 	correlation := wire.str(command, "correlation_id")
 	if correlation == "" {
-		correlation = id
+		correlation = a.id
 	}
-	session := wire.str(command, "session_id")
-	if session == "" {
-		session = wire.str(command, "request", "session_id")
+	if a.session == "" {
+		a.session = wire.str(command, "request", "session_id")
 	}
-	answer: Answer
-	switch kind {
-	case "create_session":
-		answer = create_session(peer.g, &session, wire.str(command, "cwd"))
-	case "list_sessions":
-		answer = list_sessions(peer.g, wire.str(command, "cwd"))
-	case "preview_session":
-		answer = preview_session(peer.g, session)
-	case "search_sessions":
-		answer = search_sessions(peer.g, wire.str(command, "words"))
-	case "list_commands":
-		folder: string
-		if session != "" {
-			live, problem := find(peer.g, session)
-			if problem != "" {
-				answer = rejected("unknown_session", problem)
-				break
-			}
-			defer let_go(live)
-			folder = live.past.folder
-		}
-		answer = list_commands(peer.g, folder)
-	case "list_models":
-		answer = list_models(peer.g)
-	case "list_logins":
-		answer = list_logins(peer.g, wire.str(command, "provider"))
-	case "save_login", "use_login", "drop_login":
-		answer = change_login(peer.g, kind, command)
-	case "reread_logins":
-		// Another program of the home's changed them, as `login` does.
-		home.keys_changed()
-		answer = accepted("logins", `"text":"signed in"`)
-	case "list_prompts":
-		answer = list_prompts(peer.g.log)
-	case "organism":
-		name, _, args := strings.partition(wire.str(command, "line"), " ")
-		seat := organism.sit(peer.g.body, wire.str(command, "cwd"))
-		defer organism.leave(seat)
-		if known, there := commands.named(name); !there || SLASHES[known].keeps == nil {
-			answer = rejected("unknown_command", fmt.tprintf("the organism has no %q to do", name))
-		} else if said, done := SLASHES[known].keeps(seat, strings.trim_space(args)); done {
-			answer = answered(said)
-		} else {
-			answer = rejected("not_done", said)
-		}
-	case "usage":
-		answer = usage_page(peer.g, wire.str(command, "range"), session)
-	case "overview":
-		answer = facts_answer(overview(peer.g, session), "")
-	case "list_generations":
-		answer = list_generations(peer.g)
-	case "way_back":
-		answer = way_back(peer.g, wire.integer(command, "number"))
-	case "go_back":
-		answer = go_back(peer.g, wire.integer(command, "number"))
-	case "list_settings":
-		answer = list_settings(peer.g)
-	case "change_setting":
-		answer = change_setting(peer.g, wire.str(command, "setting"), wire.at(command, "text"))
-	case "reset_settings":
-		answer = reset_settings(peer.g)
-	case "web":
-		answer = web_page(peer.g, wire.str(command, "cwd"), wire.str(command, "line"))
-	case "channels":
-		answer = channels(peer.g, wire.str(command, "line"))
-	case "channel_form":
-		answer = channel_form(peer.g, wire.str(command, "name"))
-	case "channel_setup":
-		answer = channel_setup(peer.g, wire.str(command, "name"), wire.at(command, "secrets"))
-	case "link":
-		answer = link_page(peer.g, wire.str(command, "line"))
-	case "list_cells":
-		answer = list_cells(peer.g)
-	case "add_cell":
-		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
-	case "answer_question":
-		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "stop_beside", "select_model", "previous_model", "select_effort", "list_turns", "list_context", "list_kept", "export":
-		if session == "" {
-			answer = rejected("invalid_request", "session_id is required")
-			break
-		}
-		live, problem := find(peer.g, session)
-		if problem != "" {
-			answer = rejected("unknown_session", problem)
-			break
-		}
-		defer let_go(live)
-		if question, is_beside := beside_question(kind, command); is_beside {
-			if answer = ask_beside(peer, {id, correlation, session, kind}, question); answer.status == .accepted {
-				// Its result comes with the model's answer.
-				return
-			}
-			break
-		}
-		answer = obeyed(live, kind, command, id)
-	case:
-		send(peer, refusal(fmt.tprintf("%s is not a command", kind)))
+	how := OBEYS[kind]
+	if !how.in_session {
+		answer := how.run(&a)
+		tell_result(peer, {a.id, correlation, a.session, kind}, answer)
 		return
 	}
-	tell_result(peer, {id, correlation, session, kind}, answer)
+	about := About{a.id, correlation, a.session, kind}
+	if a.session == "" {
+		tell_result(peer, about, rejected("invalid_request", "session_id is required"))
+		return
+	}
+	problem: string
+	if a.live, problem = find(peer.g, a.session); problem != "" {
+		tell_result(peer, about, rejected("unknown_session", problem))
+		return
+	}
+	defer let_go(a.live)
+	if question, is_beside := beside_question(kind, command); is_beside {
+		// Accepted, its result comes with the model's answer.
+		if answer := ask_beside(peer, about, question); answer.status != .accepted {
+			tell_result(peer, about, answer)
+		}
+		return
+	}
+	tell_result(peer, about, how.run(&a))
 }
 
 @(private)
 tell_result :: proc(peer: ^Peer, about: About, answer: Answer) {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"gateway_turn_command_result","result":{`)
+	begin(&b, .Result)
+	strings.write_string(&b, `,"result":{`)
 	wire.str_member(&b, "command_id", about.command)
 	wire.str_member(&b, "correlation_id", about.correlation)
 	wire.str_member(&b, "session_id", about.session)
-	wire.str_member(&b, "command", about.kind)
+	wire.str_member(&b, "command", messages.name_of(about.kind))
 	wire.str_member(&b, "status", fmt.tprint(answer.status))
 	wire.str_member(&b, "code", answer.code)
 	wire.str_member(&b, "message", answer.message)
@@ -229,69 +281,6 @@ tell_result :: proc(peer: ^Peer, about: About, answer: Answer) {
 	}
 	strings.write_string(&b, "}}")
 	send(peer, frame("", strings.to_string(b)))
-}
-
-@(private)
-obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> Answer {
-	switch kind {
-	case "start_turn", "steer_turn":
-		return submit(live, command, id, kind == "steer_turn")
-	case "withdraw_prompt":
-		return withdraw(live, wire.str(command, "prompt_id"))
-	case "cancel_turn":
-		turn := wire.str(command, "turn_id")
-		if turn == "" {
-			return rejected("invalid_request", "session_id and turn_id are required")
-		}
-		{
-			sync.guard(&live.lock)
-			if live.running != turn {
-				return rejected("turn_mismatch", "turn_id is not the active turn")
-			}
-			live.retract = wire.at(command, "retract").(bool) or_else false
-			http.stop(&live.cancel)
-		}
-		return accepted("cancellation requested", turn_member(turn))
-	case "list_execs":
-		return list_execs(live, wire.integer(command, "exec_id"))
-	case "interrupt_exec":
-		exec, found := wire.integer(command, "exec_id")
-		if !found {
-			return rejected("invalid_request", "session_id and exec_id are required")
-		}
-		if !organism.interrupt(live.seat, exec) {
-			return rejected("unknown_exec", "no background exec with that id")
-		}
-		return accepted("interrupt requested")
-	case "navigate_checkpoint":
-		return navigate(live, command)
-	case "get_state":
-		return state(live)
-	case "select_model":
-		return select_model(live, wire.str(command, "provider"), wire.str(command, "model"), wire.str(command, "effort"))
-	case "previous_model":
-		return previous_model(live)
-	case "select_effort":
-		return select_effort(live, wire.str(command, "effort"))
-	case "list_turns":
-		return list_turns(live)
-	case "list_context":
-		return list_context(live, wire.str(command, "of"), wire.str(command, "entry"))
-	case "list_kept":
-		return list_kept(live.seat)
-	case "export":
-		return export_session(live)
-	case "stop_beside":
-		return stop_beside(live)
-	case "slash":
-		// Only an errand has pictures.
-		_, images, problem := prompt_of(live.g, command)
-		if problem != "" {
-			return rejected("invalid_request", problem)
-		}
-		return slash(live, wire.str(command, "line"), images, id)
-	}
-	unreachable()
 }
 
 // list_execs tells of a session's evaluations, and of the one with the id all
@@ -876,7 +865,7 @@ follow :: proc(peer: ^Peer, live: ^Live, cursor: int, quietly: bool) -> (problem
 		for event in events {
 			facts(&told, past.id, event)
 		}
-		strings.write_string(&b, `{"type":"session_stream_resumed"`)
+		begin(&b, .Resumed)
 		wire.str_member(&b, "session_id", past.id)
 		if title := history.title(past); title != "" {
 			wire.str_member(&b, "title", title)
@@ -902,10 +891,11 @@ follow :: proc(peer: ^Peer, live: ^Live, cursor: int, quietly: bool) -> (problem
 		send(peer, frame(past.id, strings.to_string(b), 1, last))
 	}
 	if strings.builder_len(live.said) + strings.builder_len(live.thought) > 0 {
-		for part in ([][2]string{{"stream_reset", ""}, {"reasoning", strings.to_string(live.thought)}, {"text", strings.to_string(live.said)}}) {
-			if part[0] == "stream_reset" || part[1] != "" {
+		so_far := [messages.Piece]string{.Text = strings.to_string(live.said), .Thought = strings.to_string(live.thought), .Reset = ""}
+		for piece in ([]messages.Piece{.Reset, .Thought, .Text}) {
+			if piece == .Reset || so_far[piece] != "" {
 				follower.sequence += 1
-				send(peer, frame(past.id, delta(live.running, part[0], part[1]), follower.sequence))
+				send(peer, frame(past.id, delta(live.running, piece, so_far[piece]), follower.sequence))
 			}
 		}
 	}

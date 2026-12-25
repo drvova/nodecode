@@ -137,7 +137,7 @@ line :: proc(app: ^App, text: string) {
 			return
 		}
 	}
-	send(app, .Line, "slash", {"line", text[1:]}, text = text)
+	send(app, .Line, .slash, {"line", text[1:]}, text = text)
 }
 
 // launch has the launcher do it, beside the session as any command would run.

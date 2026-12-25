@@ -180,6 +180,13 @@ prints one object at the end, also when it failed: `session`, `turn`, `state`,
 `answer`, `reason`, `usage` and `seconds`. A question gets no answer, unless a
 shell open elsewhere gives one, and stderr says that it was asked.
 
+**Messages** (`src/messages`): the names of what the gateway and its clients say to
+each other are enums with their names on the wire: a client's commands (`Ask`), what
+the gateway tells (`Told`), the pieces of an answer (`Piece`) and the facts of a
+session (`Fact`). The gateway has a row for each command (`OBEYS`), and the client's
+switches over the rest are exhaustive, so one that is forgotten on either side does
+not compile. A test holds the names, and another those that the web page's script has.
+
 **Commands** (`src/commands`): one table over an enum has every slash command and
 every word of the command line: what it does, what it takes, its flags, its other
 name and where its words can come from. The usage, the lists, completion and the

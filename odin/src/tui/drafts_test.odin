@@ -117,8 +117,8 @@ a_slash_says_nothing_when_nobody_is_there :: proc(t: ^testing.T) {
 	app := new(App)
 	app.link = new(client.Link)
 	app.link.lost = true
-	send(app, .Commands, "list_commands")
+	send(app, .Commands, .list_commands)
 	testing.expect_value(t, app.toast, "")
-	send(app, .Sessions, "list_sessions")
+	send(app, .Sessions, .list_sessions)
 	testing.expect(t, app.toast != "")
 }

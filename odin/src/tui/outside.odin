@@ -126,12 +126,12 @@ sign_in :: proc(app: ^App, provider := "") {
 	case code != 0:
 		notice(app, "not signed in", bad = true)
 	case:
-		send(app, .Login, "reread_logins", text = provider)
+		send(app, .Login, .reread_logins, text = provider)
 		if provider != "" && app.model == "" {
 			open_dialog(app, .Models)
 			set_text(&app.dialog.look, fmt.tprintf("%s/", provider))
 		}
 	}
 	// It may have named the model to begin with.
-	send(app, .State, "get_state")
+	send(app, .State, .get_state)
 }

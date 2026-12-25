@@ -245,13 +245,13 @@ open_words :: proc(app: ^App) {
 			add_word(w, branch, "")
 		}
 	case .Models:
-		send(app, .Words, "list_models", text = opening)
+		send(app, .Words, .list_models, text = opening)
 	case .Cells:
-		send(app, .Words, "list_cells", text = opening)
+		send(app, .Words, .list_cells, text = opening)
 	case .Kept:
-		send(app, .Words, "list_kept", text = opening)
+		send(app, .Words, .list_kept, text = opening)
 	case .Generations:
-		send(app, .Words, "list_generations", text = opening)
+		send(app, .Words, .list_generations, text = opening)
 	}
 }
 

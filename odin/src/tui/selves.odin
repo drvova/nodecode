@@ -83,7 +83,7 @@ open_selves :: proc(app: ^App, number := 0) {
 	v := new(Selves)
 	v.loading, v.wanted = true, number
 	app.dialog.selves = v
-	send(app, .Generations, "list_generations")
+	send(app, .Generations, .list_generations)
 }
 
 @(private)
@@ -171,7 +171,7 @@ ask_self :: proc(app: ^App) {
 	}
 	v.asking = v.list[v.chosen].number
 	v.planned, v.going, v.problem = false, false, ""
-	send(app, .Way_Back, "way_back", raw = fmt.tprintf(`"number":%d`, v.asking))
+	send(app, .Way_Back, .way_back, raw = fmt.tprintf(`"number":%d`, v.asking))
 }
 
 @(private)
@@ -252,7 +252,7 @@ selves_key :: proc(app: ^App, key: Key) {
 		case .Enter:
 			if !v.going {
 				v.going, v.problem = true, ""
-				send(app, .Go_Back, "go_back", raw = fmt.tprintf(`"number":%d`, v.asking))
+				send(app, .Go_Back, .go_back, raw = fmt.tprintf(`"number":%d`, v.asking))
 			}
 		case .Escape:
 			// What is under way goes on; it says how it went.

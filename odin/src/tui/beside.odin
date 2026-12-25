@@ -26,7 +26,7 @@ ask_beside :: proc(app: ^App, question: string) {
 	d := &app.dialog
 	d.kind, d.loading, d.came = .Beside, true, time.tick_now()
 	d.id, d.session, d.title = client.new_command(), strings.clone(app.session), strings.clone(question)
-	send(app, .Beside, "slash", {"line", fmt.tprintf("btw %s", question)}, request = d.id)
+	send(app, .Beside, .slash, {"line", fmt.tprintf("btw %s", question)}, request = d.id)
 }
 
 // beside_answered takes an answer, or why there is none, unless its dialog was

@@ -236,7 +236,7 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 			return here(shell, strings.trim_space(args))
 		}
 	}
-	response, problem := client.ask(shell.link, "slash", shell.link.session, {"line", text})
+	response, problem := client.ask(shell.link, .slash, shell.link.session, {"line", text})
 	if problem != "" {
 		fmt.println(plain(problem))
 		return true
@@ -266,7 +266,7 @@ turn :: proc(shell: ^Shell, prompt: string) -> bool {
 		sync.guard(&shell.lock)
 		shell.command, shell.turn, shell.failed = command, "", false
 	}
-	_, problem := client.ask(shell.link, "start_turn", shell.link.session, id = command, raw = client.prompt_member(prompt))
+	_, problem := client.ask(shell.link, .start_turn, shell.link.session, id = command, raw = client.prompt_member(prompt))
 	sync.guard(&shell.lock)
 	if problem != "" && problem != client.WENT {
 		note(shell, problem)
@@ -282,7 +282,7 @@ turn :: proc(shell: ^Shell, prompt: string) -> bool {
 // ask_beside has a piped question answered beside the conversation it goes to.
 @(private)
 ask_beside :: proc(shell: ^Shell, line: string) -> bool {
-	response, problem := client.ask(shell.link, "slash", shell.link.session, {"line", line})
+	response, problem := client.ask(shell.link, .slash, shell.link.session, {"line", line})
 	if problem != "" {
 		sync.guard(&shell.lock)
 		note(shell, problem)
@@ -325,7 +325,7 @@ answer :: proc(shell: ^Shell, text: string) -> bool {
 		}
 		question, session, choice = shell.question, shell.session, shell.choices[number - 1]
 	}
-	if _, problem := client.ask(shell.link, "answer_question", session, {"question_id", question}, {"answer", choice}); problem != "" {
+	if _, problem := client.ask(shell.link, .answer_question, session, {"question_id", question}, {"answer", choice}); problem != "" {
 		sync.guard(&shell.lock)
 		note(shell, problem)
 	}
@@ -512,7 +512,7 @@ on_interrupt :: proc(shell: ^Shell) {
 			sync.lock(&shell.lock)
 			turn := shell.turn if shell.piped else shell.running
 			// Asked twice, or of nobody, it leaves.
-			if turn != "" && turn != asked && client.send(shell.link, client.command("cancel_turn", shell.link.session, {"turn_id", turn})) {
+			if turn != "" && turn != asked && client.send(shell.link, client.command(.cancel_turn, shell.link.session, {"turn_id", turn})) {
 				asked = strings.clone(turn)
 				sync.unlock(&shell.lock)
 				continue

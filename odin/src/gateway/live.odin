@@ -397,8 +397,8 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		strings.write_byte(&b, '{')
 		wire.str_member(&b, "detail", problem)
 		strings.write_byte(&b, '}')
-		failure := fact(live.past.id, {turn = live.running}, history.FAILED, strings.to_string(b), prompt.origin.command)
-		broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, failure))
+		failure := fact(live.past.id, {turn = live.running}, .Failed, strings.to_string(b), prompt.origin.command)
+		broadcast(live, event_told(failure))
 		turn_ended(live.g, live.past.id, live.running, problem)
 		pop_end(live, history.FAILED, problem)
 	}
@@ -472,15 +472,15 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 			live.running, live.told = "", true
 			turn_ended(live.g, live.past.id, event.turn)
 		case history.HEAD_MOVED:
-			broadcast(live, typed("session_resync_required", live.past.id))
+			broadcast(live, typed(.Resync, live.past.id))
 		case history.TITLE:
 			// A name taken back leaves the first prompt's.
-			broadcast(live, typed("session_titled", live.past.id, {"title", history.title(live.past)}))
+			broadcast(live, typed(.Titled, live.past.id, {"title", history.title(live.past)}))
 		}
 		told := make([dynamic]string, context.temp_allocator)
 		facts(&told, live.past.id, event)
 		for text in told {
-			broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, text), event.seq, true)
+			broadcast(live, event_told(text), event.seq, true)
 		}
 		switch event.kind {
 		case history.COMPLETED, history.FAILED, history.CANCELLED:
@@ -496,10 +496,10 @@ on_part :: proc(data: rawptr, kind: engine.Part_Kind, text: string) {
 	switch kind {
 	case .Text:
 		strings.write_string(&live.said, text)
-		broadcast(live, delta(live.running, "text", text))
+		broadcast(live, delta(live.running, .Text, text))
 	case .Thinking:
 		strings.write_string(&live.thought, text)
-		broadcast(live, delta(live.running, "reasoning", text))
+		broadcast(live, delta(live.running, .Thought, text))
 	case .Call:
 	}
 }
@@ -510,7 +510,7 @@ on_voided :: proc(data: rawptr) {
 	sync.guard(&live.lock)
 	strings.builder_reset(&live.said)
 	strings.builder_reset(&live.thought)
-	broadcast(live, delta(live.running, "stream_reset", ""))
+	broadcast(live, delta(live.running, .Reset, ""))
 }
 
 // on_retry is a note that also says in numbers what its text does, for a client
@@ -520,8 +520,7 @@ on_retry :: proc(data: rawptr, r: engine.Retry) {
 	live := (^Live)(data)
 	sync.guard(&live.lock)
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_byte(&b, '{')
-	wire.str_member(&b, "type", "organism.note")
+	begin(&b, .Note)
 	wire.str_member(&b, "session_id", live.past.id)
 	wire.str_member(&b, "text", fmt.tprintf("%s; trying again in %.1fs (%d of %d)", r.why, time.duration_seconds(r.wait), r.count, r.of))
 	wire.member(&b, "retry")
@@ -556,8 +555,7 @@ on_waiting :: proc(data: rawptr, until: time.Time) {
 		return
 	}
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_byte(&b, '{')
-	wire.str_member(&b, "type", "organism.note")
+	begin(&b, .Note)
 	wire.str_member(&b, "session_id", live.past.id)
 	wire.str_member(&b, "text", rests(until))
 	wire.raw_member(&b, "until_ms", fmt.tprint(time.to_unix_nanoseconds(until) / 1_000_000))
@@ -573,5 +571,5 @@ rests :: proc(until: time.Time) -> string {
 on_notice :: proc(data: rawptr, text: string) {
 	live := (^Live)(data)
 	sync.guard(&live.lock)
-	broadcast(live, typed("organism.note", live.past.id, {"text", text}))
+	broadcast(live, typed(.Note, live.past.id, {"text", text}))
 }
