@@ -37,6 +37,7 @@ BUNDLED := [?]Bundled {
 		files = #load_directory("../../cells/chrome"),
 		inside = {{"browser-extension", #load_directory("../../cells/chrome/browser-extension")}, {"chrome", #load_directory("../../cells/chrome/chrome")}},
 	},
+	{name = "cron", files = #load_directory("../../cells/cron"), inside = {{"cron", #load_directory("../../cells/cron/cron")}}},
 	{name = "cyber-security", files = #load_directory("../../cells/cyber-security"), inside = {{"check-and-patch-a-site", #load_directory("../../cells/cyber-security/check-and-patch-a-site")}}},
 	{name = "discord", files = #load_directory("../../cells/discord"), channel = true},
 	{name = "guard", files = #load_directory("../../cells/guard")},
