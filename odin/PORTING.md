@@ -425,6 +425,20 @@ session's folder: up to 1 MB and 20,000 lines of UTF-8. A character that would s
 the terminal shows as a mark (`␛`). The file is read once, and the prompt says so if it
 changed by the time the comments are sent.
 
+**What git has.** `/review` has a third scope behind the session's two: *Uncommitted*, the
+files against the last commit, with those git does not know yet as new. `/review .`
+opens there, `/review BRANCH` compares the files with where the two part (a branch goes
+before a commit of that name, and no name is ever an option), and `/review COMMIT` a
+commit with its first parent. The title says which. git runs beside the screen and is
+stopped when the sheet closes; `r` reads again, and the comments stay on their lines, or
+are kept for the message where the line is gone. The first 200 files are listed, with
+20,000 lines or 2 MB of them, and of the rest their counts. A lock file and one that
+`.gitattributes` calls `linguist-generated` wait closed for Enter; a binary file and a
+repository in it are named. `src/vcs/changes.odin` has it: no diff program,
+textconv or fsmonitor of the repository runs (its clean filters do, as `git status` runs
+them), and git compares by a copy of the index, for it would write that even when asked
+for no locks.
+
 **How an answer looks.** One row stands between two blocks, lists close together with
 their numbers counted on, ranks of headings are told by colour and by bold, italics
 and an underline, and the address follows a link's words. A table is open, with a

@@ -1061,7 +1061,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/login", about = "Sign in to a provider, or switch between your accounts"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
-	{text = "/review", about = "Read what this session changed, and comment on its lines"},
+	{text = "/review", about = "Read what this session changed, or git has: /review [. | BRANCH | COMMIT]"},
 	{text = "/plan", about = "Read the plan, and comment on its steps"},
 	{text = "/annotate", about = "Comment on the lines of an answer, or of a file: /annotate [PATH]"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
@@ -1264,7 +1264,7 @@ line :: proc(app: ^App, text: string) {
 		}
 		return
 	case "review":
-		open_review(app)
+		open_review(app, name = args)
 		return
 	case "btw":
 		ask_beside(app, args)

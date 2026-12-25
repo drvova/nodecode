@@ -2,6 +2,7 @@ package tui
 
 import "../client"
 import "../organism"
+import "../proc_run"
 import "../sys"
 import "../wire"
 import "core:encoding/base64"
@@ -11,6 +12,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(private)
 reads :: proc(t: ^testing.T, text: string, wanted: Input, over := false, loc := #caller_location) {
@@ -800,6 +802,131 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.join(said[:], "/", context.temp_allocator), "One/two/^| a | b |/| c | d |/^=# not a heading/=~~~/^last")
 	v.lines[1].note = "no"
 	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"two\": no")
+}
+
+@(test)
+what_git_has_is_read_beside_and_read_again :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-review-*", context.allocator)
+	defer os.remove_all(root)
+	folder := fmt.tprintf("%s/work", root)
+	os.make_directory(folder)
+	put :: proc(folder, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", folder, name), text) == nil)
+	}
+	git :: proc(folder: string, args: ..string) {
+		argv := make([dynamic]string)
+		append(&argv, "git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+		append(&argv, ..args)
+		r := proc_run.run({argv = argv[:]})
+		assert(r.exit_code == 0, r.output)
+	}
+	settled :: proc(t: ^testing.T, app: ^App, loc := #caller_location) -> string {
+		v := app.dialog.review
+		for since := time.tick_now(); v.reading != nil && time.tick_since(since) < 30 * time.Second; {
+			settle_reading(v)
+			time.sleep(time.Millisecond)
+		}
+		testing.expect(t, v.reading == nil, "it was not read", loc = loc)
+		return seen(app)
+	}
+	seen :: proc(app: ^App) -> string {
+		v := app.dialog.review
+		b := strings.builder_make()
+		for line, i in v.lines {
+			if in_review(v, line) {
+				strings.write_string(&b, "›" if i == v.chosen else "")
+				strings.write_string(&b, strings.trim_left(shown(line_rows(app, i, line, 90)), "\n"))
+			}
+		}
+		return strings.to_string(b)
+	}
+	stand_at :: proc(app: ^App, text: string) {
+		v := app.dialog.review
+		for line, i in v.lines {
+			if in_review(v, line) && (line.text == text || line.code.text == text) {
+				v.chosen = i
+			}
+		}
+	}
+	note :: proc(app: ^App, text: string) {
+		review_key(app, {code = .Enter})
+		insert(&app.dialog.look, text)
+		review_key(app, {code = .Enter})
+	}
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.where_ = folder
+
+	open_review(app)
+	testing.expect_value(t, app.toast, "nothing was changed in this session; /review . shows what git has")
+	open_review(app, name = ".")
+	testing.expect_value(t, seen(app), "›reading the changes ...\n")
+	testing.expect_value(t, settled(t, app), "›/review . needs a git repository\n")
+	// There is nothing to say a word on, wherever one goes.
+	review_key(app, {code = .Enter})
+	for _ in 0 ..< 3 {
+		review_key(app, {code = .Down})
+		review_key(app, {code = .Tab})
+	}
+	testing.expect(t, app.dialog.review.git && !app.dialog.review.writing)
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "")
+
+	git(folder, "init", "-q", "-b", "main")
+	put(folder, "a.txt", "one\ntwo\nthree\n")
+	put(folder, "go.sum", "1\n")
+	git(folder, "add", "-A")
+	git(folder, "commit", "-qm", "first")
+	add(&app.transcript, .User, "u1", "do it")
+	take(&app.transcript, {kind = .Call, turn = "u1", call = "1", name = "eval", text = `{}`})
+	take(&app.transcript, {kind = .Result, turn = "u1", call = "1", steps = `[{"kind":"edited","what":"s.txt","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-old\n+new\n"}]`})
+	open_review(app)
+	v := app.dialog.review
+	testing.expect(t, v.reading == nil && !v.git, "git was asked unasked")
+	stand_at(app, "new")
+	note(app, "of the session")
+	review_scope(app, UNCOMMITTED)
+	testing.expect_value(t, settled(t, app), "›nothing is changed\n")
+	testing.expect_value(t, v.read_last.title, "uncommitted · 0 files")
+
+	put(folder, "a.txt", "one\n2\nthree\n")
+	put(folder, "go.sum", "2\n")
+	put(folder, "new name", "\x1b[2Jx\n")
+	review_key(app, READ_AGAIN)
+	testing.expect_value(t, settled(t, app), "›a.txt +1 −1\n     1   one\n     2 − two\n     2 + 2\n     3   three\n▸ go.sum +1 −1  lock file\nnew name +1  new file\n     1 + ␛[2Jx\n")
+	testing.expect_value(t, v.read_last.title, "uncommitted · 3 files · +3 −2")
+	testing.expect_value(t, tally(v, false).files, 1)
+	arrange_review(v, 120, 58)
+	stand_at(app, "2")
+	note(app, "why")
+	stand_at(app, "go.sum")
+	review_key(app, {code = .Enter})
+	testing.expect(t, strings.contains(seen(app), "▾ go.sum +1 −1  lock file\n     1 − 1\n     1 + 2\n"), seen(app))
+	note(app, "a file")
+	stand_at(app, "two")
+	note(app, "gone soon")
+	// While one is written nothing moves under it.
+	stand_at(app, "three")
+	review_key(app, READ_AGAIN)
+	review_key(app, {code = .Enter})
+	put(folder, "a.txt", "zero\none\n2\ntwo\nthree\n")
+	review_key(app, {code = .Escape})
+	review_key(app, READ_AGAIN)
+	said_now := settled(t, app)
+	testing.expect(t, strings.contains(said_now, "     3 + 2\n     ✎  why\n"), said_now)
+	arrange_review(v, 40, 0)
+	testing.expect(t, strings.contains(seen(app), "     1 + zero\n     2   one\n     3 + 2\n     ✎  why\n     4   two\n›     5   three\n"), seen(app))
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "My comments on your changes:\n- s.txt:1 `new`: of the session\n\nMy comments on the changes (uncommitted):\n- a.txt:3 `2`: why\n- go.sum: a file\n- a.txt:2 (removed) `two`: gone soon")
+
+	open_review(app, name = "nope")
+	testing.expect_value(t, settled(t, app), "›there is no branch or commit nope\n")
+	close_dialog(app)
+	app.where_ = "/not/here"
+	open_review(app, name = ".")
+	testing.expect_value(t, settled(t, app), "›/review reads files on this machine only, and /not/here is not here\n")
+	close_dialog(app)
 }
 
 @(test)

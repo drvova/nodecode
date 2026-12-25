@@ -1,6 +1,7 @@
 package tui
 
 import "../sys"
+import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
@@ -9,9 +10,10 @@ import "core:strings"
 import "core:unicode/utf8"
 
 // /review: what the session's turns changed, file by file and in the order it
-// was done, as the host saw it. /plan: the steps of the plan. /annotate: the
-// answers, one at a time, or a text file. A comment stands under its line, and all of them go to the composer when
-// the sheet closes, however it does.
+// was done, as the host saw it, or what git has as changed. /plan: the steps of
+// the plan. /annotate: the answers, one at a time, or a text file. A comment stands
+// under its line, and all of them go to the composer when the sheet closes, however
+// it does.
 
 @(private)
 Review_Kind :: enum {
@@ -50,6 +52,11 @@ Review_Line :: struct {
 	// Its place among the lines where a diff is stacked, and where it has two
 	// sides: there a line that went is followed by the one that came for it.
 	places:         [2]int,
+	// It is of what git has, not of the session.
+	git:            bool,
+	// File: what is said beside its name, and whether its lines wait to be asked for.
+	about:          string,
+	folds, folded:  bool,
 	// The next line stands beside it, or the last one does. Only with two sides.
 	leads, follows: bool,
 }
@@ -62,6 +69,18 @@ Review :: struct {
 	// Every change of the session, or those of the last turn that made any.
 	whole:       bool,
 	last_turn:   int,
+	// What git has instead, asked for by this name: see vcs.comparison.
+	git:         bool,
+	asked:       string,
+	// What is being read, and what is shown of it. Its lines stand behind those of
+	// the session, as its files do.
+	reading:     ^Reading,
+	read_last:   ^Reading,
+	own_files:   int,
+	// Comments on lines that are gone, as they will be sent.
+	orphans:     [dynamic]string,
+	// Whose the notes are.
+	notes:       runtime.Allocator,
 	// The line stood on, by its place.
 	chosen:      int,
 	rail:        Rail,
@@ -80,17 +99,28 @@ Review :: struct {
 }
 
 @(private)
-open_review :: proc(app: ^App, path := "") {
+open_review :: proc(app: ^App, path := "", name := "") {
 	close_dialog(app)
 	v := new(Review)
+	v.notes = context.allocator
 	read_review(v, app.transcript.rows[:])
+	NOTHING :: "nothing was changed in this session"
 	if len(v.lines) == 0 {
-		virtual.arena_destroy(&v.memory)
-		free(v)
-		notice(app, "nothing was changed in this session")
-		return
+		if name == "" {
+			virtual.arena_destroy(&v.memory)
+			free(v)
+			notice(app, NOTHING + "; /review . shows what git has")
+			return
+		}
+		v.lines = make([]Review_Line, 1, virtual.arena_allocator(&v.memory))
+		v.lines[0] = {kind = .Told, file = -1, text = NOTHING}
 	}
 	app.dialog.kind, app.dialog.review = .Review, v
+	v.asked = strings.clone(name if name != "" else ".", virtual.arena_allocator(&v.memory))
+	if name != "" {
+		review_scope(app, UNCOMMITTED)
+		return
+	}
 	stand_on_line(v, 0, 1)
 	for line, i in v.lines {
 		if path != "" && line.kind == .File && line.text == path {
@@ -241,11 +271,11 @@ read_file :: proc(v: ^Review, folder, path: string) -> (problem: string) {
 	return
 }
 
-// marked is a line with a sign for each character that would steer the terminal.
+// marked is a text with a sign for each character that would steer the terminal.
 @(private)
 marked :: proc(text: string) -> string {
 	steers :: proc(r: rune) -> bool {
-		return r != '\t' && (r < ' ' || r >= 0x7f && r < 0xa0)
+		return r != '\t' && r != '\n' && (r < ' ' || r >= 0x7f && r < 0xa0)
 	}
 	if strings.index_proc(text, steers) < 0 {
 		return text
@@ -354,39 +384,54 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 				about.text = fmt.aprintf("%s · %s", became, edit.asked) if edit.asked != "" else became
 			}
 			append(&lines, about)
-			kept, first := 0, len(lines)
-			diff := diff_lines(strings.clone(edit.step.diff))
-			for code in diff {
-				code := code
-				code.fresh = edit.step.kind == .Created
-				append(&lines, Review_Line{kind = .Code if code.sign != 0 else .Gap, file = i, turn = edit.turn, code = code})
-				kept += int(code.sign == '+' || code.sign == '-')
-			}
-			place := first
-			for pair in pair_up(diff) {
-				both := pair[0] >= 0 && pair[1] >= 0 && pair[0] != pair[1]
-				for n, end in pair {
-					if n < 0 || end == 1 && !both && pair[0] >= 0 {
-						continue
-					}
-					line := &lines[first + n]
-					line.places[1], line.leads, line.follows = place, both && end == 0, both && end == 1
-					place += 1
-				}
-			}
+			kept := append_diff(&lines, diff_lines(strings.clone(edit.step.diff)), {file = i, turn = edit.turn}, edit.step.kind == .Created)
 			if left := edit.step.added + edit.step.removed - kept; left > 0 {
 				append(&lines, Review_Line{kind = .Gap, file = i, turn = edit.turn, text = fmt.aprintf("%d more changed line%s: the log keeps the first of a long change", left, "" if left == 1 else "s")})
 			}
 		}
 	}
 	append(&lines, ..unlisted[:])
+	number_lines(lines[:])
+	v.files, v.lines = files[:], lines[:]
+}
+
+// append_diff adds the lines of a diff, each a line as the one given, and says how
+// many of them came or went.
+@(private)
+append_diff :: proc(lines: ^[dynamic]Review_Line, diff: []Diff_Line, like: Review_Line, fresh: bool) -> (kept: int) {
+	first := len(lines)
+	for code in diff {
+		made := like
+		made.kind, made.code = .Code if code.sign != 0 else .Gap, code
+		made.code.fresh = fresh
+		append(lines, made)
+		kept += int(code.sign == '+' || code.sign == '-')
+	}
+	place := first
+	for pair in pair_up(diff) {
+		both := pair[0] >= 0 && pair[1] >= 0 && pair[0] != pair[1]
+		for n, end in pair {
+			if n < 0 || end == 1 && !both && pair[0] >= 0 {
+				continue
+			}
+			line := &lines[first + n]
+			line.places[1], line.leads, line.follows = place, both && end == 0, both && end == 1
+			place += 1
+		}
+	}
+	return
+}
+
+// number_lines gives each the place it has now, and the same with two sides
+// unless append_diff gave it one.
+@(private)
+number_lines :: proc(lines: []Review_Line) {
 	for &line, i in lines {
 		line.places[0] = i
 		if line.kind != .Code && line.kind != .Gap || line.text != "" {
 			line.places[1] = i
 		}
 	}
-	v.files, v.lines = files[:], lines[:]
 }
 
 // arrange_review has the lines in the order they are read in: with two sides,
@@ -436,6 +481,8 @@ close_review :: proc(app: ^App) {
 	for line in v.lines {
 		delete(line.note)
 	}
+	stop_reading(v.reading)
+	stop_reading(v.read_last)
 	virtual.arena_destroy(&v.memory)
 	free(v)
 	app.dialog.review = nil
@@ -457,11 +504,19 @@ review_draft :: proc(v: ^Review) -> string {
 		// The last one needs no name.
 		answer = -1 if several || answer != len(v.files) - 1 else answer
 	}
+	git := false
+	head_git :: proc(b: ^strings.Builder, v: ^Review) {
+		what, _, _ := strings.partition(v.read_last.title if v.read_last != nil else "", " · ")
+		fmt.sbprintf(b, "%sMy comments on the changes (%s):", "\n\n" if strings.builder_len(b^) > 0 else "", what)
+	}
 	for line, i in v.lines {
 		if line.note == "" {
 			continue
 		}
-		if strings.builder_len(b) == 0 {
+		if line.git && !git {
+			git = true
+			head_git(&b, v)
+		} else if strings.builder_len(b) == 0 {
 			switch v.of {
 			case .Changes:
 				strings.write_string(&b, "My comments on your changes:")
@@ -491,13 +546,14 @@ review_draft :: proc(v: ^Review) -> string {
 			fmt.sbprintf(&b, "- %s: %s", quoted_line(line), line.note)
 			continue
 		}
-		file := v.files[line.file]
-		if line.kind == .File {
-			fmt.sbprintf(&b, "- %s: %s", file, line.note)
-			continue
+		strings.write_string(&b, noted_line(v, line))
+	}
+	for line in v.orphans {
+		if !git {
+			git = true
+			head_git(&b, v)
 		}
-		// The number of a line that is gone is the one it had.
-		fmt.sbprintf(&b, "- %s:%d%s `%s`: %s", file, line.code.number, " (removed)" if line.code.sign == '-' else "", strings.trim_space(line.code.text), line.note)
+		fmt.sbprintf(&b, "\n%s", line)
 	}
 	if v.of == .Text_File && strings.builder_len(b) > 0 {
 		data, err := os.read_entire_file(v.place, context.temp_allocator)
@@ -510,6 +566,16 @@ review_draft :: proc(v: ^Review) -> string {
 	return strings.to_string(b)
 }
 
+@(private)
+noted_line :: proc(v: ^Review, line: Review_Line) -> string {
+	file := v.files[line.file]
+	if line.kind == .File {
+		return fmt.tprintf("- %s: %s", file, line.note)
+	}
+	// The number of a line that is gone is the one it had.
+	return fmt.tprintf("- %s:%d%s `%s`: %s", file, line.code.number, " (removed)" if line.code.sign == '-' else "", strings.trim_space(line.code.text), line.note)
+}
+
 // can_comment says whether a line is one to stand on.
 @(private)
 can_comment :: proc(kind: Review_Kind) -> bool {
@@ -520,6 +586,9 @@ can_comment :: proc(kind: Review_Kind) -> bool {
 in_review :: proc(v: ^Review, line: Review_Line) -> bool {
 	if v.of == .Answer {
 		return line.file == v.at
+	}
+	if line.git || v.git {
+		return line.git == v.git && !line.folded
 	}
 	return v.whole || line.turn == v.last_turn
 }
@@ -563,22 +632,60 @@ review_file :: proc(v: ^Review, step: int) {
 	}
 }
 
+LAST_TURN, WHOLE_SESSION, UNCOMMITTED :: 0, 1, 2
+
 @(private)
-review_scope :: proc(v: ^Review, whole: bool) {
+scope_of :: proc(v: ^Review) -> int {
+	return UNCOMMITTED if v.git else WHOLE_SESSION if v.whole else LAST_TURN
+}
+
+@(private)
+review_scope :: proc(app: ^App, scope: int) {
+	v := app.dialog.review
 	if v.of != .Changes {
 		return
 	}
-	v.whole = whole
-	if !in_review(v, v.lines[v.chosen]) {
-		stand_on_line(v, 0, 1)
+	v.git = scope == UNCOMMITTED
+	if !v.git {
+		v.whole = scope == WHOLE_SESSION
+	} else if v.reading == nil && v.read_last == nil {
+		review_again(app)
 	}
+	if in_review(v, v.lines[v.chosen]) {
+		return
+	}
+	// Where there is no line to comment on, it stands on what is said instead.
+	if !stand_on_line(v, 0, 1) {
+		for line, i in v.lines {
+			if in_review(v, line) {
+				v.chosen = i
+				break
+			}
+		}
+	}
+	v.top = v.chosen
 }
 
 @(private)
 write_note :: proc(app: ^App) {
 	v := app.dialog.review
+	line := v.lines[v.chosen]
+	if !can_comment(line.kind) {
+		return
+	}
+	if closed_file(v) {
+		unfold(v.lines, line.file)
+		return
+	}
 	v.writing = true
-	set_text(&app.dialog.look, v.lines[v.chosen].note)
+	set_text(&app.dialog.look, line.note)
+}
+
+// closed_file is whether the line stood on is a file whose lines wait.
+@(private)
+closed_file :: proc(v: ^Review) -> bool {
+	at := v.chosen
+	return v.lines[at].folds && at + 1 < len(v.lines) && v.lines[at + 1].folded
 }
 
 @(private)
@@ -607,7 +714,7 @@ review_key :: proc(app: ^App, key: Key) {
 	case .Delete, .Backspace:
 		keep(&v.lines[v.chosen].note, "")
 	case .Tab:
-		review_scope(v, !v.whole)
+		review_scope(app, (scope_of(v) + 1) % 3)
 	case .Up:
 		review_move(app, -1)
 	case .Down:
@@ -632,12 +739,14 @@ review_key :: proc(app: ^App, key: Key) {
 			close_dialog(app)
 		} else if key == SWITCH_LAYOUT && v.of == .Changes {
 			switch_layout(app)
+		} else if key == READ_AGAIN && v.git {
+			review_again(app)
 		}
 	}
 }
 
 @(private)
-SWITCH_LAYOUT :: Key{code = .Rune, r = 's'}
+SWITCH_LAYOUT, READ_AGAIN :: Key{code = .Rune, r = 's'}, Key{code = .Rune, r = 'r'}
 
 // review_click is a click on a tab, a file, or a line: again, it comments.
 @(private)
@@ -650,7 +759,7 @@ review_click :: proc(app: ^App, r: Region) {
 	case .Press:
 		on_key(app, r.key)
 	case .Tab:
-		review_scope(v, r.n == 1)
+		review_scope(app, r.n)
 	case .Option:
 		v.chosen = r.n
 	case .Dialog_Row:
@@ -662,16 +771,23 @@ review_click :: proc(app: ^App, r: Region) {
 	}
 }
 
-// Tally is what of a file is in view, or of them all.
+// Tally is what of a file is there, or of them all, in one of the scopes.
 @(private)
 Tally :: struct {
 	files, added, removed, notes: int,
 }
 
+// tally counts a file from its first line on, where that is known.
 @(private)
-tally :: proc(v: ^Review, whole: bool, file := -1) -> (t: Tally) {
-	for line in v.lines {
-		if !whole && line.turn != v.last_turn || file >= 0 && line.file != file {
+tally :: proc(v: ^Review, whole: bool, file := -1, git := false, from := 0) -> (t: Tally) {
+	for line in v.lines[from:] {
+		if file >= 0 && line.file != file {
+			if from > 0 {
+				break
+			}
+			continue
+		}
+		if line.git != git || !git && !whole && line.turn != v.last_turn {
 			continue
 		}
 		t.files += int(line.kind == .File)
@@ -698,9 +814,13 @@ counted :: proc(p: ^Palette, added, removed: int) -> []Span {
 draw_review :: proc(app: ^App) {
 	s, p, v := &app.screen, &app.palette, app.dialog.review
 	context.allocator = context.temp_allocator
+	settle_reading(v)
 	title := "Changes"
 	switch v.of {
 	case .Changes:
+		if v.git && v.read_last != nil {
+			title = v.read_last.title if v.reading == nil else fmt.tprintf("%s · reading the changes ...", v.read_last.title)
+		}
 	case .Plan:
 		title = fmt.tprintf("Plan · %d of %d done", app.plan.done, len(app.plan.steps))
 	case .Answer:
@@ -712,14 +832,19 @@ draw_review :: proc(app: ^App) {
 	b := draw_box(app, 0, s.height, title, roomy)
 	x, y, end := b.x, b.y, b.x + b.width
 	bottom := b.y + b.height
-	sum := tally(v, v.whole)
+	sum := tally(v, v.whole, git = v.git)
 	if v.of == .Changes {
-		names: [2]string
+		names: [3]string
 		for name, i in ([2]string{"Last turn", "Whole session"}) {
 			names[i] = fmt.tprintf("%s %d", name, tally(v, i == 1).files)
 		}
-		counts := counted(p, sum.added, sum.removed)
-		draw_tabs(app, x, y, end - spans_width(counts) - 1, names[:], int(v.whole))
+		names[UNCOMMITTED] = "Uncommitted" if v.asked == "." else fitted(v.asked, 24)
+		if v.read_last != nil {
+			names[UNCOMMITTED] = fmt.tprintf("%s %d", names[UNCOMMITTED], v.read_last.count)
+		}
+		// Of git's the title has them.
+		counts := counted(p, sum.added, sum.removed) if !v.git else nil
+		draw_tabs(app, x, y, end - spans_width(counts) - 1, names[:], scope_of(v))
 		draw_spans(app, end - spans_width(counts), y, end, counts)
 		y += 1
 		if roomy {
@@ -740,7 +865,7 @@ draw_review :: proc(app: ^App) {
 		}
 	}
 	RAIL_FILES :: 30
-	if v.of == .Changes && s.width >= WIDE {
+	if v.of == .Changes && s.width >= WIDE && sum.files > 0 {
 		draw_review_files(app, x, y, RAIL_FILES, bottom - y)
 		x += RAIL_FILES + 3
 	}
@@ -755,18 +880,24 @@ draw_review :: proc(app: ^App) {
 	}
 	noted := v.lines[v.chosen].note != ""
 	hints := make([dynamic]Hint)
-	append(&hints, hint(enter, "change comment" if noted else "comment"))
+	if can_comment(v.lines[v.chosen].kind) {
+		append(&hints, hint(enter, "open" if closed_file(v) else "change comment" if noted else "comment"))
+	}
 	if noted {
 		append(&hints, hint({code = .Delete}, "drop it"))
 	}
 	append(&hints, Hint{sign = "↑↓", does = "step" if v.of == .Plan else "line"})
 	if v.of == .Changes {
-		append(&hints, Hint{sign = "←→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"), hint(SWITCH_LAYOUT, "stacked" if v.side > 0 else "side by side"))
+		NEXT := [3]string{"whole session", "uncommitted" if v.asked == "." else fitted(v.asked, 24), "last turn"}
+		append(&hints, Hint{sign = "←→", does = "file"}, hint({code = .Tab}, NEXT[scope_of(v)]), hint(SWITCH_LAYOUT, "stacked" if v.side > 0 else "side by side"))
 	}
 	if v.of == .Answer && len(v.files) > 1 {
 		append(&hints, Hint{sign = "←→", does = "answer"})
 	}
-	append(&hints, hint(escape, "close" if tally(v, true).notes == 0 else "comments to the message"))
+	if v.git {
+		append(&hints, hint(READ_AGAIN, "read again"))
+	}
+	append(&hints, hint(escape, "close" if tally(v, true).notes + tally(v, true, git = true).notes + len(v.orphans) == 0 else "comments to the message"))
 	draw_hints(app, b, hints[:])
 }
 
@@ -789,7 +920,7 @@ draw_review_files :: proc(app: ^App, x, y, width, rows: int) {
 		if here {
 			put(s, x, y + i, CHOSEN, {fg = p[.Accent].fg})
 		}
-		sum := tally(v, v.whole, line.file)
+		sum := tally(v, v.whole, line.file, v.git, n)
 		spans := counted(p, sum.added, sum.removed)
 		if sum.notes > 0 {
 			spans = with(spans, {fmt.tprintf(" ✎%d", sum.notes), {fg = p[.Accent].fg}})
@@ -846,7 +977,22 @@ line_rows :: proc(app: ^App, n: int, line: Review_Line, width: int) -> []Line {
 		if n > 0 {
 			append(&rows, Line{})
 		}
-		append(&rows, Line{spans = one(tail_of(line.text, width - 2), {fg = p[.Accent if here else .Foreground].fg, bold = true})})
+		spans := counted(p, line.added, line.removed)
+		if line.about != "" {
+			spans = with(spans, {fmt.tprintf("  %s", line.about), muted})
+		}
+		if line.folds {
+			closed := n + 1 < len(v.lines) && v.lines[n + 1].folded
+			append(&rows, Line{spans = one("▸ " if closed else "▾ ", muted)})
+		} else {
+			append(&rows, Line{})
+		}
+		row := &rows[len(rows) - 1]
+		// What is said of it gives way before its name does.
+		room := max(width - 2 - spans_width(row.spans), 1)
+		name := tail_of(line.text, max(room - spans_width(spans), min(width_of(line.text), room / 2)))
+		head := with(row.spans, {name, {fg = p[.Accent if here else .Foreground].fg, bold = true}})
+		row.spans = slice.concatenate([][]Span{head, spans})
 	case .Change:
 		spans := counted(p, line.added, line.removed)
 		append(&rows, Line{spans = with(spans, {fitted(fmt.tprintf("  %s", line.text), width - spans_width(spans) - 1), muted})})

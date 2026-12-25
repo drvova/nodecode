@@ -864,6 +864,48 @@ def plan(run, env, root):
     term.keys("\x03")
     term.gone("a third")
 
+    # What git has, against the last commit, a branch, or in a commit.
+    git = lambda *args: subprocess.run(["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-qm", "all of it")
+    with open(posixpath.join(work, "made.txt"), "a") as f:
+        f.write("by the person\n")
+    term.keys("/review .\r")
+    term.until("uncommitted · 1 file · +1")
+    term.until("+ by the person")
+    term.keys(DOWN * 9, "\r")
+    term.until("Comment on made.txt:2")
+    term.keys("keep it\r")
+    term.until("✎  keep it")
+    term.keys(ESC)
+    term.until("My comments on the changes (uncommitted):")
+    term.until("- made.txt:2 `by the person`: keep it")
+    term.keys("\x03")
+    term.gone("keep it")
+    term.keys("/review --output=" + posixpath.join(work, "written") + "\r")
+    term.until("there is no branch or commit")
+    assert not os.path.exists(posixpath.join(work, "written"))
+    term.keys(ESC)
+    term.gone("esc close")
+    # One that takes its time is left at once, and ends.
+    if os.name != "nt":
+        slow = posixpath.join(root, "slow.pid")
+        git("config", "filter.slow.clean", f"echo $$ > '{slow}.new'; mv '{slow}.new' '{slow}'; exec sleep 600")
+        with open(posixpath.join(work, ".git", "info", "attributes"), "w") as f:
+            f.write("made.txt filter=slow\n")
+        with open(posixpath.join(work, "made.txt"), "a") as f:
+            f.write("more\n")
+        term.keys("/review .\r")
+        term.until("reading the changes ...")
+        eventually(lambda: os.path.exists(slow))
+        term.keys(ESC)
+        term.gone("reading the changes")
+        with open(slow) as f:
+            pid = int(f.read())
+        eventually(lambda: not os.path.exists(f"/proc/{pid}"))
+        os.remove(posixpath.join(work, ".git", "info", "attributes"))
+
     # The log has the plan and the wait.
     term.keys("\x04")
     session = term.leave().split("nodecode-odin resume ")[1].split()[0]

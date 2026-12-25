@@ -1,5 +1,6 @@
 package tui
 
+import "base:runtime"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
@@ -268,7 +269,7 @@ differs :: proc(texts: []string, at: int) -> [][2]int {
 		return nil
 	}
 	run :: proc(texts: []string, at: int, sign: u8, by: int) -> (n: int) {
-		for i := at; i >= 0 && i < len(texts) && len(texts[i]) > 0 && texts[i][0] == sign; i += by {
+		for i := at; n <= MOST && i >= 0 && i < len(texts) && len(texts[i]) > 0 && texts[i][0] == sign; i += by {
 			n += 1
 		}
 		return
@@ -276,6 +277,10 @@ differs :: proc(texts: []string, at: int) -> [][2]int {
 	first := at - run(texts, at, sign, -1) + 1
 	size := run(texts, first, sign, 1)
 	other := first + size if sign == '-' else first - size
+	// Of so many lines that went for as many others no two are the same one.
+	if size > MOST {
+		return nil
+	}
 	if other < 0 || run(texts, other, '+' if sign == '-' else '-', 1) != size {
 		return nil
 	}
@@ -298,6 +303,7 @@ differs :: proc(texts: []string, at: int) -> [][2]int {
 		}
 		return words[:]
 	}
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = context.allocator == context.temp_allocator)
 	own, its := texts[at][1:], texts[other + at - first][1:]
 	a, b := words_of(own), words_of(its)
 	if len(a) > MOST || len(b) > MOST {
