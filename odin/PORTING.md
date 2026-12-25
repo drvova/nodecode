@@ -274,7 +274,9 @@ sheet of the changes the host recorded, by file and in the order they were made:
 those of the last turn that made any, or of the whole session. It is not the
 files as they are now: what a shell command or an editor changed is not in it. A
 comment on a line or a file goes to the composer when the sheet closes, with the
-line's number and text.
+line's number and text. `/annotate` opens the last answer in the same sheet, a line
+for each that was written but for fences and blank ones; a comment there quotes the
+beginning of its line.
 
 **Reading an answer.** While one is scrolled its prompt stays at the top, and on the
 row under it the headings of what is read; a click on them goes to their beginning.

@@ -925,6 +925,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
 	{text = "/review", about = "Read what this session changed, and comment on its lines"},
 	{text = "/plan", about = "Read the plan, and comment on its steps"},
+	{text = "/annotate", about = "Read the last answer, and comment on its lines"},
 	{text = "/panel", about = "Show or hide the panel beside the conversation, in a wide window"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
@@ -995,6 +996,7 @@ GUIDE := []Guide_Part{
 	{"Changes and plan", {
 		{command = "/review", action = .Review},
 		{command = "/plan"},
+		{command = "/annotate"},
 		{command = "/undo"},
 		{command = "/redo"},
 	}},
@@ -1109,6 +1111,9 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "plan":
 		open_plan(app)
+		return
+	case "annotate":
+		open_annotate(app)
 		return
 	case "panel":
 		turn_panel(app)

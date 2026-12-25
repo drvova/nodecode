@@ -575,6 +575,8 @@ def plan(run, env, root):
     term.until("sessions")
     term.keys("/plan\r")
     term.until("there is no plan")
+    term.keys("/annotate\r")
+    term.until("there is no answer")
     term.keys(evaluate('nc.plan("Dig", "Fill", "Sow"); nc.write_file("made.txt", "one\\n"); nc.plan(done = 1); nc.print(nc.ask("Go on?", "Yes", "No"))') + "\r")
     # It is shown while the call still runs: a row where there is room for no more.
     term.until("▸ Plan 2 of 3 · Fill")
@@ -620,6 +622,19 @@ def plan(run, env, root):
     term.keys("\r")
     term.until("heard: - step 3, Sow: only half")
     term.until("▸ Plan 2 of 3 · Fill")
+
+    # So is a line of the last answer.
+    term.keys("/annotate\r")
+    term.until("Last answer")
+    term.keys("\r")
+    term.until('Comment on "heard: - step 3')
+    term.keys("why half\r")
+    term.until("✎  why half")
+    term.keys(ESC)
+    term.until("My comments on your answer:")
+    assert '- "heard: - step 3, `Sow`: only half": why half' in term.text(), term.text()
+    term.keys("\x03")
+    term.gone("why half")
 
     # The log has the plan and the wait.
     term.keys("\x04")
