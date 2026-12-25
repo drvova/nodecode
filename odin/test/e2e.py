@@ -303,6 +303,9 @@ class Screen:
         self.tty = Tty([BINARY, *args], dict(env, TERM="xterm-256color"), folder, width, height)
         self.raw = ""
         self.rest = b""
+        # Between a frame's marks; what comes outside is of a program that has the
+        # terminal meanwhile.
+        self.drawing = False
         self.clear()
 
     def clear(self):
@@ -325,10 +328,14 @@ class Screen:
                 self.y, self.x = int(said[1]) - 1, int(said[2]) - 1
             elif said[0] == "\x1b[2J":
                 self.clear()
+            elif said[0] in ("\x1b[?2026h", "\x1b[?2026l"):
+                self.drawing = said[0].endswith("h")
             elif said[0] in "\r\n":
-                # Of a program that has the terminal meanwhile.
                 self.x, self.y = 0 if said[0] == "\r" else self.x, min(self.y + (said[0] == "\n"), self.height - 1)
             elif said[0][0] != "\x1b":
+                if self.x == self.width and not self.drawing:
+                    # A frame places all it writes; a program leaves long lines to the terminal.
+                    self.x, self.y = 0, min(self.y + 1, self.height - 1)
                 assert self.x < self.width and self.y < self.height, (said[0], self.x, self.y)
                 self.rows[self.y][self.x] = said[0]
                 self.x += 1
