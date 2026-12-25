@@ -364,7 +364,7 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 	digits := 3
 	counted := 0
 	for line in diff {
-		digits = max(digits, len(fmt.tprint(line.number)) + 1)
+		digits = max(digits, len(fmt.tprint(line.number)) + 1) if line.sign != 0 else digits
 		counted += int(line.sign == '+' || line.sign == '-')
 	}
 	// Those the log has not.
@@ -507,11 +507,13 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 // the line it changed places with has not.
 @(private)
 Diff_Line :: struct {
-	// 0 is where lines between were left out.
+	// 0 is where lines between were left out, and the number how many.
 	sign:    u8,
 	number:  int,
 	text:    string,
 	changed: [][2]int,
+	// Of a new file, where a ground under every line would tell nothing.
+	fresh:   bool,
 }
 
 // diff_lines reads what organism.line_diff wrote. The texts point into it, and
@@ -527,10 +529,11 @@ diff_lines :: proc(diff: string) -> []Diff_Line {
 	for text, i in texts {
 		if strings.has_prefix(text, "@@ ") {
 			fields := strings.fields(text, context.temp_allocator)
+			before := right
 			left, _ = strconv.parse_int(strings.trim_prefix(fields[1], "-"), 10)
 			right, _ = strconv.parse_int(strings.trim_prefix(fields[2], "+"), 10)
 			if i > 0 {
-				append(&lines, Diff_Line{})
+				append(&lines, Diff_Line{number = right - before})
 			}
 			continue
 		}
@@ -551,38 +554,78 @@ lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", 
 	gutter := digits + 3
 	if line.sign == 0 {
 		made := make([]Line, 1)
-		made[0] = {spans = one(fmt.aprintf("%*s", digits, "⋮"), muted), gutter = gutter}
+		said := fmt.aprintf("%*s   %d unchanged line%s", digits, "⋮", line.number, "" if line.number == 1 else "s")
+		made[0] = {spans = one(said, muted), gutter = gutter}
 		return made
 	}
-	style := p[.Added if line.sign == '+' else .Removed if line.sign == '-' else .Muted]
-	style.bg = {}
-	first := with(one(fmt.aprintf("%*d ", digits, line.number), muted), {"− " if line.sign == '-' else "+ " if line.sign == '+' else "  ", style})
+	tone := Tone.Added if line.sign == '+' else .Removed if line.sign == '-' else .Muted
+	sign := Style{fg = p[tone].fg, bold = line.sign != ' '}
+	first := with(one(fmt.aprintf("%*d ", digits, line.number), muted), {"− " if line.sign == '-' else "+ " if line.sign == '+' else "  ", sign})
 	body := make([dynamic]Span, context.temp_allocator)
+	ground: Color
 	if line.sign == ' ' {
 		comment := false
-		for span in colored(tabs(line.text, 4), language, p, &comment) {
+		for span in colored(tabs(line.text, TAB), language, p, &comment) {
 			append(&body, Span{span.text, muted if span.style == p[.Foreground] else span.style})
 		}
 	} else {
-		put_part :: proc(body: ^[dynamic]Span, text: string, style: Style) {
-			if text != "" {
-				append(body, Span{tabs(text, 4), style})
-			}
-		}
-		word := Style{fg = p[.Foreground].fg, bg = blend(style.fg, p[.Canvas].bg, 34)}
-		at := 0
-		for part in line.changed {
-			put_part(&body, line.text[at:part[0]], style)
-			put_part(&body, line.text[part[0]:part[1]], word)
-			at = part[1]
-		}
-		put_part(&body, line.text[at:], style)
+		ground = {} if line.fresh else tint(p, tone)
+		first[0].style.fg = legible(muted.fg, p[.Foreground].fg, ground)
+		first[1].style.fg = legible(sign.fg, p[.Foreground].fg, ground)
+		paint_changed(&body, line, language, p, tone)
 	}
 	made := wrap(body[:], width, first, one(strings.repeat(" ", gutter), {}))
 	for &row in made {
-		row.gutter = gutter
+		row.gutter, row.bg = gutter, ground
 	}
 	return made
+}
+
+@(private)
+TAB :: 4
+
+// tint is the ground of a line that was added or removed: little enough that
+// code keeps its colours on it.
+@(private)
+tint :: proc(p: ^Palette, tone: Tone) -> Color {
+	return blend(p[tone].fg, p[.Canvas].bg, 13)
+}
+
+// paint_changed has a line in its language's colours, and the parts that changed
+// in it on a stronger ground.
+@(private)
+paint_changed :: proc(body: ^[dynamic]Span, line: Diff_Line, language: string, p: ^Palette, tone: Tone) {
+	STRONG :: 36
+	ground, strong := Color{} if line.fresh else tint(p, tone), blend(p[tone].fg, p[.Canvas].bg, STRONG)
+	text := tabs(line.text, TAB)
+	// Where the parts are, now that the line's tabs are blanks.
+	changed := make([][2]int, len(line.changed), context.temp_allocator)
+	for part, i in line.changed {
+		changed[i] = {len(tabs(line.text[:part[0]], TAB)), len(tabs(line.text[:part[1]], TAB))}
+	}
+	comment := false
+	at, next := 0, 0
+	for span in colored(text, language, p, &comment) {
+		end := at + len(span.text)
+		for at < end {
+			for next < len(changed) && changed[next][1] <= at {
+				next += 1
+			}
+			upto, under := end, ground
+			if next < len(changed) {
+				if part := changed[next]; at < part[0] {
+					upto = min(end, part[0])
+				} else {
+					upto, under = min(end, part[1]), strong
+				}
+			}
+			style := span.style
+			style.fg = legible(style.fg, p[.Foreground].fg, under)
+			style.bg = under if under == strong else {}
+			append(body, Span{text[at:upto], style})
+			at = upto
+		}
+	}
 }
 
 // differs is which parts of a diff's line are not in the one it took the place

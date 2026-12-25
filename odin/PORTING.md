@@ -342,6 +342,12 @@ answer. A click turns one step the other way. On a card the output keeps the lin
 says why the call failed, whatever else is cut, and a folded line of steps has it in
 short: `▸ 6 steps · 1 failed: 5 is out of range`; a narrow one leaves it out. A copy leaves the edges out.
 
+A diff keeps the code's own colours, in the conversation and in `/review`. A line that
+came or went has a faint ground from edge to edge, green or red, and the words that
+changed in it a stronger one. The sign tells it too, so nothing hangs on colour. A new file has
+no such ground, as every line of it would. Where unchanged lines are left out, their
+number stands.
+
 What a turn took is under its answer: the time, and the tokens in and out but for those
 a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.
 A request that failed and is to be made again is counted down to over the prompt: its

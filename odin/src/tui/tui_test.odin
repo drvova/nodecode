@@ -792,6 +792,34 @@ what_is_on_the_screen_has_names :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_changed_line_keeps_its_code_colours_and_marks_what_changed :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	for name in theme_names({}) {
+		p, _ := palette_named({}, name, {})
+		lines := diff_lines("@@ -7 +7 @@\n six\n-\tif a\t== \"é\" { // one\n+\tif a\t== \"ü\" { // two\n@@ -20 +20 @@\n-x\n")
+		testing.expect_value(t, lines[3].sign, 0)
+		testing.expect_value(t, lines[3].number, 11)
+		for line in lines[1:3] {
+			made := lay_diff_line(line, &p, 80, "odin")
+			testing.expect_value(t, len(made), 1)
+			testing.expect(t, made[0].bg.set)
+			marked := strings.builder_make()
+			keyword := false
+			for span in made[0].spans {
+				ground := span.style.bg if span.style.bg.set else made[0].bg
+				testing.expectf(t, contrast(span.style.fg, ground) >= READABLE || strings.trim_space(span.text) == "", "%q in %s", span.text, name)
+				if span.style.bg.set {
+					strings.write_string(&marked, span.text)
+				}
+				keyword |= strings.contains(span.text, "if") && span.style.fg != p[.Foreground].fg
+			}
+			testing.expect(t, keyword || p[.Keyword].fg == p[.Foreground].fg, name)
+			testing.expect_value(t, strings.to_string(marked), "éone" if line.sign == '-' else "ütwo")
+		}
+	}
+}
+
+@(test)
 diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
 	DIFFS :: bit_set[Tone]{.Added, .Removed}
 	for name in theme_names({}) {
