@@ -19,9 +19,15 @@ read :: proc($T: typeid, value: Value, allocator := context.allocator) -> (it: T
 	return
 }
 
-// enum_word is how a value of an enum is written in JSON and in a command.
+// enum_word is how a value of an enum is written in JSON and in a command: in small
+// letters, but for one that is all capitals, as P0 or GET.
 enum_word :: proc(name: string, allocator := context.temp_allocator) -> string {
-	return strings.to_lower(name, allocator)
+	for c in name {
+		if c >= 'a' && c <= 'z' {
+			return strings.to_lower(name, allocator)
+		}
+	}
+	return strings.clone(name, allocator)
 }
 
 // TIME_WORD is what a time.Duration is to look like, as a pattern.

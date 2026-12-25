@@ -3,7 +3,10 @@ package inspect
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "nodecode:cell"
+import "nodecode:git"
 import "nodecode:programs"
+import "nodecode:sys"
 
 // More than this is no reading but a skimming.
 MOST_FILES, MOST_BYTES :: 200, 400_000
@@ -28,15 +31,11 @@ NOT_COMMITTED :: "what is not committed"
 NO_REPOSITORY :: "this folder is in no git repository"
 
 root_of :: proc(folder: string) -> (root: string, problem: Problem) {
-	said, code, wrong := asked(folder, "rev-parse", "--show-toplevel")
-	if wrong != "" {
-		return "", wrong
+	r, lost := git.find_repository(folder, cell.off())
+	if lost != "" {
+		return "", NO_REPOSITORY if lost == git.NO_REPOSITORY else lost
 	}
-	root = strings.trim_right(said, "\r\n")
-	if code != 0 || root == "" {
-		return "", NO_REPOSITORY
-	}
-	return
+	return r.top, nil
 }
 
 // change_named is the change that words ask for, and what is left of them. The
@@ -51,7 +50,7 @@ change_named :: proc(root, folder, words: string) -> (c: Change, rest: string, p
 	}
 	if !strings.has_prefix(first, "-") {
 		for place in ([]string{"refs/heads/", "refs/remotes/"}) {
-			if tip := commit_named(root, strings.concatenate({place, first}, context.temp_allocator)); tip != "" {
+			if tip := git.commit_of(repo(root), strings.concatenate({place, first}, context.temp_allocator)); tip != "" {
 				c, problem = branch_change(root, first, tip)
 				return c, after, problem
 			}
@@ -62,8 +61,8 @@ change_named :: proc(root, folder, words: string) -> (c: Change, rest: string, p
 			}
 			return c, after, wrong
 		}
-		if commit := commit_named(root, first); commit != "" {
-			before := line_from(root, "rev-parse", "--verify", "--quiet", fmt.tprintf("%s^1", commit))
+		if commit := git.commit_of(repo(root), first); commit != "" {
+			before := git.line_from(repo(root), "rev-parse", "--verify", "--quiet", fmt.tprintf("%s^1", commit))
 			c, problem = change_between(root, before if before != "" else NOTHING, commit, "", fmt.tprintf("commit %s", commit[:min(7, len(commit))]))
 			return c, after, problem
 		}
@@ -97,24 +96,24 @@ is_like_a_name :: proc(word: string) -> bool {
 // path_named is a path in the repository, which may be one that was deleted.
 @(private = "file")
 path_named :: proc(root, folder, word: string) -> (path: string, problem: Problem) {
-	named := slashes(word)
-	if !os.is_absolute_path(named) {
+	named := sys.slashes(word)
+	if !sys.is_absolute(named) {
 		named = fmt.tprintf("%s/%s", folder, named)
 	}
-	if _, there := followed(named); there {
+	if _, there := sys.real_path(named); there {
 		return within(root, named)
 	}
-	base, _ := followed(root)
-	at, _ := followed(folder)
+	base, _ := sys.real_path(root)
+	at, _ := sys.real_path(folder)
 	prefix, inside := below(at, base)
-	if !inside || os.is_absolute_path(slashes(word)) {
+	if !inside || sys.is_absolute(sys.slashes(word)) {
 		return
 	}
-	gone := strings.trim_prefix(slashes(word), "./")
+	gone := strings.trim_prefix(sys.slashes(word), "./")
 	if prefix != "" {
 		gone = fmt.tprintf("%s/%s", prefix, gone)
 	}
-	if line_from(root, "cat-file", "-t", fmt.tprintf("HEAD:%s", gone)) != "" {
+	if git.line_from(repo(root), "cat-file", "-t", fmt.tprintf("HEAD:%s", gone)) != "" {
 		return gone, nil
 	}
 	return
@@ -123,14 +122,14 @@ path_named :: proc(root, folder, word: string) -> (path: string, problem: Proble
 // open_change is what is not committed yet, or else what is on the branch.
 open_change :: proc(root, path: string) -> (c: Change, problem: Problem) {
 	of := fmt.tprintf(" in %s", path) if path != "" && path != "." else ""
-	head := commit_named(root, "HEAD")
+	head := git.commit_of(repo(root), "HEAD")
 	c = change_between(root, head if head != "" else NOTHING, "", path, fmt.tprintf("%s%s", NOT_COMMITTED, of)) or_return
 	if len(c.files) > 0 || head == "" {
 		return
 	}
 	// Without a default branch to hold it against, nothing changed.
 	if base := parting(root, "HEAD"); base != "" && base != head {
-		return change_between(root, base, "", path, fmt.tprintf("the branch %s%s", line_from(root, "rev-parse", "--abbrev-ref", "HEAD"), of))
+		return change_between(root, base, "", path, fmt.tprintf("the branch %s%s", git.line_from(repo(root), "rev-parse", "--abbrev-ref", "HEAD"), of))
 	}
 	return
 }
@@ -147,14 +146,14 @@ branch_change :: proc(root, name, tip: string) -> (c: Change, problem: Problem) 
 // parting is where a commit's line left the default branch.
 @(private = "file")
 parting :: proc(root, tip: string) -> string {
-	default := line_from(root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}")
+	default := git.line_from(repo(root), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}")
 	for name in ([]string{"refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"}) {
 		if default != "" {
 			break
 		}
-		default = commit_named(root, name)
+		default = git.commit_of(repo(root), name)
 	}
-	return line_from(root, "merge-base", default, tip) if default != "" else ""
+	return git.line_from(repo(root), "merge-base", default, tip) if default != "" else ""
 }
 
 // change_between is what stands between a commit and another, or the files as they
@@ -162,7 +161,7 @@ parting :: proc(root, tip: string) -> string {
 change_between :: proc(root, before, after, path, name: string) -> (c: Change, problem: Problem) {
 	c = {name = name, at = after}
 	words := make([dynamic]string, context.temp_allocator)
-	append(&words, "-c", "diff.suppressBlankEmpty=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-M", before)
+	append(&words, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-M", before)
 	if after != "" {
 		append(&words, after)
 	}

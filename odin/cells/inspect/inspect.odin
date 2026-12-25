@@ -1,9 +1,9 @@
-// inspect has a session that knows nothing of the one it is asked from read a
-// change, and tells what it found wrong. Such a session can call this cell's
+// Has a fresh session read a change and report what is wrong with it.
+//
+// That session knows nothing of the one it is asked from. It can call this cell's
 // tool and nothing else: what it reads may be anybody's, and nobody looks on.
 package inspect
 
-import own "declared:inspect"
 import "base:runtime"
 import "core:crypto/hash"
 import "core:fmt"
@@ -15,10 +15,18 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:git"
 import "nodecode:nc"
 import "nodecode:sys"
 
 MOST_FINDINGS :: 20
+
+Settings :: struct {
+	provider:    string `doc:"who reads, with model; without them the session's own does"`,
+	model:       string `doc:"a model of that provider"`,
+	seconds:     int    `default:"600" minimum:"1" doc:"how long one reading may take"`,
+	after_turns: bool   `doc:"reads what each turn changed as it ends, and tells P0 and P1 only; it costs a second reading of every change"`,
+}
 
 // Run is one reading, from the asking until another of its asker's is told.
 Run :: struct {
@@ -43,9 +51,25 @@ Run :: struct {
 }
 
 Finding :: struct {
-	file:                      string,
-	line:                      int,
-	wrong, shows, level, sure: string,
+	file:  string `required:"yes" minimum:"1"`,
+	line:  int    `required:"yes" minimum:"1"`,
+	wrong: string `required:"yes" minimum:"1" doc:"what is wrong, in one sentence"`,
+	shows: string `required:"yes" minimum:"1" doc:"how it shows: the input or state, and the wrong result"`,
+	level: Level  `required:"yes"`,
+	sure:  Sure   `required:"yes"`,
+}
+
+Level :: enum {
+	P0,
+	P1,
+	P2,
+	P3,
+}
+
+Sure :: enum {
+	High,
+	Medium,
+	Low,
 }
 
 // Base is how a repository stood before a session's turns that nobody read yet.
@@ -85,7 +109,8 @@ begun_by_us :: proc(session: string) -> bool {
 	return false
 }
 
-on_call :: proc(call: cell.Call) -> string {
+@(on = "call")
+judge :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
 	if call.tool == "inspect" || !begun_by_us(nc.session()) {
 		return ""
@@ -93,8 +118,9 @@ on_call :: proc(call: cell.Call) -> string {
 	return "inspecting only reads: use the inspect tool"
 }
 
-// on_stop ends the readers: without the cell nothing holds them to reading.
-on_stop :: proc() {
+// end ends the readers: without the cell nothing holds them to reading.
+@(on = "stop")
+end :: proc() {
 	@(static) halted: bool
 	sys.apart(&halted, proc(halted: ^bool) {
 		context.allocator = context.temp_allocator
@@ -120,24 +146,12 @@ on_stop :: proc() {
 	}
 }
 
-command_inspect :: proc(args: string) -> cell.Answer {
+// Has a fresh session look for faults in what is not committed, or in a branch, a commit or a path.
+// words: which of them, and what to look at
+@(command = "inspect")
+inspect :: proc(words := "") -> cell.Answer {
 	context.allocator = context.temp_allocator
-	words := strings.trim_space(args)
-	first, _, rest := strings.partition(words, " ")
-	about := cell.session()
-	switch first {
-	case "fix":
-		return fix(about.id, rest)
-	case "last":
-		if rest == "" {
-			return last(about.id)
-		}
-	case "stop":
-		if rest == "" {
-			return stop(about.id)
-		}
-	}
-	files, name, problem := begin(about, words)
+	files, name, problem := begin(cell.session(), words)
 	if problem != nil {
 		return cell.wrong("%s", clean(problem.? or_else ""))
 	}
@@ -174,8 +188,8 @@ begin :: proc(about: cell.Session, words: string, base: Maybe(string) = nil) -> 
 	for word in strings.fields(words) {
 		secure ||= strings.equal_fold(word, "security")
 	}
-	s := own.settings()
-	provider, model := s.provider.? or_else "", s.model.? or_else ""
+	s := cell.settings(Settings)
+	provider, model := s.provider, s.model
 	if provider == "" {
 		provider = about.provider
 	}
@@ -213,7 +227,7 @@ begin :: proc(about: cell.Session, words: string, base: Maybe(string) = nil) -> 
 		// It was asked for before there was a turn to stop.
 		nc.session_stop(session)
 	}
-	own.again(.look)
+	cell.again(look)
 	return len(c.files), c.name, nil
 }
 
@@ -267,12 +281,19 @@ reading :: proc(more: bool) -> (root, at: string, problem: Problem) {
 	return "", "", "this tool is for the sessions that /inspect begins, while they read; the person starts one with /inspect"
 }
 
-inspect_diff :: proc(call: own.Inspect_Diff) -> cell.Answer {
+@(tool = "inspect")
+ABOUT :: "Only for a session that /inspect began, to read the change it is given and to report on it."
+
+// Shows what changed.
+// file: one file's difference; without it, the list of the files
+// from (1..): the line of it to go on from
+@(tool = "inspect diff")
+diff :: proc(file := "", from := 1) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	if _, _, problem := reading(true); problem != nil {
 		return cell.wrong("%s", problem)
 	}
-	session, file := nc.session(), call.file.? or_else ""
+	session := nc.session()
 	text: string
 	found := false
 	{
@@ -294,40 +315,53 @@ inspect_diff :: proc(call: own.Inspect_Diff) -> cell.Answer {
 	if !found {
 		return cell.wrong("the change has no file %s", brief(file, 200))
 	}
-	page, problem := paged(text, call.from.? or_else 1, 0, false)
+	page, problem := paged(text, from, 0, false)
 	return cell.answer(fenced(page), problem.? or_else "")
 }
 
-inspect_read :: proc(call: own.Inspect_Read) -> cell.Answer {
+// Reads a file.
+// file: a file of the repository, as the change leaves it
+// from (1..): the first line
+// to (1..): the last line
+@(tool = "inspect read")
+read :: proc(file: string, from := 1, to: Maybe(int) = nil) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	root, at, problem := reading(true)
 	text: string
 	if problem == nil {
-		text, problem = read_file(root, at, call.file, call.from.? or_else 1, call.to.? or_else 0)
+		text, problem = read_file(root, at, file, from, to.? or_else 0)
 	}
 	return cell.answer(fenced(text), clean(problem.? or_else ""))
 }
 
-inspect_search :: proc(call: own.Inspect_Search) -> cell.Answer {
+// Looks for a text in the repository.
+// pattern (1..): an extended regular expression
+// path: a folder or a file to look in
+@(tool = "inspect search")
+search :: proc(pattern: string, path := "") -> cell.Answer {
 	context.allocator = context.temp_allocator
 	root, at, problem := reading(true)
 	text: string
 	if problem == nil {
-		text, problem = search_in(root, at, call.pattern, call.path.? or_else "")
+		text, problem = search_in(root, at, pattern, path)
 	}
 	return cell.answer(fenced(text), clean(problem.? or_else ""))
 }
 
-inspect_report :: proc(call: own.Inspect_Report) -> cell.Answer {
+// Reports what was found, and ends the reading.
+// findings: at most 20; none is a good answer
+// verdict (1..): one line on the whole
+@(tool = "inspect report")
+report :: proc(findings: []Finding, verdict: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	if _, _, problem := reading(false); problem != nil {
 		return cell.wrong("%s", problem)
 	}
-	if len(call.findings) > MOST_FINDINGS {
-		return cell.wrong("that are %d findings; report the worst %d", len(call.findings), MOST_FINDINGS)
+	if len(findings) > MOST_FINDINGS {
+		return cell.wrong("that are %d findings; report the worst %d", len(findings), MOST_FINDINGS)
 	}
-	found := make([]Finding, len(call.findings))
-	for f, i in call.findings {
+	found := make([]Finding, len(findings))
+	for f, i in findings {
 		found[i] = {
 			file  = said(f.file, 200),
 			line  = f.line,
@@ -338,7 +372,7 @@ inspect_report :: proc(call: own.Inspect_Report) -> cell.Answer {
 		}
 	}
 	slice.stable_sort_by(found, proc(a, b: Finding) -> bool {return a.level < b.level})
-	verdict := said(call.verdict, 300)
+	whole := said(verdict, 300)
 	session := nc.session()
 	sync.guard(&lock)
 	for run in runs {
@@ -348,9 +382,9 @@ inspect_report :: proc(call: own.Inspect_Report) -> cell.Answer {
 		context.allocator = virtual.arena_allocator(&run.arena)
 		run.findings = make([]Finding, len(found))
 		for f, i in found {
-			run.findings[i] = {strings.clone(f.file), f.line, strings.clone(f.wrong), strings.clone(f.shows), strings.clone(f.level), strings.clone(f.sure)}
+			run.findings[i] = {strings.clone(f.file), f.line, strings.clone(f.wrong), strings.clone(f.shows), f.level, f.sure}
 		}
-		run.verdict, run.reported = strings.clone(verdict), true
+		run.verdict, run.reported = strings.clone(whole), true
 	}
 	return "it is reported, and nothing more is to be done"
 }
@@ -362,7 +396,8 @@ said :: proc(text: string, most: int) -> string {
 
 // What becomes of a run, on the cell's own thread.
 
-every_look :: proc() {
+@(every = "1s")
+look :: proc() {
 	context.allocator = context.temp_allocator
 	Due :: struct {
 		run:                                 ^Run,
@@ -458,7 +493,7 @@ outcome :: proc(run: ^Run) -> string {
 	fmt.sbprintf(&b, "inspected %s, %s: ", place, counted(len(run.change.files), "file"))
 	shown := 0
 	for f in run.findings {
-		if !run.after || f.level <= "P1" {
+		if !run.after || f.level <= .P1 {
 			shown += 1
 		}
 	}
@@ -481,7 +516,7 @@ outcome :: proc(run: ^Run) -> string {
 }
 
 line_of :: proc(f: Finding, n: int) -> string {
-	return fmt.tprintf("%d  %s · %s:%d · %s", n, f.level, f.file, f.line, f.wrong)
+	return fmt.tprintf("%d  %v · %s:%d · %s", n, f.level, f.file, f.line, f.wrong)
 }
 
 thousands :: proc(n: int) -> string {
@@ -500,7 +535,11 @@ told_to :: proc(session: string) -> ^Run {
 
 NONE_YET :: "nothing was inspected from this session yet; /inspect begins"
 
-last :: proc(session: string) -> cell.Answer {
+// Shows again what it found, with how each shows.
+@(command = "inspect last")
+last :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	session := nc.session()
 	sync.guard(&lock)
 	run := told_to(session)
 	if run == nil {
@@ -509,23 +548,24 @@ last :: proc(session: string) -> cell.Answer {
 	b := strings.builder_make()
 	fmt.sbprintf(&b, "%s, %s: %s%s", clean(run.change.name), counted(len(run.change.files), "file"), "nothing found. " if len(run.findings) == 0 else "", run.verdict)
 	for f, i in run.findings {
-		fmt.sbprintf(&b, "\n%s\n   %s (%s)", line_of(f, i + 1), f.shows, how_sure(f.sure))
+		fmt.sbprintf(&b, "\n%s\n   %s (%s)", line_of(f, i + 1), f.shows, HOW_SURE[f.sure])
 	}
 	fmt.sbprintf(&b, "\n%s", run.cost)
 	return strings.to_string(b)
 }
 
-how_sure :: proc(sure: string) -> string {
-	switch sure {
-	case "high":
-		return "it is sure"
-	case "medium":
-		return "it is fairly sure"
-	}
-	return "it is not sure"
+@(rodata)
+HOW_SURE := [Sure]string {
+	.High   = "it is sure",
+	.Medium = "it is fairly sure",
+	.Low    = "it is not sure",
 }
 
-stop :: proc(session: string) -> cell.Answer {
+// Ends the reading.
+@(command = "inspect stop")
+stop :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	session := nc.session()
 	reader: string
 	found := false
 	{
@@ -543,12 +583,16 @@ stop :: proc(session: string) -> cell.Answer {
 	if reader != "" {
 		nc.session_stop(reader)
 	}
-	own.again(.look)
+	cell.again(look)
 	return "it is stopped"
 }
 
-// fix gives the model what was found, all or those that are named.
-fix :: proc(session, numbers: string) -> cell.Answer {
+// Gives the model what it found, all or those you number.
+// numbers: as in 1 3
+@(command = "inspect fix")
+fix :: proc(numbers := "") -> cell.Answer {
+	context.allocator = context.temp_allocator
+	session := nc.session()
 	text: string
 	n := 0
 	{
@@ -605,9 +649,10 @@ picked :: proc(words: string, count: int) -> (numbers: []int, problem: Problem) 
 
 // What each turn changed is read as it ends, when after_turns says so.
 
-on_news :: proc(at: cell.Moment) -> string {
+@(on = "news")
+note_base :: proc(at: cell.Moment) -> string {
 	context.allocator = context.temp_allocator
-	if at != .Start || !own.settings().after_turns {
+	if at != .Start || !cell.settings(Settings).after_turns {
 		return ""
 	}
 	about := cell.session()
@@ -634,13 +679,14 @@ on_news :: proc(at: cell.Moment) -> string {
 	return ""
 }
 
-on_turn :: proc(turn: cell.Turn) {
+@(on = "turn")
+turn_ended :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
 	{
 		sync.guard(&lock)
 		for run in runs {
 			if run.session == turn.session {
-				own.again(.look)
+				cell.again(look)
 				return
 			}
 		}
@@ -648,7 +694,7 @@ on_turn :: proc(turn: cell.Turn) {
 			if b.session == turn.session && turn.stage == .Completed {
 				ended.allocator = runtime.heap_allocator()
 				append(&ended, kept(turn.session))
-				own.again(.look)
+				cell.again(look)
 				return
 			}
 		}
@@ -658,7 +704,7 @@ on_turn :: proc(turn: cell.Turn) {
 // standing is a digest of all that a turn may change in a repository, and the
 // commit it is at.
 standing :: proc(root: string) -> (head, print: string) {
-	head = commit_named(root, "HEAD")
+	head = git.commit_of(repo(root), "HEAD")
 	change, _, _ := asked(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", head if head != "" else NOTHING, "--")
 	names, _, _ := asked(root, "ls-files", "--others", "--exclude-standard", "-z")
 	b := strings.builder_make()
@@ -701,7 +747,7 @@ after_turns :: proc() {
 				}
 			}
 		}
-		if !there || base.root == "" || !own.settings().after_turns {
+		if !there || base.root == "" || !cell.settings(Settings).after_turns {
 			continue
 		}
 		head, print := standing(base.root)
@@ -709,7 +755,7 @@ after_turns :: proc() {
 			continue
 		}
 		// On another branch than before, only what is not committed is this turn's.
-		if base.head != "" && line_from(base.root, "merge-base", base.head, head) != base.head {
+		if base.head != "" && git.line_from(repo(base.root), "merge-base", base.head, head) != base.head {
 			base.head = head
 		}
 		if _, _, problem := begin(about, "", base.head); problem != nil && !strings.has_prefix(problem.? or_else "", "nothing changed") {
