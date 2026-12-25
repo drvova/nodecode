@@ -138,7 +138,6 @@ secrets_are_hidden_and_marks_not_written :: proc(t: ^testing.T) {
 		hidden(strings.to_string(b))
 		least = min(least, time.tick_since(began))
 	}
-	// Under 50 ms in the program; this build is not optimised, and the machine may be busy.
-	testing.expectf(t, least < 200 * time.Millisecond, "it took %v", least)
+	testing.expectf(t, least < 50 * time.Millisecond, "it took %v", least)
 	gather(environment(), home.noted_secrets())
 }
