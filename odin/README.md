@@ -127,6 +127,11 @@ over 7 or 30 days. `/settings limits` caps what a session or a day may spend.
 channels, and writes `config.jsonc` as you change them. `/generations` shows how
 nodecode came to be as it is, and goes back to any point of it.
 
+Rules for the agent stand in `AGENTS.md` or `CLAUDE.md`, in the project and in
+`~/.nodecode/`. A line `@docs/style.md` in one takes that file in, `AGENTS.local.md` beside
+it is for yourself, and rules in `.cursor/rules` and `.claude/rules` count too. `/context`
+shows which were read.
+
 `/execs` shows what the session's code runs and what it prints as it goes, and
 Ctrl+X there stops it. Ctrl+G opens the draft in `$VISUAL` or `$EDITOR`; one with
 a window of its own must wait for it, as `code --wait` does. Alt+/ finds text in the

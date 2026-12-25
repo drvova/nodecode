@@ -156,7 +156,7 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 		p: home.Provider
 		p, home_problem = home.described(h)
 		live.base = {provider = p.id, model = p.model}
-		s.instructions = home.instructions(h, past.folder)
+		s.instructions, _ = home.instructions(h, past.folder)
 	}
 	live.stale = true
 	if !home.captures(h) {

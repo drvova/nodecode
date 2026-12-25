@@ -1,5 +1,6 @@
 package engine
 
+import "../home"
 import "../wire"
 import "core:fmt"
 import "core:strconv"
@@ -23,6 +24,9 @@ Held :: struct {
 	tokens:       int,
 }
 
+// What the id of a file of rules begins with.
+RULES :: "rules "
+
 // held lists a part, the history as it went. The rest of its result is in the
 // temp allocator. The prompt is known once the session is ready.
 held :: proc(s: ^Session, of: Holding) -> []Held {
@@ -39,7 +43,9 @@ held :: proc(s: ^Session, of: Holding) -> []Held {
 		system, kept := prompt_parts(s)
 		entry(&found, "system", "instructions", system)
 		entry(&found, "kept", "what is kept", kept)
-		entry(&found, "rules", "project rules", standing_rules(s))
+		for file, i in home.rule_files(standing_rules(s)) {
+			append(&found, Held{fmt.aprintf("%s%d", RULES, i), "rules", file.path, max(len(file.text) / 4, 1)})
+		}
 	case .Tools:
 		for tool in offers(s) {
 			append(&found, Held{fmt.aprintf("tool %s", tool.name), strings.clone(tool.name), strings.clone(first_line(tool.about)), (len(tool.about) + len(tool.schema)) / 4})
@@ -87,8 +93,6 @@ held_text :: proc(s: ^Session, id: string) -> (text: string, found: bool) {
 		return strings.clone(system), system != ""
 	case "kept":
 		return strings.clone(kept), kept != ""
-	case "rules":
-		return strings.clone(standing_rules(s)), standing_rules(s) != ""
 	case "gone":
 		return stub_text(s) if s.floor > 0 else "", s.floor > 0
 	}
@@ -99,6 +103,14 @@ held_text :: proc(s: ^Session, id: string) -> (text: string, found: bool) {
 			}
 		}
 		return
+	}
+	if number := strings.trim_prefix(id, RULES); number != id {
+		files := home.rule_files(standing_rules(s))
+		i := strconv.parse_int(number, 10) or_return
+		if i < 0 || i >= len(files) {
+			return
+		}
+		return files[i].text, true
 	}
 	seq := strconv.parse_int(id, 10) or_return
 	for m, i in s.messages {

@@ -38,6 +38,7 @@ what_fills_the_window_can_be_read :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	s := history()
 	s.system, s.index = "You are.\n\nKept: a note", "Kept: a note"
+	s.messages[0].instructions = "<harness kind=\"instructions\">\nFrom /p/AGENTS.md:\nRULES\n</harness>\n"
 	evict_to(&s, "", occupancy(&s, "") - 900, {})
 
 	prompt := held(&s, .Prompt)
@@ -46,6 +47,7 @@ what_fills_the_window_can_be_read :: proc(t: ^testing.T) {
 		text, found := held_text(&s, prompt[i].id)
 		testing.expect(t, found && text == want, text)
 	}
+	testing.expect_value(t, prompt[2].about, "/p/AGENTS.md")
 	tools := held(&s, .Tools)
 	testing.expect(t, len(tools) == 1 && tools[0].label == "eval")
 	past := held(&s, .History)

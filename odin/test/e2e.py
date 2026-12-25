@@ -6361,10 +6361,13 @@ def accounts(run, env, root):
 
 def context_looked_into(run, env, root):
     """The line that says how full the context is opens what fills it, down to one entry."""
+    lay(root, {"AGENTS.md": "Be brief.\n@docs/style.md\n@docs/none.md\n@../../etc/hostname\n", "docs/style.md": "Tabs, not blanks.\n"})
     term = Screen(dict(env, NODECODE_CONTEXT_TOKENS="20000"), root)
     term.until("▌ ")
     term.keys("the first prompt\r")
     term.until("heard: the first prompt")
+    rules = json.dumps(Provider.asked[-1]["messages"])
+    assert "Be brief." in rules and "Tabs, not blanks." in rules and "@docs/none.md" in rules, rules
     term.gone("esc stops")
     term.keys(evaluate('nc.print("a result to find")') + "\r")
     term.until("heard: a result to find")
@@ -6407,6 +6410,13 @@ def context_looked_into(run, env, root):
     term.keys("\x1b[A", "\r")
     term.until("Context · prompt · ")
     term.until("instructions")
+    # Each file of rules is there with its size, one that another took in too.
+    term.until("docs/style.md")
+    term.keys("AGENTS.md\r")
+    term.until("Context · prompt · rules")
+    assert "Be brief." in term.text() and "Tabs" not in term.text(), term.text()
+    term.keys(ESC)
+    term.until("docs/style.md")
     term.keys(ESC)
     term.until("standing prompt")
     term.keys(ESC)

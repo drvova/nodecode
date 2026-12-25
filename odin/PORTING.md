@@ -19,7 +19,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | Lisp | Odin |
 | --- | --- |
 | `lib/json.lisp` | `src/wire` |
-| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home` |
+| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home`; the last are `rules.odin` |
 | `lib/dial.lisp`, `lib/openssl.lisp`, dexador | `src/http`, over `core:crypto/tls`: no OpenSSL |
 | the command half of `engine/shell.lisp` | `src/proc_run` |
 | `engine/provider.lisp`, `engine/providers/*.lisp`, `engine/loop-guard.lisp`, `engine/turn.lisp` | `src/engine` |
@@ -246,6 +246,25 @@ with a `SKILL.md` there or in a cell that is on. The system prompt holds an inde
 of both and of the definitions, the most used first, within
 `index.hot_budget` characters. A session's index is set when it begins, so that
 the provider's cache holds; what was forgotten since is taken out.
+
+## Rules
+
+A session runs under the home's `AGENTS.md`, then under the first of `AGENTS.md`,
+`CLAUDE.md` and `.cursorrules` of each folder down to its own (`src/home/rules.odin`).
+They are read when it begins, and stay as they were then.
+
+- **`@path` as a word of its own takes that file in, in its place**, but not in code. It
+  is relative to the file that names it. A file is taken once, 32 at most and five
+  deep. A project's file takes in only what is in the repository, its links followed;
+  what it may not take in stays the word it is, and a warning names it. Only the
+  home's own may name `~/` and any other place. A path that is not there is no path.
+- **`AGENTS.local.md` and `CLAUDE.local.md` follow the file they are named for**, and
+  `.github/copilot-instructions.md` counts where the repository's top has none of the others.
+- **`.cursor/rules/*.mdc` and `.claude/rules/*.md` are read whole if they always apply.** One
+  for certain files, or with only a description, is a line that says when to read it.
+- **64 KB is the most.** What comes after is left out, a file at a time, and named.
+
+`/context` lists each file with about how many tokens it costs.
 
 ## Forks
 

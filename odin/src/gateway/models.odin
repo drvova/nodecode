@@ -111,7 +111,9 @@ resolve :: proc(live: ^Live, target: history.Target) -> (problem: string) {
 	}
 	c := &live.conversation
 	if len(c.messages) == 0 {
-		c.instructions = home.instructions(h, live.past.folder)
+		if c.instructions, warning = home.instructions(h, live.past.folder); warning != "" {
+			on_notice(live, warning)
+		}
 	}
 	{
 		// An evaluation may be asking how large the window is.

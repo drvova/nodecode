@@ -207,10 +207,18 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 			return answered(problem)
 		}
 		occupied := engine.occupancy(c, c.system)
+		b := strings.builder_make(context.temp_allocator)
 		if window := c.provider.window; window > 0 {
-			return answered(fmt.tprintf("~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100)))
+			fmt.sbprintf(&b, "~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100))
+		} else {
+			fmt.sbprintf(&b, "~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied)
 		}
-		return answered(fmt.tprintf("~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied))
+		for h in engine.held(c, .Prompt) {
+			if strings.has_prefix(h.id, engine.RULES) {
+				fmt.sbprintf(&b, "\n  ~%d  %s", h.tokens, h.about)
+			}
+		}
+		return answered(strings.to_string(b))
 	case "evict":
 		percent := 50
 		if args != "" {
