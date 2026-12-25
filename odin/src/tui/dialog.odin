@@ -110,6 +110,9 @@ Dialog :: struct {
 	back:    string,
 	// How many rows it shows, as last drawn.
 	rows:    int,
+	// Question: the first line shown of one that is too long, and how many are, as
+	// last drawn. 0 when all of it is there.
+	read, fits: int,
 	// Themes: the one to go back to.
 	theme:   string,
 	// Tree: why files cannot go along, when they cannot.
@@ -775,6 +778,8 @@ dialog_key :: proc(app: ^App, key: Key) {
 		dialog_move(app, -1)
 	case key.code == .Down, ctrl && key.r == 'n':
 		dialog_move(app, 1)
+	case d.kind == .Question && d.fits > 0 && (key.code == .Page_Up || key.code == .Page_Down):
+		d.read += max(d.fits - 1, 1) * (-1 if key.code == .Page_Up else 1)
 	case key.code == .Page_Up:
 		dialog_move(app, -page)
 	case key.code == .Page_Down:
@@ -1270,9 +1275,15 @@ dialog_told :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 			append(&told, ..wrap(one(tabs(strings.trim_space(d.detail)), {fg = p[.Foreground].fg}), width))
 		}
 		// What is to be allowed is to be read whole, as far as there is room.
+		d.fits = 0
 		if room := max(rows - len(d.items), 3); len(told) > room {
+			d.fits = room - 1
+			d.read = clamp(d.read, 0, len(told) - d.fits)
+			more := len(told) - d.fits - d.read
+			said := Span{fmt.aprintf("… %d more line%s: PgDn reads on", more, "" if more == 1 else "s"), {fg = p[.Danger].fg}} if more > 0 else Span{"That was all of it: PgUp goes back", {fg = p[.Muted].fg}}
+			remove_range(&told, 0, d.read)
 			resize_dynamic_array(&told, room)
-			told[room - 1] = {spans = one("… the rest does not fit here", {fg = p[.Danger].fg})}
+			told[d.fits] = {spans = one(said.text, said.style)}
 		}
 		if roomy && len(told) + 1 + len(d.items) <= rows {
 			append(&told, Line{})

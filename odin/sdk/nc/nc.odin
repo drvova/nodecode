@@ -79,6 +79,7 @@ Verb :: enum i32 {
 	Sessions,
 	Turn_About,
 	Plan,
+	Cell_Agree,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -683,6 +684,14 @@ cell_make :: proc(name, sentence: string) -> string {
 // functions left to translate. Until they are, it does not build.
 cell_port :: proc(folder: string, name := "") -> string {
 	return request(.Cell_Port, folder, name)
+}
+
+// cell_agree shows the operator what a cell is to do, in plain words that come
+// from its cell.json, and waits for their yes. After it cell_on holds the cell to
+// what they read.
+@(require_results)
+cell_agree :: proc(name: string) -> string {
+	return request(.Cell_Agree, name)
 }
 
 // cell_on builds a cell as its files are now and turns it on, in place of the

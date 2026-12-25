@@ -28,7 +28,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		forked = seat.forked
 	}
 	#partial switch verb {
-	case .Fork, .Forget, .Cell_Make, .Cell_Port, .Cell_On, .Cell_Off, .Rollback:
+	case .Fork, .Forget, .Cell_Make, .Cell_Port, .Cell_Agree, .Cell_On, .Cell_Off, .Rollback:
 		if forked {
 			return "", "this is a fork, which cannot fork, nor change what is kept but by a memory or a skill. Say in your answer what should be done"
 		}
@@ -163,7 +163,15 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 	case .Cell_Port:
 		return cell_port(o, resolved(seat, arguments[0]), arguments[1])
 	case .Cell_On:
-		return cell_on(o, arguments[0])
+		if problem = disagreement(seat, arguments[0]); problem != "" {
+			return
+		}
+		if text, problem = cell_on(o, arguments[0]); problem == "" {
+			had_its_way(seat, arguments[0])
+		}
+		return
+	case .Cell_Agree:
+		return agree(e, arguments[0])
 	case .Cell_Off:
 		return cell_off(o, arguments[0])
 	case .Generations:

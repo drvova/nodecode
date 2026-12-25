@@ -106,6 +106,8 @@ Seat :: struct {
 	lock:     sync.Mutex,
 	// It is a fork's: what it defines is its own and never reaches the layer.
 	forked:   bool,
+	// Its operator asked for a cell, and is to agree to what that does: see want_cell.
+	agreeing: bool,
 	own:      []Definition,
 	// Requests under way, which use what memory points to.
 	requests: int,

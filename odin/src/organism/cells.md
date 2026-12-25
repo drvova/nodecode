@@ -7,6 +7,13 @@ nc.cell_port(folder, name)   begins one from the folder of a cell of the Lisp bu
 
 The files are in ~/.nodecode/odin/cells/NAME, under git, and committed as you turn it on. Edit them with nc.write_file and nc.edit. The package may have any name and any number of files and folders. Import what it uses: "nodecode:cell" for what its parts are given and answer with, "nodecode:nc", "nodecode:wire" for JSON, "nodecode:files" to put a file you wrote in place of another at once, "core:...", and another cell as "cells:OTHER", which depends_on must then name.
 
+A cell the operator asks for, with /cell or otherwise, is agreed on before it is written:
+1. If a cell of yours does nearly that, change it; else nc.cell_make one. Find out what you need to know first: what an address answers, which program is there. Ask with nc.ask only what you cannot find out and what changes what the cell does.
+2. Write the whole cell.json, and no code: the parts, the settings, and examples in the operator's own terms, one that goes wrong among them.
+3. nc.print(nc.cell_agree(name)) puts that to them in plain words, taken from cell.json, and waits. It says what comes next.
+4. nc.cell_on(name) writes the form of each missing part. Fill them in, and turn it on again until every example is met. Then mend the code, not the example. When cell.json has to say something else after all, nc.cell_agree again: nc.cell_on refuses one that does not say what they agreed to.
+5. Tell them how to use it, and what nothing checked.
+
 cell.json lists the parts, and the code has one procedure for each. Write cell.json first, with its examples, and turn the cell on: nodecode writes the types, and into your file every procedure that is missing, by its name and form, with unimplemented() for a body. Say there what it does. The cell is not turned on while one is left, nor with one of these names that cell.json does not list. What comes is checked, and the procedure called, for you.
 
 {
@@ -37,7 +44,7 @@ cell.json lists the parts, and the code has one procedure for each. Write cell.j
 }
 
 examples say what the parts are to answer. Take them from what the operator asked for, before you write the code, not from what the code answers. Give each action, tool and command one, and one that is to go wrong. answer is a text the answer has in it, "" for an empty one; wrong is a text of the problem. {"on": "call", "call": {"tool": "eval", "arguments": {"run": "..."}}, "answer": "why not"} is one for on_call, "" when it lets the call run.
-Each time the cell is turned on they are tried in their order, with a copy of it that starts afresh: on_start runs, on_run and every do not, nc.data() is an empty folder, and there is no session. One that is not met stops the cell from being turned on, the one that ran goes on, and you are told what was answered. Then mend the code, or the example if that was wrong. All else in them is real, a request over the network and a file elsewhere too: leave out what does harm, or what answers otherwise each time. You are told which parts have no example.
+Each time the cell is turned on they are tried in their order, with a copy of it that starts afresh: on_start runs, on_run and every do not, nc.data() is an empty folder, and there is no session. One that is not met stops the cell from being turned on, the one that ran goes on, and you are told what was answered. Then mend the code; mend the example only if that was wrong, and say so to the operator. All else in them is real, a request over the network and a file elsewhere too: leave out what does harm, or what answers otherwise each time. You are told which parts have no example.
 The compiler refuses a variable that is never used or hides another, and an answer thrown away that may say that something failed: take it, or write _ = .
 
 import own "declared:weather"    the cell's own name

@@ -5393,6 +5393,41 @@ def memory(run, env, root):
     assert "deploy-day" not in Provider.asked[-1]["messages"][0]["content"]
 
 
+def cell_asked_for(run, env, root):
+    """A cell is made of what was typed, once the person agreed to what it is to do."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/till")
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("/cell\r")
+    term.until("takes what the cell is to do")
+    term.keys("/cell count my money\r")
+    term.until("heard: Go by")
+    term.until("Make a cell for this: count my money")
+    os.makedirs(folder)
+    adds = [{"tool": "till", "call": {"action": "add", "cents": n}, "answer": str(n)} for n in range(1, 40)]
+    with open(folder + "/cell.json", "w") as f:
+        json.dump({"name": "till", "description": "Counts money.", "commands": {"till": "What is in it"},
+                   "tools": {"till": {"description": "A till.", "actions": {"add": {"cents": {"type": "integer", "required": True}}}}},
+                   "examples": adds + [{"command": "till", "args": "", "answer": "the last example"}]}, f)
+    term.keys(evaluate('nc.print(nc.cell_on("till"))') + "\r")
+    term.until("has yet to agree")
+    term.keys(evaluate('nc.print(nc.cell_agree("till"))') + "\r")
+    # One that is too long is read to its end.
+    term.until("Is this what the cell till is to do?")
+    term.until("PgDn reads on")
+    for _ in range(6):
+        term.keys("\x1b[6~")
+    term.until('says "the last example"')
+    term.until("That was all of it")
+    term.keys("1")
+    term.until("they agreed.")
+    term.gone("esc stops")
+    term.keys(evaluate('nc.print(nc.cell_on("till"))') + "\r")
+    term.until("till.odin now has till_add, command_till")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
+
+
 def questions(run, env, root):
     """Evaluated code asks the person, and a pipe has nobody to ask."""
     ask = evaluate('said, ok := nc.ask("Send it?", "yes", "not now", detail = "to everyone"); nc.print(said, ok)')
@@ -6536,7 +6571,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

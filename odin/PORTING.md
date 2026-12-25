@@ -186,6 +186,16 @@ the network or to a file elsewhere is done. Cells are also built with the compil
 for unused and hidden variables, and the procedures of `nc` that may say that something
 failed have `@(require_results)`.
 
+**`/cell WHAT` has a cell made that its operator agreed to.** It is a prompt to the model, and
+marks the session: from then on `nc.cell_on` refuses a cell made here that nobody agreed
+to. `nc.cell_agree` puts what `cell.json` says to the operator as a question. The words are
+made from `cell.json` alone, never by the model, so what is read is what is tried; what no
+example shows is listed too. The words agreed to are kept in `odin/cells.agreed`, and a
+`cell.json` that would now read otherwise is refused with the lines that differ, in every
+session. It guards against a model that bends an example until its code passes, not against
+code that means harm: that can write the file. What a person turns on by hand is not asked
+about, and without anybody to answer nothing is agreed.
+
 **A cell may work in sessions of its own.** `nc.session_begin` makes one, new or a fork of
 another at some turn, and `nc.session_prompt` gives it a prompt with a limit on its time.
 Such a prompt is recorded with the cell that gave it and is shown as that cell's.
