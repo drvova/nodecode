@@ -474,7 +474,6 @@ draw_review :: proc(app: ^App) {
 	RAIL_FILES :: 30
 	if v.of == .Changes && s.width >= WIDE {
 		draw_review_files(app, x, y, RAIL_FILES, bottom - y)
-		draw_split(app, x + RAIL_FILES + 1, y - 1, bottom)
 		x += RAIL_FILES + 3
 	}
 	rows := max(bottom - y, 1)

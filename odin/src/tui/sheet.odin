@@ -68,21 +68,9 @@ draw_rule :: proc(app: ^App, y: int) {
 	put(&app.screen, 2, y, strings.repeat("─", width, context.temp_allocator), {fg = app.palette[.Border].fg})
 }
 
-// draw_split parts a rail from the rest, from one rule or the title down to a
-// rule.
-@(private)
-draw_split :: proc(app: ^App, x, from, to: int) {
-	s := &app.screen
-	for row in from ..= to {
-		cell := &s.cells[row * s.width + x]
-		on_rule := string(cell.glyph[:cell.len]) == "─"
-		if on_rule || row != from && row != to {
-			put(s, x, row, "┬" if on_rule && row == from else "┴" if on_rule else "│", {fg = app.palette[.Border].fg})
-		}
-	}
-}
-
-// draw_scroll shows which part of a list is in view, where not all of it is.
+// draw_scroll shows which part of a list is in view, where not all of it is. It
+// has no track, and nothing else is an upright line at a list's side: either
+// would look like a second one.
 @(private)
 draw_scroll :: proc(app: ^App, x, y, rows, first, count: int) {
 	if count <= rows || rows < 1 {
@@ -90,9 +78,8 @@ draw_scroll :: proc(app: ^App, x, y, rows, first, count: int) {
 	}
 	size := max(rows * rows / count, 1)
 	at := (rows - size) * min(first, count - rows) / (count - rows)
-	for row in 0 ..< rows {
-		on := row >= at && row < at + size
-		put(&app.screen, x, y + row, "▐" if on else "│", {fg = app.palette[.Muted if on else .Border].fg})
+	for row in at ..< at + size {
+		put(&app.screen, x, y + row, "▐", {fg = app.palette[.Muted].fg})
 	}
 }
 

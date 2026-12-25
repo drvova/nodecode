@@ -1190,9 +1190,6 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	b := draw_box(app, y, bottom - y, title, gap > 0)
 	row := b.y
 
-	if split > 0 {
-		draw_split(app, split, b.y - 1, b.y + b.height)
-	}
 	if rail {
 		draw_providers(app, b.x, b.y, b.height)
 	} else if aside && d.at < len(shown) {
