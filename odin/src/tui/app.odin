@@ -160,6 +160,8 @@ App :: struct {
 
 	waiting:         map[string]Waiting,
 	commands:        [dynamic]Suggestion,
+	// Files with the name of another command.
+	unused:          [dynamic]Suggestion,
 	models:          [dynamic]Item,
 	// Newest first; at is which one is in the composer, 0 being the draft itself.
 	prompts:         [dynamic]string,
@@ -254,7 +256,6 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	}
 	defer sys.give_terminal_back()
 	enter(app, state)
-	send(app, .Commands, "list_commands")
 	send(app, .Prompts, "list_prompts")
 	loop(app)
 	sys.give_terminal_back()
@@ -384,7 +385,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	app := (^App)(data)
 	context.allocator = runtime.heap_allocator()
 	kept := event
-	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.retry.why}) {
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.sent, &kept.retry.why}) {
 		text^ = strings.clone(text^)
 	}
 	{
@@ -406,7 +407,7 @@ hear :: proc(app: ^App) {
 		if event.session == "" || event.session == app.session {
 			on_news(app, event)
 		}
-		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.retry.why}) {
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.sent, event.retry.why}) {
 			delete(text)
 		}
 	}
@@ -671,6 +672,7 @@ enter :: proc(app: ^App, state: wire.Value, with_draft := false) {
 	clear_board(app)
 	on_state(app, state)
 	send(app, .Recent, "list_sessions", {"cwd", app.where_})
+	send(app, .Commands, "list_commands")
 	client.follow(app.link, 0)
 }
 
@@ -789,31 +791,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		notice(app, wire.str(response, "text"))
 		send(app, .Sessions, "list_sessions")
 	case .Commands:
-		clear(&app.commands)
-		for command in LOCAL_COMMANDS {
-			append(&app.commands, command)
-		}
-		add_commands: for entry in wire.array(response, "commands") {
-			name := fmt.aprintf("/%s", wire.str(entry, "name"))
-			for known in ALIASES {
-				if name == known[1] {
-					continue add_commands
-				}
-			}
-			append(&app.commands, Suggestion{text = name, about = strings.clone(wire.str(entry, "description"))})
-		}
-		for &command in app.commands {
-			for known in ALIASES {
-				if command.text == known[0] {
-					command.alias = known[1]
-				}
-			}
-		}
-		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {
-			first, _ := place_of(a.text)
-			second, _ := place_of(b.text)
-			return first < second || first == second && a.text < b.text
-		})
+		take_commands(app, wire.array(response, "commands"))
 	case .Prompts:
 		app.prompts_known = true
 		for prompt in wire.array(response, "prompts") {
@@ -1380,6 +1358,9 @@ on_line :: proc(app: ^App, asked: Waiting, response: wire.Value) {
 	if prompt := wire.str(response, "prompt"); prompt != "" {
 		give_back(app, asked.session, prompt)
 	}
+	if wire.str(response, "turn_id") != "" {
+		remember(app, asked.text)
+	}
 	if len(wrap(one(tabs(text), {}), max(app.view.draft_width, 1))) <= composer_most(&app.screen) {
 		notice(app, text)
 	} else {
@@ -1388,6 +1369,63 @@ on_line :: proc(app: ^App, asked: Waiting, response: wire.Value) {
 	send(app, .State, "get_state")
 	// A command may have been kept, or forgotten.
 	send(app, .Commands, "list_commands")
+}
+
+// take_commands puts what the gateway offers beside what the shell does itself.
+@(private)
+take_commands :: proc(app: ^App, offered: []wire.Value) {
+	for list in ([]^[dynamic]Suggestion{&app.commands, &app.unused}) {
+		for command in list {
+			delete(command.text)
+			delete(command.about)
+			delete(command.hint)
+		}
+		clear(list)
+	}
+	for command in LOCAL_COMMANDS {
+		append(&app.commands, Suggestion{text = strings.clone(command.text), about = strings.clone(command.about)})
+	}
+	add: for entry in offered {
+		name, about := fmt.tprintf("/%s", wire.str(entry, "name")), wire.str(entry, "description")
+		is_written := wire.at(entry, "written").(bool) or_else false
+		is_unused := wire.at(entry, "hidden").(bool) or_else false
+		if is_written {
+			// The shell takes these before the gateway hears of them.
+			taken := name == "/profiles"
+			for command in LOCAL_COMMANDS {
+				taken ||= name == command.text
+			}
+			for known in ALIASES {
+				taken ||= name == known[1]
+			}
+			if taken && !is_unused {
+				is_unused, about = true, fmt.tprintf("not used: the name is taken%s", about[max(strings.last_index(about, " · "), 0):])
+			}
+		} else {
+			for known in ALIASES {
+				if name == known[1] {
+					continue add
+				}
+			}
+		}
+		append(&app.unused if is_unused else &app.commands, Suggestion{text = strings.clone(name), about = strings.clone(about), hint = strings.clone(wire.str(entry, "hint")), written = is_written})
+	}
+	for &command in app.commands {
+		for known in ALIASES {
+			if command.text == known[0] {
+				command.alias = known[1]
+			}
+		}
+	}
+	slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {
+		first, _ := place_of(a.text)
+		second, _ := place_of(b.text)
+		return first < second || first == second && a.text < b.text
+	})
+	if d := &app.dialog; d.kind == .Help && len(d.look.text) == 0 {
+		clear_items(d)
+		offer_guide(app)
+	}
 }
 
 @(private)
@@ -1723,6 +1761,10 @@ on_key :: proc(app: ^App, key: Key) {
 		if edit(e, key) && (len(e.text) != length || e.at != at) {
 			if len(e.text) != length {
 				changed(app)
+			}
+			if said(e) == "/" {
+				// A file may have come, or changed.
+				send(app, .Commands, "list_commands")
 			}
 		}
 	}

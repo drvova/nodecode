@@ -439,7 +439,7 @@ content :: proc(blocks: []wire.Value) -> (text: string, pictures: []Picture, pro
 prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 	session := wire.str(params, "sessionId")
 	text, pictures, problem := content(wire.array(params, "prompt"))
-	slash := problem == "" && strings.has_prefix(text, "/") && is_command(a, text)
+	slash := problem == "" && strings.has_prefix(text, "/") && is_command(a, session, text)
 	s: ^Editor_Session
 	command: string
 	{
@@ -464,7 +464,7 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 	}
 	if slash {
 		line := new(Slash_Line)
-		line^ = {s, strings.clone(text)}
+		line^ = {s, strings.clone(text), strings.clone(command)}
 		sys.apart(line, run_slash)
 		return
 	}
@@ -478,9 +478,9 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 }
 
 @(private = "file")
-is_command :: proc(a: ^Acp, text: string) -> bool {
+is_command :: proc(a: ^Acp, session, text: string) -> bool {
 	name := strings.fields(text, context.temp_allocator)[0][1:]
-	found, _ := ask(a.link, "list_commands", "")
+	found, _ := ask(a.link, "list_commands", session)
 	for c in wire.array(found, "commands") {
 		if wire.str(c, "name") == name {
 			return true
@@ -491,22 +491,26 @@ is_command :: proc(a: ^Acp, text: string) -> bool {
 
 @(private = "file")
 Slash_Line :: struct {
-	s:    ^Editor_Session,
-	text: string,
+	s:             ^Editor_Session,
+	text, command: string,
 }
 
 @(private = "file")
 run_slash :: proc(line: ^Slash_Line) {
 	s := line.s
-	response, refused := ask(s.link, "slash", s.id, {"line", line.text})
+	response, refused := ask(s.link, "slash", s.id, {"line", line.text}, id = line.command)
 	said := refused if refused != "" else wire.str(response, "text")
 	if wire.str(response, "session_id") != "" {
 		said = fmt.tprintf("%s. Open it from the editor's list of threads", said)
 	}
 	sync.guard(&s.a.lock)
-	chunk(s, "agent_message_chunk", said)
-	end_prompt(s, "end_turn")
+	// Where it began a turn, the end of that is the prompt's.
+	if wire.str(response, "turn_id") == "" {
+		chunk(s, "agent_message_chunk", said)
+		end_prompt(s, "end_turn")
+	}
 	delete(line.text)
+	delete(line.command)
 	free(line)
 }
 
@@ -556,18 +560,23 @@ chunk :: proc(s: ^Editor_Session, kind, text: string) {
 
 @(private = "file")
 offer_commands :: proc(s: ^Editor_Session) {
-	found, _ := ask(s.a.link, "list_commands", "")
+	found, _ := ask(s.a.link, "list_commands", s.id)
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"sessionUpdate":"available_commands_update","availableCommands":[`)
 	for c in wire.array(found, "commands") {
 		// The editor cannot be told to draw its transcript again.
-		if wire.at(c, "moves").(json.Boolean) or_else false {
+		if (wire.at(c, "moves").(json.Boolean) or_else false) || (wire.at(c, "hidden").(json.Boolean) or_else false) {
 			continue
 		}
 		wire.comma(&b)
 		strings.write_byte(&b, '{')
 		wire.str_member(&b, "name", wire.str(c, "name"))
 		wire.str_member(&b, "description", wire.str(c, "description"))
+		if hint := wire.str(c, "hint"); hint != "" {
+			strings.write_string(&b, `,"input":{`)
+			wire.str_member(&b, "hint", hint)
+			strings.write_byte(&b, '}')
+		}
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')

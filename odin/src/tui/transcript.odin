@@ -35,6 +35,7 @@ Row :: struct {
 	steps:        [dynamic]Step,
 	// How many more there were.
 	unlisted:     int,
+	// Of a call, what it gave; of a prompt, what was made of a written command.
 	result:       string,
 	// Call: why it failed, in short.
 	why:          string,
@@ -156,6 +157,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		t.taken, t.tries, t.cost, t.unpriced = 0, 0, 0, false
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
 		row.clock = clock_of(event.at)
+		row.result = strings.clone(event.sent)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
 	case .Thinking, .Text:
 		kind := Row_Kind.Thought if event.kind == .Thinking else .Answer
@@ -490,6 +492,17 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		head := with(edge, {" ", block})
 		append(&lines, blank)
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), block), width - 1, head, head, short))
+		if row.result != "" {
+			quiet := Style{fg = p[.Muted].fg, bg = block.bg}
+			made := wrap(one(tabs(strings.trim_space(row.result)), quiet), width - 1, head, head)
+			if t.developer != row.turned {
+				append(&lines, ..made)
+			} else {
+				for line in left_out(t, len(made)) {
+					append(&lines, Line{spans = with(head, {line.spans[0].text, quiet})})
+				}
+			}
+		}
 		append(&lines, blank)
 		for &line in lines {
 			line.bg, line.gutter = block.bg, 2

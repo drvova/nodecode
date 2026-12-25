@@ -14,6 +14,9 @@ Suggestion :: struct {
 	about:  string,
 	// A command's other name.
 	alias:  string,
+	// A command: what its words are, and that a file has it.
+	hint:    string,
+	written: bool,
 	// Taken, it is not whole yet: a folder.
 	opens:  bool,
 }

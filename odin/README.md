@@ -132,6 +132,11 @@ Rules for the agent stand in `AGENTS.md` or `CLAUDE.md`, in the project and in
 it is for yourself, and rules in `.cursor/rules` and `.claude/rules` count too. `/context`
 shows which were read.
 
+A prompt you give often can be a command of your own: `.nodecode/commands/check-api.md` in
+a project, or `~/.nodecode/commands/`, is `/check-api`. In its text `$1` to `$9` are the words
+you type behind it and `$@` all of them; a first part between `---` lines may give a
+`description` and an `argument-hint`. The files of `.claude/commands` count too.
+
 `/execs` shows what the session's code runs and what it prints as it goes, and
 Ctrl+X there stops it. Ctrl+G opens the draft in `$VISUAL` or `$EDITOR`; one with
 a window of its own must wait for it, as `code --wait` does. Alt+/ finds text in the

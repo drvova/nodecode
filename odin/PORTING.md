@@ -266,6 +266,22 @@ They are read when it begins, and stay as they were then.
 
 `/context` lists each file with about how many tokens it costs.
 
+## Written commands
+
+`src/gateway/written.odin`. A file `check-api.md` is `/check-api`, and one in a folder is
+`/git:sync`. They come from the project's `.nodecode/commands`, its `.claude/commands` and
+the home's `commands`, the first that has the name. They are read when the list is asked
+for and when one is run, so nothing is watched and nothing goes stale. Every other command
+goes before a file: the gateway marks such a file `hidden` in `list_commands`, and the
+full screen, which has commands the gateway does not know, does so for those. `/help` tells
+of them.
+
+The log has the filled text as the turn's prompt, for that is what the model was sent, and
+beside it `typed`, which every list, `/undo` and Up show. A `slash` that begins a turn
+answers its `turn_id`, and the turn carries the command's id as one of `start_turn` does.
+Nothing in a file is run, and `allowed-tools` and `model` are not read. A backslash among the
+words is a letter, for it parts the folders of a path on Windows.
+
 ## Forks
 
 `nc.fork` runs one to four copies of the session at once, a task each, and
@@ -601,7 +617,7 @@ begins with what is typed comes first.
 **Help.** `/help` or `?` lists what there is to type and to press by what it is for,
 a command and its keys in one row. `GUIDE` in `src/tui/app.odin` is its one table;
 it also orders the commands after a slash, so a new command or key goes there. A
-cell's commands come last.
+cell's commands come after them, and those of files last.
 
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when

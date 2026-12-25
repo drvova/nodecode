@@ -167,7 +167,7 @@ told :: proc(log: ^store.Store) -> (known: map[string]Told, problem: string) {
 	if found, problem = store.rows(log, `
 select session, json_extract(payload, '$.cwd'), coalesce(
     (select nullif(text, '') from (select text from events where session = c.session and kind = '` + TITLE + `' order by seq desc limit 1)),
-    (select text from events where session = c.session and kind = '` + STARTED + `' order by seq limit 1), '')
+    (select ` + TYPED + ` from events where session = c.session and kind = '` + STARTED + `' order by seq limit 1), '')
 from events c where kind = '` + CREATED + `'`); problem != "" {
 		return
 	}

@@ -74,6 +74,8 @@ Event :: struct {
 	// When the log took it, as RFC 3339.
 	at:            string,
 	text:          string,
+	// Asked: what a written command made of the text.
+	sent:          string,
 	thinking:      string,
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
 	call, name:    string,
@@ -509,6 +511,9 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind = .Started
 	case "turn.input_committed":
 		event.kind, event.text = .Asked, wire.str(payload, "message", "content")
+		if typed := wire.str(payload, "typed"); typed != "" {
+			event.text, event.sent = typed, event.text
+		}
 	case "turn.assistant_message_completed":
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")

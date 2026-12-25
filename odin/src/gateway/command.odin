@@ -120,7 +120,17 @@ obey :: proc(peer: ^Peer, line: string) {
 	case "search_sessions":
 		answer = search_sessions(peer.g, wire.str(command, "words"))
 	case "list_commands":
-		answer = list_commands(peer.g)
+		folder: string
+		if session != "" {
+			live, problem := find(peer.g, session)
+			if problem != "" {
+				answer = rejected("unknown_session", problem)
+				break
+			}
+			defer let_go(live)
+			folder = live.past.folder
+		}
+		answer = list_commands(peer.g, folder)
 	case "list_models":
 		answer = list_models(peer.g)
 	case "list_logins":
@@ -269,7 +279,7 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 	case "stop_beside":
 		return stop_beside(live)
 	case "slash":
-		return slash(live, wire.str(command, "line"))
+		return slash(live, wire.str(command, "line"), id)
 	}
 	unreachable()
 }
@@ -416,9 +426,10 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 }
 
 // enqueue admits a prompt. A steering one goes ahead of those that wait, and
-// only while the turn it names runs.
+// only while the turn it names runs. typed is what the person typed for it, where
+// that is something else.
 @(private)
-enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "", turn := "", cell := "", seconds := 0) -> Answer {
+enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "", turn := "", cell := "", seconds := 0, typed := "") -> Answer {
 	problem: string
 	sync.guard(&live.admission)
 	running, waits: bool
@@ -431,7 +442,7 @@ enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target:
 		// A cell that asks what became of its prompt is to find it at once.
 		waits = live.working || len(live.queue) > 0 || cell != ""
 	}
-	origin := history.Origin{turn = strings.clone(turn) if turn != "" else history.new_turn(), command = strings.clone(command), wake = cell != "", cell = strings.clone(cell), target = target}
+	origin := history.Origin{turn = strings.clone(turn) if turn != "" else history.new_turn(), command = strings.clone(command), wake = cell != "", cell = strings.clone(cell), typed = strings.clone(typed), target = target}
 	waiting := history.Waiting{origin, strings.clone(text), images}
 	if waits {
 		if problem = history.queue(live.past, waiting); problem != "" {
@@ -485,7 +496,7 @@ withdraw :: proc(live: ^Live, id: string) -> Answer {
 	turn_ended(live.g, live.past.id, id)
 	b := strings.builder_make(context.temp_allocator)
 	wire.str_member(&b, "prompt_id", id)
-	wire.str_member(&b, "content", taken.text)
+	wire.str_member(&b, "content", taken.origin.typed if taken.origin.typed != "" else taken.text)
 	return accepted("prompt withdrawn", strings.to_string(b))
 }
 
@@ -621,7 +632,7 @@ state :: proc(live: ^Live) -> Answer {
 		wire.comma(&b)
 		strings.write_byte(&b, '{')
 		wire.str_member(&b, "prompt_id", prompt.origin.turn)
-		wire.str_member(&b, "content", prompt.text)
+		wire.str_member(&b, "content", prompt.origin.typed if prompt.origin.typed != "" else prompt.text)
 		wire.str_member(&b, "disposition", "steer" if prompt.steer else "follow_up")
 		strings.write_byte(&b, '}')
 	}

@@ -212,6 +212,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		}
 	case .Help:
 		offer_guide(app)
+		send(app, .Commands, "list_commands")
 	case .History:
 		for prompt in app.prompts {
 			first, _, rest := strings.partition(strings.trim_space(prompt), "\n")
@@ -396,10 +397,15 @@ offer_guide :: proc(app: ^App) {
 	for bound in app.keys.lines {
 		offer(d, "", titled(chord_of(bound.key)), bound.line).group = strings.clone("Your own keys")
 	}
-	for command in app.commands {
-		if _, known := place_of(command.text); !known {
-			offer(d, command.text, command.text, command.about).group = strings.clone("From cells")
+	for from_files in ([]bool{false, true}) {
+		for command in app.commands {
+			if _, known := place_of(command.text); !known && command.written == from_files {
+				offer(d, command.text, command.text, command.about).group = strings.clone("From files" if from_files else "From cells")
+			}
 		}
+	}
+	for command in app.unused {
+		offer(d, "", command.text, command.about).group = strings.clone("From files")
 	}
 }
 

@@ -7660,7 +7660,108 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+def written(run, env, root):
+    """Commands from Markdown files: in the list, run, shown as typed, and in each client."""
+    lay(root, {
+        "app/.git/HEAD": "x",
+        "app/.claude/commands/check-api.md": "---\r\ndescription: Look the interface over\r\nargument-hint: FILE\r\n---\r\nFirst line for the model.\r\nLook at $1, all of: $@\r\n",
+        "app/.claude/commands/undo.md": "mine",
+        "app/.claude/commands/review.md": "mine too",
+        "app/.claude/commands/git/sync.md": "Bring it over !`touch made`",
+        "app/.nodecode/commands/both.md": "the project has it",
+        ".nodecode/commands/both.md": "the home has it",
+        ".nodecode/commands/large.md": "x" * 65 * 1024,
+        "other/.git/HEAD": "x",
+        "other/.nodecode/commands/elsewhere.md": "not here",
+    })
+    app = posixpath.join(root, "app")
+    term = Screen(env, app, height=40)
+    term.until("▌ ")
+    term.keys("/check")
+    term.until("Look the interface over · from this project")
+    term.keys("-api 'src/a b' two\r")
+    shown = term.until("heard: Look at src/a b, all of: 'src/a b' two")
+    assert "/check-api 'src/a b' two" in shown and "First line" not in shown and "description" not in str(Provider.asked[-1]["messages"][-1]), shown
+    assert "First line for the model.\nLook at src/a b" in str(Provider.asked[-1]["messages"][-1]["content"]).replace("\\n", "\n")
+    # It opens to all that was sent.
+    row = [n for n, line in enumerate(shown.split("\n")) if "2 more lines" in line][0] + 1
+    term.click(5, row)
+    term.until("First line for the model.")
+    # What was typed comes back, by Up and by undo.
+    term.gone("esc stops")
+    term.keys("\x1b[A")
+    term.until("▌ /check-api 'src/a b' two")
+    term.keys("\x03/undo\r")
+    term.gone("heard: Look")
+    term.until("▌ /check-api 'src/a b' two")
+    term.keys("\x03/git:sync\r")
+    term.until("heard: Bring it over !touch made")
+    assert not os.path.exists(posixpath.join(app, "made"))
+    term.gone("esc stops")
+    term.keys("/both\r")
+    term.until("heard: the project has it")
+    term.gone("esc stops")
+    term.keys("/large\r")
+    term.until("/large: large.md is larger than 64 KB")
+    # One made while it runs, and the guide with those that are not used.
+    lay(root, {"app/.nodecode/commands/late.md": "made late"})
+    term.keys("/late")
+    term.until("made late · from this project")
+    term.keys("\x03/help\r")
+    term.keys("not used")
+    told = term.until("2 found")
+    assert re.search(r"/undo +not used: the name is taken", told) and re.search(r"/review +not used: the name is taken", told), told
+    term.keys("\x03")
+    term.gone("Shortcuts")
+    last = term.leave_with("/exit\r")
+    session = re.search(r"resume (s-\S+)", last)[1]
+    ended(root)
+
+    # The log has what was typed, and what was sent.
+    assert "/check-api 'src/a b' two" in run("sessions").stdout
+    term = Screen(env, app, "resume", session, height=40)
+    shown = term.until("heard: the project has it")
+    assert "/both" in shown and "… 1 more line" in shown, shown
+    term.leave_with("/exit\r")
+    ended(root)
+
+    # The other clients; and each project has its own.
+    program = Program(env, app, "rpc")
+    program.until(lambda m: True)
+
+    def listed(folder):
+        program.say(type="create_session", command_id="new" + folder, cwd=posixpath.join(root, folder))
+        made = program.until(result("new" + folder))[0]["payload"]["result"]["response"]["session_id"]
+        program.say(type="list_commands", command_id="list" + folder, session_id=made)
+        found = program.until(result("list" + folder))[0]["payload"]["result"]["response"]["commands"]
+        return [c["name"] for c in found if c.get("written")]
+
+    assert listed("app") == ["both", "check-api", "git:sync", "large", "late", "review", "undo"]
+    assert listed("other") == ["both", "elsewhere", "large"]
+    program.leave()
+    ended(root)
+    term = Terminal(env, app)
+    term.until("› ")
+    term.say("/late")
+    term.until("heard: made late")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    program = Program(env, app, "acp")
+    program.say(jsonrpc="2.0", id=0, method="initialize", params={"protocolVersion": 1})
+    program.until(lambda m: m.get("id") == 0)
+    program.say(jsonrpc="2.0", id=1, method="session/new", params={"cwd": app, "mcpServers": []})
+    session = program.until(lambda m: m.get("id") == 1)[0]["result"]["sessionId"]
+    offered, _ = program.until(lambda m: "availableCommands" in str(m))
+    offered = {c["name"]: c for c in offered["params"]["update"]["availableCommands"]}
+    assert offered["check-api"]["input"] == {"hint": "FILE"} and "undo" not in offered, offered
+    program.say(jsonrpc="2.0", id=2, method="session/prompt", params={"sessionId": session, "prompt": [{"type": "text", "text": "/late now"}]})
+    done, said = program.until(lambda m: m.get("id") == 2)
+    assert done["result"] == {"stopReason": "end_turn"} and "heard: now" in "".join(m["params"]["update"].get("content", {}).get("text", "") for m in said if m.get("method") == "session/update"), said
+    assert program.leave() == 0
+
+
+PARTS = {part.__name__: part for part in (shell, screen, written, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

@@ -222,6 +222,9 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 			fmt.println(plain(problem))
 			break
 		}
+		if wire.str(response, "turn_id") != "" {
+			break
+		}
 		said := plain(wire.str(response, "text"))
 		if next := wire.str(response, "session_id"); next != "" {
 			if _, problem = client.choose(shell.link, next, ""); problem != "" {

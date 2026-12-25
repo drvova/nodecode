@@ -53,9 +53,10 @@ SLASHES := []Slash{
 	{"link", "the page from any browser: where it stands; on, off, allow CODE, remove ID", false},
 }
 
-// list_commands is what a client may offer its person.
+// list_commands is what a client may offer its person in a session of `folder`.
+// One that is hidden is a file's whose name another command has.
 @(private)
-list_commands :: proc(g: ^Gateway) -> Answer {
+list_commands :: proc(g: ^Gateway, folder: string) -> Answer {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"commands":[`)
 	add :: proc(b: ^strings.Builder, name, about: string, moves: bool) {
@@ -72,8 +73,35 @@ list_commands :: proc(g: ^Gateway) -> Answer {
 	for c in organism.commands(g.body) {
 		add(&b, c.name, c.about, false)
 	}
+	for w in written(g.root, folder) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "name", w.name)
+		from := "from your home" if w.from_home else "from this project"
+		if is_taken(g, w.name) {
+			wire.str_member(&b, "description", fmt.tprintf("not used: the name is taken · %s", from))
+			wire.raw_member(&b, "hidden", "true")
+		} else {
+			wire.str_member(&b, "description", fmt.tprintf("%s · %s", w.about if w.problem == "" else w.problem, from))
+			wire.str_member(&b, "hint", w.hint)
+		}
+		wire.raw_member(&b, "written", "true")
+		wire.raw_member(&b, "moves", "false")
+		strings.write_byte(&b, '}')
+	}
 	strings.write_byte(&b, ']')
 	return accepted("commands", strings.to_string(b))
+}
+
+// is_taken says that a name is built in, kept or a cell's.
+@(private)
+is_taken :: proc(g: ^Gateway, name: string) -> bool {
+	for s in SLASHES {
+		if s.name == name {
+			return true
+		}
+	}
+	return organism.defines(g.body, fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name))
 }
 
 @(private)
@@ -87,9 +115,10 @@ answered :: proc(text: string, session := "") -> Answer {
 }
 
 // slash runs a line without its slash and answers what a person reads. Where
-// it leads to another session, the response names it.
+// it leads to another session, the response names it, and the turn that it
+// begins; id is the command that turn is of.
 @(private)
-slash :: proc(live: ^Live, line: string) -> Answer {
+slash :: proc(live: ^Live, line: string, id := "") -> Answer {
 	name, _, args := strings.partition(strings.trim_prefix(strings.trim_space(line), "/"), " ")
 	args = strings.trim_space(args)
 
@@ -121,17 +150,17 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		if !at_rest(live) {
 			return answered(BUSY)
 		}
-		text, images, problem := history.missed(live.past)
+		text, typed, images, problem := history.missed(live.past)
 		sync.unlock(&live.work)
 		if problem != "" {
 			return answered(problem)
 		}
-		return enqueue(live, text, images)
+		return enqueue(live, text, images, command = id, typed = typed)
 	case "cell":
 		if args == "" {
 			return answered("/cell takes what the cell is to do, as you would say it: /cell remind me to stand up every hour")
 		}
-		return enqueue(live, organism.want_cell(live.seat, args))
+		return enqueue(live, organism.want_cell(live.seat, args), command = id)
 	case "models":
 		return answered(models_text(live, args))
 	case "effort", "think":
@@ -162,7 +191,17 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
-		if name == "" || !organism.defines(live.g.body, command) {
+		if !organism.defines(live.g.body, command) {
+			for w in written(live.g.root, live.past.folder) {
+				if w.name != name {
+					continue
+				}
+				if w.problem != "" {
+					return answered(fmt.tprintf("/%s: %s", name, w.problem))
+				}
+				typed := fmt.tprintf("/%s %s", name, args) if args != "" else fmt.tprintf("/%s", name)
+				return enqueue(live, filled(w.text, args), command = id, typed = typed)
+			}
 			return rejected("unknown_command", fmt.tprintf("there is no /%s", name))
 		}
 		said, _ := organism.call(live.seat, command, args)

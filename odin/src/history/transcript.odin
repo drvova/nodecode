@@ -218,7 +218,7 @@ preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) 
 			p.turns += 1
 			p.answer, p.problem = "", ""
 			if wire.str(about, "wake") == "" {
-				p.prompt = event.text
+				p.prompt = asked_as(event, about)
 			}
 		case ANSWER:
 			p.answer = event.text if event.text != "" else p.answer

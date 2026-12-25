@@ -98,6 +98,7 @@ function fact({ turn_id: turn, event: { type, payload } }) {
       break;
     case "turn.input_committed":
       if (payload.wake) note(payload.message.content);
+      else if (payload.typed) put(el("details", { class: "asked" }, el("summary", {}, payload.typed), payload.message.content));
       else put(el("div", { class: "asked" }, payload.message.content));
       break;
     case "turn.assistant_message_completed":
@@ -234,6 +235,7 @@ function show(id) {
   list();
   paint();
   state().catch(complain);
+  learn().catch(complain);
   if (id) $("prompt").focus();
 }
 
@@ -326,7 +328,7 @@ function questions({ questions: all }) {
 }
 
 async function learn() {
-  commands = [...LOCAL, ...(await link.ask("list_commands")).commands].sort((a, b) => a.name.localeCompare(b.name));
+  commands = [...LOCAL, ...(await link.ask("list_commands", session ? { session_id: session } : {})).commands.filter((c) => !c.hidden)].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- the composer
@@ -402,7 +404,7 @@ let offered = [];
 let chosen = 0;
 
 function offer() {
-  const typed = prompt.value.match(/^\/([\w-]*)$/);
+  const typed = prompt.value.match(/^\/([\w:-]*)$/);
   offered = typed ? commands.filter((c) => c.name.startsWith(typed[1])) : [];
   if (offered.length === 1 && offered[0].name === typed[1]) offered = [];
   chosen = 0;
