@@ -57,7 +57,7 @@ list :: proc() -> cell.Answer {
 }
 
 // Adds a job.
-// name: what it is called
+// name (1..): what it is called
 // days (1..30): how long it stays,
 //   from now
 // prompt: what is done
@@ -147,7 +147,7 @@ a_cell_is_its_procedures :: proc(t: ^testing.T) {
 		switch tool.name {
 		case "jobs":
 			testing.expect_value(t, tool.about, "Keeps jobs. Use it for what is to be done later.")
-			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"action":{"enum":["add","list","stop"],"type":"string"},"count":{"default":7,"description":"for stop","type":"integer"},"days":{"description":"for add: how long it stays, from now","maximum":30,"minimum":1,"type":"integer"},"id":{"description":"for stop (needed): which job","type":"string"},"name":{"description":"for add (needed): what it is called","type":"string"},"often":{"default":"hourly","description":"for add","enum":["hourly","twice_a_day"],"type":"string"},"prompt":{"description":"for add: what is done","type":"string"},"wait":{"default":"5m","description":"for add","pattern":"^([0-9]+(ms|s|m|h|d))+$","type":"string"}},"required":["action"],"type":"object"}`)
+			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"action":{"enum":["add","list","stop"],"type":"string"},"count":{"default":7,"description":"for stop","type":"integer"},"days":{"description":"for add: how long it stays, from now","maximum":30,"minimum":1,"type":"integer"},"id":{"description":"for stop (needed): which job","type":"string"},"name":{"description":"for add (needed): what it is called","minLength":1,"type":"string"},"often":{"default":"hourly","description":"for add","enum":["hourly","twice_a_day"],"type":"string"},"prompt":{"description":"for add: what is done","type":"string"},"wait":{"default":"5m","description":"for add","pattern":"^([0-9]+(ms|s|m|h|d))+$","type":"string"}},"required":["action"],"type":"object"}`)
 		case "count_all":
 			testing.expect_value(t, tool.about, "Counts texts.")
 			testing.expect_value(t, tool.schema, `{"additionalProperties":false,"properties":{"any_json":{},"rules":{"items":{"additionalProperties":false,"properties":{"gated":{"type":"boolean"},"id":{"type":"string"}},"type":"object"},"type":"array"},"texts":{"items":{"type":"string"},"type":"array"}},"required":["texts"],"type":"object"}`)
@@ -177,6 +177,7 @@ a_cell_is_its_procedures :: proc(t: ^testing.T) {
 	for each in ([][3]string {
 		{"jobs", `{"action":"add","name":"a","days":null,"prompt":"p"}`, "a Hourly 7 5m0s p"},
 		{"jobs", `{"action":"add"}`, "ERROR, not run: action add: name is missing"},
+		{"jobs", `{"action":"add","name":" "}`, "ERROR, not run: action add: name must not be empty"},
 		{"jobs", `{"action":"add","name":"a","wait":"soon"}`, "ERROR, not run: action add: wait must be a time such as 30s, 5m or 1h"},
 		{"jobs", `{"action":"add","name":"a","days":31}`, "ERROR, not run: action add: days must be at most 30"},
 		{"count_all", `{"texts":["a","b"],"rules":[{"id":"r","gated":true}]}`, "2 [Rule{id = \"r\", gated = true}]"},
@@ -259,6 +260,7 @@ a_declaration_that_cannot_serve_is_refused :: proc(t: ^testing.T) {
 		{HEAD + "// A.\n@(command = \"x\") a :: proc(at: map[string]int) -> cell.Answer { return \"\" }\n", "x.odin(8): at of a: there are no words for its type"},
 		{HEAD + "// A.\n@(command = \"x\") a :: proc(n := len(\"abc\")) -> cell.Answer { return \"\" }\n", `x.odin(8): n of a: its default, len("abc"), must be a literal of its type`},
 		{HEAD + "// A.\n// m: what\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { return \"\" }\n", `x.odin(9): the comment says what "m" is, and there is no parameter of that name`},
+		{HEAD + "// A.\n// n (1..9): what\n@(command = \"x\") a :: proc(n: string) -> cell.Answer { return \"\" }\n", "x.odin(9): n is a text, and has a least length only: n (1..): …"},
 		{HEAD + "// A.\n// example: 3\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { return \"\" }\n", `x.odin(9): "example: 3" needs what it is to answer`},
 		{HEAD + "// A.\n// example: b -> c\n@(command = \"x\") a :: proc(n: int) -> cell.Answer { return \"\" }\n", `x.odin(9): the example "/x b": n must be a whole number, not b`},
 		{HEAD + "// A.\n@(command = \"x\") a :: proc() -> cell.Answer { return \"\" }\n// B.\n@(command = \"x\") b :: proc() -> cell.Answer { return \"\" }\n", "x.odin(10): a and b are both /x"},
