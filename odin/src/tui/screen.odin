@@ -38,6 +38,9 @@ link_to :: proc(address: string) -> int {
 			return i + 1
 		}
 	}
+	if links == nil {
+		links = make([dynamic]string, runtime.heap_allocator())
+	}
 	append(&links, strings.clone(address, runtime.heap_allocator()))
 	return len(links)
 }

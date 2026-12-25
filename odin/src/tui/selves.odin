@@ -396,7 +396,7 @@ draw_selves :: proc(app: ^App) {
 	stands := slice.contains(seen, v.chosen)
 	muted := Style{fg = p[.Muted].fg}
 
-	draw_search(app, x, b.y, end)
+	draw_search(app, x, b.y, end, "Search changes, cells, sessions, #numbers")
 	y := b.y + 1
 	if s.height >= 18 {
 		names: [len(Self_Filter)]string
@@ -456,14 +456,11 @@ selves_hints :: proc(app: ^App, stands: bool) -> []Hint {
 		return hints[:]
 	}
 	searching := len(app.dialog.look.text) > 0
-	append(&hints, Hint{sign = "↑/↓", does = "change"})
+	append(&hints, Hint{sign = "↑↓", does = "change"})
 	if stands && v.chosen > 0 {
 		append(&hints, hint(enter, "go back here"))
 	}
 	append(&hints, hint({code = .Tab}, "filter"))
-	if !searching {
-		append(&hints, Hint{sign = "type", does = "to search"})
-	}
 	append(&hints, hint(escape, "clear" if searching else "close"))
 	return hints[:]
 }
@@ -560,7 +557,7 @@ draw_self_list :: proc(app: ^App, x, y, width, rows: int, seen: []int, chosen: i
 		on := line.n == chosen
 		switch line.kind {
 		case .Day:
-			at := put(s, x + HOUR, row, fitted(it.day, bare), {fg = p[.Muted].fg, underline = true})
+			at := put(s, x + HOUR, row, fitted(it.day, bare), {fg = p[.Muted].fg, bold = true})
 			count := 0
 			for n in seen {
 				count += 1 if v.list[n].day == it.day else 0

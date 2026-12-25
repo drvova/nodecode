@@ -15,9 +15,8 @@ Line :: struct {
 	soft:   bool,
 	// And the break was within a word.
 	glued:  bool,
-	// The row's from column `from` on, where it is set.
+	// The whole row's, where it is set.
 	bg:     Color,
-	from:   int,
 	// How many of its first columns are no words of it: a copy leaves them.
 	gutter: int,
 	// And how many of its last.

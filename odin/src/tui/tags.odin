@@ -71,7 +71,7 @@ things :: proc(app: ^App) -> []Thing {
 	found := make([dynamic]Thing, context.temp_allocator)
 	for r, i in v.regions {
 		#partial switch r.target {
-		case .Models, .Effort, .Gateway, .Copy, .Recent, .Question, .Fact, .Plan, .Changed:
+		case .Models, .Effort, .Copy, .Recent, .Question, .Fact, .Plan:
 		case .Pinned:
 			if r.width == 1 {
 				// A mark on the scroll bar.
@@ -84,13 +84,11 @@ things :: proc(app: ^App) -> []Thing {
 		for y in r.y ..< r.y + r.height {
 			if x := words_at(s, r.x, r.x + r.width, y); x >= 0 && region_at(v, x, y) == i {
 				at.x, at.y = x, y
-				// Of the plan's rows one is enough, and a file's row goes before
-				// the heading that opens the same.
+				// Of the plan's rows one is enough.
 				same := false
-				for &known in found {
+				for known in found {
 					if known.target == r.target && (known.n == r.n || r.target == .Plan) {
 						same = true
-						known = at if r.target == .Changed else known
 					}
 				}
 				if !same {

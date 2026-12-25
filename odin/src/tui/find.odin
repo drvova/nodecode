@@ -156,7 +156,7 @@ draw_find :: proc(app: ^App, bottom: int, roomy: bool) -> int {
 	height := 5 if roomy else 4
 	y := max(bottom - height, 0)
 	b := draw_box(app, y, bottom - y, title, roomy)
-	draw_search(app, b.x, b.y, b.x + b.width)
+	draw_search(app, b.x, b.y, b.x + b.width, DIALOGS[.Find].look)
 	hints := make([dynamic]Hint, context.temp_allocator)
 	append(&hints, hint({code = .Enter}, "further up"), hint({code = .Down}, "further down"))
 	if keys := app.keys.actions[.Toggle_Viewport]; len(keys) > 0 {

@@ -2,6 +2,7 @@ package tui
 
 import "core:fmt"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 
 // /review: what the session's turns changed, file by file and in the order it
@@ -463,7 +464,7 @@ draw_review :: proc(app: ^App) {
 		line := v.lines[v.chosen]
 		place := fmt.tprintf("step %d", v.chosen + 1) if v.of == .Plan else quoted_line(line) if v.of == .Answer else v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
 		put(s, x, bottom - 2, fitted(fmt.tprintf("Comment on %s", place), end - x), {fg = p[.Accent].fg, bold = true})
-		draw_search(app, x, bottom - 1, end)
+		draw_search(app, x, bottom - 1, end, "What should change here?" if v.of == .Changes else "What should be otherwise?")
 		bottom -= 2
 		if roomy {
 			bottom -= 1
@@ -491,9 +492,9 @@ draw_review :: proc(app: ^App) {
 	if noted {
 		append(&hints, hint({code = .Delete}, "drop it"))
 	}
-	append(&hints, Hint{sign = "↑/↓", does = "step" if v.of == .Plan else "line"})
+	append(&hints, Hint{sign = "↑↓", does = "step" if v.of == .Plan else "line"})
 	if v.of == .Changes {
-		append(&hints, Hint{sign = "←/→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"))
+		append(&hints, Hint{sign = "←→", does = "file"}, hint({code = .Tab}, "last turn" if v.whole else "whole session"))
 	}
 	append(&hints, hint(escape, "close" if tally(v, true).notes == 0 else "comments to the message"))
 	draw_hints(app, b, hints[:])
@@ -565,16 +566,14 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 			append(&rows, Line{})
 		}
 		if line.literal {
-			head := one("  ▌ ", p[.Bar])
+			head := one("  ▌ ", p[.Rule])
 			append(&rows, ..wrap(one(line.text, {fg = p[.Inline_Code].fg}), width - 1, head, head))
 			break
 		}
-		for made in markdown(line.text, width, p) {
-			// The grounds are the transcript's: here only a line's cursor stands out.
-			for &span in made.spans {
-				span.style.bg = {}
-			}
-			append(&rows, made)
+		// The items it stands under are not told, only how far in it is.
+		inset := len(line.text) - len(strings.trim_left_space(line.text))
+		for made in markdown(line.text, width - inset, p) {
+			append(&rows, Line{spans = slice.concatenate([][]Span{one(strings.repeat(" ", inset), {}), made.spans})})
 		}
 	case .Code:
 		made := lay_diff_line(line.code, p, width)

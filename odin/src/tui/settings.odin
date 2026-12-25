@@ -685,7 +685,7 @@ settings_hints :: proc(app: ^App) -> []Hint {
 		return hints[:]
 	}
 	if s == nil && !is_searching(app) {
-		append(&hints, Hint{sign = "↑/↓", does = "section"}, hint({code = .Right}, "open"), Hint{sign = "type", does = "to search"}, hint(escape, "close"))
+		append(&hints, Hint{sign = "↑↓", does = "section"}, hint({code = .Right}, "open"), Hint{sign = "type", does = "to search"}, hint(escape, "close"))
 		return hints[:]
 	}
 	if s != nil {
@@ -709,9 +709,9 @@ settings_hints :: proc(app: ^App) -> []Hint {
 		}
 	}
 	if is_searching(app) {
-		append(&hints, Hint{sign = "↑/↓", does = "move"}, hint(escape, "clear"))
+		append(&hints, Hint{sign = "↑↓", does = "move"}, hint(escape, "clear"))
 	} else {
-		append(&hints, Hint{sign = "↑/↓", does = "setting"}, hint({code = .Left}, "sections"), Hint{sign = "type", does = "to search"})
+		append(&hints, Hint{sign = "↑↓", does = "setting"}, hint({code = .Left}, "sections"), Hint{sign = "type", does = "to search"})
 	}
 	return hints[:]
 }
@@ -757,7 +757,7 @@ draw_settings :: proc(app: ^App) {
 	muted := Style{fg = p[.Muted].fg}
 	searching := is_searching(app)
 	if len(app.dialog.look.text) > 0 {
-		draw_search(app, b.x, b.y, end)
+		draw_search(app, b.x, b.y, end, "")
 	} else {
 		draw_groups(app, b.x, b.y, end)
 	}
@@ -809,7 +809,7 @@ options_of :: proc(app: ^App, setting: Setting, width: int) -> []Span {
 	spans := make([dynamic]Span)
 	for option in setting.options {
 		on := option == held(app, setting)
-		text := fmt.tprintf("%s %s", "◉" if on else "○", option_label(option))
+		text := fmt.tprintf("%s %s", "●" if on else "○", option_label(option))
 		if spans_width(spans[:]) + width_of(text) > width {
 			break
 		}
@@ -941,7 +941,7 @@ draw_page :: proc(app: ^App, x, y, right, rows: int) {
 		row := y + i
 		if line.s == nil {
 			style := muted
-			style.underline = line.heads
+			style.bold = line.heads
 			put(s, x + 2, row, line.text, style, end)
 			continue
 		}

@@ -352,7 +352,7 @@ landmark_of :: proc(row: ^Row) -> Landmark {
 
 // The text of a block begins here; what marks a row stands before.
 @(private)
-INDENT :: 3
+INDENT :: 1
 
 // lay_out places every row, and answers how many lines they take. What is
 // placed is the temp allocator's; the lines are their rows'.

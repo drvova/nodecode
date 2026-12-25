@@ -3,7 +3,7 @@ package tui
 import "core:mem/virtual"
 import "core:strings"
 
-// What opens over the conversation or under it stands in one frame, oh-my-pi's:
+// What opens over the conversation or under it stands in one frame:
 // as wide as the window, on its own ground, with the title in the edge and the
 // keys that act in the last row. A sheet has the whole screen; the other
 // dialogs stand at the bottom, as tall as they need.
@@ -33,7 +33,7 @@ is_sheet :: proc(kind: Dialog_Kind) -> bool {
 
 // The row stood on.
 @(private)
-CHOSEN :: "❯"
+CHOSEN :: "▌"
 
 // Box is what a frame has room for, over the row of its keys.
 @(private)
@@ -160,9 +160,11 @@ draw_typed :: proc(app: ^App, x, y, end: int, field: ^Editor, secret := false) {
 }
 
 @(private)
-draw_search :: proc(app: ^App, x, y, end: int) {
-	at := put(&app.screen, x, y, "> ", {fg = app.palette[.Muted].fg})
-	draw_typed(app, at, y, end, &app.dialog.look)
+draw_search :: proc(app: ^App, x, y, end: int, asks: string) {
+	if len(app.dialog.look.text) == 0 {
+		put(&app.screen, x, y, fitted(asks, end - x), {fg = app.palette[.Muted].fg})
+	}
+	draw_typed(app, x, y, end, &app.dialog.look)
 }
 
 // Hint is a key, or several by their signs, and what it does. A click presses
@@ -175,36 +177,7 @@ Hint :: struct {
 
 @(private)
 hint :: proc(key: Key, does: string) -> Hint {
-	return {sign_of(key), does, key}
-}
-
-// sign_of is a key as oh-my-pi writes it: ⏎, Ctrl+X, ⇧⇥.
-@(private)
-sign_of :: proc(key: Key) -> string {
-	sign := ""
-	#partial switch key.code {
-	case .Enter:
-		sign = "⏎"
-	case .Escape:
-		sign = "⎋"
-	case .Tab:
-		sign = "⇥"
-	case .Backspace:
-		sign = "⌫"
-	case .Delete:
-		sign = "⌦"
-	case .Up:
-		sign = "↑"
-	case .Down:
-		sign = "↓"
-	case .Left:
-		sign = "←"
-	case .Right:
-		sign = "→"
-	case:
-		return titled(chord_of(key))
-	}
-	return strings.concatenate({"Ctrl+" if .Ctrl in key.mods else "", "Alt+" if .Alt in key.mods else "", "⇧" if .Shift in key.mods else "", sign}, context.temp_allocator)
+	return {chord_of(key), does, key}
 }
 
 // draw_hints names the keys that act, those there is room for, and at the
@@ -234,7 +207,7 @@ draw_hints :: proc(app: ^App, b: Box, hints: []Hint) {
 			at = put(s, at, b.keys, " · ", muted)
 		}
 		from := at
-		at = put(s, put(s, at, b.keys, h.sign, muted) + 1, b.keys, h.does, muted)
+		at = put(s, put(s, at, b.keys, h.sign, {fg = p[.Accent].fg}) + 1, b.keys, h.does, muted)
 		if h.key != {} {
 			append(&app.view.regions, Region{from, b.keys, at - from, 1, .Press, 0, h.key})
 		}

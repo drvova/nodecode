@@ -247,13 +247,26 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 thread owns the screen and the keyboard. The link's thread leaves what it hears
 in a queue and wakes it.
 
-The dialogs, the header and the themes are the Lisp shell's. The transcript, the
-composer, the footer and the first screen are this shell's own, by these rules:
+It looks and behaves like oh-my-pi's terminal (MIT, see `NOTICE`), with this
+program's own name and mark:
 
-- A few shades of ground set things apart, not lines. The tones that no theme
-  names are solved from those it does, so that every theme has them.
-- The edge of what is active, or waits for the person, has the accent.
+- All flows from the top (`shell.odin`): the welcome, the conversation, the dock,
+  the band, the prompt, and under it what completes it. Only a full window scrolls,
+  and then the conversation does.
+- The dock has the plan, the prompts that wait, what was told, and at last what
+  goes on now, beside the session's title.
+- The band says who answers, where, and how full the context is: its rule is as
+  long as the context's window, lit as far as that is full, and marked at 75% (`╎`)
+  and at 85% (`┃`), where the oldest part is put away. What has no room there goes,
+  the least needed first. Each part does on a click what it is about.
+- Most stands on the terminal's own ground. A thin frame holds what belongs together,
+  and its colour says how that stands.
+- A session's colour, on the band and the prompt, comes from its title.
 - No meaning is in a colour alone: a sign or a word goes with it.
+
+The themes are oh-my-pi's titanium and light (`themes.json`), of which the terminal's
+own ground chooses until `/themes` or the config does, and the Lisp shell's. The tones
+that a theme does not name are solved from those it does.
 
 What a call did is told by the host, not guessed from its code: each file read,
 written or edited, with its diff, and each command, with its exit and time. The
@@ -285,9 +298,19 @@ line's number and text. `/annotate` opens the last answer in the same sheet, a l
 for each that was written but for fences and blank ones; a comment there quotes the
 beginning of its line.
 
+**How an answer looks.** As in oh-my-pi: one row between two blocks, lists close
+together with their numbers counted on, ranks of headings told by colour and by
+bold, italics and an underline, tables as a grid whose cells wrap, the address
+behind a link after its words, and code between its fences at the edge of the
+screen, so that the terminal's own selection takes it as it is. A table with no
+room for its words is told as records. A theme may name the colours
+(`answer-strong`, `-heading`, `-subheading`, `-code`, `-mark`, `-address`, `-rule`);
+those it does not are solved from its accent to stand as far off its background as
+in any other.
+
 **Reading an answer.** While one is scrolled its prompt stays at the top, and on the
 row under it the headings of what is read; a click on them goes to their beginning.
-A code block has the word `copy`, which copies all of it as it was written, tabs
+A code block has the word `copy` at the end of its first fence, which copies all of it as it was written, tabs
 too; `/copy` copies the last answer as Markdown and `/copy code` the last code.
 Control characters are left out of what is copied. The terminal does the copying
 (OSC 52), so one that refuses it copies nothing, and does not tell.
@@ -304,7 +327,7 @@ config, on the General page of `/settings`, is `standard` or `blue_orange`: the 
 has what was added in blue and what was removed in orange in every theme, for eyes
 that do not tell green from red. Nothing else changes colour with it.
 
-**First run.** The full screen opens without a model too, and under the composer
+**First run.** The full screen opens without a model too, and in the welcome
 stand the ways to one: `/login`, which gives the sign-in the terminal until it is
 over, `/models`, and `/import`. Their numbers choose them while the composer is
 empty. A home that has a model and no prompt yet has what is worth knowing there
@@ -314,14 +337,9 @@ wrong with the settings is said before the screen opens, as without the screen.
 **Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
 how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at
 once (`organism.plan`), and the call's record in the log keeps the last word, so a
-session that is opened again has it. It stands in the panel, or as one row over the
-composer where there is none. `/plan` or a click on it opens the steps, and comments
+session that is opened again has it. It stands in the dock from 24 rows on. `/plan` or a click on it opens the steps, and comments
 on them go to the composer as those of `/review` do. A finished plan goes with the
 next prompt, an unfinished one after two that said nothing of it; `/plan` still has it.
-
-**Panel.** From 124 columns and 24 rows on, the context, the plan and the changed
-files stand beside the conversation. Alt+B or `/panel` hides it until the program
-ends. A click on a file opens `/review` at it.
 
 **Landmarks.** The scroll bar marks where the prompts (`›`), the changed files (`±`)
 and what failed (`!`) are, and a click on a mark goes there. Where two fall on one of
