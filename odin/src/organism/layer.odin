@@ -26,11 +26,17 @@ Definition :: struct {
 //   command_NAME   proc(args: string) -> string     the slash command /NAME
 //   hook_prompt    proc(prompt: string) -> string   the system prompt, rewritten
 //   hook_tool      proc(call: string) -> string     why a tool call is refused, or ""
+//   hook_news      proc(at: string) -> string       what the model is told now, or ""
+//   hook_turn      proc(turn: string) -> string     hears that a turn ended
 // and for a cell's tool_NAME, proc(arguments: string) -> string, too.
 COMMAND_PREFIX :: "command_"
 TOOL_PREFIX :: "tool_"
 HOOK_PROMPT :: "hook_prompt"
 HOOK_TOOL :: "hook_tool"
+HOOK_NEWS :: "hook_news"
+HOOK_TURN :: "hook_turn"
+@(private)
+HOOKS := [?]string{HOOK_PROMPT, HOOK_TOOL, HOOK_NEWS, HOOK_TURN}
 
 // Packages evaluated code may name without importing them.
 @(private)
@@ -238,7 +244,7 @@ import nc_host "nodecode:nc"
 	switch name {
 `)
 	for file in files {
-		if strings.has_prefix(file.name, COMMAND_PREFIX) || file.name == HOOK_PROMPT || file.name == HOOK_TOOL {
+		if strings.has_prefix(file.name, COMMAND_PREFIX) || slice.contains(HOOKS[:], file.name) {
 			fmt.sbprintf(&b, "\tcase \"%s\": nc_host.result(%s(arg))\n", file.name, file.name)
 		}
 	}
@@ -308,7 +314,7 @@ build :: proc(o: ^Organism, work, library: string) -> (problem: string) {
 	}
 	if strings.contains(message, "nc_glue.odin") {
 		// The error is in generated source, which its author never saw.
-		message = fmt.tprintf("%s\n%sNAME, %s and %s must be proc(_: string) -> string; a cell's run and stop, proc(); %sNAME, proc(call: own.Name_Call) -> string with the type generated from its parameters, or proc(_: string) -> string", message, COMMAND_PREFIX, HOOK_PROMPT, HOOK_TOOL, TOOL_PREFIX)
+		message = fmt.tprintf("%s\n%sNAME and the hooks (%s) must be proc(_: string) -> string; a cell's run and stop, proc(); %sNAME, proc(call: own.Name_Call) -> string with the type generated from its parameters, or proc(_: string) -> string", message, COMMAND_PREFIX, strings.join(HOOKS[:], ", ", context.temp_allocator), TOOL_PREFIX)
 	}
 	return strings.clone(strings.trim_space(message))
 }

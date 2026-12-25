@@ -1536,6 +1536,95 @@ def discord(run, env, root):
     checked(env, root, "discord")
 
 
+CREW = """package crew
+import "core:fmt"
+import "core:strings"
+import "nodecode:nc"
+import "nodecode:wire"
+
+command_crew :: proc(args: string) -> string {
+	verb, _, rest := strings.partition(args, " ")
+	switch verb {
+	case "ask":
+		id, problem := nc.session_begin("Judge", from = nc.session(), apart = true)
+		if problem != "" {
+			return problem
+		}
+		_, problem = nc.session_prompt(id, rest)
+		return fmt.tprintf("asked %s%s", id, problem)
+	case "about":
+		return nc.session_about(rest)
+	case "turn":
+		return nc.turn_about(rest)
+	case "stop":
+		return nc.session_stop(rest)
+	case "sessions":
+		return nc.sessions()
+	}
+	_, lost := nc.session_prompt("s-none", "hello")
+	_, nowhere := nc.session_begin("x", folder = "/not/there")
+	return fmt.tprintf("%s; %s", lost, nowhere)
+}
+
+hook_news :: proc(at: string) -> string {
+	return fmt.tprintf("news at a %s", at)
+}
+
+hook_turn :: proc(text: string) -> string {
+	turn, _ := wire.parse(text)
+	if wire.str(turn, "cell") != "crew" || strings.has_prefix(wire.str(turn, "prompt"), "It says") {
+		return ""
+	}
+	about, _ := wire.parse(nc.session_about(wire.str(turn, "session")))
+	nc.session_prompt(wire.str(about, "parent"), fmt.tprintf("It says: %s/%s/%d", wire.str(turn, "stage"), wire.str(turn, "answer"), len(wire.array(turn, "calls"))))
+	return ""
+}
+"""
+
+
+def crew(run, env, root):
+    """What a cell does with sessions: a fork that judges, its end heard, and news in between."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/crew")
+    os.makedirs(folder)
+    with open(folder + "/cell.json", "w") as f:
+        json.dump({"name": "crew", "description": "Works in sessions of its own."}, f)
+    with open(folder + "/crew.odin", "w") as f:
+        f.write(CREW)
+
+    def told(line, end):
+        term.say(line)
+        text = term.until(end) + end
+        return json.loads(text[text.index('{"id"'):])
+
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("a first prompt")
+    term.until("heard: a first prompt")
+    assert '<harness kind="crew">\nnews at a start\n</harness>' in json.dumps(Provider.asked[-1]["messages"][-1]).replace("\\n", "\n").replace('\\"', '"'), Provider.asked[-1]["messages"][-1]
+    term.until("› ")
+    term.say("/crew")
+    term.until("there is no session s-none; there is no folder /not/there")
+    # What a fork defines is not kept, and it hears the news between its rounds.
+    term.say("/crew ask " + evaluate("nc.print(1)", define="mine :: proc() -> int { return 1 }"))
+    asked = term.until("It says: completed/heard: 1")
+    judge = re.search(r"asked (s-\w+)", asked)[1]
+    assert "news at a round" in json.dumps([body["messages"] for body in Provider.asked]), Provider.asked[-1]
+    term.until("heard: </harness>/1")
+    term.until("› ")
+    assert not os.path.exists(posixpath.join(root, ".nodecode/odin/layer/mine.odin"))
+    said = told("/crew about " + judge, '"model":"m"}')
+    assert said["cell"] == "crew" and said["apart"] and said["title"] == "Judge" and not said["working"] and said["parent"], said
+    turn = told("/crew turn " + said["turn"], '"failed":false}]}')
+    assert turn["session"] == judge and turn["cell"] == "crew" and turn["wake"] and len(turn["rounds"]) == 2, turn
+    assert [c["tool"] for c in turn["calls"]] == ["eval"] and turn["rounds"][0]["model"] == "m" and turn["ended"] >= turn["began"], turn
+    # It outlasts the process, and is still a fork's.
+    term.say("/quit")
+    term.tty.wait()
+    term = Terminal(env, root)
+    term.until("› ")
+    assert told("/crew about " + judge, '"model":"m"}')["apart"]
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3110,7 +3199,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

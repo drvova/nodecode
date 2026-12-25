@@ -13,6 +13,8 @@ command_NAME :: proc(args: string) -> string     the operator's /NAME
 tool_NAME :: proc(call: own.Name_Call) -> string   a tool you call beside eval, with what cell.json declares; or (arguments: string), as JSON
 hook_tool :: proc(call: string) -> string        before every tool call, eval too. call is {"tool","arguments"}. Answer "" to let it run, or why not
 hook_prompt :: proc(prompt: string) -> string    rewrites the system prompt
+hook_news :: proc(at: string) -> string          what the model is told now, or "". at is "start" as a turn begins and "round" with the results of its calls. nc.session() says whose it is
+hook_turn :: proc(turn: string) -> string        hears that a turn of any session ended, with what nc.turn_about says of it. Its answer goes nowhere, and one that ends as nodecode stops is not told
 run :: proc()                                    on a thread of its own from when the cell is turned on. Return when set up, or loop
 stop :: proc()                                   before it is turned off: end the threads and processes you started. run's own thread is ended for you. It has 5 seconds, and nc.setting, nc.data, nc.row and nc.notice, but nothing of what is kept
 
@@ -51,6 +53,13 @@ nc.notice(text, .Warning, key = "weather")   tells the operator; with a key it s
 nc.row("weather", "Oslo 4 C")   keeps one line on the screen; "" takes it down
 nc.submit(prompt, session)      gives a session a prompt. In run there is no session of its own
 nc.ask("Send it?")              asks the operator, and waits
+
+Sessions of its own, for work beside the operator's:
+
+id, problem := nc.session_begin("a title", folder = "", from = nc.session(), turn = "", provider = "", model = "", apart = true)   from makes it a fork of that session, as it stands or at a turn. apart is for one task: what it defines stays its own
+turn, problem := nc.session_prompt(id, "do this", steer = false, seconds = 600)   waits its turn, or cuts in with steer; past the seconds its calls are refused, so that it answers
+nc.session_stop(id)   nc.session_about(id)   nc.sessions(20)   nc.turn_about(turn)   the last three are JSON, and "" when there is no such thing
+Hear the end in hook_turn, and look at turn_about in run for what ended meanwhile. A prompt of a cell's makes hook_turn run again when it ends: go by "cell" and "session" in it, so that nothing answers itself for ever.
 What a cell put up comes down when it stops.
 
 A cell with "channel": true in cell.json joins nodecode to a chat. It carries messages and decides nothing: nodecode knows who may talk, which session a room is, and what is a command. Its access settings (owner, allowed_users and the like) are nodecode's, so the cell cannot declare settings of those names.

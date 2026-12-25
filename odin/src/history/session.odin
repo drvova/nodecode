@@ -15,6 +15,7 @@ import "../wire"
 import "core:fmt"
 import "core:math/rand"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 
@@ -58,6 +59,9 @@ Session :: struct {
 	id, folder:     string,
 	// The session and turn it was forked from.
 	parent, anchor: string,
+	// The cell that began it, and whether for a task alone, like a fork.
+	cell:           string,
+	apart:          bool,
 	// Whose events it sees, and up to where: itself, then its ancestors.
 	lineage:        []Segment,
 
@@ -99,6 +103,8 @@ Origin :: struct {
 	turn, command: string,
 	// Nobody typed it: a background evaluation's end began this turn.
 	wake:          bool,
+	// The cell that asked.
+	cell:          string,
 	// The model for this turn alone; empty is the session's.
 	target:        Target,
 }
@@ -120,7 +126,7 @@ Segment :: struct {
 begin :: proc(log: ^store.Store, folder: string, id := "") -> ^Session {
 	s := new(Session)
 	s.log = log
-	s.id = strings.clone(id) if id != "" else new_id("s-", 8)
+	s.id = strings.clone(id) if id != "" else new_session()
 	s.folder = strings.clone(folder)
 	s.lineage = make([]Segment, 1)
 	s.lineage[0] = {s.id, 0}
@@ -154,13 +160,20 @@ is_fork :: proc(id: string) -> bool {
 }
 
 // branch makes such a session from where `from` stands, or `back` turns
-// earlier. Its turn may be open: a call in it that has no result yet reads as
-// interrupted there.
-branch :: proc(from: ^Session, back := 0) -> (s: ^Session, problem: string) {
+// earlier, or at one it shows. Its turn may be open: a call in it that has no
+// result yet reads as interrupted there. An empty id is one made for the task.
+branch :: proc(from: ^Session, back := 0, turn := "", id := "") -> (s: ^Session, problem: string) {
+	back := back
 	sync.guard(&from.lock)
 	line: []string
 	if line, problem = chain(from, from.head); problem != "" {
 		return
+	}
+	if turn != "" {
+		found: bool
+		if back, found = slice.linear_search(line, turn); !found {
+			return nil, fmt.aprintf("%s is no turn that %s shows", turn, from.id)
+		}
 	}
 	if back < 0 || back > len(line) {
 		return nil, fmt.aprintf("the session shows %d turns, so it cannot go back %d", len(line), back)
@@ -169,7 +182,7 @@ branch :: proc(from: ^Session, back := 0) -> (s: ^Session, problem: string) {
 	if last, problem = store.number(from.log, "select max(seq) from events"); problem != "" {
 		return
 	}
-	s = begin(from.log, from.folder, new_id(FORK_PREFIX, 8))
+	s = begin(from.log, from.folder, id if id != "" else new_id(FORK_PREFIX, 8))
 	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
 	s.head = s.anchor
 	s.pick = from.pick
@@ -184,6 +197,10 @@ inherited :: proc(id: string, from: []Segment, until: int) -> []Segment {
 	copy(line[1:], from)
 	line[1].until = until
 	return line
+}
+
+new_session :: proc() -> string {
+	return new_id("s-", 8)
 }
 
 new_turn :: proc() -> string {
@@ -229,6 +246,7 @@ open :: proc(log: ^store.Store, id: string) -> (s: ^Session, problem: string) {
 	s.folder = wire.str(about, "cwd")
 	s.parent, s.anchor = wire.str(about, "parent"), wire.str(about, "anchor-turn-id")
 	s.head = s.anchor
+	s.cell, s.apart = wire.str(about, "cell"), wire.str(about, "apart") != ""
 	last: []store.Event
 	if last, problem = store.events(log, "select " + store.EVENT_COLUMNS + " from events e where e.session = ? and e.kind in ('" + STARTED + "', '" + HEAD_MOVED + "') order by e.seq desc limit 1", id); problem != "" {
 		return nil, problem
@@ -293,7 +311,7 @@ close :: proc(s: ^Session) {
 // queue stores a prompt that waits, so that a restart does not lose it.
 queue :: proc(s: ^Session, w: Waiting) -> (problem: string) {
 	sync.guard(&s.lock)
-	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, target = w.origin.target, images = w.images)})
+	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, target = w.origin.target, images = w.images)})
 	return
 }
 
@@ -316,7 +334,7 @@ queued :: proc(s: ^Session) -> (waiting: []Waiting, problem: string) {
 	waiting = make([]Waiting, len(found))
 	for event, i in found {
 		about, _ := wire.parse(event.payload)
-		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), target = target_of(about)}, event.text, images_of(about)}
+		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), target = target_of(about)}, event.text, images_of(about)}
 	}
 	return
 }
@@ -397,6 +415,12 @@ record :: proc(s: ^Session, events: ..store.Event) -> (first: int, problem: stri
 			wire.str_member(&b, "anchor-turn-id", s.anchor)
 			wire.member(&b, "until")
 			fmt.sbprint(&b, s.lineage[1].until)
+		}
+		if s.cell != "" {
+			wire.str_member(&b, "cell", s.cell)
+		}
+		if s.apart {
+			wire.str_member(&b, "apart", "yes")
 		}
 		strings.write_byte(&b, '}')
 		append(&all, store.Event{kind = CREATED, payload = strings.to_string(b)})
@@ -553,16 +577,18 @@ known :: proc(log: ^store.Store, id: string) -> (bool, string) {
 Entry :: struct {
 	id, folder, title, at: string,
 	turns:                 string,
+	// The cell that began it.
+	cell:                  string,
 	// Its last turn never ended: it is running somewhere, or a crash cut it off.
 	open:                  bool,
 }
 
 // list is the stored sessions, the most recently used first. An empty folder
-// takes all. own leaves out the ones made for a task.
+// takes all. own leaves out the ones that no person began.
 list :: proc(log: ^store.Store, folder: string, limit: int, own := false) -> (entries: []Entry, problem: string) {
 	found: [][]string
 	found, problem = store.rows(log, `
-with s as (select session, json_extract(payload, '$.cwd') as cwd,
+with s as (select session, json_extract(payload, '$.cwd') as cwd, coalesce(json_extract(payload, '$.cell'), '') as cell,
     (select max(seq) from events where session = c.session) as last
   from events c where kind = '` + CREATED + `')
 select session, cwd, coalesce(
@@ -571,11 +597,11 @@ select session, cwd, coalesce(
   (select at from events where seq = s.last),
   (select count(*) from events where session = s.session and kind = '` + STARTED + `'),
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
-    and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `))
-from s where (? = '' or cwd = ?) and (? = 0 or session not like '` + FORK_PREFIX + `%') order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
+    and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `)), cell
+from s where (? = '' or cwd = ?) and (? = 0 or (cell = '' and session not like '` + FORK_PREFIX + `%')) order by 4 desc, last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
-		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[5] != "0"}
+		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[6], row[5] != "0"}
 	}
 	return
 }

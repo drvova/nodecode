@@ -233,7 +233,7 @@ survey :: proc(path: string, names, imported, declared: ^[dynamic]string) -> (pr
 					continue
 				}
 				switch {
-				case strings.has_prefix(ident.name, COMMAND_PREFIX), strings.has_prefix(ident.name, TOOL_PREFIX), ident.name == HOOK_PROMPT, ident.name == HOOK_TOOL, ident.name == "run", ident.name == "stop":
+				case strings.has_prefix(ident.name, COMMAND_PREFIX), strings.has_prefix(ident.name, TOOL_PREFIX), slice.contains(HOOKS[:], ident.name), ident.name == "run", ident.name == "stop":
 					append(names, strings.clone(ident.name))
 				}
 			}

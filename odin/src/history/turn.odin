@@ -132,7 +132,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 		{
 			sync.guard(&s.lock)
 			turn := s.next.turn if s.next.turn != "" else new_turn()
-			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, target = s.next.target, images = m.images)
+			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, {"cell", s.next.cell}, target = s.next.target, images = m.images)
 			s.next = {}
 			started := store.Event{turn = turn, kind = STARTED, text = m.text, payload = payload}
 			if s.unwritten {

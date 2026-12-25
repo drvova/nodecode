@@ -100,6 +100,8 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 		}
 		response, _ := wire.parse(fmt.tprintf("{{%s}}", answer.response), false, context.temp_allocator)
 		return strings.clone(wire.str(response, "turn_id")), ""
+	case .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About:
+		return of_sessions(g, cell, verb, arguments), ""
 	case .Notice:
 		level, _ := strconv.parse_int(arguments[1], 10)
 		notice(g, live, {cell = cell, text = arguments[0], level = nc.Level(clamp(level, 0, 2)), key = arguments[2]})

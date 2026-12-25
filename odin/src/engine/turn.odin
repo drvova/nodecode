@@ -276,6 +276,11 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 				if ended := organism.finished(s.seat) if last else ""; ended != "" {
 					text = fmt.aprintf("%s\n\n%s", text, ended)
 				}
+				if last && !http.is_stopped(s.cancel) {
+					if news := news(s, "round", observer); news != "" {
+						text = fmt.aprintf("%s\n\n%s", text, news)
+					}
+				}
 			}
 			result := Message{role = .Tool, call_id = call.id, text = text, images = images}
 			if last && p.window > 0 && !told {
@@ -303,7 +308,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 @(private)
 evaluated :: proc(s: ^Session, call: Tool_Call) -> string {
 	if s.deadline != {} && time.tick_diff(time.tick_now(), s.deadline) <= 0 {
-		return "ERROR, not run: the time this fork was given is over. Answer now, with what you have."
+		return "ERROR, not run: the time this turn was given is over. Answer now, with what you have."
 	}
 	if s.seat != nil {
 		if why := organism.refused(s.seat, call.name, call.arguments); why != "" {
@@ -328,6 +333,17 @@ evaluated :: proc(s: ^Session, call: Tool_Call) -> string {
 		strings = wire.at(arguments, "strings"),
 		yield_ms = wire.integer(arguments, "yield_time_ms"),
 	})
+}
+
+// news is what the cells tell the session now.
+news :: proc(s: ^Session, at: string, observer: Observer) -> string {
+	text, warnings := organism.news(s.seat, at)
+	if observer.notice != nil {
+		for warning in warnings {
+			observer.notice(observer.data, warning)
+		}
+	}
+	return text
 }
 
 // take_tools has the next request offer the tools of the cells that are on now.

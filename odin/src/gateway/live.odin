@@ -81,6 +81,8 @@ Follower :: struct {
 Prompt :: struct {
 	using waiting: history.Waiting,
 	steer:         bool,
+	// How long its calls run; 0 is without end. A restart forgets it.
+	seconds:       int,
 }
 
 // find is the session with that id, loaded if need be. The caller lets it go.
@@ -159,6 +161,9 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 	}
 	live.seat = organism.sit(g.body, past.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped)
 	s.seat = live.seat
+	if past.apart {
+		organism.fork(live.seat)
+	}
 	if problem = remember(live); problem != "" {
 		return
 	}
@@ -238,7 +243,9 @@ run_session :: proc(live: ^Live) {
 		sync.guard(&live.lock)
 		live.running, live.working = "", false
 	case:
+		turn := live.past.turn
 		run(live, {}, false)
+		tell_cells(live, turn)
 	}
 	news: time.Tick
 	for {
@@ -287,6 +294,7 @@ run_session :: proc(live: ^Live) {
 			continue
 		}
 		run(live, prompt, wake)
+		tell_cells(live, prompt.origin.turn)
 	}
 }
 
@@ -321,7 +329,16 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		if standing := standing_text(live.g); standing != "" {
 			fmt.sbprintf(&b, "%s<harness kind=\"notices\">\n%s</harness>", "\n" if strings.builder_len(b) > 0 else "", standing)
 		}
+		if news := engine.news(&live.conversation, "start", observer); news != "" {
+			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", news)
+		}
 		aside := strings.clone(strings.to_string(b))
+		if prompt.seconds > 0 {
+			live.conversation.deadline = time.tick_add(time.tick_now(), time.Duration(prompt.seconds) * time.Second)
+		}
+		defer if prompt.seconds > 0 {
+			live.conversation.deadline = {}
+		}
 		live.past.next = prompt.origin
 		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
@@ -390,7 +407,7 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 	for event in events {
 		switch event.kind {
 		case history.STARTED:
-			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) {
+			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" {
 				name_later(live.g, live.past.id, words_of(live.g, live.past.id, event.text))
 			}
 		case history.ANSWER:
