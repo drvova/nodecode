@@ -15,6 +15,8 @@ import "core:time/datetime"
 // models' sellers ask for their API. Whatever was really paid is not known here.
 
 Range :: enum {
+	// One session and the forks that worked for it, from its beginning.
+	Session,
 	Today,
 	Week,
 	Month,
@@ -28,16 +30,19 @@ RANGES := [Range]struct {
 	days:       int,
 	phrase:     string,
 } {
+	.Session = {"session", "This session", 0, "this session"},
 	.Today = {"today", "Today", 1, "today"},
 	.Week  = {"7d", "7 days", 7, "this week"},
 	.Month = {"30d", "30 days", 30, "these 30 days"},
 	.All   = {"all", "All", 0, "all told"},
 }
 
-NO_RANGE :: "usage: no range by that name; /usage alone offers today, 7 days, 30 days and all"
+NO_RANGE :: "usage: no range by that name; /usage alone offers this session, today, 7 days, 30 days and all"
 
 range_named :: proc(word: string) -> (range: Range, ok: bool) {
 	switch strings.to_lower(word, context.temp_allocator) {
+	case "session":
+		return .Session, true
 	case "today":
 		return .Today, true
 	case "", "7d", "week":
@@ -90,9 +95,19 @@ add :: proc(sum: ^Sum, c: history.Calls, price: home.Price, priced: bool) {
 	sum.saved += (read * (price.input - price.cache_read) - write * (price.cache_write - price.input)) / 1e6
 }
 
-// tally is all the temp allocator's.
+// priced adds calls up at the prices of now.
 @(private)
-tally :: proc(g: ^Gateway, range: Range) -> (t: Tally, problem: string) {
+priced :: proc(calls: []history.Calls) -> (sum: Sum) {
+	for c in calls {
+		price, known := home.price_of(c.provider, c.model)
+		add(&sum, c, price, known)
+	}
+	return
+}
+
+// tally is all the temp allocator's. `session` is the one that .Session tells of.
+@(private)
+tally :: proc(g: ^Gateway, range: Range, session := "") -> (t: Tally, problem: string) {
 	context.allocator = context.temp_allocator
 	t.range, t.typical, t.slow = range, -1, -1
 	// When each day of the range began, the oldest first.
@@ -109,7 +124,7 @@ tally :: proc(g: ^Gateway, range: Range) -> (t: Tally, problem: string) {
 		t.since, since = began[0], stamps[0]
 	}
 	spent: history.Spending
-	if spent, problem = history.spending(g.log, since); problem != "" {
+	if spent, problem = history.spending(g.log, since, session if range == .Session else ""); problem != "" {
 		return
 	}
 	if t.told, problem = history.told(g.log); problem != "" {
@@ -151,11 +166,8 @@ tally :: proc(g: ^Gateway, range: Range) -> (t: Tally, problem: string) {
 		t.days = make([]Sum, len(days))
 		for asked, i in days {
 			sum := &t.days[len(days) - 1 - i]
+			sum^ = priced(asked)
 			sum.name = day_name(began[i]) if i + 1 < len(days) else "Today"
-			for c in asked {
-				price, priced := home.price_of(c.provider, c.model)
-				add(sum, c, price, priced)
-			}
 		}
 	}
 	if count := len(spent.firsts); count > 0 {
@@ -183,7 +195,6 @@ is_priced :: proc(sum: Sum) -> bool {
 	return sum.calls > sum.unpriced
 }
 
-@(private)
 dollars :: proc(amount: f64) -> string {
 	return fmt.tprintf("$%.3f" if amount < 0.01 else "$%.2f", amount)
 }
@@ -262,6 +273,9 @@ session_title :: proc(t: Tally, id: string) -> string {
 @(private)
 headline :: proc(t: Tally) -> string {
 	phrase := RANGES[t.range].phrase
+	if t.range == .Session {
+		return fmt.tprintf("This session, %s in %s.", spend_text(t.all) if is_priced(t.all) else counted(t.all.calls, "model call"), counted(t.all.turns, "turn"))
+	}
 	return fmt.tprintf("%c%s, %s across %s.", phrase[0] - 32, phrase[1:], spend_text(t.all) if is_priced(t.all) else counted(t.all.calls, "model call"), counted(t.all.sessions, "session"))
 }
 
@@ -458,6 +472,8 @@ usage_facts :: proc(t: Tally) -> []Fact {
 	}
 	fact(&facts, "Figures", fmt.tprintf("since %s", since) if since != "" else "", kind = .heading)
 	fact(&facts, "Spend", fmt.tprintf("%s at API prices", spend_text(t.all)) if is_priced(t.all) else "no call has a price")
+	u := t.all.usage
+	fact(&facts, "Tokens", fmt.tprintf("%s in · %s out · %s read from cache · %s written to it", grouped(u.input), grouped(u.output), grouped(u.cache_read), grouped(u.cache_write)))
 	fact(&facts, "Turns", grouped(t.all.turns))
 	fact(&facts, "From cache", share_text(t.all.usage))
 	fact(&facts, "First word", first_word(t))
@@ -492,6 +508,9 @@ usage_facts :: proc(t: Tally) -> []Fact {
 		names[i], lasts[i] = m.name, share_text(m.usage)
 	}
 	table(&facts, "Models", models, "from cache", priced, lasts[:], names[:len(models)], does[:])
+	if t.range == .Session {
+		return facts[:]
+	}
 	sessions := t.sessions[:min(len(t.sessions), MOST)]
 	for s, i in sessions {
 		names[i], does[i], lasts[i] = session_title(t, s.name), fmt.tprintf("session %s", s.name), wait_text(s.ms) if s.ms > 0 else "-"
@@ -513,12 +532,12 @@ usage_facts :: proc(t: Tally) -> []Fact {
 }
 
 @(private)
-usage_page :: proc(g: ^Gateway, word: string) -> Answer {
+usage_page :: proc(g: ^Gateway, word, session: string) -> Answer {
 	range, ok := range_named(word)
 	if !ok {
 		return rejected("invalid_request", NO_RANGE)
 	}
-	t, problem := tally(g, range)
+	t, problem := tally(g, range, session)
 	if problem != "" {
 		return rejected("not_done", problem)
 	}

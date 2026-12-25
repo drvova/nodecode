@@ -55,12 +55,7 @@ spent_of :: proc(live: ^Live, limit: Limit) -> (cost: f64, problem: string) {
 		since, _ := time.time_to_rfc3339(midnight(0))
 		calls, problem = history.calls(live.g.log, since)
 	}
-	sum: Sum
-	for c in calls {
-		price, priced := home.price_of(c.provider, c.model)
-		add(&sum, c, price, priced)
-	}
-	return sum.cost, problem
+	return priced(calls).cost, problem
 }
 
 // over_limit says why nothing more may be asked, or which limits are near and

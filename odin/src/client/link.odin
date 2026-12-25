@@ -84,6 +84,8 @@ Event :: struct {
 	// Answer: how many tokens it took, in and out, but for those a cache had;
 	// 0 where that was not told.
 	tokens:        int,
+	// What it cost at API prices, where the model has one.
+	dollars:       Maybe(f64),
 	wake:          bool,
 	// Note: a try to come, if of is not 0.
 	retry:         Retry,
@@ -511,6 +513,9 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
 		event.tokens = wire.integer(payload, "tokens")
+		if said, there := wire.given(payload, "dollars"); there {
+			event.dollars = wire.number(said)
+		}
 	case "turn.tool_call_started":
 		event.kind, event.text = .Call, wire.str(payload, "arguments")
 		event.call, event.name = wire.str(payload, "call-id"), wire.str(payload, "tool-name")

@@ -15,6 +15,8 @@ Target :: enum {
 	Effort,
 	// How full the context is.
 	Context,
+	// What the session cost.
+	Spend,
 	Sessions,
 	Pinned,
 	// One beside the scroll bar.
@@ -581,6 +583,8 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		open_dialog(app, .Effort)
 	case .Context:
 		open_dialog(app, .Context)
+	case .Spend:
+		open_usage(app, .Session)
 	case .Sessions:
 		open_dialog(app, .Sessions)
 	case .Menu:

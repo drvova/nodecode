@@ -143,7 +143,7 @@ obey :: proc(peer: ^Peer, line: string) {
 			answer = answered(said) if done else rejected("not_done", said)
 		}
 	case "usage":
-		answer = usage_page(peer.g, wire.str(command, "range"))
+		answer = usage_page(peer.g, wire.str(command, "range"), session)
 	case "overview":
 		answer = facts_answer(overview(peer.g, session), "")
 	case "list_generations":
@@ -584,6 +584,8 @@ state :: proc(live: ^Live) -> Answer {
 		}
 	}
 	spent, _ := history.spent(live.past)
+	asked, _ := history.calls(live.g.log, "", live.past.id)
+	bill := priced(asked)
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, `"elsewhere":%d`, running_beside(live))
 	if title == "" {
@@ -611,7 +613,7 @@ state :: proc(live: ^Live) -> Answer {
 	wire.str_member(&b, "admission_state", "active" if live.running != "" else "ready")
 	wire.member(&b, "cursor")
 	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d,"tools":%d,"tool_count":%d,"history":%d}}`, cursor, target_member(p), occupied, p.window, tools, tool_count, past)
-	fmt.sbprintf(&b, `,"usage":{{"input":%d,"output":%d,"cache_read":%d,"cache_write":%d}}`, spent.input, spent.output, spent.cache_read, spent.cache_write)
+	fmt.sbprintf(&b, `,"usage":{{"input":%d,"output":%d,"cache_read":%d,"cache_write":%d,"dollars":%.6f,"calls":%d,"unpriced":%d}}`, spent.input, spent.output, spent.cache_read, spent.cache_write, bill.cost, bill.calls, bill.unpriced)
 	strings.write_string(&b, `,"pending_prompts":[`)
 	for prompt in live.queue {
 		wire.comma(&b)

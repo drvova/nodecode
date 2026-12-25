@@ -440,9 +440,10 @@ that tells where the mouse is with no button down (mode 1003); with others all b
 lighting up is the same.
 
 **Ticks.** From 60 columns on the column beside the conversation's scroll bar has one
-tick for each prompt, `━`. It is `±` where the turn changed files, and `!` where it did not
+tick for each prompt, `─`, from the second prompt on: one alone leads nowhere. It is `━`,
+in the colour of what was added, where the turn changed files, and `✕` where it did not
 finish. Pointed at, it says the prompt, that in words, and when; a click goes there. Where
-they would fill more than half of the column, those that are only `━` are left out.
+they would fill more than half of the column, those that are only `─` are left out.
 
 **Tags.** Alt+O puts a letter, or two, at each thing in view that a click acts on:
 rows that open, the `copy` of code, changed files, the plan, links. Typing it does
@@ -889,6 +890,12 @@ a note rather than guess. No home but the tests' own has been imported yet.
   itself is not in them, for its releases are an install's and not a commit of
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
+- **What a session costs is in sight.** Under the prompt stands about how much it came
+  to (`~$0.42`), with the forks that worked for it; a click opens `/usage` on *This
+  session*, where that begins. A `+` says that some calls have no price, and where none
+  has one the tokens stand there instead. The row that ends a turn has that
+  turn's own, where every answer of it has a price. It is what the API would ask: a
+  subscription's bill is another.
 - **`/usage` prices a call at what models.dev says for its model**, without the
   dearer rate some have past a length. For 7 and 30 days it ends with a row for
   each day, from midnight to midnight by the local clock. `/status` stands as it was

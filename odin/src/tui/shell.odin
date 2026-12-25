@@ -1,5 +1,6 @@
 package tui
 
+import "../gateway"
 import "../home"
 import "core:fmt"
 import "core:math"
@@ -221,6 +222,21 @@ Segment :: struct {
 	gives:  int,
 }
 
+// LEAST_TOLD is the least worth telling: three places after the point show it.
+@(private)
+LEAST_TOLD :: 0.001
+
+// spend_told is what the session took: about how many dollars, or the tokens
+// where no model of it has a price. A plus is for calls that are not in it.
+@(private)
+spend_told :: proc(u: Usage) -> string {
+	if u.calls > u.unpriced {
+		return fmt.tprintf("~%s%s", gateway.dollars(u.dollars), "+" if u.unpriced > 0 else "") if u.dollars >= LEAST_TOLD else ""
+	}
+	all := u.input + u.output + u.cache_read + u.cache_write
+	return fmt.tprintf("%s tokens used", short_count(all)) if all > 0 else ""
+}
+
 // draw_standing says who answers and where, and at the right end what is not
 // to be missed and how full the context is.
 @(private)
@@ -262,6 +278,9 @@ draw_standing :: proc(app: ^App, y, width: int) {
 	if app.window > 0 && app.tokens * 100 >= app.window * NEAR {
 		past := app.tokens * 100 >= app.window * EVICTS
 		append(&right, Segment{one("evicts next request" if past else fmt.tprintf("evicts at %s", short_count(app.window * EVICTS / 100)), {fg = p[.Danger if past else .Warn].fg}), .Context, 1})
+	}
+	if told := spend_told(app.usage); told != "" {
+		append(&right, Segment{one(told, muted), .Spend, 3})
 	}
 	if u := app.usage; app.developer && u.input + u.cache_read + u.cache_write > 0 {
 		append(&right, Segment{one(fmt.tprintf("↑ %s (cache %s) ↓ %s", short_count(u.input + u.cache_write), hit_rate(u), short_count(u.output)), muted), .None, 7})
@@ -338,7 +357,7 @@ context_cells :: proc(app: ^App, cells: int) -> []Span {
 	p := &app.palette
 	muted, rest := Style{fg = p[.Muted].fg}, p[.Border]
 	if app.window <= 0 {
-		return one(fmt.tprintf("%s tokens", short_count(app.tokens)), muted)
+		return one(fmt.tprintf("%s in context", short_count(app.tokens)), muted)
 	}
 	share := app.tokens * 100 / app.window
 	lit := Style{fg = p[.Danger if share >= EVICTS else .Warn if share >= NEAR else .Accent].fg}
@@ -499,6 +518,8 @@ now_of :: proc(app: ^App, command: string) -> string {
 		return "" if len(app.efforts) == 0 else app.effort if app.effort != "" else "default"
 	case "/context":
 		return fmt.tprintf("%d%% full", app.tokens * 100 / app.window) if app.window > 0 else ""
+	case "/usage":
+		return spend_told(app.usage)
 	case "/themes":
 		return app.theme
 	case "/details":

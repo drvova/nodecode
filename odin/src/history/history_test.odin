@@ -516,6 +516,18 @@ a_fork_spends_for_its_parent :: proc(t: ^testing.T) {
 	testing.expect_value(t, asked(log, s.id), 2)
 	testing.expect_value(t, asked(log, own.id), 1)
 	testing.expect_value(t, asked(log, ""), 3)
+	// So do its turns, once they ended.
+	_, problem = finish(helper, .Failed, "it broke")
+	testing.expect_value(t, problem, "it broke")
+	whole, one: Spending
+	whole, problem = spending(log, "", s.id)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, len(whole.calls), 2)
+	testing.expect_value(t, len(whole.turns), 2)
+	one, problem = spending(log, "", own.id)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, len(one.calls), 1)
+	testing.expect_value(t, len(one.turns), 0)
 }
 
 @(test)

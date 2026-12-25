@@ -148,7 +148,8 @@ rail_top :: proc(app: ^App, of: Scrolled, rail: ^Rail, stood, rows, count: int) 
 
 // Ticks are at the scroll bar's side, one for each prompt, and tell how its
 // turn went. More than would leave the column readable are thinned to those of
-// turns that changed something or came to no end.
+// turns that changed something or came to no end. A single one leads nowhere,
+// and is not drawn.
 
 @(private)
 Tick :: struct {
@@ -177,6 +178,9 @@ ticks_of :: proc(app: ^App, placed: []Placed) -> []Tick {
 
 @(private)
 draw_ticks :: proc(app: ^App, ticks: []Tick, x, y, height, total: int) {
+	if len(ticks) < 2 {
+		return
+	}
 	p, v := &app.palette, &app.view
 	weight :: proc(tick: Tick) -> int {
 		return 3 if tick.ended else 2 if tick.changed > 0 else 1
@@ -191,7 +195,7 @@ draw_ticks :: proc(app: ^App, ticks: []Tick, x, y, height, total: int) {
 			shown[row] = n + 1
 		}
 	}
-	SIGNS := [?]string{"", "━", "±", "!"}
+	SIGNS := [?]string{"", "─", "━", "✕"}
 	TONES := [?]Tone{.Muted, .Muted, .Added, .Danger}
 	for n, row in shown {
 		if n == 0 {
@@ -200,7 +204,7 @@ draw_ticks :: proc(app: ^App, ticks: []Tick, x, y, height, total: int) {
 		tick := ticks[n - 1]
 		how := weight(tick)
 		on := v.at == {x, y + row}
-		put(&app.screen, x, y + row, SIGNS[how], {fg = p[.Foreground if on else TONES[how]].fg, bold = how > 1})
+		put(&app.screen, x, y + row, SIGNS[how], {fg = p[.Foreground if on else TONES[how]].fg, bold = how == 3})
 		append(&v.regions, Region{x, y + row, 1, 1, .Tick, tick.line, {}})
 	}
 }

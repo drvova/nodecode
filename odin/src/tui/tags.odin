@@ -71,7 +71,7 @@ things :: proc(app: ^App) -> []Thing {
 	found := make([dynamic]Thing, context.temp_allocator)
 	for r, i in v.regions {
 		#partial switch r.target {
-		case .Models, .Effort, .Context, .Copy, .Recent, .Question, .Fact, .Plan, .Pinned, .Open:
+		case .Models, .Effort, .Context, .Spend, .Copy, .Recent, .Question, .Fact, .Plan, .Pinned, .Open:
 		case:
 			continue
 		}
