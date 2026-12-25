@@ -67,7 +67,7 @@ write_outside :: proc(app: ^App) {
 	case !started:
 		notice(app, "there is no sh to start the editor with", bad = true)
 	case code != 0:
-		notice(app, fmt.tprintf("%s ended with %d; the draft is as it was", editor, code), bad = true)
+		notice(app, fmt.tprintf("the editor ended with %d; the draft is as it was", code), bad = true)
 	case unread != nil:
 		notice(app, fmt.tprintf("%s cannot be read: %v", path, unread), bad = true)
 	case text == draft:

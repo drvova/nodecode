@@ -618,6 +618,8 @@ def pages(run, env, root):
     term.until("2 settings match")
     term.keys("\r")
     term.until("Search models")
+    # Before the list is there, Enter has nothing to choose.
+    term.until("  thinker")
     term.keys("thinker\r")
     term.until("thinker on fake")
     assert section("general", "auxiliary_model") == {"provider": "fake", "model": "thinker"}, section("general")
@@ -3117,8 +3119,14 @@ def experience(run, env, root):
         deadline = time.time() + seconds
         while time.time() < deadline:
             if os.path.exists(kept):
-                with open(kept) as f:
-                    text = f.read()
+                try:
+                    with open(kept) as f:
+                        text = f.read()
+                except PermissionError:
+                    # Windows refuses a file for the moment another takes its place.
+                    assert WINDOWS
+                    time.sleep(0.01)
+                    continue
                 now = json.loads(text)
                 if wanted(now):
                     return now
