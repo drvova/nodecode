@@ -410,7 +410,7 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy), y = height, mark = .Failure if work.failed > 0 else .None, at = height})
 			height += 1
 			for row in rows {
-				at_it := going && row.kind == .Call && row.round == t.round
+				at_it := going && (row.kind == .Call && row.round == t.round || row.kind == .Thought && row.live && row.took == 0)
 				if row.kind != .Answer && (first.unfolded || at_it || changed_files(row)) {
 					put_row(t, &list, &height, row, width, true)
 				}
@@ -451,18 +451,19 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	p := &t.palette
 	lines := make([dynamic]Line)
 	text := strings.to_string(row.text)
-	inset := one(strings.repeat(" ", INDENT), {})
 	// With everything there is, the first line has its time beside it.
 	short := len(row.clock) + 1 if row.clock != "" && t.developer && width > 40 else 0
 	switch row.kind {
 	case .User:
 		block := p[.User_Block]
-		blank := Line{bg = block.bg, gutter = INDENT}
+		edge := one("▌", {fg = p[.Success].fg, bg = block.bg})
+		blank := Line{spans = edge, bg = block.bg, gutter = 2}
+		head := with(edge, {" ", block})
 		append(&lines, blank)
-		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), block), width - 1, inset, inset, short))
+		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), block), width - 1, head, head, short))
 		append(&lines, blank)
 		for &line in lines {
-			line.bg = block.bg
+			line.bg, line.gutter = block.bg, 2
 		}
 		if short > 0 {
 			lines[1].aside = row.clock
@@ -481,9 +482,9 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	case .Call:
 		lay_call(t, row, &lines, width)
 	case .Note:
-		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, one(" ⓘ ", p[.Accent]), one("   ", {})))
+		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, one(" ■ ", p[.Muted]), one("   ", {})))
 	case .Problem:
-		append(&lines, ..wrap(one(strings.concatenate({"Error: ", tabs(strings.trim_space(text))}, context.temp_allocator), p[.Danger]), width - 1, inset, one("   ", {})))
+		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Danger]), width - 1, one(" ✕ ", p[.Danger]), one("   ", {})))
 	case .Ended:
 		b := strings.builder_make()
 		if row.took > 0 {
@@ -492,11 +493,11 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		if row.clock != "" {
 			fmt.sbprintf(&b, " · %s", row.clock)
 		}
-		append(&lines, Line{spans = with(one(fmt.aprintf(" ✘ %s", text), p[.Danger]), {strings.to_string(b), p[.Muted]})})
+		append(&lines, Line{spans = with(one(fmt.aprintf(" ✕ %s", text), p[.Danger]), {strings.to_string(b), p[.Muted]})})
 	case .Closed:
-		spans := with(one(" ⏱ ", p[.Accent]), {span_of(row.took), p[.Muted]})
+		spans := with(one(" ◇ ", p[.Accent]), {span_of(row.took), p[.Muted]})
 		if row.tokens > 0 {
-			spans = with(spans, {fmt.aprintf(" · %s tok this turn", short_count(row.tokens)), p[.Muted]})
+			spans = with(spans, {fmt.aprintf(" · %s tokens", short_count(row.tokens)), p[.Muted]})
 		}
 		if row.waited >= time.Second {
 			spans = with(spans, {fmt.aprintf(" · waited %s for you", span_of(row.waited)), p[.Muted]})

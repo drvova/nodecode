@@ -2,6 +2,7 @@ package tui
 
 import "../wire"
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -137,25 +138,34 @@ begins_with_note :: proc(arguments: string) -> bool {
 	return false
 }
 
-// A card is a frame that is being laid out.
+// A card is a block that is being laid out: an edge at its left, whose colour
+// says how it stands, and what it holds beside that.
 @(private)
 Card :: struct {
 	lines: ^[dynamic]Line,
 	width: int,
-	rule:  Style,
-	bg:    Color,
+	edge:  Style,
 }
 
+// EDGED is what the edge takes of the width, with the column at the right that
+// nothing stands in.
 @(private)
-card_edge :: proc(card: Card, at: Edge, label: []Span = nil) {
-	append(card.lines, frame_edge(at, card.width, card.rule, label, card.bg))
-}
+EDGED :: 3
 
 @(private)
 card_rows :: proc(card: Card, made: []Line) {
 	for line in made {
-		append(card.lines, frame_row(line, card.width, card.rule, card.bg))
+		line := line
+		line.spans = slice.concatenate([][]Span{one("▌ ", card.edge), line.spans})
+		line.gutter += 2
+		append(card.lines, line)
 	}
+}
+
+// card_head is what a card says of itself, or of a part of it.
+@(private)
+card_head :: proc(card: Card, said: []Span) {
+	card_rows(card, wrap(said, card.width - EDGED, nil, one("  ", {})))
 }
 
 // apart leaves a row between what is there and what comes.
@@ -170,13 +180,13 @@ apart :: proc(lines: ^[dynamic]Line) {
 @(private)
 left_out :: proc(t: ^Transcript, n: int, which := "more", hinted := true) -> []Line {
 	made := make([]Line, 1)
-	hint := fmt.tprintf(" ⟦%s: Expand⟧", t.expand) if hinted && t.expand != "" else ""
+	hint := fmt.tprintf(" · %s shows all", t.expand) if hinted && t.expand != "" else ""
 	made[0] = {spans = one(fmt.aprintf("… %d %s line%s%s", n, which, "" if n == 1 else "s", hint), t.palette[.Muted])}
 	return made
 }
 
 // lay_call shows what a call did in the order it did it: what it read, the
-// files it changed and the plan each by themselves, and the call in a frame
+// files it changed and the plan each by themselves, and the call on a card
 // where its first command was, or at the end. One that says nothing but its
 // code, and ran nothing, goes by what it did.
 @(private)
@@ -199,7 +209,7 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 			lay_todo(t, step, lines, width, whole)
 		case .Asked:
 			apart(lines)
-			head := with(one(" ✓ ", t.palette[.Success]), {"Ask ", bold(t.palette[.Foreground])})
+			head := with(one(" ✓ ", t.palette[.Success]), {"Asked ", bold(t.palette[.Foreground])})
 			said := make([]Span, 2)
 			said[0] = {tabs(step.what), t.palette[.Foreground]}
 			said[1] = {fmt.tprintf("  %s", span_of(step.took)), t.palette[.Muted]}
@@ -227,8 +237,8 @@ bold :: proc(style: Style) -> Style {
 	return style
 }
 
-// lay_reads has the files read one after another: a row for one, a tree for
-// more.
+// lay_reads has the files read one after another: a row for one, a list
+// for more.
 @(private)
 lay_reads :: proc(t: ^Transcript, steps: []Step, lines: ^[dynamic]Line, width: int, whole: bool) {
 	LISTED :: 8
@@ -239,7 +249,7 @@ lay_reads :: proc(t: ^Transcript, steps: []Step, lines: ^[dynamic]Line, width: i
 		count += 1
 	}
 	place :: proc(head: []Span, path: string, width: int, p: ^Palette) -> Line {
-		// The row keeps its lines, and what tail_of cuts is the frame's.
+		// The row keeps its lines, and what tail_of cuts is the temp allocator's.
 		name := strings.clone(tail_of(one_line(path), width - spans_width(head) - 1))
 		at := strings.last_index_byte(name, '/') + 1
 		return {spans = with(with(head, {name[:at], p[.Muted]}), {name[at:], p[.Tool]}), gutter = spans_width(head)}
@@ -250,11 +260,11 @@ lay_reads :: proc(t: ^Transcript, steps: []Step, lines: ^[dynamic]Line, width: i
 	}
 	append(lines, Line{spans = with(with(one(" ✓ ", p[.Success]), {"Read", bold(p[.Foreground])}), {fmt.aprintf(" (%d)", count), p[.Muted]})})
 	shown := count if whole || count <= LISTED + 1 else LISTED
-	for step, i in steps[:shown] {
-		append(lines, place(one("   └─ " if i == count - 1 else "   ├─ ", p[.Muted]), step.what, width, p))
+	for step in steps[:shown] {
+		append(lines, place(one("   ", {}), step.what, width, p))
 	}
 	if shown < count {
-		append(lines, Line{spans = one(fmt.aprintf("   └─ … %d more", count - shown), p[.Muted])})
+		append(lines, Line{spans = one(fmt.aprintf("   … %d more", count - shown), p[.Muted])})
 	}
 }
 
@@ -264,34 +274,21 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 	CHANGED, WRITTEN :: 40, 6
 	p := &t.palette
 	apart(lines)
-	card := Card{lines, width, {fg = p[.Border].fg}, p[.Band].bg}
+	card := Card{lines, width, {fg = p[.Border].fg}}
 	fresh := step.kind == .Created
 	muted := Style{fg = p[.Muted].fg}
 
 	tail := make([dynamic]Span)
-	if fresh {
-		append(&tail, Span{fmt.aprintf(" · %d line%s", step.added, "" if step.added == 1 else "s"), muted})
-	} else if step.added + step.removed > 0 {
-		append(&tail, Span{" ⟦", muted})
-		if step.added > 0 {
-			append(&tail, Span{fmt.aprintf("+%d", step.added), {fg = p[.Added].fg}})
-		}
-		if step.added > 0 && step.removed > 0 {
-			append(&tail, Span{"/", muted})
-		}
-		if step.removed > 0 {
-			append(&tail, Span{fmt.aprintf("-%d", step.removed), {fg = p[.Removed].fg}})
-		}
-		append(&tail, Span{"⟧", muted})
+	if step.added > 0 {
+		append(&tail, Span{fmt.aprintf(" +%d", step.added), {fg = p[.Added].fg}})
 	}
-	accent := Style{fg = p[.Accent].fg}
-	head := with(one("✎ Write" if fresh else "✎ Edit", accent), {": ", {fg = p[.Foreground].fg}})
-	room := width - LEAD - 5 - spans_width(head) - spans_width(tail[:])
-	label := make([dynamic]Span)
-	append(&label, ..head)
-	append(&label, Span{strings.clone(tail_of(one_line(step.what), max(room, 8))), accent})
-	append(&label, ..tail[:])
-	card_edge(card, .Top, label[:])
+	if step.removed > 0 {
+		append(&tail, Span{fmt.aprintf(" −%d", step.removed), {fg = p[.Removed].fg}})
+	}
+	head := with(one("✓ ", p[.Success]), {"Created " if fresh else "Edited ", bold(p[.Foreground])})
+	room := width - EDGED - spans_width(head) - spans_width(tail[:])
+	head = with(head, {strings.clone(tail_of(one_line(step.what), max(room, 8))), p[.Tool]})
+	card_head(card, slice.concatenate([][]Span{head, tail[:]}))
 
 	diff := diff_lines(step.diff)
 	language := step.what[strings.last_index_byte(step.what, '.') + 1:]
@@ -305,7 +302,7 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 	lost := max(step.added + step.removed - counted, 0)
 	made := make([dynamic]Line)
 	most := max(int) if whole else WRITTEN if fresh else CHANGED
-	shown, last := 0, 0
+	shown := 0
 	for line in diff {
 		if shown == most {
 			break
@@ -314,23 +311,21 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 		if fresh {
 			number := one(fmt.aprintf("%*d ", digits, line.number), muted)
 			comment := false
-			append(&made, ..wrap(colored(tabs(line.text, 3), language, p, &comment), width - FRAMED, number, one(strings.repeat(" ", digits + 1), {})))
+			append(&made, ..wrap(colored(tabs(line.text, 4), language, p, &comment), width - EDGED, number, one(strings.repeat(" ", digits + 1), {})))
 			for &row in made {
 				row.gutter = digits + 1
 			}
 			continue
 		}
-		append(&made, ..lay_diff_line(line, p, width - FRAMED, language, digits, line.number == last))
-		last = line.number
+		append(&made, ..lay_diff_line(line, p, width - EDGED, language, digits))
 	}
 	card_rows(card, made[:])
 	if left := len(diff) - shown + lost; left > 0 {
 		card_rows(card, left_out(t, left, hinted = !whole))
 	}
-	card_edge(card, .Bottom)
 }
 
-// lay_run is the frame of a call: its code where that is asked for or nothing
+// lay_run is the card of a call: its code where that is asked for or nothing
 // else tells of it, the commands it ran, and what it printed.
 @(private)
 lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, whole: bool) {
@@ -341,9 +336,17 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 		row.marked = len(lines)
 	}
 	tone := Tone.Accent if !row.done else .Danger if row.failed && !row.cut else .Muted
-	card := Card{lines, width, {fg = p[tone].fg}, {}}
-	inner := width - FRAMED
-	card_edge(card, .Top, one(strings.clone(one_line(row.title)), p[.Muted]) if row.noted else nil)
+	card := Card{lines, width, {fg = p[tone].fg}}
+	inner := width - EDGED
+	head := one("● " if !row.done else "■ " if row.cut else "✕ " if row.failed else "✓ ", p[.Success if tone == .Muted && !row.cut else tone])
+	head = with(head, {strings.clone(one_line(row.title)) if row.noted else "Code", bold(p[.Foreground])})
+	if !row.done || row.cut || row.failed {
+		head = with(head, {" running" if !row.done else " stopped" if row.cut else " failed", p[tone]})
+	}
+	if took := row.took if row.done else time.tick_since(row.began); took >= 100 * time.Millisecond {
+		head = with(head, {fmt.aprintf(" · %s", span_of(took)), p[.Muted]})
+	}
+	card_head(card, head)
 
 	code := make([dynamic]Line)
 	if whole || len(row.steps) == 0 {
@@ -378,13 +381,13 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 		card_rows(card, code[:])
 	}
 
-	exit_code, first := 0, true
+	first := true
 	for step in row.steps {
 		if step.kind != .Ran {
 			continue
 		}
 		if first && len(code) > 0 {
-			card_edge(card, .Divider, one("Commands", p[.Foreground]))
+			card_rows(card, []Line{{}})
 		}
 		first = false
 		comment := false
@@ -394,10 +397,9 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 			append(&said, Span{fmt.tprintf("  %s", span_of(step.took)), p[.Muted]})
 		}
 		if step.exit_code != 0 {
-			exit_code = step.exit_code
 			append(&said, Span{fmt.tprintf("  exit %d", step.exit_code), p[.Danger]})
 		}
-		made := wrap(said[:], inner, one("× " if step.exit_code != 0 else "$ ", p[.Danger if step.exit_code != 0 else .Muted]), one("  ", {}))
+		made := wrap(said[:], inner, one("✕ " if step.exit_code != 0 else "$ ", p[.Danger if step.exit_code != 0 else .Muted]), one("  ", {}))
 		for &line in made {
 			line.gutter = 2
 		}
@@ -405,7 +407,7 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 	}
 
 	if output := strings.trim_space(row.result); output != "" && output != "[done, nothing printed]" {
-		card_edge(card, .Divider, one("Output", p[.Foreground]))
+		card_rows(card, []Line{{}})
 		made := make([dynamic]Line)
 		// Where it says why it failed, which is shown whatever else is.
 		why := -1
@@ -431,28 +433,6 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 			card_rows(card, left_out(t, len(made) - to, hinted = from == 0))
 		}
 	}
-
-	foot := make([dynamic]Span)
-	took := row.took if row.done else time.tick_since(row.began)
-	if took >= 100 * time.Millisecond {
-		append(&foot, Span{fmt.aprintf("⏱ %s", span_of(took)), p[.Muted]})
-	}
-	end: Span
-	switch {
-	case !row.done:
-		end = {"running", p[.Muted]}
-	case row.cut:
-		end = {"■ stopped", p[.Muted]}
-	case row.failed:
-		end = {fmt.aprintf("✘ %d", exit_code) if exit_code != 0 else "✘ failed", p[.Danger]}
-	}
-	if end.text != "" {
-		if len(foot) > 0 {
-			append(&foot, Span{" · ", p[.Muted]})
-		}
-		append(&foot, end)
-	}
-	card_edge(card, .Bottom, foot[:])
 }
 
 // Diff_Line is a line of a diff: the one it was or is now, and which parts of it
@@ -496,59 +476,43 @@ diff_lines :: proc(diff: string) -> []Diff_Line {
 }
 
 // lay_diff_line numbers a line and marks what changed in it. `digits` is how
-// wide its number is with the sign; a line `again` of the one before has none.
+// wide its number is.
 @(private)
-lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", digits := 6, again := false) -> []Line {
-	TAB :: 3
+lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", digits := 6) -> []Line {
 	muted := Style{fg = p[.Muted].fg}
+	gutter := digits + 3
 	if line.sign == 0 {
 		made := make([]Line, 1)
-		made[0] = {spans = one(fmt.aprintf("%*s", digits + 1, "…"), muted)}
-		made[0].gutter = digits + 1
+		made[0] = {spans = one(fmt.aprintf("%*s", digits, "⋮"), muted), gutter = gutter}
 		return made
 	}
 	style := p[.Added if line.sign == '+' else .Removed if line.sign == '-' else .Muted]
 	style.bg = {}
-	label := "" if again else fmt.tprint(line.number)
-	if line.sign != ' ' {
-		label = fmt.tprintf("%c%s", line.sign, label)
-	}
-	first := one(fmt.aprintf("%*s│", digits, label), style)
-	rest := one(fmt.aprintf("%*s│", digits, ""), style)
+	first := with(one(fmt.aprintf("%*d ", digits, line.number), muted), {"− " if line.sign == '-' else "+ " if line.sign == '+' else "  ", style})
 	body := make([dynamic]Span, context.temp_allocator)
-	indent := 0
 	if line.sign == ' ' {
 		comment := false
-		for span in colored(tabs(line.text, TAB), language, p, &comment) {
+		for span in colored(tabs(line.text, 4), language, p, &comment) {
 			append(&body, Span{span.text, muted if span.style == p[.Foreground] else span.style})
 		}
 	} else {
-		// What a changed line begins with is seen, so that it can be told what of it changed.
-		at := 0
-		b := strings.builder_make(context.temp_allocator)
-		for ; at < len(line.text) && (line.text[at] == '\t' || line.text[at] == ' '); at += 1 {
-			strings.write_string(&b, " → " if line.text[at] == '\t' else "·")
-			indent += TAB if line.text[at] == '\t' else 1
-		}
-		append(&body, Span{strings.to_string(b), muted})
 		put_part :: proc(body: ^[dynamic]Span, text: string, style: Style) {
 			if text != "" {
-				append(body, Span{tabs(text, TAB), style})
+				append(body, Span{tabs(text, 4), style})
 			}
 		}
 		word := Style{fg = p[.Canvas].bg, bg = style.fg}
+		at := 0
 		for part in line.changed {
-			from, to := max(part[0], at), max(part[1], at)
-			put_part(&body, line.text[at:from], style)
-			put_part(&body, line.text[from:to], word)
-			at = to
+			put_part(&body, line.text[at:part[0]], style)
+			put_part(&body, line.text[part[0]:part[1]], word)
+			at = part[1]
 		}
 		put_part(&body, line.text[at:], style)
 	}
-	made := wrap(body[:], width, first, rest)
-	for &row, i in made {
-		row.gutter = digits + 1
-		row.marked = indent if i == 0 else 0
+	made := wrap(body[:], width, first, one(strings.repeat(" ", gutter), {}))
+	for &row in made {
+		row.gutter = gutter
 	}
 	return made
 }

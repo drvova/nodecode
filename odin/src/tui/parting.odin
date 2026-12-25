@@ -36,7 +36,7 @@ parting :: proc(t: ^Transcript, width, height: int) -> string {
 		plain: Palette
 		lines := markdown(strings.to_string(answer.text), width, &plain)
 		if most := max(height - 10, 5); len(lines) > most {
-			strings.write_string(&b, "   …\n")
+			strings.write_string(&b, " …\n")
 			lines = lines[len(lines) - most:]
 		}
 		for line in lines {

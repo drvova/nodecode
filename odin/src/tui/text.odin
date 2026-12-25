@@ -15,16 +15,10 @@ Line :: struct {
 	soft:   bool,
 	// And the break was within a word.
 	glued:  bool,
-	// The row's from column `from` on, where it is set.
+	// The whole row's, where it is set.
 	bg:     Color,
-	from:   int,
 	// How many of its first columns are no words of it: a copy leaves them.
 	gutter: int,
-	// And how many of its last.
-	trailer: int,
-	// How many of those after the gutter are marks for the indentation: a copy
-	// has blanks for them.
-	marked: int,
 	// Shown at the right end.
 	aside:  string,
 	// Of a heading its rank, from 1, and its words.

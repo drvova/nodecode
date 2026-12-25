@@ -166,7 +166,6 @@ App :: struct {
 	follow:          bool,
 	top:             int,
 	view:            View,
-	panel_hidden:    bool,
 	// What can be opened by its name now, how much of one is typed, and whether
 	// the end was followed before.
 	tags:            [dynamic]Tag,
@@ -195,7 +194,7 @@ App :: struct {
 @(private)
 FRAME :: 33 * time.Millisecond
 @(private)
-SPIN :: 150 * time.Millisecond
+SPIN :: 80 * time.Millisecond
 // A lone escape is the key when nothing follows it for this long.
 @(private)
 ESCAPE_WAIT :: 30 * time.Millisecond
@@ -207,6 +206,8 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 	app := new(App)
 	app.options = options
 	app.link.answering = true
+	// It outlives a frame, whatever allocator what is drawn first goes by.
+	app.view.regions = make([dynamic]Region)
 	client.listen(app.link, app, on_event)
 	state: wire.Value
 	if state, problem = client.choose(app.link, options.session, app.folder); problem != "" {
@@ -931,7 +932,6 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/review", about = "Read what this session changed, and comment on its lines"},
 	{text = "/plan", about = "Read the plan, and comment on its steps"},
 	{text = "/annotate", about = "Read the last answer, and comment on its lines"},
-	{text = "/panel", about = "Show or hide the panel beside the conversation, in a wide window"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
 	{text = "/copy", about = "Copy the last answer, or its last code block: /copy [code]"},
@@ -1020,7 +1020,6 @@ GUIDE := []Guide_Part{
 		{command = "/copy"},
 		{action = .Copy_Selection},
 		{command = "/details", action = .Toggle_Viewport},
-		{command = "/panel", action = .Panel},
 	}},
 	{"Models and settings", {
 		{command = "/models"},
@@ -1123,9 +1122,6 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "annotate":
 		open_annotate(app)
-		return
-	case "panel":
-		turn_panel(app)
 		return
 	case "review":
 		open_review(app)
@@ -1484,8 +1480,6 @@ on_key :: proc(app: ^App, key: Key) {
 		open_review(app)
 	case is(k, key, .Tags):
 		open_tags(app)
-	case is(k, key, .Panel):
-		turn_panel(app)
 	case is(k, key, .Next_Effort):
 		next_effort(app)
 	case is(k, key, .Retry):

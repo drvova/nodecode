@@ -42,9 +42,12 @@
         "background-track": "#1f252d",
         "background-thumb": "#3b424d",
         "answer-strong": "#d06fed",
-        "answer-heading": "#dcbe73",
+        "answer-heading": "#f0c040",
+        "answer-subheading": "#00b4ff",
         "answer-code": "#00ff88",
-        "answer-mark": "#00b4ff"
+        "answer-mark": "#00b4ff",
+        "answer-address": "#349dd0",
+        "answer-rule": "#2a3038"
       }
     },
     {
@@ -87,10 +90,13 @@
         "background-badge": "#e4e4ec",
         "background-track": "#e8e8e8",
         "background-thumb": "#b0b0b0",
-        "answer-strong": "#a844a9",
-        "answer-heading": "#8e6716",
-        "answer-code": "#436868",
-        "answer-mark": "#497549"
+        "answer-strong": "#bc05bc",
+        "answer-heading": "#5e6000",
+        "answer-subheading": "#0451a5",
+        "answer-code": "#006c02",
+        "answer-mark": "#497549",
+        "answer-address": "#6d6d6d",
+        "answer-rule": "#676767"
       }
     }
   ]

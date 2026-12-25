@@ -2,6 +2,7 @@ package tui
 
 import "core:fmt"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 
 // /review: what the session's turns changed, file by file and in the order it
@@ -563,7 +564,7 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 			append(&rows, Line{spans = one(fitted(fmt.tprintf("       … %s", line.text), width - 1), muted)})
 		}
 	case .Step:
-		mark, tone, text := plan_mark(app, n)
+		mark, tone, text := plan_mark(n, app.plan.done, app.busy)
 		head := with(one(fmt.tprintf("  %s ", mark), {fg = p[tone].fg}), {fmt.tprintf("%2d  ", n + 1), muted})
 		append(&rows, ..wrap(one(tabs(line.text), {fg = p[text].fg, bold = here}), width - 1, head, one(strings.repeat(" ", spans_width(head)), {})))
 	case .Said:
@@ -571,16 +572,14 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 			append(&rows, Line{})
 		}
 		if line.literal {
-			head := one("  ▌ ", p[.Bar])
+			head := one("  ▌ ", p[.Rule])
 			append(&rows, ..wrap(one(line.text, {fg = p[.Inline_Code].fg}), width - 1, head, head))
 			break
 		}
-		for made in markdown(line.text, width, p) {
-			// The grounds are the transcript's, and stand out on a sheet.
-			for &span in made.spans {
-				span.style.bg = {}
-			}
-			append(&rows, made)
+		// The items it stands under are not told, only how far in it is.
+		inset := len(line.text) - len(strings.trim_left_space(line.text))
+		for made in markdown(line.text, width - inset, p) {
+			append(&rows, Line{spans = slice.concatenate([][]Span{one(strings.repeat(" ", inset), {}), made.spans})})
 		}
 	case .Code:
 		made := lay_diff_line(line.code, p, width)
