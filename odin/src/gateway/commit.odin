@@ -196,15 +196,16 @@ whose_is :: proc(r: vcs.Repository, traces: map[string]history.Trace, path, head
 	if !any {
 		return .Not_Yours
 	}
+	// Asked for once: a long session has many turns.
+	committed := vcs.forms_of(r, head)
 	wrote, alone := false, true
 	at := head
-	for turn, i in trace {
-		alone &&= turn[0] == at || !wrote && vcs.is_blob(r, head, turn[0])
+	for turn in trace {
+		alone &&= turn[0] == at || !wrote && slice.contains(committed[:], turn[0])
 		wrote, at = true, turn[1]
-		if vcs.is_blob(r, head, at) {
+		if slice.contains(committed[:], at) {
 			// It was committed then, or taken back. What comes after counts.
 			wrote, alone = false, true
-			at = trace[i][1]
 		}
 	}
 	if !wrote {

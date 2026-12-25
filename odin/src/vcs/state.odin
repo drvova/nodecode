@@ -132,19 +132,22 @@ file_id :: proc(r: Repository, path: string) -> string {
 	return UNREADABLE
 }
 
-// is_blob is whether a file that is this blob byte by byte is what the repository
-// has as `kept`, which may have been given other line ends on its way out.
-is_blob :: proc(r: Repository, kept, id: string) -> bool {
-	if kept == id || kept == "" || id == "" || id == UNREADABLE {
-		return kept == id
+// forms_of is every blob that a file may be, byte by byte, which the repository
+// has as `kept`: it may have been given other line ends on its way out. What the
+// repository does not have is only the blob that is none.
+forms_of :: proc(r: Repository, kept: string) -> (forms: [3]string) {
+	forms = kept
+	if kept == "" {
+		return
 	}
 	said := look(r, {"cat-file", "blob", kept})
 	if why_not(said) != "" {
-		return false
+		return
 	}
-	if blob_id(said.output) == id {
-		return true
+	forms[1] = blob_id(said.output)
+	if !strings.contains(said.output, "\r\n") {
+		whole, _ := strings.replace_all(said.output, "\n", "\r\n", context.temp_allocator)
+		forms[2] = blob_id(whole)
 	}
-	whole, _ := strings.replace_all(said.output, "\n", "\r\n", context.temp_allocator)
-	return !strings.contains(said.output, "\r\n") && blob_id(whole) == id
+	return
 }
