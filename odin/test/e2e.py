@@ -1664,6 +1664,186 @@ nc.print(nc.window_drop(seqs[0], seqs[1], keep = {seqs[0]}, note = "level one is
     checked(env, root, "context")
 
 
+class Mirror(Provider):
+    """The model that looks back: one call for each round, as given, and then its answer."""
+
+    asked = []
+    calls = []
+    answer = "it is said"
+    # How long it thinks before it answers, and what may let it go on sooner.
+    wait = 0
+    go = threading.Event()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Mirror.asked.append(body)
+        # What stands behind the reflection's prompt is its own.
+        at = max(i for i, m in enumerate(body["messages"]) if m["role"] == "user")
+        done = sum(m["role"] == "tool" for m in body["messages"][at:])
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if done < len(Mirror.calls):
+            name, arguments = Mirror.calls[done]
+            self.event(choices=[{"delta": {"tool_calls": [{"index": 0, "id": f"c{done}", "function": {"name": name, "arguments": json.dumps(arguments)}}]}}])
+            self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
+        else:
+            Mirror.go.wait(Mirror.wait)
+            self.event(choices=[{"delta": {"content": Mirror.answer}}])
+            self.event(choices=[{"delta": {}, "finish_reason": "stop"}])
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def experience(run, env, root):
+    """A fork looks back on a turn that ran a tool, keeps what it may, and its recap comes with the next prompt."""
+    shutil.copytree(os.path.join(HERE, "../cells/experience"), posixpath.join(root, ".nodecode/odin/cells/experience"))
+    mirror = Server(("127.0.0.1", 0), Mirror)
+    threading.Thread(target=mirror.serve_forever, daemon=True).start()
+    path = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text.replace('"providers": {', f'"providers": {{"mirror": {{"sdk": "openai-completions", "api_key": "k", "base_url": "http://127.0.0.1:{mirror.server_port}/v1"}},', 1))
+    settings(root, experience={"provider": "mirror", "model": "glass"})
+    said = run("cells", "experience", "on")
+    assert "experience is on" in said.stdout, said
+    kept = posixpath.join(root, ".nodecode/odin/data/experience/state.json")
+
+    def state(wanted, seconds=20):
+        """What the cell has stored, once `wanted` holds for it."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if os.path.exists(kept):
+                with open(kept) as f:
+                    text = f.read()
+                now = json.loads(text)
+                if wanted(now):
+                    return now
+            time.sleep(0.05)
+        raise AssertionError(f"not so: {text if os.path.exists(kept) else 'nothing is stored'}")
+
+    def prompt():
+        return Provider.asked[-1]["messages"][-1]["content"]
+
+    waits = lambda now: any(o["recap"] for o in now["origins"])
+    term = Terminal(env, root)
+    term.until("› ")
+    newest = lambda now: {o["newest"] for o in now["origins"]}
+
+    def turn(line, heard):
+        """A turn, until the cell has heard that it ended."""
+        before = newest(state(lambda now: True)) if os.path.exists(kept) else set()
+        term.say(line)
+        term.until("heard: " + heard)
+        term.until("› ")
+        state(lambda now: newest(now) - before)
+
+    # One that ran no tool is not looked back on; the next, which did, comes after it on the same thread.
+    turn("quiet", "quiet")
+    outside = posixpath.join(root, "outside")
+    Mirror.calls = [
+        ("eval", {"run": 'nc.print(nc.remember("tide-table", "High water is at six.", nc.text("why"), kind = "project", project = true))', "strings": {"why": "evidence: the table"}}),
+        ("eval", {"run": f'nc.write_file("{outside}", "x")'}),
+        ("eval", {"run": "nc.print(1)", "define": "mine :: proc() -> int { return 1 }"}),
+        ("nosuch", {}),
+    ]
+    Mirror.answer = "We read the table; the tide is at six.\nA second line."
+    turn(evaluate("nc.print(6 * 7)"), "42")
+    now = state(waits)
+    assert [o["recap"] for o in now["origins"]] == ["We read the table; the tide is at six."], now
+    assert all(body["model"] == "glass" for body in Mirror.asked) and len(Mirror.asked) == 5, Mirror.asked
+    first = Mirror.asked[0]["messages"]
+    assert "[experience] The turn above just ended." in json.dumps(first[-1]) and "6 * 7" in json.dumps(first[:-1]), first
+    results = [m["content"] for m in Mirror.asked[-1]["messages"] if m["role"] == "tool"][-4:]
+    assert "tide-table" in results[0] and "ERROR" not in results[0], results
+    assert "nc.write_file is something else" in results[1] and "define is something else" in results[2] and "nosuch is something else" in results[3], results
+    assert not os.path.exists(outside) and not os.path.exists(posixpath.join(root, ".nodecode/odin/layer/mine.odin"))
+    assert "High water is at six." in run(stdin=evaluate('nc.print(nc.help("tide-table"))')).stdout
+    # That one ran a tool too.
+    state(lambda now: len(now["origins"]) == 2 and all(o["recap"] for o in now["origins"]))
+
+    # The session is told once, and not in the operator's words.
+    turn("and now", "and now")
+    told = prompt()
+    assert '<harness kind="experience">\n[experience] recap of the turn above.' in told and "the tide is at six.\n</harness>" in told, told
+    assert "not the operator's words" in told and told.rsplit("\n", 1)[-1] == "and now" and "A second line" not in told, told
+    turn("and then", "and then")
+    assert "[experience]" not in prompt(), prompt()
+    # Neither quiet turns nor reflections were looked back on.
+    assert len(Mirror.asked) == 10 and len(state(lambda now: now["told"] == 1)["origins"]) == 2, Mirror.asked
+    term.say("/experience")
+    said = term.until("the last recap here: We read the table")
+    assert "recaps: 1 told" in said, said
+
+    # A recap that comes after the operator moved on is dropped.
+    Mirror.calls, Mirror.answer, Mirror.wait = [], "too late", 30
+    before = len(Mirror.asked)
+    turn(evaluate("nc.print(1)"), "1")
+    deadline = time.time() + 20
+    while len(Mirror.asked) == before:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    turn("moving on", "moving on")
+    Mirror.go.set()
+    state(lambda now: any(d["why"] == "the session went on" for d in now["dropped"]))
+    turn("still here", "still here")
+    assert "too late" not in prompt(), prompt()
+
+    # Off for this session, but by hand all the same. What is urgent is shown to the operator too.
+    term.say("/experience off")
+    term.until("experience: off for this session")
+    before = len(Mirror.asked)
+    turn(evaluate("nc.print(2)"), "2")
+    Mirror.wait, Mirror.answer = 0, "ATTENTION: the disk is full"
+    term.say("/experience reflect")
+    term.until("looks back on the last turn")
+    term.until("the disk is full")
+    assert len(Mirror.asked) == before + 1, Mirror.asked[before:]
+
+    # Turned off in the middle of one, it leaves none that runs on unheld. The recap that waits outlasts it.
+    Mirror.wait, Mirror.answer = 30, "never said"
+    Mirror.go.clear()
+    before = len(Mirror.asked)
+    term.say("/experience reflect")
+    term.until("looks back on the last turn")
+    deadline = time.time() + 20
+    while len(Mirror.asked) == before:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    child = next(o["child"] for o in state(lambda now: any(o["child_turn"] for o in now["origins"]))["origins"] if o["child"])
+    term.say("/cells experience off")
+    term.until("experience is off")
+    log = sqlite3.connect(posixpath.join(root, ".nodecode/odin/history.db"))
+    deadline = time.time() + 10
+    while not log.execute("select 1 from events where session = ? and kind = 'turn.cancelled'", (child,)).fetchone():
+        assert time.time() < deadline
+        time.sleep(0.05)
+    log.close()
+    Mirror.go.set()
+    term.say("/cells experience on")
+    term.until("experience is on")
+    state(lambda now: not any(o["child"] for o in now["origins"]) and any(d["why"] == "stopped" for d in now["dropped"]))
+    term.say("the last")
+    term.until("heard: the last")
+    assert "the disk is full" in prompt() and "never said" not in prompt(), prompt()
+    term.until("› ")
+
+    # So does one that nodecode ended under: the next stops it, and drops what it was to say.
+    Mirror.go.clear()
+    before = len(Mirror.asked)
+    term.say("/experience reflect")
+    term.until("looks back on the last turn")
+    deadline = time.time() + 20
+    while len(Mirror.asked) == before:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    os.kill(organism(root), signal.SIGTERM if WINDOWS else signal.SIGKILL)
+    Mirror.go.set()
+    # The shell that lost it starts the next.
+    state(lambda now: not any(o["child"] for o in now["origins"]) and any(d["why"] == "stopped" and d["count"] == 2 for d in now["dropped"]))
+    checked(env, root, "experience")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3238,7 +3418,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, context)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, context, experience)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
