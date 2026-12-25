@@ -71,7 +71,7 @@ bring_back :: proc(a: ^Apart, n: int, well: bool) -> string {
 	there, problem := vcs.repository(path)
 	after: string
 	if problem == "" {
-		after, problem = vcs.files_now(there)
+		after, problem = vcs.files_now(there, begun = a.start)
 	}
 	if problem == "" {
 		paths, problem = vcs.changed(r, a.start, after)

@@ -197,6 +197,71 @@ a_patch_comes_whole_or_not_at_all :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(strings.split_lines(does(t, w, "worktree", "list"))), 1)
 }
 
+// brought is what a fork's folder at `at` comes to in w, as gateway/apart.odin does it.
+@(private = "file")
+brought :: proc(t: ^testing.T, root, w: string, change: proc(at: string)) {
+	r, _ := repository(w)
+	start, problem := files_now(r)
+	testing.expect_value(t, problem, "")
+	at, patch := fmt.tprintf("%s/trees/one", root), fmt.tprintf("%s/one.patch", root)
+	testing.expect_value(t, put_worktree(r, at, "", start), "")
+	change(at)
+	there, _ := repository(at)
+	after: string
+	after, problem = files_now(there, begun = start)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, write_patch(r, start, after, patch), "")
+	testing.expect_value(t, apply_patch(r, patch), "")
+}
+
+@(test)
+a_patch_goes_to_its_own_files_whatever_a_person_has_set :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, w := place(t)
+	defer os.remove_all(root)
+	put(w, "deep.txt", "deep\n")
+	for setting in ([][2]string{{"diff.noprefix", "true"}, {"diff.mnemonicPrefix", "true"}, {"diff.context", "0"}, {"color.ui", "always"}}) {
+		does(t, w, "config", setting[0], setting[1])
+	}
+	brought(t, root, w, proc(at: string) {put(at, "sub/deep.txt", "deeper\n")})
+	testing.expect_value(t, got(w, "sub/deep.txt"), "deeper\n")
+	testing.expect_value(t, got(w, "deep.txt"), "deep\n")
+}
+
+@(test)
+what_a_fork_has_ignored_stays :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, w := place(t)
+	defer os.remove_all(root)
+	put(w, "notes.log", "mine\n")
+	put(w, ".env", "SECRET=1")
+	does(t, w, "add", "-f", ".env")
+	brought(t, root, w, proc(at: string) {
+		put(at, ".gitignore", ".env\nnode_modules/\n*.log\n")
+		put(at, "edited.txt", "two\n")
+	})
+	testing.expect_value(t, got(w, "edited.txt"), "two\n")
+	testing.expect_value(t, got(w, "notes.log"), "mine\n")
+	testing.expect_value(t, got(w, ".env"), "SECRET=1")
+}
+
+@(test)
+commits_on_no_branch_are_not_taken_away :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, w := place(t)
+	defer os.remove_all(root)
+	r, _ := repository(w)
+	at := fmt.tprintf("%s/trees/x", root)
+	testing.expect_value(t, put_worktree(r, at, "nodecode/x", r.commit), "")
+	does(t, at, "checkout", "-q", "--detach")
+	put(at, "kept.txt", "work\n")
+	does(t, at, "commit", "-q", "-a", "-m", "work")
+	r, _ = repository(w)
+	_, problem := take_away(r, r.worktrees[1])
+	testing.expect_value(t, problem, "1 commit in it is on no branch: git switch -c NAME there keeps it")
+	testing.expect_value(t, got(at, "kept.txt"), "work\n")
+}
+
 @(test)
 names_fit_both_systems :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

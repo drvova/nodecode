@@ -317,7 +317,7 @@ undoing them moves no file in either.
 
 `/worktree list` shows those made here for the repository, with what is not committed
 and how many commits are on no other branch. `/worktree remove NAME` refuses one with
-something uncommitted or an open session, and deletes the branch only when no commit
+something uncommitted, commits on no branch or an open session, and deletes the branch only when no commit
 goes with it. There is no force, and nothing goes by itself. Git runs in a person's
 repository with no hooks and otherwise with that person's settings (`src/vcs`).
 

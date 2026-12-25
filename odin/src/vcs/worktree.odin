@@ -3,7 +3,6 @@ package vcs
 import "../proc_run"
 import "../sys"
 import "core:fmt"
-import "core:math/rand"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -156,16 +155,17 @@ unfit_branch :: proc(r: Repository, branch: string) -> string {
 
 // files_now is a tree of the files at a repository's top as they are, but for
 // the ignored ones. It is made on a copy of the index, which knows what did not
-// change since.
-files_now :: proc(r: Repository, cancel: ^bool = nil) -> (tree, problem: string) {
+// change since. What `begun` has, a tree that the files began as, counts as
+// known, so that none of it seems gone because it is ignored.
+files_now :: proc(r: Repository, cancel: ^bool = nil, begun := "") -> (tree, problem: string) {
 	context.allocator = context.temp_allocator
-	folder, err := os.temp_directory(context.allocator)
+	// A folder is nobody else's, whoever makes one at the same moment.
+	folder, err := os.make_directory_temp("", "nodecode-index-*", context.allocator)
 	if err != nil {
-		return "", "there is no folder for temporary files"
+		return "", fmt.tprintf("a temporary folder cannot be made: %v", err)
 	}
-	index := fmt.tprintf("%s/nodecode-index-%x", sys.slashes(folder), rand.uint64())
-	defer os.remove(index)
-	defer os.remove(fmt.tprintf("%s.lock", index))
+	defer os.remove_all(folder)
+	index := fmt.tprintf("%s/index", sys.slashes(folder))
 	if own := fmt.tprintf("%s/index", r.git_dir); os.exists(own) {
 		if copied := os.copy_file(index, own); copied != nil {
 			return "", fmt.tprintf("the index cannot be read: %v", copied)
@@ -173,6 +173,11 @@ files_now :: proc(r: Repository, cancel: ^bool = nil) -> (tree, problem: string)
 		// By its age git tells which files may have changed right after it was written.
 		if info, told := os.stat(own, context.allocator); told == nil {
 			os.change_times(index, info.modification_time, info.modification_time)
+		}
+	}
+	if begun != "" {
+		if _, problem = asked(r.top, {index = index, cancel = cancel}, "read-tree", "--reset", begun); problem != "" {
+			return
 		}
 	}
 	if _, problem = asked(r.top, {index = index, cancel = cancel}, "add", "-A"); problem != "" {
@@ -298,6 +303,9 @@ take_away :: proc(r: Repository, w: Worktree) -> (kept: int, problem: string) {
 	if kept, problem = ahead(r, w); problem != "" {
 		return
 	}
+	if kept > 0 && w.branch == "" {
+		return kept, fmt.tprintf("%d commit%s in it %s on no branch: git switch -c NAME there keeps %s", kept, "" if kept == 1 else "s", "is" if kept == 1 else "are", "it" if kept == 1 else "them")
+	}
 	if _, problem = asked(r.worktrees[0].path, {}, "worktree", "remove", w.path); problem != "" {
 		return
 	}
@@ -307,9 +315,11 @@ take_away :: proc(r: Repository, w: Worktree) -> (kept: int, problem: string) {
 	return
 }
 
-// write_patch writes what leads from one tree to another, binary files too.
+// write_patch writes what leads from one tree to another, binary files too. It is
+// diff-tree, for settings of diff such as noprefix have the patch go to other
+// files.
 write_patch :: proc(r: Repository, from, to, path: string) -> (problem: string) {
-	_, problem = asked(r.top, {}, "diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", fmt.tprintf("--output=%s", path), from, to)
+	_, problem = asked(r.top, {}, "diff-tree", "-r", "-p", "-U3", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", fmt.tprintf("--output=%s", path), from, to)
 	return
 }
 

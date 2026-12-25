@@ -2557,11 +2557,12 @@ def forks_apart(run, env, root):
         f.write("SECRET=1")
     told("hello")
     index = text(".git/index")
-    # A new file, a deleted one and a binary one; the person's own is seen and stays.
+    # A new file, a deleted one and a binary one; the person's own is seen and stays,
+    # though a fork has it ignored.
     said = forked(
-        writes('nc.write_file("one.txt", nc.read_file("mine.txt")); nc.edit("a.go", "one", "1"); nc.print(os.exists(".env"), nc.sh("pwd"))'),
+        writes('nc.write_file("one.txt", nc.read_file("mine.txt")); nc.edit("a.go", "one", "1"); nc.edit(".gitignore", ".env", ".env\\nmine.txt"); nc.print(os.exists(".env"), nc.sh("pwd"))'),
         writes('os.remove(nc.sh("printf %s $PWD/b.go")); nc.sh("printf \'\\\\000\\\\377\' > bin"); nc.edit("a.go", "nine", "9")'))
-    assert "[its changes are in: 2 files]" in said and "[its changes are in: 3 files]" in said and "false " + trees in said, said
+    assert re.findall(r"its changes are in: (\d+)", said[said.index("heard: [fork 1 of 2"):]) == ["3", "3"] and "false " + trees in said, said
     assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (b"not committed", b"1\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n9\n", None, b"\0\xff", b"not committed"), said
     assert text(".git/index") == index and os.listdir(trees) == [] and git_in(app, "worktree", "list").count("\n") == 1
     told_of = [str(body["messages"][-1]["content"]) for body in Provider.asked if "Your one task:" in str(body["messages"][-1]["content"])]
