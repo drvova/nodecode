@@ -1175,6 +1175,8 @@ def aside(run, env, root):
     term.until("heard: ", 30)
     term.gone("esc stops")
     assert "where are we?" not in term.text() and BESIDE not in json.dumps(Provider.asked[-1]), term.text()
+    # Its notice is on its way still, and is not the next program's.
+    term.until(lambda _: open(notices, encoding="utf-8").read().split("Shall it rain?")[1].count("Ready for input") == 2)
 
     # An editor that fails leaves the draft, and without the section nothing pops up.
     term.keys("\x04")
