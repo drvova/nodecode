@@ -7,6 +7,7 @@ package prs
 import own "declared:prs"
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
@@ -135,10 +136,28 @@ prs_show :: proc(call: own.Prs_Show) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	repo, n, _, problem := meant(call.repo.? or_else "", call.number.? or_else 0)
 	said: string
-	if problem == nil {
+	what := JUDGED
+	switch file := call.file.? or_else ""; {
+	case problem != nil:
+	case file != "":
+		said, problem = one_file(repo, n, file)
+	case begun_by(nc.session()) == "prs":
 		said, problem = show(repo, n, TOOL_DIFF)
+	case:
+		if slice.contains(own.settings().repos, repo) {
+			// Its rank and what overlaps it are known there.
+			said, problem = show(repo, n, TOOL_DIFF)
+			if problem == nil {
+				break
+			}
+		}
+		what = OTHERS
+		text, is_pull, wrong := about(repo, n, {body = 4_000, comments = 6_000, diff = 18_000})
+		if problem == nil || wrong == nil && !is_pull {
+			said, problem = text, wrong
+		}
 	}
-	return told(fenced(said), problem)
+	return told(fenced(clean(said), what), problem)
 }
 
 prs_rank :: proc(call: own.Prs_Rank) -> cell.Answer {
@@ -196,9 +215,13 @@ meant :: proc(given: string, number: int) -> (repo: string, n: int, head: string
 	return
 }
 
-// named is a repository as it was given, or the one that is watched.
+// named is a repository as it was given, or that of the session's folder, or the
+// one that is watched.
 named :: proc(given: string) -> (repo: string, problem: Problem) {
 	if repo = given; repo == "" {
+		repo = folder_repo(cell.session().folder)
+	}
+	if repo == "" {
 		repo = only_repo() or_return
 	}
 	if !is_repo(repo) {
@@ -251,9 +274,16 @@ command_prs :: proc(args: string) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	words := strings.fields(args)
 	verb := words[0] if len(words) > 0 else ""
+	if _, _, is_number := target(verb); is_number && len(words) == 1 {
+		return told_of(verb)
+	}
 	switch verb {
 	case "":
 		return state()
+	case "take":
+		return taken(words[1:])
+	case "answer":
+		return answering(words[1] if len(words) > 1 else "")
 	case "poll":
 		if len(own.settings().repos) == 0 {
 			return UNWATCHED
@@ -277,7 +307,7 @@ command_prs :: proc(args: string) -> cell.Answer {
 		}
 		return fmt.tprintf("%s is being rebased and checked; a notice says when, and /prs prep how it went", key_of(repo, n))
 	}
-	return "/prs shows what the watch saw last\n/prs poll asks GitHub now\n/prs prep N [owner/name] rebases one in a scratch clone and runs the checks there\n/prs prep shows how that went"
+	return "/prs N shows issue or pull request N of this folder's repository, OWNER/REPO#N that of another\n/prs take N [words] gives it to the model to work on\n/prs answer [N] gives it the open review comments on your own pull request\n/prs shows what the watch saw last\n/prs poll asks GitHub now\n/prs prep N [owner/name] rebases one in a scratch clone and runs the checks there\n/prs prep shows how that went"
 }
 
 UNWATCHED :: "no repository is watched: name one in cells.prs.repos of config.jsonc"

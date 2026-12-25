@@ -18,19 +18,24 @@ Answer :: struct {
 	value:      wire.Value,
 	status:     int,
 	etag, next: string,
+	// When a spent limit is over.
+	limited_until: string,
 }
 
 // api makes one call. An answer that is neither 2xx nor 304 is a problem, in
-// GitHub's own words.
+// GitHub's own words. Without a token only what is public can be read.
 api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem: Problem) {
 	s := own.settings()
 	token := s.token.? or_else ""
-	if token == "" {
-		return {}, "there is no GitHub token: name its file with cells.prs.token_file in config.jsonc, or its variable with token_env"
+	if method != "GET" {
+		token_there() or_return
 	}
 	base := strings.trim_right(s.api, "/")
 	headers := make([dynamic]nc.Header)
-	append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)}, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
+	if token != "" {
+		append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)})
+	}
+	append(&headers, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
 	if etag != "" {
 		append(&headers, nc.Header{"if-none-match", etag})
 	}
@@ -39,13 +44,13 @@ api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem
 	}
 	r: nc.Response
 	for _ in 0 ..< 2 {
-		r = nc.http(path if strings.has_prefix(path, base) else fmt.tprintf("%s%s", base, path), method, headers[:], body, 30)
+		r = nc.http(fmt.tprintf("%s%s", base, path) if strings.has_prefix(path, "/") else path, method, headers[:], body, 30)
 		// A read that failed there may work a moment later. A write is never sent twice.
 		if method != "GET" || r.status < 500 {
 			break
 		}
 	}
-	a = {status = r.status, etag = nc.header(r, "etag"), next = next_page(nc.header(r, "link"), base)}
+	a = {status = r.status, etag = nc.header(r, "etag"), next = next_page(nc.header(r, "link"), base), limited_until = limited_until(r)}
 	switch {
 	case r.status == 0:
 		return a, hidden(fmt.tprintf("GitHub did not answer %s %s: %s", method, path, r.failure))
@@ -61,6 +66,19 @@ api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem
 		}
 	}
 	return
+}
+
+token_there :: proc() -> (problem: Problem) {
+	if (own.settings().token.? or_else "") == "" {
+		return "there is no GitHub token: name its file with cells.prs.token_file in config.jsonc, or its variable with token_env"
+	}
+	return nil
+}
+
+// graphql is where the same API answers queries.
+graphql :: proc() -> string {
+	base := strings.trim_right(own.settings().api, "/")
+	return fmt.tprintf("%s/graphql", strings.trim_suffix(base, "/v3"))
 }
 
 // all_of reads every page of a list. The answer is the first page's.
@@ -325,6 +343,7 @@ login :: proc() -> (name: string, problem: Problem) {
 			return strings.clone(mine), nil
 		}
 	}
+	token_there() or_return
 	a := api("GET", "/user") or_return
 	if name = wire.str(a.value, "login"); name == "" {
 		return "", "GitHub does not say whose the token is"

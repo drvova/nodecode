@@ -160,6 +160,16 @@ or merges.
 on. `/prs` lists what it saw, `/prs poll` asks GitHub now, and `/prs prep N` rebases one
 in a scratch clone and runs your checks there, which needs `git` and runs its code.
 
+It also helps with one issue or pull request at a time, in the repository that the
+session's folder is a clone of. Nothing has to be watched for that, and what is public
+needs no token. `OWNER/REPO#N` names one elsewhere.
+
+- `/prs N` shows it: its text, and for a pull request the checks and what reviewers said.
+- `/prs take N [words]` gives that to the model to work on.
+- `/prs answer [N]` gives it the open review comments on your own pull request, without
+  N that of the branch that is checked out. It changes what is right and drafts an
+  answer to the rest. It posts nothing.
+
 ## qa
 
 **qa** can send nodecode's makers one page of anonymous counts a week: requests and

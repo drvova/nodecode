@@ -487,7 +487,7 @@ It was run against stand-ins only. On Windows it compiles and was not run here.
 that is not a draft gets one turn in a session of its own, which posts one review with a
 rank, p0 to p3, and sets the label `review:pN`. The model has one tool, `prs`, whose
 `action` is `queue`, `show`, `rank` or `prep`. The operator has `/prs`, `/prs poll` and
-`/prs prep N`.
+`/prs prep N`, and `/prs N`, `take` and `answer` for one at a time.
 
 **It speaks to GitHub's REST API itself**, as the Lisp cell does, with a token that the
 config names by a file or a variable. `gh` is not run. `git` is, by `prep` alone. With
@@ -518,8 +518,18 @@ its own, one at a time, since checks may outlast a command and a tool. The progr
 in a process group, on Windows a job object, that ends whole with its time or the cell.
 They do not find the token in their environment.
 
+**One at a time** (`here.odin`, `read.odin`) is for the session's own folder. Its
+remote `origin` names the repository, if it is on the host that `api` speaks for, and it
+goes before one that is watched wherever none is given. `/prs N` and `show` read an issue
+or a pull request there without a token, and at most 100 comments, the newest first.
+What the model gets is without control characters, behind the same fence, and says what
+was left out. `show` with `file` has one file's diff. `/prs answer` asks the GraphQL API,
+as REST does not say which threads are resolved, and leaves out a thread that ends with
+one's own word. All requests of a command are to be done within its 30 seconds.
+
 ### Differences
 
+- **`/prs N`, `take`, `answer` and `show` with `file`** are not in the Lisp.
 - **Nothing merges.** Lisp has `(prs:merge N)` for the operator, and `merge_method`.
 - **A pull request's session reads and ranks its own pull request only**, at the head it
   was shown, and once. In Lisp it may name any that the token reaches.
