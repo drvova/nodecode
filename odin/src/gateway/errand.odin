@@ -32,7 +32,7 @@ ERRAND_WORD :: "This session is an errand: it does one task beside the session i
 @(private)
 ERRAND_FOLDER :: "It works in the same folder: /undo here does not take back what it changes, nor there what is changed here, but for what changed while a turn ran in both"
 
-// errand answers /errand: a task begins one, nothing lists them, stop N ends one.
+// errand answers /errand: a task begins one, nothing or list lists them, stop N ends one.
 @(private)
 errand :: proc(live: ^Live, args: string, images: []engine.Image) -> Answer {
 	listed, problem := history.errands(live.past)
@@ -45,7 +45,7 @@ errand :: proc(live: ^Live, args: string, images: []engine.Image) -> Answer {
 		number, is_number = strconv.parse_int(words[1], 10)
 	}
 	switch {
-	case args == "" && len(images) == 0:
+	case (args == "" || args == "list") && len(images) == 0:
 		return answered(errands_text(live.g, listed))
 	case args == "stop":
 		return answered("/errand stop takes the number that /errand lists")

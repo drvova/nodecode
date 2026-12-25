@@ -2616,7 +2616,8 @@ def errand(run, env, root):
     row, = rows_until(lambda rows: rows)
     child = row["opens"]
     assert row["text"] == "errand · fix the typo" and row["session_id"] == parent and "seconds" in row and not child.startswith("s-fork-"), row
-    assert re.fullmatch(r"1 · fix the typo · working · \d+s", say("/errand")), asked
+    for line in ("/errand", "/errand list"):
+        assert re.fullmatch(r"1 · fix the typo · working · \d+s", say(line)), asked
     assert say("/errand no", child) == "an errand cannot start another"
     os.remove(stay)
     over = over_with("fix the typo")

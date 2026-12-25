@@ -130,6 +130,12 @@ function fact({ turn_id: turn, event: { type, payload } }) {
     case "turn.files_changed":
       put(beside(payload.steps));
       break;
+    case "session.errand_ended": {
+      const end = [`Errand ${payload.outcome} · ${payload.task}`, payload.reason].filter(Boolean).join(" · ");
+      if (payload.answer) put(el("details", { class: "call", open: "" }, el("summary", {}, end), ...markdown(payload.answer)));
+      else note(end, payload.outcome === "failed");
+      break;
+    }
     case "turn.completed":
     case "turn.failed":
     case "turn.cancelled":
