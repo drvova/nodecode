@@ -185,3 +185,41 @@ test_a_refusal_is_told_in_words :: proc(t: ^testing.T) {
 	testing.expect_value(t, limited_until(spent), "14:05 UTC")
 	testing.expect(t, strings.contains(meaning({status = 403, limited_until = "14:05 UTC"}, "x"), "until 14:05 UTC"))
 }
+
+@(test)
+test_when_checks_are_done_with :: proc(t: ^testing.T) {
+	now := time.tick_now()
+	ago :: proc(now: time.Tick, length: time.Duration) -> time.Tick {return time.tick_add(now, -length)}
+	good, bad, runs, gone := Check{done = true}, Check{done = true, failed = true}, Check{}, Check{done = true, lost = true}
+	young := Green{since = ago(now, 30 * time.Second)}
+	old := Green{since = ago(now, 3 * time.Minute)}
+	testing.expect_value(t, standing(young, nil, now), Verdict.Wait)
+	testing.expect_value(t, standing(old, nil, now), Verdict.None)
+	testing.expect_value(t, standing(young, {good}, now), Verdict.Passed)
+	testing.expect_value(t, standing(old, {good, runs}, now), Verdict.Wait)
+	testing.expect_value(t, standing(young, {good, bad, gone}, now), Verdict.Failed)
+	testing.expect_value(t, standing(young, {good, gone}, now), Verdict.Lost)
+	// Right after a push some have not begun, and those there are do not speak for them.
+	young.expected, old.expected = 2, 2
+	testing.expect_value(t, standing(young, {good}, now), Verdict.Wait)
+	testing.expect_value(t, standing(old, {good}, now), Verdict.Passed)
+	// One that failed waits for the rest, though not for ever.
+	old = {since = ago(now, 10 * time.Minute), has_failed = true, failed_at = ago(now, 4 * time.Minute)}
+	testing.expect_value(t, standing(old, {bad, runs}, now), Verdict.Wait)
+	old.failed_at = ago(now, 5 * time.Minute)
+	testing.expect_value(t, standing(old, {bad, runs}, now), Verdict.Failed)
+	testing.expect_value(t, standing({since = ago(now, time.Hour)}, {good, runs}, now), Verdict.Too_Long)
+}
+
+@(test)
+test_a_log_ends_at_its_last_error :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	testing.expect_value(t, end_of_log("2026-12-25T14:02:11.1234567Z a\r\n\r\n2026-12-25T14:02:11.1234567Z \x1b[1;31mb\x1b[0m  \n##[error]no\nPost job cleanup."), "a\nb\n##[error]no")
+	testing.expect_value(t, end_of_log("a plain line of words, and no stamp\nend\x1b["), "a plain line of words, and no stamp\nend")
+	b := strings.builder_make()
+	for i in 0 ..< 100 {
+		fmt.sbprintf(&b, "line %d\n\n", i)
+	}
+	last := strings.split_lines(end_of_log(strings.to_string(b)))
+	testing.expect(t, len(last) == LOG_LINES && last[0] == "line 40" && last[59] == "line 99")
+}

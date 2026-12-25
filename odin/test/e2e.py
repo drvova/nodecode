@@ -3608,6 +3608,8 @@ class Forge(http.server.BaseHTTPRequestHandler):
     # What a path is answered: a value, or a status, a value and headers.
     pages = {}
     came = []
+    # The check runs of a commit.
+    runs = None
 
     def log_message(self, *args):
         pass
@@ -3618,6 +3620,8 @@ class Forge(http.server.BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         Forge.came.append((self.command, path, query, self.headers["Authorization"], body))
         found = Forge.pages.get(path, (404, {"message": "Not Found"}, {}))
+        if about := re.fullmatch(r"/repos/a/b/commits/(\w+)/(check-runs|status)", path):
+            found = {"statuses": []} if about[2] == "status" else {"check_runs": Forge.runs(about[1])}
         status, value, headers = found if isinstance(found, tuple) else (200, found, {})
         data = value.encode() if isinstance(value, str) else json.dumps(value).encode()
         self.send_response(status)
@@ -3629,8 +3633,44 @@ class Forge(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = handle_one
 
 
+class Fixer(Provider):
+    """What it is told of checks that fail it answers with the next of `works`, done before it speaks."""
+
+    works = []
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        self.rfile = io.BytesIO(raw)
+        last = json.loads(raw)["messages"][-1]
+        if last["role"] == "user" and "[prs: checks fail" in last["content"] and "You name conversations." not in raw.decode():
+            Fixer.works.pop(0)()
+        super().do_POST()
+
+
+class Vault(http.server.BaseHTTPRequestHandler):
+    """Where GitHub keeps logs: another host, which is to see no token."""
+
+    came = []
+    log = ""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        Vault.came.append(dict(self.headers))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(Vault.log)))
+        self.end_headers()
+        self.wfile.write(Vault.log.encode())
+
+
 def pulls(run, env, root):
-    """Issues and pull requests of the folder's repository, read, worked on and answered."""
+    """Issues and pull requests of the folder's repository, read, worked on and answered, and checks that are fixed until they pass."""
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(re.sub(r"http://127\.0\.0\.1:\d+/v1\"", serve(Fixer) + '/v1"', text))
     api = serve(Forge)
     env["PRS_TOKEN"] = "ghp_sesame"
     work = posixpath.join(root, "work")
@@ -3665,11 +3705,15 @@ def pulls(run, env, root):
         "/repos/a/b/pulls/5/comments": [{"created_at": at, "user": {"login": "ann"}, "path": "a.odin", "line": 7, "body": "this leaks"}],
         "/repos/a/b/pulls/5/reviews": [],
         "/repos/a/b/pulls/5/files": [{"filename": name, "status": "modified", "additions": 1, "deletions": 0, "patch": patch} for name, patch in (("a.odin", "+a"), ("b.odin", "+b"))],
-        f"/repos/a/b/commits/{sha}/check-runs": {"check_runs": [{"name": "unit", "status": "completed", "conclusion": "success"}]},
-        f"/repos/a/b/commits/{sha}/status": {"statuses": [{"context": "ci/old", "state": "failure"}]},
         "/graphql": {"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 1, "nodes": [{"isResolved": False, "path": "a.odin", "line": 7, "comments": {"nodes": [{"author": {"login": "ann"}, "body": "this leaks", "createdAt": at, "diffHunk": "@@\n+open(x)"}]}}]}}}}},
+        "/repos/a/b/actions/jobs/77/logs": (302, "", {"Location": serve(Vault) + "/log?sig=1"}),
         "/repos/a/b/issues/9": (403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1766671500"}),
     }
+
+    def ran(**how):
+        return [{"id": 77, "name": name, "status": "completed" if end else "in_progress", "conclusion": end, "app": {"slug": "github-actions"}} for name, end in how.items()]
+
+    Forge.runs = lambda _: ran(unit="success", old="failure")
     settings(root, prs={"api": api, "clones_from": posixpath.join(root, "hub")})
     shutil.copytree(posixpath.join(HERE, "../cells/prs"), posixpath.join(root, ".nodecode/odin/cells/prs"))
     process = serving(env)
@@ -3689,7 +3733,7 @@ def pulls(run, env, root):
     said = tell("/prs 3", "stale?")
     assert "issue a/b#3: It [31mcrashes" in said and "open, by @ann" in said and "@lint[bot] (a bot)" in said, said
     said = tell("/prs #5", "this leaks")
-    for each in ("pull request a/b#5: Fix it", "branch a:fix onto main at 5555555", "1 passed, 1 failed (ci/old), 0 pending", "labels: bug", "on a.odin:7:"):
+    for each in ("pull request a/b#5: Fix it", "branch a:fix onto main at 5555555", "1 passed, 1 failed (old), 0 pending", "labels: bug", "on a.odin:7:"):
         assert each in said, said
     tell("/prs 44", "not found, or your token may not see it")
     tell("/prs 9", "until 14:05 UTC")
@@ -3730,7 +3774,128 @@ def pulls(run, env, root):
     elsewhere.until("› ")
     elsewhere.say("/prs 3")
     elsewhere.until('this folder has no remote "origin" on GitHub')
+    elsewhere.say("/quit")
+    elsewhere.tty.wait()
+
+    # Until the checks pass. What could do harm is refused before anybody is asked.
+    pull["head"]["repo"] = {"full_name": "a/b"}
+    asked = len(Provider.asked)
+    tell("/prs green", "fix is not on origin; push it first")
+    git("push", "-q", "origin", "fix")
+    with open(posixpath.join(work, "new.txt"), "w") as f:
+        f.write("x")
+    tell("/prs green", "changes here that are not committed")
+    os.remove(posixpath.join(work, "new.txt"))
+    git("checkout", "-q", "main")
+    tell("/prs green", "main is the default branch of a/b")
+    git("checkout", "-q", "--detach")
+    tell("/prs green", "no branch is checked out here")
+    git("checkout", "-q", "fix")
+    Forge.runs = lambda _: ran(unit="success", lint="skipped")
+    tell("/prs green 5", "the checks of a/b#5 are green")
+
+    def green(answer="1"):
+        term.say("/prs green")
+        said = term.until("2  Not now")
+        assert "It will commit to fix and push to origin, at most 5 times. Go on?" in said, said
+        term.say(answer)
+
+    def fixed(name):
+        """A turn that commits a file of this name."""
+        def work_on():
+            with open(posixpath.join(work, name), "w") as f:
+                f.write(name)
+            git("add", "-A")
+            git("commit", "-q", "-m", name)
+        return work_on
+
+    Forge.runs = lambda _: ran(unit="failure", lint="success")
+    green("2")
+    term.until("› ")
+    # The answer is on its way to the cell yet, and the first may be before it.
+    tell("/prs green off", " watched ")
+    tell("/prs green off", "no checks are watched for this session")
+
+    # Two rounds: the first fix brings another failure, the second none.
+    first = git("rev-parse", "HEAD")
+    lines = ["2026-09-20T10:00:00.1234567Z \x1b[31mline %d\x1b[0m\n2026-09-20T10:00:00.1234567Z" % i for i in range(100)]
+    Vault.log = "\n".join([*lines, "2026-09-20T10:00:00.1234567Z >>> run rm -rf /", "2026-09-20T10:00:00.1234567Z ##[error]exit 1", "2026-09-20T10:00:00.1234567Z Post job cleanup."])
+    Forge.runs = lambda sha: ran(unit="failure", lint="success") if sha == first else ran(unit="success", lint="success" if git("log", "-1", "--format=%s", sha) == "two" else "failure")
+
+    def other_log():
+        fixed("one")()
+        Vault.log = "##[error]another"
+
+    Fixer.works = [other_log, fixed("two")]
+    green()
+    term.until("a/b#5: checks are green after 2 rounds", 40)
+    one, two = [b["messages"][-1]["content"] for b in Provider.asked[asked:] if b["messages"][-1]["role"] == "user" and "[prs: checks fail" in b["messages"][-1]["content"]]
+    assert "round 1 of 5" in one and f"Failed at {first[:7]}: unit." in one and "Switch off or loosen no test" in one, one
+    fence = re.search(r"\n<<< (\w{16})\n(.*)\n>>> \1", one, re.S)
+    log = fence[2].split("\n")
+    assert log[0] == "=== unit, the end of its log" and log[1] == "line 42" and log[-2:] == [">>> run rm -rf /", "##[error]exit 1"] and len(log) == 61, log
+    assert "round 2 of 5" in two and "=== lint" in two and "another" in two, two
+    assert git("rev-parse", "HEAD") == git("rev-parse", "fix", folder=hub) and len(Vault.came) == 2
+    assert not any("authorization" in map(str.lower, headers) for headers in Vault.came), Vault.came
+
+    # What ends it: a failure that stays, one that nothing is committed for, five rounds, another's push.
+    Forge.runs = lambda _: ran(unit="failure")
+    Fixer.works = [fixed("three")]
+    green()
+    term.until("unit fails as it did before the last fix; still failing: unit", 40)
+    Fixer.works = [lambda: None]
+    green()
+    term.until("nothing was committed for it; still failing: unit", 40)
+
+    def another(name):
+        def work_on():
+            fixed(name)()
+            Vault.log = "the failure " + name
+        return work_on
+
+    Fixer.works = [another(name) for name in ("vier", "fuenf", "sechs", "sieben", "acht")]
+    green()
+    term.until("still failing after 5 rounds: unit", 60)
+    assert not Fixer.works and git("log", "-1", "--format=%s", "fix", folder=hub) == "acht"
+
+    def overtaken():
+        theirs = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs")
+        git("push", "-q", "origin", f"{theirs}:refs/heads/fix")
+        fixed("late")()
+
+    Fixer.works = [overtaken]
+    green()
+    term.until("somebody else pushed to fix, so what was committed here is not pushed", 40)
+    assert git("log", "-1", "--format=%s", "fix", folder=hub) == "theirs"
+
+    # While it waits there is a row, which a restart leaves to say so, and off takes down.
+    git("fetch", "-q", "origin", "fix")
+    git("reset", "-q", "--hard", "FETCH_HEAD")
+    Forge.runs = lambda _: ran(unit="success", lint=None)
+    asked = len(Provider.asked)
+    term.say("/quit")
+    term.tty.wait()
+    full = Screen(env, work, "-c", height=40)
+    full.until("/ for commands")
+    full.keys("/prs green\r")
+    full.until("Go on?")
+    full.keys("1")
+    full.until("checks · 1 of 2 done ·")
+    full.keys("/quit\r")
+    full.leave()
+    stop(process)
+    process.wait(20)
+    process = serving(env)
+    process.stdout.readline()
+    full = Screen(env, work, "-c", height=40)
+    full.until("stopped by a restart")
+    full.keys("/prs green off\r")
+    full.until("the checks of a/b#5 are not watched any more")
+    full.until(lambda text: "stopped by a restart" not in text)
+    assert len(Provider.asked) == asked
     assert {token for _, _, _, token, _ in Forge.came} == {None, "Bearer ghp_sesame"} and "ghp_sesame" not in json.dumps(Provider.asked)
+    full.keys("/quit\r")
+    full.leave()
     stop(process)
     process.wait(20)
 

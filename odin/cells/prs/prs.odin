@@ -29,6 +29,7 @@ watching: bool
 
 on_start :: proc() {
 	context.allocator = context.temp_allocator
+	load_greens()
 	problem := load_admissions()
 	if watching = problem == nil; !watching {
 		nc.notice(fmt.tprintf("nothing is watched: %s", problem), .Error, key = "watch")
@@ -61,7 +62,7 @@ on_stop :: proc() {
 		sync.atomic_store(&halted, true)
 	}, context, self_cleanup = true)
 	for _ in 0 ..< 80 {
-		if sync.atomic_load(&halted) && !sync.atomic_load(&preparing) {
+		if sync.atomic_load(&halted) && !sync.atomic_load(&preparing) && sync.atomic_load(&questions) == 0 {
 			return
 		}
 		time.sleep(50 * time.Millisecond)
@@ -116,6 +117,7 @@ on_turn :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
 	if turn.cell == "prs" {
 		settle(turn.session)
+		own.again(.green)
 	}
 }
 
@@ -282,6 +284,8 @@ command_prs :: proc(args: string) -> cell.Answer {
 		return state()
 	case "take":
 		return taken(words[1:])
+	case "green":
+		return greening(words[1:])
 	case "answer":
 		return answering(words[1] if len(words) > 1 else "")
 	case "poll":
@@ -307,7 +311,7 @@ command_prs :: proc(args: string) -> cell.Answer {
 		}
 		return fmt.tprintf("%s is being rebased and checked; a notice says when, and /prs prep how it went", key_of(repo, n))
 	}
-	return "/prs N shows issue or pull request N of this folder's repository, OWNER/REPO#N that of another\n/prs take N [words] gives it to the model to work on\n/prs answer [N] gives it the open review comments on your own pull request\n/prs shows what the watch saw last\n/prs poll asks GitHub now\n/prs prep N [owner/name] rebases one in a scratch clone and runs the checks there\n/prs prep shows how that went"
+	return "/prs N shows issue or pull request N of this folder's repository, OWNER/REPO#N that of another\n/prs take N [words] gives it to the model to work on\n/prs answer [N] gives it the open review comments on your own pull request\n/prs green [N] has it fix what the checks say until they pass, and pushes; /prs green off ends that\n/prs shows what the watch saw last\n/prs poll asks GitHub now\n/prs prep N [owner/name] rebases one in a scratch clone and runs the checks there\n/prs prep shows how that went"
 }
 
 UNWATCHED :: "no repository is watched: name one in cells.prs.repos of config.jsonc"

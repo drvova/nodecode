@@ -26,16 +26,12 @@ Answer :: struct {
 // GitHub's own words. Without a token only what is public can be read.
 api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem: Problem) {
 	s := own.settings()
-	token := s.token.? or_else ""
 	if method != "GET" {
 		token_there() or_return
 	}
 	base := strings.trim_right(s.api, "/")
 	headers := make([dynamic]nc.Header)
-	if token != "" {
-		append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)})
-	}
-	append(&headers, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
+	append(&headers, ..headers_now())
 	if etag != "" {
 		append(&headers, nc.Header{"if-none-match", etag})
 	}
@@ -66,6 +62,15 @@ api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem
 		}
 	}
 	return
+}
+
+headers_now :: proc() -> []nc.Header {
+	headers := make([dynamic]nc.Header)
+	if token := own.settings().token.? or_else ""; token != "" {
+		append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)})
+	}
+	append(&headers, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
+	return headers[:]
 }
 
 token_there :: proc() -> (problem: Problem) {

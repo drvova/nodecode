@@ -176,11 +176,26 @@ Job :: struct {
 }
 
 git :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
+	return git_in(environment(for_git = true), dir, ..words)
+}
+
+// as_person runs git as somebody would in a shell there, with their own ways to
+// sign in. It never asks.
+as_person :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
+	all, _ := os.environ(context.allocator)
+	left := make([dynamic]string)
+	append(&left, ..all)
+	append(&left, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	return git_in(left[:], dir, ..words)
+}
+
+@(private = "file")
+git_in :: proc(environment: []string, dir: string, words: ..string) -> (output: string, problem: Problem) {
 	path, found := program_path("git")
 	if !found {
 		return "", "git is not on the PATH; install it"
 	}
-	job := Job{directory = dir, limit = GIT_LIMIT, environment = environment(for_git = true)}
+	job := Job{directory = dir, limit = GIT_LIMIT, environment = environment}
 	argv := make([dynamic]string)
 	append(&argv, path)
 	append(&argv, ..words)

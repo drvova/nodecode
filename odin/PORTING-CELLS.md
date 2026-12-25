@@ -487,10 +487,10 @@ It was run against stand-ins only. On Windows it compiles and was not run here.
 that is not a draft gets one turn in a session of its own, which posts one review with a
 rank, p0 to p3, and sets the label `review:pN`. The model has one tool, `prs`, whose
 `action` is `queue`, `show`, `rank` or `prep`. The operator has `/prs`, `/prs poll` and
-`/prs prep N`, and `/prs N`, `take` and `answer` for one at a time.
+`/prs prep N`, and `/prs N`, `take`, `answer` and `green` for one at a time.
 
 **It speaks to GitHub's REST API itself**, as the Lisp cell does, with a token that the
-config names by a file or a variable. `gh` is not run. `git` is, by `prep` alone. With
+config names by a file or a variable. `gh` is not run. `git` is, by `prep` and `green`. With
 no repository in `repos`, the default, and no token, nothing is asked and nothing is
 posted. Naming a repository there is what allows reviews: there is no second question.
 
@@ -527,9 +527,20 @@ was left out. `show` with `file` has one file's diff. `/prs answer` asks the Gra
 as REST does not say which threads are resolved, and leaves out a thread that ends with
 one's own word. All requests of a command are to be done within its 30 seconds.
 
+**`/prs green`** (`green.odin`) waits on the cell's own thread: it asks GitHub every 30
+seconds, after ten minutes every minute, and no model works meanwhile. Checks may take 2
+minutes to begin and an hour to end; once one failed, the rest is waited for 5 minutes.
+Then the session gets one prompt with the last 60 lines of at most three jobs' logs,
+behind the fence. GitHub redirects to another host for them, to which `nc.http` does not
+take the token. When the turn is over the cell pushes what it committed, `HEAD` to the
+same branch and never by force, with the person's own sign-in. Before that, and at each
+look, the branch on `origin` must be where it was left. Checks that were cancelled or
+never had a runner are named, not worked on. `green.json` keeps which sessions had one:
+after a restart it does not go on by itself, and a row says so.
+
 ### Differences
 
-- **`/prs N`, `take`, `answer` and `show` with `file`** are not in the Lisp.
+- **`/prs N`, `take`, `answer`, `green` and `show` with `file`** are not in the Lisp.
 - **Nothing merges.** Lisp has `(prs:merge N)` for the operator, and `merge_method`.
 - **A pull request's session reads and ranks its own pull request only**, at the head it
   was shown, and once. In Lisp it may name any that the token reaches.

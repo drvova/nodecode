@@ -151,8 +151,8 @@ is written now, and `/mcp deny NAME` silences it. It serves the sessions in that
 ready pull request gets one turn, which posts one review, a comment and never an
 approval, and labels it `review:p0` (merge now) to `review:p3`. It posts as you, without
 asking, for the repositories that you name. It may close one as a duplicate, as done
-already, or as not reproducible, with a citation that it checks first. It never pushes
-or merges.
+already, or as not reproducible, with a citation that it checks first. This watch never
+pushes, and nothing merges.
 
     "cells": {"prs": {"repos": ["owner/name"], "token_file": "~/.keys/github", "checks": ["make test"]}}
 
@@ -169,6 +169,11 @@ needs no token. `OWNER/REPO#N` names one elsewhere.
 - `/prs answer [N]` gives it the open review comments on your own pull request, without
   N that of the branch that is checked out. It changes what is right and drafts an
   answer to the rest. It posts nothing.
+- `/prs green [N]` works on your own pull request until its checks pass. When some fail,
+  the model gets the ends of their logs, fixes the cause and commits, and the cell pushes
+  to `origin`, at most 5 times. It asks before it begins, never pushes by force or to the
+  default branch, and stops when somebody else pushes or the same failure comes back.
+  Waiting costs no model. `/prs green off` ends it.
 
 ## qa
 
