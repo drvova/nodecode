@@ -44,6 +44,7 @@ BUNDLED := [?]Bundled {
 	{name = "discord", files = #load_directory("../../cells/discord"), channel = true},
 	{name = "experience", files = #load_directory("../../cells/experience")},
 	{name = "guard", files = #load_directory("../../cells/guard")},
+	{name = "mcp", files = #load_directory("../../cells/mcp")},
 	{name = "prs", files = #load_directory("../../cells/prs")},
 	{name = "qa", files = #load_directory("../../cells/qa")},
 	{name = "slack", files = #load_directory("../../cells/slack"), channel = true},

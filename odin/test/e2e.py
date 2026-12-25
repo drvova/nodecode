@@ -13,6 +13,7 @@ import os
 import posixpath
 import queue
 import re
+import secrets
 import select
 import shutil
 import signal
@@ -26,6 +27,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 WINDOWS = os.name == "nt"
 if WINDOWS:
@@ -3391,6 +3395,430 @@ def team(run, env, root):
     checked(env, root, "team")
 
 
+MCP_PROGRAM = r"""
+import json, os, signal, subprocess, sys, threading, time
+if "STUBBORN" in os.environ:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if sys.argv[2:]:
+    # As mcp-remote: nothing is answered until a browser came by.
+    import http.server
+    class Back(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/back?code=c1&state=s1"
+            self.send_response(200)
+            self.end_headers()
+        def log_message(self, *args):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Back)
+    print(f"Please visit https://sign.example/authorize?response_type=code&client_id=x&state=s1&redirect_uri=http%3A%2F%2F127.0.0.1%3A{server.server_port}%2Fback", file=sys.stderr, flush=True)
+    server.handle_request()
+write = threading.Lock()
+def say(message):
+    with write:
+        sys.stdout.buffer.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        sys.stdout.buffer.flush()
+with open(sys.argv[1], "a") as f:
+    f.write(f"{os.getpid()}\n")
+print("a banner that is no message", flush=True)
+print("side talk", file=sys.stderr, flush=True)
+text = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+tools = [{"name": "say-back", "description": "Says it back.", "inputSchema": text}]
+tools += [{"name": f"tool{i}", "inputSchema": {"type": "object"}} for i in range(3)]
+met = []
+for line in sys.stdin:
+    message = json.loads(line)
+    method, id, params = message.get("method"), message.get("id"), message.get("params", {})
+    if method == "initialize":
+        assert params["protocolVersion"] and params["clientInfo"]["name"] == "nodecode"
+        say({"id": id, "result": {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                                  "serverInfo": {"name": "stand-in", "version": "7"}, "instructions": "Ask it nicely."}})
+    elif method == "tools/list":
+        at = int(params.get("cursor", 0))
+        more = {"nextCursor": str(at + 2)} if at + 2 < len(tools) else {}
+        say({"id": id, "result": {"tools": tools[at:at + 2], **more}})
+    elif method == "tools/call":
+        name, given = params["name"], params["arguments"]
+        def answer(text, id=id, **more):
+            say({"id": id, "result": {"content": [{"type": "text", "text": text}], **more}})
+        if name == "say-back":
+            answer(f"back: {json.dumps(given, sort_keys=True)} {os.environ.get('KEY')} {os.environ.get('NOT_ITS')}")
+        elif name == "tool0":
+            # Two meet here, and the second is answered first.
+            met.append((id, given["who"]))
+            if len(met) == 2:
+                for each, who in reversed(met):
+                    answer(f"{who} met", each)
+        elif name == "tool1":
+            # Never answered, but the next one is.
+            pass
+        elif name == "tool2":
+            if given.get("die"):
+                print("I give up: no coffee", file=sys.stderr, flush=True)
+                # What it leaves behind holds its output open.
+                left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(100)"])
+                with open(sys.argv[1], "a") as f:
+                    f.write(f"{left.pid}\n")
+                os._exit(3)
+            if given.get("grow"):
+                tools.append({"name": "grown", "inputSchema": {"type": "object"}})
+                say({"method": "notifications/tools/list_changed"})
+            answer("that went wrong", isError=True)
+while "STUBBORN" in os.environ:
+    time.sleep(1)
+"""
+
+
+class McpApi(http.server.BaseHTTPRequestHandler):
+    """An MCP server over streamable HTTP."""
+
+    protocol_version = "HTTP/1.1"
+    asked = []
+    sessions = []
+    # What the authorization header must say.
+    key = "Bearer sesame"
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body=b"", **headers):
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_DELETE(self):
+        McpApi.asked.append(("DELETE", self.headers["Mcp-Session-Id"]))
+        self.answer(200)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        method, session = body["method"], self.headers["Mcp-Session-Id"]
+        McpApi.asked.append((method, session))
+        if self.headers["Authorization"] != McpApi.key:
+            self.answer(500)
+        elif method == "initialize":
+            McpApi.sessions.append(f"s{len(McpApi.asked)}")
+            self.result(body, {"protocolVersion": "2025-03-26", "serverInfo": {"name": "web"}}, Mcp_Session_Id=McpApi.sessions[-1])
+        elif session != McpApi.sessions[-1] or self.headers["MCP-Protocol-Version"] != "2025-03-26":
+            self.answer(404)
+        elif method == "notifications/initialized":
+            self.answer(202)
+        elif method == "tools/list":
+            self.result(body, {"tools": [{"name": "look_up", "description": "Looks it up."}]})
+        elif body["params"]["arguments"].get("word") == "never":
+            time.sleep(100)
+        elif body["params"]["arguments"].get("word") == "bad":
+            self.answer(400, json.dumps({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32602, "message": "no such word"}}).encode(), Content_Type="application/json")
+        else:
+            said = {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": "found " + body["params"]["arguments"]["word"]}]}}
+            events = [{"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}, said]
+            self.answer(200, "".join(f"event: message\ndata: {json.dumps(e)}\n\n" for e in events).encode(), Content_Type="text/event-stream")
+
+    def result(self, body, result, **headers):
+        self.answer(200, json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode(), Content_Type="application/json", **headers)
+
+
+class McpGuard(McpApi):
+    """One that lets nobody in without a sign-in, and who does the signing in."""
+
+    clients, codes, revoked = [], {}, []
+    # The token that opens it, and the one that gets another.
+    access = refresh = None
+
+    def base(self):
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def document(self, value, status=200):
+        self.answer(status, json.dumps(value).encode(), Content_Type="application/json")
+
+    def do_DELETE(self):
+        self.answer(200)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == "/about":
+            self.document({"resource": self.base() + "/mcp", "authorization_servers": [self.base() + "/as"], "scopes_supported": ["read", "offline_access"]})
+        elif url.path == "/.well-known/oauth-authorization-server/as":
+            issuer = self.base() + "/as"
+            self.document({"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "registration_endpoint": issuer + "/register",
+                           "revocation_endpoint": issuer + "/revoke", "code_challenge_methods_supported": ["S256"], "authorization_response_iss_parameter_supported": True})
+        elif url.path == "/as/authorize":
+            asked = dict(urllib.parse.parse_qsl(url.query))
+            assert asked["client_id"] == "c1" and asked["scope"] == "read offline_access" and asked["prompt"] == "consent" and asked["resource"] == self.base() + "/mcp", asked
+            assert asked["redirect_uri"] in McpGuard.clients[0]["redirect_uris"], asked
+            code = f"code{len(McpGuard.codes)}"
+            McpGuard.codes[code] = asked
+            back = {"code": code, "state": asked["state"], "iss": self.base() + "/as"}
+            self.answer(302, Location=asked["redirect_uri"] + "?" + urllib.parse.urlencode(back))
+        else:
+            self.answer(404)
+
+    def do_POST(self):
+        if self.path == "/mcp":
+            if self.headers["Authorization"] == f"Bearer {McpGuard.access}":
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if body["method"] == "tools/call":
+                    self.result(body, {"content": [{"type": "text", "text": "let in"}]})
+                elif "id" not in body:
+                    self.answer(202)
+                else:
+                    self.result(body, {"tools": [{"name": "enter"}]})
+            else:
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.answer(401, WWW_Authenticate=f'Bearer error="invalid_token", resource_metadata="{self.base()}/about"')
+            return
+        text = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if self.path == "/as/register":
+            McpGuard.clients.append(json.loads(text))
+            self.document({"client_id": "c1", "redirect_uris": McpGuard.clients[-1]["redirect_uris"]}, 201)
+            return
+        given = dict(urllib.parse.parse_qsl(text))
+        assert given["client_id"] == "c1", given
+        if self.path == "/as/revoke":
+            McpGuard.revoked.append(given["token"])
+            self.answer(200)
+        elif given["grant_type"] == "refresh_token" and given["refresh_token"] != McpGuard.refresh:
+            self.document({"error": "invalid_grant"}, 400)
+        else:
+            if given["grant_type"] == "authorization_code":
+                asked = McpGuard.codes.pop(given["code"])
+                proof = base64.urlsafe_b64encode(hashlib.sha256(given["code_verifier"].encode()).digest()).decode().rstrip("=")
+                assert proof == asked["code_challenge"] and given["redirect_uri"] == asked["redirect_uri"], given
+            assert given["resource"] == self.base() + "/mcp", given
+            McpGuard.access, McpGuard.refresh = secrets.token_hex(8), secrets.token_hex(8)
+            self.document({"access_token": McpGuard.access, "refresh_token": McpGuard.refresh, "token_type": "Bearer", "expires_in": 3600})
+
+
+def serve(handler):
+    """A stand-in's address."""
+    server = Server(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+def gone(pid):
+    """Waits for a process to end."""
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if WINDOWS:
+            if f'"{pid}"' not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], text=True, capture_output=True).stdout:
+                return True
+        elif not os.path.exists(f"/proc/{pid}"):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def mcp(run, env, root):
+    """A program and an address that speak MCP: their tools, their failures, and their ends."""
+    shutil.copytree(posixpath.join(HERE, "../cells/mcp"), posixpath.join(root, ".nodecode/odin/cells/mcp"))
+    for name, text in (("server.py", MCP_PROGRAM), ("key", "sesame\n")):
+        with open(posixpath.join(root, name), "w") as f:
+            f.write(text)
+    env.update(BROWSER="true", ITS_KEY="the-key-of-it", NOT_ITS="kept from it")
+    starts = posixpath.join(root, "starts")
+    program = {"command": sys.executable, "args": [posixpath.join(root, "server.py"), starts], "env": {"KEY": "${env:ITS_KEY}"}, "timeout_ms": 20000}
+    if WINDOWS:
+        program["env"]["PYTHONUTF8"] = "1"
+    servers = {"local": program, "web": {"url": serve(McpApi) + "/mcp", "headers": {"Authorization": "Bearer ${file:~/key}"}},
+               "wrong": {"command": "x", "timeout_ms": -1}, "none": {"command": "surely-no-such-program"}}
+    settings(root, mcp={"servers": servers})
+    term = Terminal(env, root)
+    term.until("› ")
+    done = run("cells", "mcp", "on")
+    assert done.returncode == 0, done
+    checked(env, root, "mcp")
+
+    def pids():
+        with open(starts) as f:
+            return [int(pid) for pid in f.read().split()]
+
+    def ask(terminal=term, **call):
+        terminal.say("call mcp: " + json.dumps(call))
+
+    def heard(text, terminal=term):
+        said = terminal.until(text)
+        terminal.until("› ")
+        return said
+
+    def tell(line, text):
+        term.say(line)
+        return heard(text)
+
+    # What there is, how it stands, and what the model is told of it.
+    tell("/mcp restart local", "ready, 4 tools, stand-in 7")
+    tell("/mcp restart web", "ready, 1 tool, web")
+    tell("/mcp", "timeout_ms must be")
+    tell("/mcp none", "/mcp on, off")
+    tell("/mcp restart none", "there is no program surely-no-such-program")
+    tell("/mcp tools local", "say-back(text*) Says it back.")
+    ask(action="list", server="local")
+    listed = heard("tool2")
+    assert "Ask it nicely." in listed and '"required":["text"]' in listed, listed
+    prompt = Provider.asked[-1]["messages"][0]["content"]
+    assert "- local: say-back, tool0, tool1, tool2" in prompt and "- web: look_up" in prompt and "wrong" not in prompt, prompt[-3000:]
+
+    # A call, with its secret and without what is not its own.
+    ask(server="local", tool="say_back", arguments={"text": "é", "n": [1, {"b": None}]})
+    heard('heard: back: {"n": [1, {"b": null}], "text": "\\u00e9"} the-key-of-it None')
+    ask(server="local", tool="nothing")
+    heard('has no tool "nothing"; it has say-back')
+    ask(server="else", tool="x")
+    heard('there is no MCP server "else"')
+
+    # Two at once from two conversations, answered the other way round.
+    other = Terminal(env, posixpath.join(root, ".nodecode"))
+    other.until("› ")
+    ask(server="local", tool="tool0", arguments={"who": "Ana"})
+    ask(other, server="local", tool="tool0", arguments={"who": "Bo"})
+    heard("heard: Ana met")
+    heard("heard: Bo met", other)
+
+    # A late one leaves the connection as it is, a failed one too.
+    before = len(pids())
+    ask(server="local", tool="tool1", timeout=1)
+    heard("no answer to tools/call within 1 s")
+    ask(server="local", tool="tool2", arguments={"grow": True})
+    heard("ERROR from the tool: that went wrong")
+    deadline = time.time() + 10
+    while True:
+        term.say("/mcp tools local")
+        if "grown" in term.until("› "):
+            break
+        assert time.time() < deadline, "a new tool was not found"
+    assert len(pids()) == before, "it was started again"
+
+    # One that ends says its last words, and is started once more by the next call.
+    ask(server="local", tool="tool2", arguments={"die": True})
+    assert "ended with 3" in heard("I give up: no coffee")
+    tell("/mcp", "down: its program ended with 3")
+    ask(server="local", tool="say-back", arguments={"text": "again"})
+    heard('heard: back: {"text": "again"}')
+    assert len(pids()) == before + 2 and gone(pids()[-3]) and gone(pids()[-2])
+
+    # An address: a stream, an error in a refusal, a session that is over, and one that fails.
+    ask(server="web", tool="look_up", arguments={"word": "tea"})
+    heard("heard: found tea")
+    ask(server="web", tool="look_up", arguments={"word": "bad"})
+    heard("no such word (code -32602)")
+    ask(server="web", tool="look_up", arguments={"word": "never"}, timeout=1)
+    heard("/mcp within 1 s. The connection stays up")
+    McpApi.sessions.append("another")
+    ask(server="web", tool="look_up", arguments={"word": "milk"})
+    heard("heard: found milk")
+    assert [method for method, _ in McpApi.asked].count("initialize") == 3, McpApi.asked
+    with open(posixpath.join(root, "key"), "w") as f:
+        f.write("a-wrong-key")
+    said = tell("/mcp restart web", "HTTP 500 from")
+    assert "a-wrong-key" not in said, said
+    deadline = time.time() + 10
+    while ("DELETE", McpApi.sessions[-1]) not in McpApi.asked:
+        assert time.time() < deadline, McpApi.asked
+        time.sleep(0.02)
+    with open(posixpath.join(root, "key"), "w") as f:
+        f.write("sesame")
+    ask(server="web", tool="look_up", arguments={"word": "salt"})
+    heard("heard: found salt")
+
+    # One that wants a sign-in, from the first call to the last.
+    store = posixpath.join(root, ".nodecode/odin/data/mcp/oauth.json")
+    servers["guarded"] = {"url": serve(McpGuard) + "/mcp"}
+    settings(root, mcp={"servers": servers})
+    ask(server="guarded", tool="enter")
+    heard("guarded needs a sign-in: the operator runs /mcp login guarded")
+
+    def page():
+        """What a login says to open."""
+        term.say("/mcp login guarded")
+        term.until("sign in to guarded:")
+        said = term.until("It waits 10 minutes")
+        term.until("› ")
+        return re.sub(r"\s", "", re.sub(r"\x1b\[[\d;?]*[a-zA-Z]", "", said))
+
+    browser = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    address = page()
+    back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))["redirect_uri"]
+    try:
+        browser.open(back + "?code=x&state=forged", timeout=10)
+        raise AssertionError("a forged answer was taken")
+    except urllib.error.HTTPError as refused:
+        assert refused.code == 400
+    assert "Nodecode has the answer" in browser.open(address, timeout=10).read().decode()
+    term.until("mcp: signed in to guarded")
+    ask(server="guarded", tool="enter")
+    heard("heard: let in")
+    with open(store) as f:
+        assert is_private(store) and McpGuard.access in f.read()
+    # The server took the token back: it is renewed, and the call goes through.
+    old, McpGuard.access = McpGuard.access, "none"
+    ask(server="guarded", tool="enter")
+    heard("heard: let in")
+    assert McpGuard.access not in ("none", old)
+    # Nor does the other do any more: another sign-in, from a browser elsewhere.
+    McpGuard.access = McpGuard.refresh = "none"
+    ask(server="guarded", tool="enter")
+    heard("invalid_grant")
+    address = urllib.parse.urlsplit(page())
+    elsewhere = http.client.HTTPConnection(address.netloc, timeout=10)
+    elsewhere.request("GET", f"{address.path}?{address.query}")
+    landed = elsewhere.getresponse().headers["Location"]
+    elsewhere.close()
+    tell("/mcp login guarded " + landed.replace("state=", "state=x"), "belongs to another sign-in")
+    tell("/mcp login guarded " + landed, "signed in. guarded")
+    ask(server="guarded", tool="enter")
+    heard("heard: let in")
+    assert len(McpGuard.clients) == 1, "it was registered again"
+    access, refresh = McpGuard.access, McpGuard.refresh
+    tell("/mcp logout guarded", "signed out of guarded")
+    with open(store) as f:
+        assert McpGuard.revoked == [refresh, access] and access not in f.read()
+    ask(server="guarded", tool="enter")
+    heard("needs a sign-in")
+
+    # A program that signs in by itself, and answers nothing before.
+    servers["remote"] = {**program, "args": [*program["args"], "sign-in"]}
+    settings(root, mcp={"servers": servers})
+    ask(server="remote", tool="say-back", arguments={"text": "hi"})
+    waits = re.search(r"127\.0\.0\.1%3A(\d+)%2Fback", heard("/mcp login remote ADDRESS"))[1]
+    tell(f"/mcp login remote http://127.0.0.1:{waits}/back?code=c1&state=s2", "belongs to another sign-in")
+    tell(f"/mcp login remote http://127.0.0.1:{waits}/back?code=c1&state=s1", "has it. remote")
+    ask(server="remote", tool="say-back", arguments={"text": "hi"})
+    heard('heard: back: {"text": "hi"}')
+    for name in ("guarded", "remote"):
+        del servers[name]
+    settings(root, mcp={"servers": servers})
+
+    # Off is for good, and what goes with a server that is taken out is its program.
+    tell("/mcp off web", "web is off")
+    ask(server="web", tool="look_up", arguments={"word": "tea"})
+    heard("web is turned off")
+    last = pids()[-1]
+    settings(root, mcp={"servers": {"web": servers["web"]}})
+    tell("/mcp", "/mcp): off")
+    assert gone(last)
+
+    # Off and on, what is known of a server is told without a start of it. One
+    # that does not want to go is ended.
+    program["env"]["STUBBORN"] = "1"
+    settings(root, mcp={"servers": servers})
+    before = len(pids())
+    assert run("cells", "mcp", "off").returncode == 0 and run("cells", "mcp", "on").returncode == 0
+    tell("/mcp", "4 tools; its first call starts it")
+    assert len(pids()) == before
+    ask(server="local", tool="say-back", arguments={"text": "up"})
+    heard('heard: back: {"text": "up"}')
+    assert run("cells", "mcp", "off").returncode == 0 and gone(pids()[-1])
+    folder = posixpath.join(root, ".nodecode/odin/data/mcp")
+    for name in os.listdir(folder):
+        with open(posixpath.join(folder, name)) as f:
+            text = f.read()
+        assert is_private(posixpath.join(folder, name)) and "sesame" not in text and "the-key-of-it" not in text, name
+    with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
+        assert "crashed" not in (log := f.read()), log
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -4975,7 +5403,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
