@@ -521,7 +521,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.activity, "answering")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
-	case .Plan:
+	case .Plan, .Errand:
 	case .Rows:
 		keep(&app.status, event.text)
 		take_leads(app, event.steps)
@@ -1147,6 +1147,7 @@ GUIDE := []Guide_Part{
 		{command = "/editor", action = .Open_Editor},
 		{command = "/questions"},
 		{command = "/btw"},
+		{command = "/errand"},
 		{command = "/retry", action = .Retry},
 	}},
 	{"Changes and plan", {
@@ -1447,6 +1448,9 @@ submit :: proc(app: ^App, queue := false) {
 	}
 	app.at_prompt = 0
 	switch {
+	case is_line && len(pictures) > 0 && strings.has_prefix(text, ERRAND):
+		send(app, .Line, "slash", {"line", text[1:]}, raw = request, text = text)
+		return
 	case is_line:
 		line(app, text)
 		return
@@ -1546,10 +1550,10 @@ draft_of :: proc(prompt: string) -> string {
 }
 
 // is_slash_line: a path that begins a prompt is no command, nor is more than a
-// line, but for a question.
+// line, but for a question and an errand.
 @(private)
 is_slash_line :: proc(text: string) -> bool {
-	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") && !strings.has_prefix(text, BTW) {
+	if len(text) < 2 || text[0] != '/' || strings.contains(text, "\n") && !strings.has_prefix(text, BTW) && !strings.has_prefix(text, ERRAND) {
 		return false
 	}
 	name, _, _ := strings.partition(text[1:], " ")
@@ -1575,8 +1579,8 @@ on_paste :: proc(app: ^App, text: string) {
 		return
 	}
 	draft := said(&app.editor)
-	// A command wants the path itself.
-	if !strings.has_prefix(draft, "!") && !is_slash_line(draft) {
+	// A command wants the path itself, but for one that takes a prompt.
+	if !strings.has_prefix(draft, "!") && (!is_slash_line(draft) || strings.has_prefix(draft, ERRAND)) {
 		picture, name, problem := pasted_picture(text)
 		if picture.media != "" {
 			paste_picture(&app.editor, picture)

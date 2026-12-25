@@ -10,6 +10,9 @@ import "core:time"
 
 @(private)
 BTW :: "/btw "
+// And what begins a task that is done beside the turn, in a session of its own.
+@(private)
+ERRAND :: "/errand "
 
 @(private)
 ask_beside :: proc(app: ^App, question: string) {

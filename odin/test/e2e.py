@@ -2328,6 +2328,196 @@ def fork_rows(run, env, root):
     term.leave()
 
 
+def errand(run, env, root):
+    """A task that is done in a session of its own while the one it was sent from goes on."""
+    with open(env["NODECODE_MODELS_CATALOG"]) as f:
+        catalog = json.load(f)
+    catalog["fake"]["models"]["m"]["cost"] = {"input": 1000, "output": 10000}
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        json.dump(catalog, f)
+    program = Program(env, root, "rpc")
+    parent = program.until(lambda m: True)[0]["session_id"]
+    hold, stay = posixpath.join(root, "hold"), posixpath.join(root, "stay")
+
+    def waits(file, more=""):
+        open(file, "w").close()
+        return evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\n" + more, strings={"file": file})
+
+    def say(line, session=parent):
+        command = f"c{len(asked)}"
+        asked.append(line)
+        program.say(type="slash", command_id=command, line=line, session_id=session)
+        answer = until(result(command))["payload"]["result"]
+        return answer["response"]["text"] if answer["status"] == "accepted" else answer
+
+    asked = []
+    # What came while something else was waited for.
+    log = []
+
+    def until(wanted):
+        message, before = program.until(wanted)
+        log.extend([*before, message])
+        return message
+
+    def rows_until(wanted):
+        """The rows, once they are so."""
+        rows = [m["payload"]["rows"] for m in log if m["payload"]["type"] == "organism.rows"]
+        if rows and wanted(rows[-1]):
+            return rows[-1]
+        return until(lambda m: m["payload"]["type"] == "organism.rows" and wanted(m["payload"]["rows"]))["payload"]["rows"]
+
+    def over_with(task):
+        """What the parent is told of an errand's end."""
+        def told(m):
+            return fact("session.errand_ended")(m) and m["payload"]["frame"]["event"]["payload"]["task"] == task
+        return (next(filter(told, log), None) or until(told))["payload"]["frame"]["event"]["payload"]
+
+    assert "no errand was sent" in say("/errand")
+    program.say(type="start_turn", command_id="first", request={"prompt": "the first one"})
+    until(fact("turn.completed"))
+    # In the middle of a turn, from the last that is finished.
+    program.say(type="start_turn", command_id="second", request={"prompt": waits(hold)})
+    until(fact("turn.tool_call_started"))
+    said = say("/errand fix the typo\n" + waits(stay, 'nc.write_file("README.md", "right"); nc.write_file("more.md", "x")'))
+    assert said.startswith("errand 1 begun: fix the typo\nIt works in the same folder: /undo"), said
+    row, = rows_until(lambda rows: rows)
+    child = row["opens"]
+    assert row["text"] == "errand · fix the typo" and row["session_id"] == parent and "seconds" in row and not child.startswith("s-fork-"), row
+    assert re.fullmatch(r"1 · fix the typo · working · \d+s", say("/errand")), asked
+    assert say("/errand no", child) == "an errand cannot start another"
+    os.remove(stay)
+    over = over_with("fix the typo")
+    assert over["outcome"] == "done" and over["files"] == ["README.md", "more.md"] and "nothing printed" in over["answer"], over
+    rows_until(lambda rows: not rows)
+    program.say(type="get_state", command_id="state")
+    state = until(result("state"))["payload"]["result"]["response"]
+    assert state["admission_state"] == "active", state
+    os.remove(hold)
+    until(fact("turn.completed"))
+    mine = [body for body in Provider.asked if "This session is an errand" not in json.dumps(body)]
+    theirs = [body for body in Provider.asked if "This session is an errand" in json.dumps(body)]
+    # What the parent sends has nothing of it; the errand has the turn that was finished.
+    assert len(mine) == 3 and mine[2]["messages"][:len(mine[1]["messages"])] == mine[1]["messages"] and mine[2]["tools"] == mine[1]["tools"], mine
+    assert "errand" not in json.dumps([body["messages"] for body in mine]), mine
+    assert len(theirs) == 2 and theirs[0]["model"] == "m" and "heard: the first one" in json.dumps(theirs[0]) and hold not in json.dumps(theirs[0]), theirs
+    # Its next prompt tells it, once.
+    word = 'The errand \\"fix the typo\\" is done; it changed README.md, more.md.'
+    for prompt in ("and now", "and then"):
+        program.say(type="start_turn", command_id=prompt, request={"prompt": prompt})
+        until(fact("turn.completed"))
+        assert json.dumps(Provider.asked[-1]["messages"]).count(word) == 1 and "heard: the first one" in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    assert word not in json.dumps(Provider.asked[-1]["messages"][-1])
+
+    # Three at once. One is stopped, and the others and the parent go on.
+    for name in ("one", "two", "three"):
+        assert "begun: " + name in say(f"/errand {name}\n{waits(stay)}") and "same folder" not in asked[-1]
+    rows_until(lambda rows: len(rows) == 3)
+    assert say("/errand four") == "3 errands run already; /errand stop N ends one"
+    assert say("/errand stop 3") == "stopped: two" and over_with("two")["outcome"] == "stopped"
+    assert "3 · two · stopped" in say("/errand") and say("/errand stop 3") == "two: it is over already" and "no errand 9" in say("/errand stop 9")
+    os.remove(stay)
+    assert over_with("one")["outcome"] == over_with("three")["outcome"] == "done"
+    rows_until(lambda rows: not rows)
+    said = say("/errand say\n" + evaluate('nc.print(nc.text("said"))', strings={"said": "broken for good"}))
+    over = over_with("say")
+    assert over["outcome"] == "failed" and "HTTP 400" in over["reason"], over
+    # A picture goes along.
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    program.say(type="slash", command_id="look", line="/errand look at it", request={"content": [{"type": "text", "text": ""}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": pixel}}]})
+    assert over_with("look at it")["answer"] == "heard: look at it" and pixel[:20] in json.dumps(Provider.asked[-1]["messages"][-1]), Provider.asked[-1]
+
+    # A question of its says whose it is.
+    program.say(type="set_session_subscriptions", subscriptions=[parent], answers=True)
+    say("/errand ask me\n" + evaluate('nc.print(nc.ask("Send it?", "yes"))'))
+    question = until(lambda m: m["payload"]["type"] == "organism.questions" and m["payload"]["questions"])["payload"]["questions"][0]
+    assert question["title"] == "Errand: ask me · Send it?" and "ask me · needs you" in say("/errand"), question
+    program.say(type="answer_question", command_id="yes", question_id=question["question_id"], session_id=question["session_id"], answer="yes")
+    assert over_with("ask me")["answer"].startswith("heard: yes")
+
+    # Killed in the middle, it is gone on with, and its sender hears of the end.
+    say("/errand slow and long\n" + waits(stay))
+    started = time.time()
+    while "slow and long" not in json.dumps(Provider.asked[-1]):
+        assert time.time() - started < 15
+        time.sleep(0.02)
+    kill(organism(root))
+    program.process.kill()
+    os.remove(stay)
+    listed = run("sessions").stdout
+    assert "Errand: fix the typo" in listed and "Errand: slow and long" in listed, listed
+    term = Terminal(env, root, "resume", parent)
+    term.until("› ")
+    seen = ""
+    while " · done" not in seen:
+        assert time.time() - started < 30, seen
+        term.say("/errand")
+        term.until("slow and long")
+        seen = term.until("› ")
+    term.say("still there")
+    term.until("heard: still there")
+    assert 'The errand "slow and long" is done.' in Provider.asked[-1]["messages"][-1]["content"], Provider.asked[-1]["messages"][-1]
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    assert "heard: more" in run("resume", child, stdin="more").stdout and "heard: fix" not in json.dumps(Provider.asked[-1]["messages"][-1])
+
+    # What one spends is its sender's, whose limit ends both.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"general": {', '"limits": {"session_dollars": 0.5}, "general": {', 1))
+    ended(root)
+    term = Terminal(env, root, "resume", child)
+    term.until("› ")
+    term.say("/btw what is it")
+    term.until("heard: what is it")
+    term.until("› ")
+    term.say("go on")
+    term.until("this session has spent $0.77 of the $0.50 allowed")
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+    refused = run("resume", parent, stdin="and here")
+    assert "this session has spent $0.77" in refused.stdout + refused.stderr, refused
+
+
+def errand_seen(run, env, root):
+    """An errand on the screen: its row, which opens it, and the line it leaves."""
+    stay = posixpath.join(root, "stay")
+    open(stay, "w").close()
+    works = evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\nnc.write_file(\"README.md\", \"right\")", strings={"file": stay})
+    term = Screen(env, root)
+    term.until("▌ ")
+    # Of a session with nothing in it yet, it is blank.
+    term.keys("/errand ahead of all\r")
+    term.until("▸ Errand done · ahead of all")
+    assert "ahead of all" in json.dumps(Provider.asked[-1]["messages"]) and len(Provider.asked) == 1, Provider.asked
+    term.keys("the first one\r")
+    term.until("heard: the first one")
+    assert 'The errand "ahead of all" is done.' in Provider.asked[-1]["messages"][-1]["content"], Provider.asked[-1]
+    term.gone("esc stops")
+    term.keys("\x1b[200~/errand fix the typo\n" + works + "\x1b[201~", "\r")
+    x, y = term.find("errand · fix the typo · ")
+    term.click(x, y)
+    term.until(lambda text: "errand · fix the typo" not in text and "esc stops" in text)
+    os.remove(stay)
+    term.until("heard: [done, nothing printed]")
+    term.gone("esc stops")
+    # Back where it came from.
+    term.keys("/sessions\r")
+    term.until("Errand: fix the typo")
+    term.keys("the first one")
+    term.gone("Errand: fix the typo")
+    term.keys("\r")
+    x, y = term.find("▸ Errand done · fix the typo · 1 file")
+    term.click(x, y)
+    term.until("◇ README.md")
+    term.keys("\x04")
+    term.leave()
+
+
 def forks_apart(run, env, root):
     """Forks that each work in a worktree, whose changes come back in order, whole or not."""
     app = repository(root)
@@ -7922,7 +8112,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, errand, errand_seen, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

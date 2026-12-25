@@ -35,6 +35,7 @@ SLASHES := []Slash{
 	{"pin", "Have this session stand first in the list, or no longer", false},
 	{"retry", "Ask again what the last turn failed at, or was stopped in; what it did stays", false},
 	{"btw", "Ask something beside the conversation: /btw QUESTION", false},
+	{"errand", "Have a task done beside this: /errand TASK; alone it lists them, stop N ends one", false},
 	{"models", "Pick the model: PROVIDER/MODEL", false},
 	{"effort", "Set how hard the model reasons", false},
 	{"think", "Set how hard the model reasons", false},
@@ -90,7 +91,7 @@ answered :: proc(text: string, session := "") -> Answer {
 // slash runs a line without its slash and answers what a person reads. Where
 // it leads to another session, the response names it.
 @(private)
-slash :: proc(live: ^Live, line: string) -> Answer {
+slash :: proc(live: ^Live, line: string, images: []engine.Image = nil) -> Answer {
 	name, _, args := strings.partition(strings.trim_prefix(strings.trim_space(line), "/"), " ")
 	args = strings.trim_space(args)
 
@@ -122,12 +123,12 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		if !at_rest(live) {
 			return answered(BUSY)
 		}
-		text, images, problem := history.missed(live.past)
+		text, shown, problem := history.missed(live.past)
 		sync.unlock(&live.work)
 		if problem != "" {
 			return answered(problem)
 		}
-		return enqueue(live, text, images)
+		return enqueue(live, text, shown)
 	case "cell":
 		if args == "" {
 			return answered("/cell takes what the cell is to do, as you would say it: /cell remind me to stand up every hour")
@@ -162,6 +163,8 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		return answered(fmt.tprintf("This session: %d tokens in, %d read from cache, %d written to it, %d out\n\n%s", u.input, u.cache_read, u.cache_write, u.output, usage_text(t)))
 	case "worktree":
 		return worktree(live, args)
+	case "errand":
+		return errand(live, args, images)
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)

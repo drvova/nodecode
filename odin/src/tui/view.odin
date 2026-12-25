@@ -641,7 +641,7 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 @(private)
 opens :: proc(part: Placed) -> bool {
 	row := part.row
-	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought)
+	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought || row.kind == .Errand)
 }
 
 // open_row shows more of what was clicked, or less.

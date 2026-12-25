@@ -7,7 +7,7 @@
 // owner can open, so there is no port, token or challenge. The web page, once a
 // person asks for it, brings its clients to the same place (web, link).
 //
-// Locks, outermost first: Live.admission; Live.work; the Organism's; Board.lock;
+// Locks, outermost first: Gateway.errands; Live.admission; Live.work; the Organism's; Board.lock;
 // Gateway.lock; the seat's; the history.Session's; Live.lock; Peer.lock and
 // Chats.lock; a channel's own.
 package gateway
@@ -61,6 +61,8 @@ Gateway :: struct {
 	link:             link.Link,
 	// Newer builds of this program. An ephemeral organism does not look for any.
 	releases:         release.Watch,
+	// Held while an errand is begun, ahead of any other lock.
+	errands:          sync.Mutex,
 	// The system starts it again, on the release that is current then. So it ends
 	// once an update came and nothing runs in it.
 	follows:          bool,

@@ -400,6 +400,10 @@ on_event :: proc(data: rawptr, event: client.Event) {
 		if !shell.piped || shell.turn != "" {
 			note(shell, event.text)
 		}
+	case .Errand:
+		if !event.past && (!shell.piped || shell.turn != "") {
+			note(shell, event.name)
+		}
 	case .Completed, .Failed, .Cancelled:
 		shell.running, shell.busy = "", false
 		client.reset(&shell.shown)

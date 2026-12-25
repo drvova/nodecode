@@ -282,6 +282,27 @@ turn's, so `/undo` takes them back. The worktrees go when the call ends, a crash
 start when they are a week old. Such a fork is recorded with the session's own folder,
 which it works in when a person goes on with it.
 
+## Errands
+
+`/errand TASK` has a task done in a session of its own while the one it was sent from
+goes on, also in the middle of a turn: it is branched off at the last finished turn, on
+the same model and in the same folder. It is a session like any other, called
+`Errand: TASK`. It outlives a stop, and a person may open it, answer it and go on with
+it. A row over the prompt leads to it. `/errand` lists those of the session,
+`/errand stop N` ends one, three run at once, and one cannot send another.
+
+What the sender knows of its errands is two events of its own, `session.errand_begun`
+and `session.errand_ended`. The second has the outcome, the first 20 lines of the last
+answer and the files whose changes the host saw; a client shows it as one line. The
+model is told in one line of its next prompt, and nothing else of it is ever sent; no
+turn begins for it. What an errand spends counts to the sender and its limit, by a
+`payer` in the event that created it, and so does what its forks spend. An end that a stop
+swallowed is told when the sender is opened again, and what was cut off goes on then.
+
+Both work on the same files. `/undo` puts back what a turn's files were at its
+beginning, so what an errand changed while a turn of the sender ran goes with that
+turn, and the other way round. The first answer to `/errand` says so.
+
 ## Worktrees
 
 `/worktree [BRANCH]` forks the session into a git worktree and goes on there, at rest
@@ -939,7 +960,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
 - **What a session costs is in sight.** Under the prompt stands about how much it came
-  to (`~$0.42`), with the forks that worked for it; a click opens `/usage` on *This
+  to (`~$0.42`), with the forks and errands that worked for it; a click opens `/usage` on *This
   session*, where that begins. A `+` says that some calls have no price, and where none
   has one the tokens stand there instead. The row that ends a turn has that
   turn's own, where every answer of it has a price. It is what the API would ask: a

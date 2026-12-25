@@ -267,7 +267,12 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 	case "stop_beside":
 		return stop_beside(live)
 	case "slash":
-		return slash(live, wire.str(command, "line"))
+		// Only an errand has pictures.
+		_, images, problem := prompt_of(live.g, command)
+		if problem != "" {
+			return rejected("invalid_request", problem)
+		}
+		return slash(live, wire.str(command, "line"), images)
 	}
 	unreachable()
 }

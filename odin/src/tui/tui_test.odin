@@ -1379,3 +1379,37 @@ work_beside_a_session_has_a_row_that_leads_there :: proc(t: ^testing.T) {
 	draw(app)
 	testing.expect(t, row_with(screen_rows(app), "find the callers") < 0 && !timed(app))
 }
+
+@(test)
+what_came_of_an_errand_is_a_line_that_opens :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.session, app.busy = "s-a", true
+	hear :: proc(app: ^App, kind: client.Kind, text: string) {
+		take(&app.transcript, {kind = kind, turn = "t", text = text})
+	}
+	hear(app, .Asked, "go on")
+	hear(app, .Text, "half of an ")
+	task := "fix the typo in the README and in all of the other files"
+	take(&app.transcript, {kind = .Errand, turn = "t", name = fmt.tprintf("Errand done · %s · 2 files", task), text = "It is **fixed** now.", steps = `["README.md","docs/a.md"]`})
+	hear(app, .Text, "answer")
+	hear(app, .Answer, "half of an answer")
+	// It came while an answer was written, which is still one.
+	testing.expect_value(t, len(app.rows), 3)
+	testing.expect_value(t, app.rows[1].kind, Row_Kind.Errand)
+	testing.expect_value(t, strings.to_string(app.rows[2].text), "half of an answer")
+	for width in ([]int{60, 120}) {
+		app.rows[1].turned = false
+		resize(&app.screen, width, 30)
+		draw(app)
+		rows := screen_rows(app)
+		at := row_with(rows, "▸ Errand done · fix the typo in the README")
+		testing.expect(t, at >= 0 && width_of(rows[at]) < width && row_with(rows, "fixed") < 0 && row_with(rows, "docs/a.md") < 0, strings.join(rows, "\n"))
+		app.view.width = width
+		open_row(app, at)
+		draw(app)
+		rows = screen_rows(app)
+		testing.expect(t, row_with(rows, "▾ Errand done") >= 0 && row_with(rows, "It is fixed now.") >= 0 && row_with(rows, "◇ docs/a.md") >= 0, strings.join(rows, "\n"))
+	}
+}

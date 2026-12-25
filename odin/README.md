@@ -186,6 +186,10 @@ a cheaper model for it: `model: PROVIDER/MODEL` and `effort: LEVEL` in the head 
 file. One that finds things out, `scout`, is there already. Copies that would get in each
 other's way can work apart, each in a git worktree, and their changes are brought back.
 
+`/errand fix the typo in the README` has something done beside your work: a session of its
+own that knows this conversation does it while this one goes on. Its row opens it, and at
+the end one line says what came of it.
+
 A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by
 default and `profile help` lists the rest. In a session `/profile` lists them, goes on in

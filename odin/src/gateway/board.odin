@@ -1,6 +1,7 @@
 package gateway
 
 import "../../sdk/nc"
+import "../history"
 import "../organism"
 import "../wire"
 import "base:runtime"
@@ -178,13 +179,14 @@ Side :: enum {
 	Session,
 }
 
-// take_down removes all that a cell, or a session's code, put up.
+// take_down removes all that a cell, or a session's code, put up. What leads to
+// another session goes with that one's work.
 @(private)
 take_down :: proc(g: ^Gateway, side: Side, name: string) {
 	sync.guard(&g.board.lock)
 	for all in ([]^[dynamic]Standing{&g.board.notices, &g.board.rows}) {
 		for i := len(all) - 1; i >= 0; i -= 1 {
-			if (all[i].cell if side == .Cell else all[i].session) == name {
+			if (all[i].cell if side == .Cell else all[i].session) == name && (side == .Cell || all[i].opens == "") {
 				discard_standing(all[i])
 				ordered_remove(all, i)
 			}
@@ -364,7 +366,7 @@ ask :: proc(g: ^Gateway, live: ^Live, arguments: []string, cancel: ^bool) -> str
 	seconds, _ := strconv.parse_int(arguments[2], 10)
 	q := Question {
 		session = live.past.id if live != nil else "",
-		title   = arguments[0],
+		title   = fmt.aprintf("%s · %s", history.title(live.past), arguments[0]) if live != nil && live.past.errand != "" else arguments[0],
 		detail  = arguments[1],
 		choices = arguments[3:],
 		expires = time.time_add(time.now(), time.Duration(clamp(seconds, 1, MAX_ASK)) * time.Second),

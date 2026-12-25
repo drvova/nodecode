@@ -170,7 +170,7 @@ learned_window :: proc(log: ^store.Store, p: ^home.Provider) -> (problem: string
 // shown is the events the session shows past a seq: what its messages, calls
 // and turns' ends were, in order.
 shown :: proc(s: ^Session, after: int) -> (found: []store.Event, problem: string) {
-	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "'"); problem != "" {
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "', '" + ERRAND_ENDED + "'"); problem != "" {
 		return
 	}
 	from := 0
@@ -192,8 +192,9 @@ Changed_File :: struct {
 }
 
 // preview is where a session stands: the last prompt a person gave, what came
-// of it, and the files its turns changed. All of it is the context allocator's.
-preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) {
+// of it, and the files its turns changed. own leaves out the turns from before it was
+// branched off. All of it is the context allocator's.
+preview :: proc(log: ^store.Store, id: string, own := false) -> (p: Preview, problem: string) {
 	s: ^Session
 	if s, problem = open(log, id); problem != "" {
 		return
@@ -204,6 +205,9 @@ preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) 
 		return
 	}
 	for event in found {
+		if own && event.session != id {
+			continue
+		}
 		about, _ := wire.parse(event.payload)
 		switch event.kind {
 		case STARTED:

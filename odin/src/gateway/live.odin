@@ -244,6 +244,7 @@ quiet :: proc(live: ^Live) -> bool {
 @(private)
 run_session :: proc(live: ^Live) {
 	g := live.g
+	resume_errands(live)
 	switch {
 	case live.past.turn == "":
 	case history.is_fork(live.past.id) && history.prompted(live.past) == 1:
@@ -256,6 +257,7 @@ run_session :: proc(live: ^Live) {
 		turn := live.past.turn
 		run(live, {}, false)
 		tell_cells(live, turn)
+		end_errand(live)
 	}
 	news: time.Tick
 	for {
@@ -305,6 +307,7 @@ run_session :: proc(live: ^Live) {
 		}
 		run(live, prompt, wake)
 		tell_cells(live, prompt.origin.turn)
+		end_errand(live)
 	}
 }
 
@@ -430,7 +433,7 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 	for event in events {
 		switch event.kind {
 		case history.STARTED:
-			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" {
+			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" && live.past.errand == "" {
 				name_later(live.g, live.past.id, words_of(live.g, live.past.id, event.text))
 			}
 		case history.CALL:

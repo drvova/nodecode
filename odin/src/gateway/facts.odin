@@ -80,6 +80,13 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 		}
 	case history.FAILED:
 		wire.str_member(&b, "detail", event.text)
+	case history.ERRAND_ENDED:
+		wire.str_member(&b, "answer", event.text)
+		for key in ([]string{"id", "task", "outcome", "reason"}) {
+			wire.str_member(&b, key, wire.str(about, key))
+		}
+		wire.member(&b, "files")
+		wire.encode(&b, wire.at(about, "files"))
 	case history.COMPLETED, history.CANCELLED:
 	case:
 		return

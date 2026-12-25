@@ -65,6 +65,9 @@ Session :: struct {
 	// The cell that began it, and whether for a task alone, like a fork.
 	cell:           string,
 	apart:          bool,
+	// The session it is an errand of, and the one that its spending counts to,
+	// where that is another and its id does not say so.
+	errand, payer:  string,
 	// Whose events it sees, and up to where: itself, then its ancestors.
 	lineage:        []Segment,
 
@@ -165,16 +168,20 @@ is_fork :: proc(id: string) -> bool {
 	return strings.has_prefix(id, FORK_PREFIX)
 }
 
-// payer is the session whose spending this one's is: a fork works for its parent.
+// payer is the session whose spending this one's is: a fork works for its parent,
+// and an errand for its sender.
 payer :: proc(s: ^Session) -> string {
+	if s.payer != "" {
+		return s.payer
+	}
 	return s.parent if is_fork(s.id) else s.id
 }
 
 // branch makes such a session from where `from` stands, or `back` turns
 // earlier, or at one it shows. Its turn may be open: a call in it that has no
 // result yet reads as interrupted there. A blank one begins ahead of the first
-// turn. An empty id is one made for the task.
-branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false) -> (s: ^Session, problem: string) {
+// turn. An empty id is one made for the task. With finished an open turn is left out.
+branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false, finished := false) -> (s: ^Session, problem: string) {
 	back := back
 	sync.guard(&from.lock)
 	line: []string
@@ -189,6 +196,8 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false) 
 	}
 	if blank {
 		back = len(line)
+	} else if finished && from.turn != "" {
+		back += 1
 	}
 	if back < 0 || back > len(line) {
 		return nil, fmt.aprintf("the session shows %d turns, so it cannot go back %d", len(line), back)
@@ -201,6 +210,7 @@ branch :: proc(from: ^Session, back := 0, turn := "", id := "", blank := false) 
 	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
 	s.head, s.files = s.anchor, strings.clone(from.files)
 	s.pick = from.pick
+	s.payer = from.payer if is_fork(s.id) else ""
 	s.lineage = inherited(s.id, from.lineage, last + 1)
 	return s, ""
 }
@@ -262,6 +272,7 @@ open :: proc(log: ^store.Store, id: string) -> (s: ^Session, problem: string) {
 	s.parent, s.anchor = wire.str(about, "parent"), wire.str(about, "anchor-turn-id")
 	s.head, s.files = s.anchor, files_in(about, FILES, s.anchor)
 	s.cell, s.apart = wire.str(about, "cell"), wire.str(about, "apart") != ""
+	s.errand, s.payer = wire.str(about, "errand"), wire.str(about, "payer")
 	last: []store.Event
 	if last, problem = store.events(log, "select " + store.EVENT_COLUMNS + " from events e where e.session = ? and e.kind in ('" + STARTED + "', '" + HEAD_MOVED + "') order by e.seq desc limit 1", id); problem != "" {
 		return nil, problem
@@ -438,6 +449,12 @@ outcome :: proc(log: ^store.Store, turn: string) -> (o: Outcome, problem: string
 	return
 }
 
+// last_end is how the last turn of the session's own that ended did, and why.
+last_end :: proc(s: ^Session) -> (kind, detail: string) {
+	found, _ := store.rows(s.log, "select kind, text from events where session = ? and kind in " + ENDS + " order by seq desc limit 1", s.id)
+	return (found[0][0] if len(found) > 0 else ""), (found[0][1] if len(found) > 0 else "")
+}
+
 // record appends events to the session, creating it first if need be, and
 // answers the seq of the first. The caller holds the lock.
 @(private)
@@ -464,6 +481,12 @@ record :: proc(s: ^Session, events: ..store.Event) -> (first: int, problem: stri
 		}
 		if s.apart {
 			wire.str_member(&b, "apart", "yes")
+		}
+		if s.errand != "" {
+			wire.str_member(&b, "errand", s.errand)
+		}
+		if s.payer != "" {
+			wire.str_member(&b, "payer", s.payer)
 		}
 		strings.write_byte(&b, '}')
 		append(&all, store.Event{kind = CREATED, payload = strings.to_string(b)})

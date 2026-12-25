@@ -41,6 +41,9 @@ Kind :: enum {
 	Completed,
 	Failed,
 	Cancelled,
+	// An errand is over: name says it in a line, text is its last answer, steps the
+	// files it changed, a JSON list of their paths.
+	Errand,
 	// The replay is over, and nothing runs or something does.
 	Ready,
 	Busy,
@@ -549,6 +552,20 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind, event.text = .Failed, wire.str(payload, "detail")
 	case "turn.cancelled":
 		event.kind = .Cancelled
+	case "session.errand_ended":
+		event.kind, event.text = .Errand, wire.str(payload, "answer")
+		files := wire.at(payload, "files")
+		b := strings.builder_make(context.temp_allocator)
+		wire.encode(&b, files)
+		event.steps = strings.to_string(b)
+		event.failed = wire.str(payload, "outcome") == "failed"
+		event.name = fmt.tprintf("Errand %s · %s", wire.str(payload, "outcome"), wire.str(payload, "task"))
+		if reason := wire.str(payload, "reason"); reason != "" {
+			event.name = fmt.tprintf("%s · %s", event.name, reason)
+		}
+		if count := len(wire.array(files)); count > 0 {
+			event.name = fmt.tprintf("%s · %d file%s", event.name, count, "" if count == 1 else "s")
+		}
 	case:
 		return
 	}
