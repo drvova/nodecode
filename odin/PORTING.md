@@ -251,7 +251,13 @@ the model is told ahead of it, which nodecode hides secrets in and frames, or wi
 session to go to. `/retry` of such a turn asks the cell again.
 
 **Cells and the program share packages**: `nodecode:git`, `programs`, `files`, `sys` and
-`wire` are those of `src`. Each knows nothing of who calls it.
+`wire` are those of `src`. Each knows nothing of who calls it. `nodecode:chat` is for
+cells alone: what a chat's cell does whatever the chat, which is to try again, to wait
+and to send what is due.
+
+**`/worktree` and `/errand` are the program's**, not cells. A cell's command is given up
+on after 30 s, where git may take minutes to make a worktree, and a half-made one has to
+go again. An errand is told of its end, and goes on after a restart, with nobody asking.
 
 **A cell with a `cell.json` is of the older form and works as ever.** There the file lists
 the parts, each has one procedure whose name follows from the list, and its types are in

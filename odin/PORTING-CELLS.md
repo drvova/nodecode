@@ -508,8 +508,8 @@ There is no setting for the effort: a cell cannot say one for a session that it 
 ## mcp
 
 `cells/mcp` uses the tools of MCP servers: programs, spoken to over their input and
-output, and addresses, over streamable HTTP. A cell's tools are fixed by its
-`cell.json`, so one tool, `mcp`, calls any of theirs. The system prompt names the
+output, and addresses, over streamable HTTP. A cell's tools are fixed when
+it is built, so one tool, `mcp`, calls any of theirs. The system prompt names the
 servers and their tools in at most 2400 bytes and says nothing of how they stand, so it
 stays the same from turn to turn. The action `list` gives schemas and a server's own
 instructions. `/mcp` tells how all stand.
