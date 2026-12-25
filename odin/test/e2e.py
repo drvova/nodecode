@@ -1625,6 +1625,79 @@ def crew(run, env, root):
     assert told("/crew about " + judge, '"model":"m"}')["apart"]
 
 
+def guard(run, env, root):
+    """What it stops does not run, what it does not know does, and the operator may be asked."""
+    shutil.copytree(posixpath.join(HERE, "../cells/guard"), posixpath.join(root, ".nodecode/odin/cells/guard"))
+    turned = run("cells", "guard", "on")
+    assert "guard is on" in turned.stdout, turned
+    # Where it does run, its first command leaves a file, and the second only
+    # tells what it would remove.
+    ran = posixpath.join(root, "ran")
+    danger = "echo x > ran; git clean -nf"
+
+    def refused(prompt, *words):
+        said = run(stdin=prompt)
+        assert "ERROR, not run: refused by the cell guard" in said.stdout and not os.path.exists(ran), said
+        for word in words:
+            assert word in said.stdout, (word, said.stdout)
+
+    refused(evaluate(f'nc.sh("{danger}")'), "rule git-clean", 'matched "git clean -nf"', "give the operator the command")
+    refused(evaluate('nc.sh(nc.text("script"))', strings={"script": danger}), "rule git-clean")
+    refused(evaluate(f'cmd := fmt.tprintf("{danger} %s", "HEAD"); nc.sh(cmd)'), "rule git-clean")
+    refused(evaluate('import p "core:os"\n_, out, _, _ := p.process_exec({command = {"sh", "-c", "%s"}}, context.allocator); nc.print(string(out))' % danger), "rule git-clean")
+    refused(evaluate("reset()", define=f'reset :: proc() {{ nc.sh("{danger}") }}'), "rule git-clean")
+    # What only speaks of it runs.
+    spoken = run(stdin=evaluate(f'nc.write_file("notes", "{danger}"); nc.print(nc.sh("cat notes; echo sudo")) // sudo ls'))
+    assert "heard: " + danger in spoken.stdout and "sudo" in spoken.stdout, spoken
+
+    # The operator's own rules hold from the next call on, and a bad one is said.
+    settings(root, guard={"deny": [{"id": "no-deploy", "pattern": "^make\\s+deploy", "reason": "a deploy", "gated": True},
+                                   {"id": "broken", "pattern": "(a"}], "allow": ["^git clean -nf$"]})
+    refused(evaluate('nc.sh("cd x; make deploy")'), "rule no-deploy (a deploy)")
+    allowed = run(stdin=evaluate('nc.sh("git clean -nf"); nc.print("it ran")'))
+    assert "heard: it ran" in allowed.stdout, allowed
+    assert "warning: guard.patterns: the pattern of the rule broken" in json.dumps(Provider.asked[-1]["messages"]), Provider.asked[-1]
+
+    # Asked for, a question; a pipe has nobody to answer it.
+    settings(root, guard={"ask": True, "allow": []})
+    refused(evaluate(f'nc.sh("{danger}")'), "give the operator the command")
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/guard")
+    listed = term.until("You are asked first, and have 120 s to answer.")
+    assert "no-deploy: a deploy" in listed and "the pattern of the rule broken cannot be read" in listed, listed
+    term.until("› ")
+    term.say(evaluate(f'nc.sh("{danger}")'))
+    term.until("? The guard stopped a call: rule git-clean (discards untracked files)")
+    assert danger in term.until("2  Deny")
+    term.say("2")
+    term.until("the operator was asked and chose Deny")
+    term.until("› ")
+    assert not os.path.exists(ran)
+    term.say(evaluate(f'nc.sh("{danger}"); nc.print("it ran")'))
+    term.until("2  Deny")
+    term.say("1")
+    term.until("heard: it ran")
+    term.until("› ")
+    assert os.path.exists(ran)
+    os.remove(ran)
+    settings(root, guard={"ask_seconds": 5})
+    term.say(evaluate(f'nc.sh("{danger}")'))
+    term.until("2  Deny")
+    term.until("did not answer in time")
+    term.until("› ")
+    assert not os.path.exists(ran)
+    term.say("/cells guard off")
+    term.until("guard is off")
+    term.say(evaluate(f'nc.sh("{danger}"); nc.print("it ran")'))
+    term.until("heard: it ran")
+    assert os.path.exists(ran)
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+    checked(env, root, "guard")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3199,7 +3272,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]
