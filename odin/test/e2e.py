@@ -7,6 +7,7 @@ import base64
 import concurrent.futures
 import faulthandler
 import hashlib
+import hmac
 import http.client
 import http.server
 import io
@@ -32,6 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 WINDOWS = os.name == "nt"
 if WINDOWS:
@@ -5446,6 +5448,227 @@ def cell_asked_for(run, env, root):
     term.tty.wait()
 
 
+class Pages(Provider):
+    """A provider's sign-in: a code to allow, as kilo has it, and a way back with a code to trade, as openrouter has."""
+
+    polled = 0
+    challenge = None
+
+    def say(self, status, value):
+        self.refuse(status, json.dumps(value))
+
+    def do_GET(self):
+        if self.path == "/api/device-auth/codes/a%2Fb":
+            Pages.polled += 1
+            return self.say(200, {"status": "approved", "token": "from-code"}) if Pages.polled > 1 else self.say(202, {"status": "pending"})
+        self.say(200, {"data": []})
+
+    def do_POST(self):
+        if self.path == "/api/device-auth/codes":
+            self.rfile.read(int(self.headers["Content-Length"]))
+            return self.say(200, {"code": "a/b", "verificationUrl": "https://kilo.test/allow?code=1", "expiresIn": 600})
+        if self.path == "/api/v1/auth/keys":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            meant = base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+            good = body["code"] == "c/1" and meant == Pages.challenge
+            return self.say(200, {"key": "from-page"}) if good else self.say(403, {"error": {"message": "no such code"}})
+        super().do_POST()
+
+
+def browser_keys(run, env, root):
+    """The providers that make a key for whoever signs in on their page: by a code, and by coming back to this machine."""
+    server = Server(("127.0.0.1", 0), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{server.server_port}"
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"providers": {', '"providers": {' + "".join(f'"{name}": {{"sdk": "openai-completions", "base_url": "{at}{path}"}}, ' for name, path in (("kilo", "/api/gateway"), ("openrouter", "/api/v1")))))
+    env = {**env, "DISPLAY": "", "WAYLAND_DISPLAY": ""}
+
+    def auth():
+        with open(posixpath.join(root, ".nodecode/auth.json")) as f:
+            return json.load(f)
+
+    said = run("login", "fake")
+    assert said.returncode == 1 and "no sign-in in a browser" in said.stderr, said
+    said = run("login", "kilo")
+    assert said.returncode == 0 and "https://kilo.test/allow?code=1" in said.stdout, said
+    assert auth()["api_keys"]["kilo"] == {"key": "from-code", "account": "default"}, auth()
+
+    # From the dialog, on the line the key would be pasted into.
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("/login\r")
+    term.until("your account, in a browser")
+    term.keys("openrouter\r")
+    term.until("press Enter to sign in")
+    term.keys("\r")
+    # The command has the terminal, and no frame is drawn over what it says.
+    deadline = time.time() + 20
+    while b"Waiting (Ctrl" not in term.rest:
+        assert time.time() < deadline, term.rest
+        term.feed(0.2)
+    page = re.sub(r"\s|\x1b\[[\d;?]*[a-zA-Z]", "", term.rest.decode())
+    asked = urllib.parse.parse_qs(re.search(r"/auth\?(.*?S256)", page)[1])
+    Pages.challenge = asked["code_challenge"][0]
+    back = asked["callback_url"][0].replace("localhost", "127.0.0.1")
+    try:
+        urllib.request.urlopen(back.replace("callback", "favicon.ico"), timeout=10)
+        raise AssertionError("a page that is not the sign-in's was answered as if it were")
+    except urllib.error.HTTPError as refused:
+        assert refused.code == 404
+    assert b"Signed in" in urllib.request.urlopen(back + "?code=c%2F1", timeout=10).read()
+    term.until("signed in")
+    assert auth()["api_keys"]["openrouter"] == {"key": "from-page", "account": "default"}, auth()
+
+
+class Ways(http.server.BaseHTTPRequestHandler):
+    """The services that know who asks in a way of their own: each checks that, and answers in its protocol."""
+
+    asked = []
+    traded = []
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, body, kind="application/json"):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def stream(self, *events):
+        self.answer(b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events), "text/event-stream")
+
+    def signed(self, body):
+        """AWS's Signature Version 4, reckoned from what arrived."""
+        said = self.headers["Authorization"]
+        scope, names, signature = re.fullmatch(r"AWS4-HMAC-SHA256 Credential=ID/(\S+), SignedHeaders=(\S+), Signature=(\w+)", said).groups()
+        path = "/".join(urllib.parse.quote(part, safe="") for part in self.path.split("/"))
+        listed = "".join(f"{name}:{self.headers[name]}\n" for name in names.split(";"))
+        request = "\n".join(["POST", path, "", listed, names, hashlib.sha256(body).hexdigest()])
+        text = "\n".join(["AWS4-HMAC-SHA256", self.headers["X-Amz-Date"], scope, hashlib.sha256(request.encode()).hexdigest()])
+        key = b"AWS4SECRET"
+        for word in scope.split("/") + [text]:
+            key = hmac.new(key, word.encode(), hashlib.sha256).digest()
+        return key.hex() == signature
+
+    def frames(self, *events):
+        body = b""
+        for kind, event in events:
+            head = b"".join(bytes([len(n)]) + n + b"\x07" + struct.pack(">H", len(v)) + v for n, v in ((b":message-type", b"event"), (b":event-type", kind.encode())))
+            data = json.dumps(event).encode()
+            frame = struct.pack(">II", 16 + len(head) + len(data), len(head))
+            frame += struct.pack(">I", zlib.crc32(frame)) + head + data
+            body += frame + struct.pack(">I", zlib.crc32(frame))
+        self.answer(body, "application/vnd.amazon.eventstream")
+
+    def do_GET(self):
+        assert self.path == "/listed/models" and self.headers["Authorization"] == "Bearer lk", self.path
+        self.answer(json.dumps({"data": [{"id": "runs", "context_length": 4096}, {"id": "draws", "type": "image"}]}).encode())
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/token":
+            form = urllib.parse.parse_qs(raw.decode())
+            Ways.traded.append("google")
+            assert form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["r/1"], form
+            return self.answer(b'{"access_token":"gt","expires_in":3600}')
+        if self.path == "/api/v4/ai/third_party_agents/direct_access":
+            Ways.traded.append("gitlab")
+            if self.headers["Authorization"] != "Bearer glpat":
+                self.send_response(401)
+                self.end_headers()
+                return
+            return self.answer(b'{"token":"lt","headers":{"X-Gitlab-Realm":"saas"}}')
+        body = json.loads(raw)
+        if "You name conversations." in json.dumps(body):
+            self.send_response(404)
+            self.end_headers()
+            return
+        Ways.asked.append(body)
+        if self.path == "/model/x/converse-stream":
+            assert self.signed(raw), self.headers["Authorization"]
+            last = body["messages"][-1]["content"]
+            if "toolResult" in last[0]:
+                said = last[0]["toolResult"]["content"][0]["text"].strip()
+                return self.frames(("messageStart", {"role": "assistant"}), ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"text": "bedrock heard " + said}}),
+                                   ("messageStop", {"stopReason": "end_turn"}), ("metadata", {"usage": {"inputTokens": 3, "outputTokens": 2}}))
+            return self.frames(
+                ("messageStart", {"role": "assistant"}),
+                ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"reasoningContent": {"text": "hm"}}}),
+                ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"reasoningContent": {"signature": "sig"}}}),
+                ("contentBlockStart", {"contentBlockIndex": 1, "start": {"toolUse": {"toolUseId": "t1", "name": "eval"}}}),
+                ("contentBlockDelta", {"contentBlockIndex": 1, "delta": {"toolUse": {"input": '{"run": "nc.pr'}}}),
+                ("contentBlockDelta", {"contentBlockIndex": 1, "delta": {"toolUse": {"input": 'int(6 * 7)"}'}}}),
+                ("messageStop", {"stopReason": "tool_use"}), ("metadata", {"usage": {"inputTokens": 3, "outputTokens": 2}}))
+        whose = {"/vertex": "Bearer gt", "/lab": "Bearer lt"}[self.path]
+        assert self.headers["Authorization"] == whose and self.headers["x-api-key"] is None, self.headers
+        assert self.path != "/lab" or self.headers["X-Gitlab-Realm"] == "saas"
+        self.stream({"type": "message_start", "message": {"usage": {"input_tokens": 1}}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": self.path + " heard it"}},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}, {"type": "message_stop"})
+
+
+def ways(run, env, root):
+    """Bedrock's signed requests and binary answers, the providers whose keys buy a token, and one that lists its own models."""
+    server = Server(("127.0.0.1", 0), Ways)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{server.server_port}"
+    path = env["NODECODE_MODELS_CATALOG"]
+    with open(path) as f:
+        catalog = json.load(f)
+    row = {"tool_call": True, "reasoning": True, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}]}
+    catalog |= {"amazon-bedrock": {"npm": "@ai-sdk/amazon-bedrock", "models": {"anthropic.claude-x": row}},
+                "google-vertex-anthropic": {"npm": "@ai-sdk/google-vertex/anthropic", "models": {"claude-x": row}},
+                "gitlab": {"npm": "gitlab-ai-provider", "env": ["GITLAB_TOKEN"], "models": {"duo-chat-opus-4-6": {**row, "name": "Claude Opus 4.6"}}}}
+    with open(path, "w") as f:
+        json.dump(catalog, f)
+    card = posixpath.join(root, "my card.json")
+    with open(card, "w") as f:
+        json.dump({"type": "authorized_user", "client_id": "c", "client_secret": "s", "refresh_token": "r/1", "token_uri": at + "/token"}, f)
+
+    def asks(provider, model, endpoint, prompt="hello", **more):
+        own = dict(env, NODECODE_PROVIDER=provider, NODECODE_MODEL=model, NODECODE_ENDPOINT=at + endpoint, NODECODE_REASONING_EFFORT="high", **more)
+        return subprocess.run([BINARY], input=prompt, env=own, cwd=root, text=True, capture_output=True, timeout=60)
+
+    said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_REGION="eu-west-1", AWS_ACCESS_KEY_ID="ID", AWS_SECRET_ACCESS_KEY="SECRET", AWS_SESSION_TOKEN="T/=")
+    assert "bedrock heard 42" in said.stdout, said
+    first, second = Ways.asked
+    assert first["additionalModelRequestFields"]["output_config"] == {"effort": "high"} and "model" not in first, first
+    assert first["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]["type"] == "object", first["toolConfig"]
+    thought, call = second["messages"][-2]["content"]
+    assert thought == {"reasoningContent": {"reasoningText": {"text": "hm", "signature": "sig"}}}, thought
+    assert call == {"toolUse": {"toolUseId": "t1", "name": "eval", "input": {"run": "nc.print(6 * 7)"}}}, call
+
+    said = asks("google-vertex-anthropic", "claude-x", "/vertex", GOOGLE_APPLICATION_CREDENTIALS=card)
+    assert "/vertex heard it" in said.stdout, said
+    body = Ways.asked[-1]
+    assert body["anthropic_version"] == "vertex-2023-10-16" and "model" not in body and "output_config" not in body, body
+
+    said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="glpat", GITLAB_INSTANCE_URL=at)
+    assert "/lab heard it" in said.stdout and Ways.asked[-1]["model"] == "claude-opus-4-6", said
+    said = asks("gitlab", "duo-chat-opus-4-6", "/lab", GITLAB_TOKEN="bad", GITLAB_INSTANCE_URL=at)
+    assert "answered HTTP 401" in said.stderr and "/lab" not in said.stdout, said
+    # It is not asked again what it will refuse again.
+    assert Ways.traded == ["google", "gitlab", "gitlab"], Ways.traded
+
+    # The key is all it takes to have the models of one that models.dev has none of.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"providers": {', '"providers": {"telnyx": {"sdk": "openai-completions", "base_url": "' + at + '/listed"},'))
+    term = Screen(dict(env, TELNYX_API_KEY="lk"), root)
+    term.until("▌ ")
+    term.keys("/models\r")
+    shown = term.until("telnyx")
+    assert "runs" in shown and "draws" not in shown, shown
+
+
 class Keyed(Provider):
     """A provider that knows some keys, and that lists its models to those alone."""
 
@@ -5698,8 +5921,8 @@ def questions(run, env, root):
     term.keys("2")
     term.until("heard: not now")
     # A cell is turned on from its list.
-    term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
-    term.until("lamp")
+    term.keys(evaluate('nc.print(nc.cell_make("lamp", "Lights up."))') + "\r")
+    term.until("has cell.json")
     term.gone("esc stops")
     term.keys("/cells\r")
     term.until("Search cells")
@@ -6778,7 +7001,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

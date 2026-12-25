@@ -30,24 +30,27 @@ Lane :: struct {
 LANES := [Dialect]Lane {
 	.Openai_Completions = {
 		name = "openai-completions", path = "/chat/completions", endpoint = "https://opencode.ai/zen/v1/chat/completions",
-		sdk_key = "OPENAI_API_KEY", vendor = "https://api.openai.com/", npm = {"@ai-sdk/openai-compatible", "@openrouter/ai-sdk-provider"},
+		sdk_key = "OPENAI_API_KEY", vendor = "https://api.openai.com/", npm = {CHAT, "@openrouter/ai-sdk-provider", "@ai-sdk/mistral", "@ai-sdk/amazon-bedrock/mantle"},
 	},
 	.Openai_Responses = {
 		name = "openai-responses", family = "openai", path = "/responses", endpoint = "https://api.openai.com/v1/responses",
-		sdk_key = "OPENAI_API_KEY", vendor = "https://api.openai.com/", npm = {"@ai-sdk/openai"},
+		sdk_key = "OPENAI_API_KEY", vendor = "https://api.openai.com/", npm = {RESPONSES},
 	},
 	.Anthropic = {
 		name = "anthropic", path = "/messages", endpoint = "https://api.anthropic.com/v1/messages",
-		sdk_key = "ANTHROPIC_API_KEY", vendor = "https://api.anthropic.com/", npm = {"@ai-sdk/anthropic"},
+		sdk_key = "ANTHROPIC_API_KEY", vendor = "https://api.anthropic.com/", npm = {MESSAGES, VERTEX_CLAUDE},
 	},
 	.Google = {
 		name = "google", endpoint = "https://generativelanguage.googleapis.com/v1beta",
 		sdk_key = "GOOGLE_API_KEY", vendor = "https://generativelanguage.googleapis.com/", npm = {"@ai-sdk/google"},
 	},
+	.Converse = {
+		name = "bedrock-converse", npm = {"@ai-sdk/amazon-bedrock"},
+	},
 }
 
 @(private)
-SDKS :: "openai-completions, openai-responses, anthropic or google"
+SDKS :: "openai-completions, openai-responses, anthropic, google or bedrock-converse"
 
 @(private)
 lane_named :: proc(name: string) -> (d: Dialect, ok: bool) {
@@ -128,6 +131,19 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 		}
 		if sold_by != nil {
 			api = strings.clone(sold_by.api, context.temp_allocator)
+			if wire.str(entry, "base_url") == "" {
+				p.way = sold_by.way
+				p.named = name_asked(sold_by, model_row(sold_by, p.model))
+			}
+		}
+		its := model_row(sold_by, p.model)
+		if _, first := lane_named(p.id); its != nil && !first && first_set(wire.str(pinned, "sdk"), wire.str(entry, "sdk")) == "" {
+			if p.dialect, problem = own_dialect(p, its, p.dialect); problem != "" {
+				return {}, problem
+			}
+			if its.api != "" {
+				api = strings.clone(its.api, context.temp_allocator)
+			}
 		}
 		if row, own := about(c, p.id, p.model); row != nil {
 			p.window, p.output = row.window, row.output
@@ -135,6 +151,9 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 			family = strings.clone(row.family, context.temp_allocator)
 			rungs := row.efforts if own else agreed(c, row.id)
 			p.efforts = slice.clone(rungs)
+		}
+		if its != nil && its.window > 0 {
+			p.window = its.window
 		}
 	}
 	// What the person wrote of the model stands ahead of what the catalog says.
@@ -145,7 +164,7 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 		p.efforts, p.reasons = effort_rungs(options), .Yes
 	}
 
-	if p.endpoint, problem = endpoint_of(home, p, entry, api, stand_in); problem != "" {
+	if p.endpoint, p.project, problem = endpoint_of(home, p, entry, api, stand_in); problem != "" {
 		return {}, problem
 	}
 	if asked := env("NODECODE_CONTEXT_TOKENS"); asked != "" && !stand_in {
@@ -197,6 +216,30 @@ dialect_of :: proc(id: string, entry, pinned: wire.Value, sold_by: ^Vendor) -> (
 	return d, ""
 }
 
+// own_dialect is a model's, where it is not that of its seller's others.
+@(private)
+own_dialect :: proc(p: Provider, row: ^Model, usual: Dialect) -> (d: Dialect, problem: string) {
+	switch row.shape {
+	case "responses":
+		return .Openai_Responses, ""
+	case "completions":
+		return .Openai_Completions, ""
+	}
+	if row.npm == "" {
+		return usual, ""
+	}
+	ok: bool
+	if d, ok = package_lane(row.npm); !ok {
+		return {}, fmt.aprintf("%s/%s speaks a protocol nodecode does not (%s)", p.id, p.model, row.npm)
+	}
+	return
+}
+
+// asked_name is what a request calls the model.
+asked_name :: proc(p: Provider) -> string {
+	return p.named if p.named != "" else p.model
+}
+
 @(private)
 package_lane :: proc(npm: string) -> (d: Dialect, ok: bool) {
 	for lane, dialect in LANES {
@@ -208,9 +251,9 @@ package_lane :: proc(npm: string) -> (d: Dialect, ok: bool) {
 }
 
 @(private)
-endpoint_of :: proc(home: Home, p: Provider, entry: wire.Value, api: string, stand_in: bool) -> (endpoint, problem: string) {
+endpoint_of :: proc(home: Home, p: Provider, entry: wire.Value, api: string, stand_in: bool) -> (endpoint, project, problem: string) {
 	if said := env("NODECODE_ENDPOINT"); said != "" && !stand_in {
-		return said, ""
+		return said, "", ""
 	}
 	lane := LANES[p.dialect]
 	base := first_set(wire.str(entry, "base_url"))
@@ -219,13 +262,17 @@ endpoint_of :: proc(home: Home, p: Provider, entry: wire.Value, api: string, sta
 			return
 		}
 	}
+	if p.way == .Watsonx {
+		// The project is said in the request, not in its address.
+		base, _, project = strings.partition(base, "#")
+	}
 	if base = strings.trim_right(base, "/"); base != "" {
-		return strings.concatenate({base, lane.path}), ""
+		return strings.concatenate({base, path_of(p, base)}), project, ""
 	}
 	if own, ok := lane_named(p.id); ok && own == p.dialect {
-		return strings.clone(lane.endpoint), ""
+		return strings.clone(lane.endpoint), "", ""
 	}
-	return "", fmt.aprintf("%s has no address: set providers.%s.base_url in %s/config.jsonc", p.id, p.id, home.root)
+	return "", "", fmt.aprintf("%s has no address: set providers.%s.base_url in %s/config.jsonc", p.id, p.id, home.root)
 }
 
 // filled puts the person's own values into the ${NAME} blanks of an address
@@ -243,12 +290,15 @@ filled :: proc(home: Home, id, template: string) -> (address, problem: string) {
 		}
 		name := rest[open + 2:open + length]
 		strings.write_string(&b, rest[:open])
-		value := strings.trim_right(first_set(wire.str(home.auth, "api_keys", id, "vars", name), env(name)), "/")
+		value := strings.trim_right(blank_value(home, id, name), "/")
 		if strings.has_suffix(strings.to_string(b), "://") {
 			// A host copied from a console comes with its scheme.
 			if _, mark, host := strings.partition(value, "://"); mark != "" {
 				value = host
 			}
+			// And whole, where only its first part was asked for.
+			tail, _, _ := strings.partition(rest[open + length + 1:], "/")
+			value = strings.trim_suffix(value, tail)
 		}
 		if value == "" {
 			append(&missing, name)
@@ -282,9 +332,13 @@ credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: st
 		}
 	}
 	if key = first_set(configured, wire.str(home.auth, "api_keys", p.id, "key")); key == "" {
-		key = env(environment_key(home, p))
+		key = held_by(environment_key(home, p))
 	}
-	return key if key != "" else "public", ""
+	if key == "" {
+		sync.guard(&catalog_lock)
+		key, _ = lying_about(home, vendor(catalog(), p.id))
+	}
+	return key if key != "" else NO_KEY, ""
 }
 
 // environment_key is the variable that holds a provider's key, empty when none does.
@@ -301,7 +355,7 @@ environment_key :: proc(home: Home, p: Provider) -> string {
 		}
 	}
 	for name in names {
-		if name != "" && env(name) != "" {
+		if name != "" && held_by(name) != "" {
 			return strings.clone(name)
 		}
 	}
@@ -487,9 +541,12 @@ offers :: proc(home: Home) -> []Offer {
 	c := catalog()
 	for &v in c.vendors {
 		for name in key_variables(c, v.id) {
-			if env(name) != "" {
+			if held_by(name) != "" {
 				add(&ids, v.id)
 			}
+		}
+		if key, _ := lying_about(home, &v); key != "" {
+			add(&ids, v.id)
 		}
 	}
 	slice.sort(ids[:])
@@ -520,7 +577,12 @@ offers :: proc(home: Home) -> []Offer {
 				}
 			}
 			if m.works {
-				append(&found, Offer{strings.clone(id), strings.clone(m.id), strings.clone(m.name if m.name != "" else m.id), m.window, offered_price(c, id, m.id)})
+				window := m.window
+				if m.bare && window == 0 {
+					row, _ := about(c, id, m.id)
+					window = row.window
+				}
+				append(&found, Offer{strings.clone(id), strings.clone(m.id), strings.clone(m.name if m.name != "" else m.id), window, offered_price(c, id, m.id)})
 			}
 		}
 	}

@@ -801,10 +801,14 @@ Cell_Row :: struct {
 	changed:                             bool,
 }
 
-cells :: proc(o: ^Organism) -> []Cell_Row {
+cells :: proc(o: ^Organism) -> (found: []Cell_Row, problem: string) {
 	sync.guard(&o.lock)
 	rows := make([dynamic]Cell_Row)
-	for name in cell_names(o) {
+	names: []string
+	if names, problem = cells_there(o); problem != "" {
+		return
+	}
+	for name in names {
 		append(&rows, row_of(o, name))
 	}
 	for b in BUNDLED {
@@ -813,7 +817,7 @@ cells :: proc(o: ^Organism) -> []Cell_Row {
 		}
 	}
 	slice.sort_by(rows[:], proc(a, b: Cell_Row) -> bool {return a.name < b.name})
-	return rows[:]
+	return rows[:], ""
 }
 
 @(private)
@@ -863,7 +867,10 @@ tail :: proc(e: ^Eval) -> string {
 
 // cells_text is the list a person or the model reads.
 cells_text :: proc(o: ^Organism) -> string {
-	rows := cells(o)
+	rows, problem := cells(o)
+	if problem != "" {
+		return problem
+	}
 	if len(rows) == 0 {
 		return fmt.aprintf("no cells yet. They are folders in %s", o.cells_folder)
 	}

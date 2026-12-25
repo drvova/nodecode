@@ -6,7 +6,6 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "core:time"
 
 // The accounts of the providers. auth.json has the key in use of each under
 // api_keys.ID, as the Lisp build does, with the name it goes by; the others are
@@ -27,6 +26,29 @@ Login :: struct {
 	blanks:     []string,
 	// The page that tells of its models, and often of its keys.
 	page:       string,
+	// What its key is, when it is more than a word to copy.
+	key:        string,
+	// Whether it makes one for whoever signs in on its page.
+	browser:    bool,
+}
+
+// Page is how a provider's own page hands a key to this program.
+Page :: enum {
+	None,
+	// The person allows a code there, and the key is asked for until they did.
+	Code,
+	// The page leads back to this machine with a code to trade.
+	Return,
+}
+
+browser_page :: proc(id: string) -> Page {
+	switch id {
+	case "kilo":
+		return .Code
+	case "openrouter":
+		return .Return
+	}
+	return .None
 }
 
 // The account a key without a name is.
@@ -56,7 +78,7 @@ logins :: proc(home: Home, only := "") -> []Login {
 		if _, problem := dialect_of(id, entry, nil, sold_by); problem != "" {
 			continue
 		}
-		l := Login{id = strings.clone(id), name = strings.clone(id)}
+		l := Login{id = strings.clone(id), name = strings.clone(id), browser = browser_page(id) != .None}
 		if sold_by != nil {
 			if sold_by.name != "" {
 				l.name = strings.clone(sold_by.name)
@@ -67,6 +89,9 @@ logins :: proc(home: Home, only := "") -> []Login {
 			}
 			if wire.str(entry, "base_url") == "" {
 				l.blanks = blanks_of(sold_by.api)
+				if k := known_vendor(id); k != nil {
+					l.key = strings.clone(k.key)
+				}
 			}
 		}
 		l.models = max(l.models, len(wire.array(entry, "models")))
@@ -116,17 +141,18 @@ source_of :: proc(c: ^Catalog, home: Home, id: string) -> string {
 		return ""
 	}
 	for name in key_variables(c, id) {
-		if env(name) != "" {
+		if held_by(name) != "" {
 			return fmt.aprintf("$%s", name)
 		}
 	}
-	return ""
+	_, from := lying_about(home, vendor(c, id))
+	return strings.clone(from)
 }
 
 // blanks_of is the names of the ${NAME} blanks of an address.
 @(private)
-blanks_of :: proc(address: string) -> []string {
-	names := make([dynamic]string)
+blanks_of :: proc(address: string, allocator := context.allocator) -> []string {
+	names := make([dynamic]string, allocator)
 	rest := address
 	for {
 		open := strings.index(rest, "${")
@@ -134,9 +160,23 @@ blanks_of :: proc(address: string) -> []string {
 		if open < 0 || length < 0 {
 			return names[:]
 		}
-		append(&names, strings.clone(rest[open + 2:open + length]))
+		if name := rest[open + 2:open + length]; name == VERTEX_HOST {
+			// It follows from the location.
+		} else {
+			append(&names, strings.clone(name, allocator))
+		}
 		rest = rest[open + length + 1:]
 	}
+}
+
+// free_name is one that no account of a provider goes by yet.
+free_name :: proc(home: Home, id: string) -> string {
+	names, _ := accounts_of(home, id)
+	name: string = UNNAMED
+	for n := 2; slice.contains(names, name); n += 1 {
+		name = fmt.tprintf("account %d", n)
+	}
+	return name
 }
 
 // Blank is one of them, filled in.
@@ -226,10 +266,11 @@ write_blanks :: proc(b: ^strings.Builder, blanks: []Blank) {
 	strings.write_byte(b, '}')
 }
 
-// refused_key asks a provider for its models with a key, and says whether it
-// does not know the key. Only that is told: some list their models to anybody,
-// some do not list them, and a key may be good for less than all there is.
-refused_key :: proc(h: Home, id, key: string, blanks: []Blank) -> bool {
+// refused_key tries a key, and says why it is not to be saved. A provider is
+// asked for its models, and only that it does not know the key counts: some list
+// them to anybody, some do not list them, and a key may be good for less than all
+// there is. One that is traded for a token has to buy one.
+refused_key :: proc(h: Home, id, key: string, blanks: []Blank) -> (why: string) {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
 	write_blanks(&b, blanks)
@@ -240,22 +281,24 @@ refused_key :: proc(h: Home, id, key: string, blanks: []Blank) -> bool {
 	// The model says nothing of the address.
 	p, problem := described(trial, id, "any", true)
 	if problem != "" {
-		return false
+		return ""
 	}
-	address := strings.trim_suffix(p.endpoint, LANES[p.dialect].path)
-	headers := make([dynamic]http.Header, context.temp_allocator)
-	append(&headers, http.Header{"Accept", "application/json"}, http.Header{"User-Agent", "nodecode-odin"})
-	#partial switch p.dialect {
-	case .Anthropic:
-		append(&headers, http.Header{"x-api-key", key}, http.Header{"anthropic-version", "2023-06-01"})
-	case .Google:
-		append(&headers, http.Header{"x-goog-api-key", key})
-	case:
-		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", key)})
+	p.key = key
+	#partial switch p.way {
+	case .Aws:
+		// Its lists are another service's.
+		return ""
+	case .Vertex, .Watsonx, .Gitlab:
+		headers := make([dynamic]http.Header, context.temp_allocator)
+		_, refusal := authorize(p, p.endpoint, "", &headers)
+		return refusal.why if refusal.status >= 400 && refusal.status < 500 else ""
 	}
-	response := http.send({
-		method = "GET", url = fmt.tprintf("%s/models", address), headers = headers[:], idle = 10 * time.Second, proxy = p.proxy,
-		on_body = proc(data: rawptr, piece: []byte) -> bool {return true},
-	})
-	return response.failure == .None && response.status == 401
+	status, text := fetch_listing(p)
+	switch status {
+	case 200:
+		keep_listing(id, text)
+	case 401:
+		return "it does not know that key"
+	}
+	return ""
 }

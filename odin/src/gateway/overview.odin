@@ -39,7 +39,7 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 			fact(&facts, "Default model", trouble, "/models", .bad)
 		}
 	}
-	rows := organism.cells(g.body)
+	rows, _ := organism.cells(g.body)
 	warnings := g.warning
 	warned: for line in strings.split_lines_iterator(&warnings) {
 		for row in rows {

@@ -141,6 +141,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	defer events_destroy(&events)
 
 	body: string
+	feed := events_feed
 	url := p.endpoint
 	prefix := thinking_prefix(p, system, tools)
 	headers := make([dynamic]http.Header, context.temp_allocator)
@@ -149,20 +150,23 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	case .Anthropic:
 		body = anthropic_body(p, system, messages, prefix, tools)
 		events.handle = anthropic_event
-		append(&headers, http.Header{"x-api-key", p.key}, http.Header{"anthropic-version", "2023-06-01"})
+		if p.way != .Vertex {
+			append(&headers, http.Header{"anthropic-version", "2023-06-01"})
+		}
 	case .Openai_Completions:
 		body = completions_body(p, system, messages, tools)
 		events.handle = completions_event
-		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", p.key)})
 	case .Openai_Responses:
 		body = responses_body(p, system, messages, prefix, tools)
 		events.handle = responses_event
-		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", p.key)})
 	case .Google:
 		url = google_url(p)
 		body = google_body(p, system, messages, prefix, tools)
 		events.handle = google_event
-		append(&headers, http.Header{"x-goog-api-key", p.key})
+	case .Converse:
+		body = converse_body(p, system, messages, prefix, tools)
+		events.handle = converse_event
+		feed = frames_feed
 	}
 	if at, ok := http.parse_url(url); ok && (at.host == "openrouter.ai" || strings.has_suffix(at.host, ".openrouter.ai")) {
 		// It lists the programs its traffic comes from.
@@ -172,6 +176,14 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 
 	own: http.Cancel
 	cancel := cancel if cancel != nil else &own
+	refusal: home.Refusal
+	if url, refusal = home.authorize(p, url, body, &headers, cancel = cancel); refusal.why != "" {
+		if http.is_stopped(cancel) {
+			result.outcome = .Cancelled
+			return
+		}
+		return {outcome = .Request_Failed, status = refusal.status, detail = refusal.why, trouble = .Rate_Limit if refusal.status == 429 else .Outage}
+	}
 	late := Late{cancel = cancel, limit = first_token}
 	if first_token > 0 {
 		events.begun = &late.begun
@@ -180,7 +192,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	asked := time.tick_now()
 	response := http.send({
 		method = "POST", url = url, headers = headers[:], body = body, proxy = p.proxy,
-		idle = p.idle, cancel = cancel, on_body = events_feed, data = &events,
+		idle = p.idle, cancel = cancel, on_body = feed, data = &events,
 	})
 	defer delete(response.headers)
 	if late.watcher != nil {
@@ -282,7 +294,7 @@ cut_when_late :: proc(l: ^Late) {
 @(private)
 said :: proc(body: string) -> string {
 	if value, ok := wire.parse(body, false, context.temp_allocator); ok {
-		for message in ([]string{wire.str(value, "error", "message"), wire.str(value, "message"), wire.str(value, "error"), wire.str(value, "detail")}) {
+		for message in ([]string{wire.str(value, "error", "message"), wire.str(value, "message"), wire.str(value, "Message"), wire.str(value, "error"), wire.str(value, "detail")}) {
 			if message != "" {
 				return message
 			}

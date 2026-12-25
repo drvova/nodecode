@@ -2,6 +2,7 @@ package gateway
 
 import "../engine"
 import "../history"
+import "../home"
 import "../http"
 import "../organism"
 import "../release"
@@ -126,6 +127,10 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = list_logins(peer.g, wire.str(command, "provider"))
 	case "save_login", "use_login", "drop_login":
 		answer = change_login(peer.g, kind, command)
+	case "reread_logins":
+		// Another program of the home's changed them, as `login` does.
+		home.keys_changed()
+		answer = accepted("logins", `"text":"signed in"`)
 	case "list_prompts":
 		answer = list_prompts(peer.g.log)
 	case "organism":
@@ -584,7 +589,8 @@ state :: proc(live: ^Live) -> Answer {
 	if title == "" {
 		// The first screen tells what this home has.
 		installed := 0
-		for c in organism.cells(live.g.body) {
+		rows, _ := organism.cells(live.g.body)
+		for c in rows {
 			installed += 1 if c.state == "on" else 0
 		}
 		fmt.sbprintf(&b, `,"cells":%d,"generations":%d`, installed, len(organism.generation_numbers(live.g.body)))

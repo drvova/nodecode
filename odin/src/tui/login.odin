@@ -25,6 +25,10 @@ FIRST_PROVIDERS := []string{OWN_SERVICE, "anthropic", "openai", "google", "openr
 @(private)
 Key_Form :: struct {
 	provider, name, page: string,
+	// What the key is, when it is more than a word to copy.
+	about:                string,
+	// Whether Enter on nothing signs in with a browser instead.
+	browser:              bool,
 	asks, got:            [dynamic]string,
 }
 
@@ -38,6 +42,7 @@ close_key_form :: proc(f: ^Key_Form) {
 	delete(f.provider)
 	delete(f.name)
 	delete(f.page)
+	delete(f.about)
 	for list in ([][]string{f.asks[:], f.got[:]}) {
 		for text in list {
 			delete(text)
@@ -58,7 +63,7 @@ asking :: proc(d: ^Dialog) -> string {
 key_look :: proc(d: ^Dialog) -> string {
 	switch ask := asking(d); ask {
 	case ASK_KEY:
-		return "Paste the API key"
+		return "Paste the API key" if !d.form.browser else "Paste the API key, or press Enter to sign in"
 	case ASK_NAME:
 		return "Name this account, such as work"
 	case "":
@@ -86,6 +91,7 @@ open_key_form :: proc(app: ^App, login: wire.Value, first: bool) {
 	d.kind = .Key
 	f := &d.form
 	f.provider, f.name, f.page = strings.clone(wire.str(login, "id")), strings.clone(wire.str(login, "name")), strings.clone(wire.str(login, "page"))
+	f.about, f.browser = strings.clone(wire.str(login, "key")), wire.at(login, "browser").(bool) or_else false
 	for blank in wire.array(login, "blanks") {
 		append(&f.asks, strings.clone(wire.str(blank)))
 	}
@@ -101,6 +107,12 @@ take_key :: proc(app: ^App) {
 	d := &app.dialog
 	f := &d.form
 	typed := strings.trim_space(said(&d.look))
+	if typed == "" && !d.loading && f.browser && asking(d) == ASK_KEY {
+		id := strings.clone(f.provider, context.temp_allocator)
+		close_dialog(app)
+		sign_in(app, id)
+		return
+	}
 	if typed == "" || d.loading || len(f.got) == len(f.asks) {
 		return
 	}
@@ -332,6 +344,9 @@ told_of_login :: proc(app: ^App, width: int) -> []Line {
 		add(&lines, fmt.tprintf("%d of %d", len(d.form.got) + 1, len(d.form.asks)), muted, width)
 	}
 	if asking(d) == ASK_KEY {
+		if d.form.about != "" {
+			add(&lines, fmt.tprintf("It is %s.", d.form.about), {fg = p[.Foreground].fg}, width)
+		}
 		if d.form.page != "" {
 			add(&lines, fmt.tprintf("About its models and keys: %s", d.form.page), muted, width)
 		}

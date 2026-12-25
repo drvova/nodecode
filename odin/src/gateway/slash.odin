@@ -405,9 +405,13 @@ link_page :: proc(g: ^Gateway, args: string) -> Answer {
 
 @(private)
 list_cells :: proc(g: ^Gateway) -> Answer {
+	rows, problem := organism.cells(g.body)
+	if problem != "" {
+		return rejected("not_done", problem)
+	}
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"cells":[`)
-	for c in organism.cells(g.body) {
+	for c in rows {
 		wire.comma(&b)
 		strings.write_byte(&b, '{')
 		wire.str_member(&b, "name", c.name)
