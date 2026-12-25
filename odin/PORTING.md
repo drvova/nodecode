@@ -92,6 +92,15 @@ word, sign or inner blank never passes, and a file with mixed line endings, or o
 no UTF-8, is only matched exactly. An edit that misses is answered with the lines where the
 old text stands several times, or with the nearest place, twelve lines at most.
 
+**What is too long** (`src/organism/kept_output.odin`). The model reads 32,000 bytes of
+an output, three quarters from its head. The whole of a longer one is written to
+`~/.nodecode/odin/outputs/SESSION/EVAL-N.txt`, which only the account can read, and the
+mark at the cut names the file. A command that prints over 1 MB goes on: `nc.sh` gives
+back 256 KB from either end and the command's own exit, and the rest is in such a file.
+At 16 MB it is stopped. What `nc.print` is given past 1 MB unread is dropped, with a line
+that says so. The files go after seven days, the oldest sooner while they are more than
+200 MB. `--ephemeral` writes none.
+
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
 reported with advice to restart for that reason. SBCL had no such hazard in

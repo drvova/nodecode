@@ -26,6 +26,8 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			// Unread output past the limit would only be cut by report.
 			if strings.builder_len(e.output) - e.seen < proc_run.OUTPUT_LIMIT {
 				strings.write_string(&e.output, text)
+			} else {
+				e.overran = true
 			}
 		},
 		result = proc "c" (call: rawptr, text: string) {
@@ -53,10 +55,24 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			context = runtime.default_context()
 			show_command(e, command)
 			began := time.tick_now()
-			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, data = e})
+			c := Command_Output{eval = e}
+			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, spill = spill, data = &c})
 			command_over(e)
 			if r.ending != .Not_Started {
 				did_run(e, command, r.exit_code, time.tick_since(began))
+			}
+			output := r.output
+			if c.path != "" {
+				if !r.spilled {
+					os.remove(c.path)
+					c.path = ""
+				}
+				sweep_outputs(e.seat.organism.outputs)
+			}
+			if r.cut > 0 {
+				output = fmt.aprintf("%s\n%s\n%s", r.output, cut_mark(r.cut, c.path), r.tail)
+				delete(r.output)
+				delete(r.tail)
 			}
 			entered(call)
 			exit_code^ = i32(r.exit_code)
@@ -64,15 +80,16 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			case .Not_Started:
 				failed(e, "no process could be started for: %s", command)
 			case .Output_Limit:
-				failed(e, "the command printed over %d bytes and was killed; send its output to a file", proc_run.OUTPUT_LIMIT)
+				where_it_is := fmt.tprintf("; the first %d MB are in %s", proc_run.SPILL_LIMIT / 1_000_000, c.path) if c.path != "" else ""
+				failed(e, "stopped: it printed more than %d MB%s", proc_run.SPILL_LIMIT / 1_000_000, where_it_is)
 			case .Timed_Out:
-				defer delete(r.output)
+				defer delete(output)
 				exit_code^ = TIMED_OUT
-				line := "\n" if r.output != "" && !strings.has_suffix(r.output, "\n") else ""
-				return owned(e, fmt.aprintf("%s%s[killed: not over after %d s]\n", r.output, line, seconds))
+				line := "\n" if output != "" && !strings.has_suffix(output, "\n") else ""
+				return owned(e, fmt.aprintf("%s%s[killed: not over after %d s]\n", output, line, seconds))
 			case .Exited, .Cancelled:
 			}
-			return owned(e, r.output)
+			return owned(e, output)
 		},
 		read_file = proc "c" (call: rawptr, path: string) -> string {
 			e := entered(call)

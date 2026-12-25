@@ -44,7 +44,6 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	defer if input != null {
 		posix.close(input)
 	}
-	limit := options.limit if options.limit > 0 else OUTPUT_LIMIT
 
 	pipe: [2]posix.FD
 	if posix.pipe(&pipe) != .OK {
@@ -68,7 +67,8 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	posix.close(pipe[1])
 	defer posix.close(pipe[0])
 
-	out := strings.builder_make(allocator)
+	got := Taken{out = strings.builder_make(allocator)}
+	got.tail.allocator = allocator
 	ending := Ending.Exited
 	status: c.int
 	started := time.tick_now()
@@ -79,16 +79,11 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		if posix.poll(&watch, 1, POLL_MS) > 0 {
 			chunk: [16384]byte
 			n := posix.read(pipe[0], &chunk[0], len(chunk))
-			if n > 0 && options.on_output != nil {
-				options.on_output(options.data, chunk[:n])
+			if n == 0 {
+				break loop
 			}
-			if n > 0 && (options.on_output == nil || options.both) {
-				strings.write_bytes(&out, chunk[:n])
-				if strings.builder_len(out) > limit {
-					ending = .Output_Limit
-					break loop
-				}
-			} else if n == 0 {
+			if n > 0 && !take(&got, options, chunk[:n]) {
+				ending = .Output_Limit
 				break loop
 			}
 		} else if exited && time.tick_since(exited_at) > DRAIN_AFTER_EXIT {
@@ -124,13 +119,14 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		time.sleep(2 * time.Millisecond)
 	}
 
-	code := -1
+	r := taken(&got)
+	r.exit_code, r.ending = -1, ending
 	if posix.WIFEXITED(status) {
-		code = int(posix.WEXITSTATUS(status))
+		r.exit_code = int(posix.WEXITSTATUS(status))
 	} else if posix.WIFSIGNALED(status) {
-		code = 128 + int(posix.WTERMSIG(status))
+		r.exit_code = 128 + int(posix.WTERMSIG(status))
 	}
-	return {output = strings.to_string(out), exit_code = code, ending = ending}
+	return r
 }
 
 // become is the child's half, between fork and exec: only async-signal-safe

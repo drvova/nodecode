@@ -70,3 +70,57 @@ runaway_output_is_cut :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.ending, Ending.Output_Limit)
 	testing.expect(t, strings.has_prefix(r.output, "y\ny\n"))
 }
+
+// What a command that prints too much spills into.
+@(private = "file")
+Spill :: struct {
+	path:  string,
+	asked: int,
+}
+
+@(private = "file")
+spilling :: proc(s: ^Spill, command: string) -> Result {
+	return run({argv = {"sh", "-c", command}, data = s, spill = proc(data: rawptr) -> ^os.File {
+			s := (^Spill)(data)
+			s.asked += 1
+			file, _ := os.open(s.path, {.Write, .Create, .Excl})
+			return file
+		}}, context.temp_allocator)
+}
+
+@(test)
+output_past_the_limit_spills_into_a_file :: proc(t: ^testing.T) {
+	folder, _ := os.make_directory_temp("", "nc-*", context.temp_allocator)
+	defer os.remove_all(folder)
+	size :: proc(path: string) -> i64 {
+		info, err := os.stat(path, context.temp_allocator)
+		return info.size if err == nil else -1
+	}
+	// Three bytes to a character, so that the ends fall inside one.
+	many :: `awk 'BEGIN { for (i = 0; i < 1000000; i++) printf "\342\202\254"; print "." }'; exit 7`
+
+	s := Spill{path = fmt.tprintf("%s/three", folder)}
+	r := spilling(&s, many)
+	testing.expect_value(t, r.ending, Ending.Exited)
+	testing.expect_value(t, r.exit_code, 7)
+	testing.expect_value(t, s.asked, 1)
+	testing.expect_value(t, size(s.path), 3_000_002)
+	testing.expect(t, r.spilled && len(r.output) + r.cut + len(r.tail) == 3_000_002)
+	testing.expect(t, len(r.output) > SPILL_ENDS - 3 && len(r.output) % 3 == 0 && strings.has_prefix(r.output, "€"))
+	testing.expect(t, len(r.tail) > SPILL_ENDS - 3 && strings.has_prefix(r.tail, "€") && strings.has_suffix(r.tail, "€.\n"))
+
+	s = {path = fmt.tprintf("%s/twenty", folder)}
+	r = spilling(&s, "yes 123456789 | head -c 20000000; sleep 20")
+	testing.expect_value(t, r.ending, Ending.Output_Limit)
+	testing.expect(t, r.spilled && strings.has_suffix(r.tail, "123456789\n"))
+	testing.expect_value(t, size(s.path), SPILL_LIMIT)
+
+	// With nowhere to put it, it is still read to its end.
+	s = {path = fmt.tprintf("%s/none/there", folder)}
+	r = spilling(&s, many)
+	testing.expect(t, r.ending == .Exited && r.exit_code == 7 && !r.spilled && r.cut > 0)
+
+	s = {path = fmt.tprintf("%s/little", folder)}
+	r = spilling(&s, "echo a")
+	testing.expect(t, r.output == "a\n" && r.cut == 0 && s.asked == 0)
+}

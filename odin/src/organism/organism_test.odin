@@ -304,3 +304,74 @@ an_edit_finds_its_text_but_for_blanks_and_line_endings :: proc(t: ^testing.T) {
 	_, _, _, problem := replaced(long, "line of a long file\nand no more\n", "x")
 	testing.expect_value(t, problem, "the old text is not in the file")
 }
+
+@(test)
+output_that_is_cut_is_kept_in_a_file :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	b.seat = sit(b.o, b.root, session = "s-ONE")
+	kept_at :: proc(said: string) -> string {
+		_, _, after := strings.partition(said, "bytes cut; all of it is in ")
+		path, _, _ := strings.partition(after, " ...]")
+		return path
+	}
+	said := says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`}, "bytes cut; all of it is in ", "\n19999\n")
+	path := kept_at(said)
+	testing.expect_value(t, path, fmt.tprintf("%s/odin/outputs/s-ONE/1-1.txt", b.root))
+	whole, err := os.read_entire_file(path, context.allocator)
+	testing.expect(t, err == nil && len(whole) == 108_890 && strings.has_prefix(string(whole), "0\n1\n") && strings.has_suffix(string(whole), "\n19999\n"))
+	when ODIN_OS != .Windows {
+		for at, i in ([]string{path, path[:len(path) - len("/1-1.txt")]}) {
+			info, _ := os.stat(at, context.allocator)
+			testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User} if i == 0 else os.Permissions{.Read_User, .Write_User, .Execute_User})
+		}
+	}
+	// Loaded again, a session numbers its evaluations from 1 and leaves what was kept.
+	b.seat = sit(b.o, b.root, session = "s-ONE")
+	testing.expect(t, strings.has_suffix(kept_at(says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`})), "/1-2.txt"))
+
+	said = says(b, {run = `said, code := nc.sh_status("yes 12345678 | head -c 3000000; exit 7"); nc.print(code, len(said)); nc.print(said[:9], said[len(said) - 9:]); at := strings.index(said, "[..."); nc.print(said[at:][:strings.index(said[at:], "\n")])`}, "7 512", "2488000 bytes cut; all of it is in ")
+	info, _ := os.stat(kept_at(said), context.allocator)
+	testing.expect_value(t, info.size, 3_000_000)
+	says(b, {run = `nc.sh("yes")`}, "ERROR: stopped: it printed more than 16 MB; the first 16 MB are in ")
+	says(b, {run = `for _ in 0 ..< 3 { nc.print(strings.repeat("a", 600_000)) }`}, "bytes cut", "\n[more was printed than is kept]\n")
+	testing.expect(t, !strings.contains(says(b, {run = `nc.print("a")`}), "more was printed"))
+
+	// Without a place to put it, it is as if none was wanted.
+	folder := b.o.outputs
+	b.o.outputs = fmt.aprintf("%s/none", path)
+	says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`}, "bytes cut; print less, or write it to a file ...]")
+	says(b, {run = `said, code := nc.sh_status("yes | head -c 3000000; exit 7"); nc.print(code); at := strings.index(said, "[..."); nc.print(said[at:][:60])`}, "7\n", "bytes cut; print less")
+	os.remove_all(folder)
+	b.o, _, _ = create(b.root, ephemeral = true)
+	b.seat = sit(b.o, b.root, session = "s-ONE")
+	says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`}, "bytes cut; print less, or write it to a file ...]")
+	testing.expect(t, !os.exists(folder))
+}
+
+@(test)
+kept_outputs_go_when_old_or_too_many :: proc(t: ^testing.T) {
+	root, _ := os.make_directory_temp("", "nc-outputs-*", context.temp_allocator)
+	defer os.remove_all(root)
+	put :: proc(root, name: string, days: int) {
+		path := fmt.tprintf("%s/%s", root, name)
+		os.make_directory(path[:strings.last_index_byte(path, '/')])
+		_ = os.write_entire_file(path, "0123456789")
+		at := time.time_add(time.now(), -time.Duration(days) * 24 * time.Hour)
+		_ = os.change_times(path, at, at)
+	}
+	put(root, "a/8", 8)
+	put(root, "b/6", 6)
+	put(root, "b/2", 2)
+	put(root, "c/3", 3)
+	there :: proc(root, name: string) -> bool {
+		return os.exists(fmt.tprintf("%s/%s", root, name))
+	}
+	sweep_outputs(root)
+	testing.expect(t, !there(root, "a") && there(root, "b/6") && there(root, "b/2") && there(root, "c/3"))
+	sweep_outputs(root, 29)
+	testing.expect(t, !there(root, "b/6") && there(root, "b/2") && there(root, "c/3"))
+	sweep_outputs(root, 10)
+	testing.expect(t, there(root, "b/2") && !there(root, "c"))
+}

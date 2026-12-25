@@ -1705,6 +1705,10 @@ def rpc(run, env, root):
         assert f.read() == "if a {\r\n    if b {\r\n        d()\r\n    }\r\n}\r\n"
     said = told('nc.edit("kept.txt", nc.text("old"), "")', strings={"old": "if b {\n    c()\n}"})
     assert "edit kept.txt: the old text is not in the file. The nearest place, line 2:\n1: if a {\n2:     if b {\n3:         d()\n" in said, said
+    # What is cut is kept, and where it is told can be read.
+    said = told('said, code := nc.sh_status("yes 12345678 | head -c 3000000; exit 7"); nc.print(code); nc.print(said)')
+    kept = re.search(r"\[\.\.\. 2488000 bytes cut; all of it is in (\S+) \.\.\.\]", told("nc.print(nc.read_file(nc.text(\"at\"))[255_900:][:300])", strings={"at": re.search(r"all of it is in (\S+) ", said)[1]}))
+    assert said.startswith("7\n") and kept and os.path.getsize(kept[1]) == 3000000, (said[:300], kept)
     assert program.leave() == 0
 
 
