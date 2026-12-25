@@ -853,7 +853,7 @@ has :: proc(o: ^Organism, name: string) -> bool {
 
 defines :: proc(o: ^Organism, name: string) -> bool {
 	sync.guard(&o.lock)
-	return has(o, name) || offering(o, name) != nil
+	return has(o, name) || offering(o, name) != nil || strings.has_prefix(name, COMMAND_PREFIX) && waits(o, bundled_named(name[len(COMMAND_PREFIX):]))
 }
 
 // definitions is the kept names, and what each file says.

@@ -419,6 +419,11 @@ cell_on :: proc(o: ^Organism, name: string) -> (said, problem: string) {
 cell_off :: proc(o: ^Organism, name: string) -> (said, problem: string) {
 	{
 		sync.guard(&o.lock)
+		if waits(o, bundled_named(name)) {
+			if problem = bring(o, name); problem != "" {
+				return
+			}
+		}
 		c := cell_named(o, name)
 		if c == nil {
 			return "", fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
@@ -694,11 +699,19 @@ command :: proc(seat: ^Seat, name, line: string) -> Outcome {
 	o := seat.organism
 	whole := fmt.tprintf("%s%s", COMMAND_PREFIX, name)
 	c: ^Cell
+	waiting: bool
 	{
 		sync.guard(&o.lock)
 		if !has(o, whole) {
 			c = offering(o, whole)
 		}
+		waiting = c == nil && !has(o, whole) && waits(o, bundled_named(name))
+	}
+	if waiting {
+		if _, problem := cell_on(o, name); problem != "" {
+			return {text = problem, wrong = true}
+		}
+		return command(seat, name, line)
 	}
 	if c == nil {
 		text, _ := call(seat, whole, line)
@@ -848,6 +861,12 @@ commands :: proc(o: ^Organism) -> []Command {
 			append(&found, Command{name = strings.clone(name[len(COMMAND_PREFIX):]), about = "a command the agent keeps"})
 		}
 	}
+	for &b in BUNDLED {
+		if waits(o, &b) && !has(o, fmt.tprintf("%s%s", COMMAND_PREFIX, b.name)) {
+			about, _ := offered(o, b)
+			append(&found, Command{name = b.name, about = about})
+		}
+	}
 	for c in o.cells {
 		for name in c.names {
 			if c.state != .On || !strings.has_prefix(name, COMMAND_PREFIX) || has(o, name) {
@@ -905,9 +924,9 @@ cells :: proc(o: ^Organism) -> (found: []Cell_Row, problem: string) {
 	for name in names {
 		append(&rows, row_of(o, name))
 	}
-	for b in BUNDLED {
+	for &b in BUNDLED {
 		if about, found := offered(o, b); found {
-			append(&rows, Cell_Row{name = b.name, about = about, state = "off", origin = "comes with nodecode"})
+			append(&rows, Cell_Row{name = b.name, about = about, state = "on" if waits(o, &b) else "off", origin = "comes with nodecode"})
 		}
 	}
 	slice.sort_by(rows[:], proc(a, b: Cell_Row) -> bool {return a.name < b.name})
@@ -989,6 +1008,9 @@ cell_text :: proc(o: ^Organism, name: string) -> string {
 	if !slice.contains(cell_names(o), name) {
 		if b := bundled_named(name); b != nil {
 			if about, found := offered(o, b^); found {
+				if waits(o, b) {
+					return fmt.aprintf("%s: %s\non, comes with nodecode. It is built when /%s is first given; /cells %s off turns it off", name, about, name, name)
+				}
 				return fmt.aprintf("%s: %s\noff, comes with nodecode. /cells %s on turns it on", name, about, name)
 			}
 		}

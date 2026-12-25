@@ -806,3 +806,26 @@ an_errand_goes_on_from_the_last_finished_turn :: proc(t: ^testing.T) {
 	e, known := errand_of(child)
 	testing.expect(t, known && e.task == "fix it")
 }
+
+@(test)
+what_turns_did_to_a_file_is_found_by_its_path :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	turned :: proc(t: ^testing.T, s: ^Session, steps, beside: string) {
+		turn := new_turn()
+		about := fmt.tprintf(`{{"parent-turn-id":"%s"}}`, s.head) if s.head != "" else "{}"
+		_, problem := store.append_events(s.log, []store.Event{{session = s.id, turn = turn, kind = STARTED, text = "go", payload = about}, {session = s.id, turn = turn, kind = RESULT, payload = fmt.tprintf(`{{"steps":[%s]}}`, steps)}, {session = s.id, turn = turn, kind = CHANGED, payload = fmt.tprintf(`{{"steps":[%s]}}`, beside)}})
+		testing.expect_value(t, problem, "")
+		s.head, s.files = turn, turn
+	}
+	turned(t, s, `{"kind":"edited","what":"a","was":"1","left":"2"},{"kind":"edited","what":"a","was":"2","left":"3"},{"kind":"edited","what":"f","was":"2","left":"3"}`, `{"kind":"edited","what":"f","was":"1","left":"4"}`)
+	turned(t, s, `{"kind":"edited","what":"/w/a","was":"3","left":"5"}`, `{"kind":"deleted","what":"gone","was":"1","left":""}`)
+	found, problem := traces(s, "/w")
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, fmt.tprint(found["a"][:]), `[["1", "3"], ["3", "5"]]`)
+	// What a command did after a step wrote it is one with that.
+	testing.expect_value(t, fmt.tprint(found["f"][:]), `[["1", "4"]]`)
+	testing.expect_value(t, fmt.tprint(found["gone"][:]), `[["1", ""]]`)
+	testing.expect_value(t, len(found), 3)
+}

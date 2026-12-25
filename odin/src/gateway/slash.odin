@@ -34,7 +34,6 @@ SLASHES := []Slash{
 	{"rename", "Name this session, or give the made name back", false},
 	{"pin", "Have this session stand first in the list, or no longer", false},
 	{"retry", "Ask again what the last turn failed at, or was stopped in; what it did stays", false},
-	{"commit", "Have what this session changed committed: /commit [WHAT ELSE TO KNOW]", false},
 	{"btw", "Ask something beside the conversation: /btw QUESTION", false},
 	{"errand", "Have a task done beside this: /errand TASK; alone it lists them, stop N ends one", false},
 	{"models", "Pick the model: PROVIDER/MODEL, for new sessions too; with here behind it, for this one alone", false},
@@ -173,13 +172,14 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil, id := "")
 		if problem != "" {
 			return answered(problem)
 		}
-		if text == "/commit" || strings.has_prefix(text, "/commit ") {
-			// The repository has moved on since.
-			return commit(live, strings.trim_space(text[len("/commit"):]), id)
+		if strings.has_prefix(text, "/") {
+			asked, _, words := strings.partition(text[1:], " ")
+			if organism.defines(live.g.body, fmt.tprintf("%s%s", organism.COMMAND_PREFIX, asked)) {
+				// A cell began that turn. What it gathered for it is no longer so.
+				return came_to(live, organism.command(live.seat, asked, words), asked, id)
+			}
 		}
 		return enqueue(live, text, shown, command = id, typed = typed)
-	case "commit":
-		return commit(live, args, id)
 	case "cell":
 		if args == "" {
 			return answered("/cell takes what the cell is to do, as you would say it: /cell remind me to stand up every hour")
@@ -232,7 +232,7 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil, id := "")
 			}
 			return rejected("unknown_command", fmt.tprintf("there is no /%s", name))
 		}
-		return came_to(live, organism.command(live.seat, name, args), id)
+		return came_to(live, organism.command(live.seat, name, args), name, id)
 	}
 
 	if !at_rest(live) {
@@ -316,13 +316,41 @@ slash :: proc(live: ^Live, line: string, images: []engine.Image = nil, id := "")
 	}
 }
 
-// came_to does what a cell's command answered with.
+// came_to does what the answer of the command `name`, which is a cell's, says.
 @(private)
-came_to :: proc(live: ^Live, said: organism.Outcome, id: string) -> Answer {
+came_to :: proc(live: ^Live, said: organism.Outcome, name, id: string) -> Answer {
 	if said.prompt == "" {
 		return answered(said.text, said.session)
 	}
-	return enqueue(live, said.prompt, command = id, facts = said.facts)
+	return enqueue(live, said.prompt, command = id, facts = framed(name, said.facts))
+}
+
+@(private)
+FACTS_OPEN, FACTS_END :: "<harness kind=\"sent with /", "</harness>"
+
+// framed is what a command gathered for its prompt, as the model is told of it. What
+// is quoted in it can neither end it nor begin another.
+@(private)
+framed :: proc(name, gathered: string) -> string {
+	if gathered == "" {
+		return ""
+	}
+	context.allocator = context.temp_allocator
+	text, _ := strings.replace_all(organism.hidden(gathered), "<harness", "< harness")
+	text, _ = strings.replace_all(text, "</harness", "< /harness")
+	return fmt.tprintf("%s%s\">\n%s\n%s", FACTS_OPEN, name, strings.trim_space(text), FACTS_END)
+}
+
+// facts_in is what was gathered for a prompt, out of all that was told ahead of it:
+// it is the last of that.
+@(private)
+facts_in :: proc(aside: string) -> string {
+	at := strings.last_index(aside, FACTS_OPEN)
+	if at < 0 || !strings.has_suffix(aside, FACTS_END) {
+		return ""
+	}
+	_, _, text := strings.partition(aside[at:len(aside) - len(FACTS_END)], "\n")
+	return strings.trim_space(text)
 }
 
 // moved reads the conversation again after the head moved, and says what came of the files.

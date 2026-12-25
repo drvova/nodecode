@@ -106,7 +106,7 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 		}
 		response, _ := wire.parse(fmt.tprintf("{{%s}}", answer.response), false, context.temp_allocator)
 		return strings.clone(wire.str(response, "turn_id")), ""
-	case .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About:
+	case .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About, .Session_Files:
 		return of_sessions(g, cell, verb, arguments), ""
 	case .Plan:
 		if live != nil {

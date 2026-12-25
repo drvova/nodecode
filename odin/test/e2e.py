@@ -7388,6 +7388,70 @@ def memory(run, env, root):
     assert "deploy-day" not in Provider.asked[-1]["messages"][0]["content"]
 
 
+def commit(run, env, root):
+    """A cell that is on from the start and built when it is first asked for, and commands that lead to a session."""
+    folder = posixpath.join(root, ".nodecode/odin/cells")
+    work = posixpath.join(root, "work")
+    os.makedirs(work)
+    git = lambda *args: subprocess.run(["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    os.makedirs(folder + "/hop")
+    with open(folder + "/hop/hop.odin", "w") as f:
+        f.write("""// Goes elsewhere.
+package hop
+import "nodecode:cell"
+import "nodecode:nc"
+// Leads to a new session.
+@(command = "hop") hop :: proc(title: string) -> cell.Reply {
+	session, problem := nc.session_begin(title)
+	return cell.Go{session, "off you go"} if problem == "" else cell.Answer(cell.Problem{problem})
+}
+""")
+    client = Program(env, work, "rpc")
+    first = client.until(lambda m: True)[0]["session_id"]
+
+    def slash(line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"), 60)[0]["payload"]["result"]
+
+    slash.count = 0
+    said = lambda line: slash(line)["response"]["text"]
+    came = slash("hop A place")["response"]
+    assert came["text"] == "off you go" and came["session_id"].startswith("s-") and came["session_id"] != first, came
+
+    # Nothing of it is there before it is asked for.
+    listed = said("cells")
+    assert re.search(r"(?m)^commit +on ", listed) and re.search(r"(?m)^guard +off ", listed) and not os.path.exists(folder + "/commit"), listed
+    assert "built when /commit is first given" in said("cells commit")
+    assert "commit is off" in said("cells commit off")
+    assert slash("commit")["message"] == "there is no /commit"
+    shutil.rmtree(folder + "/commit")
+    assert re.search(r"(?m)^commit +off ", said("cells")) and slash("commit")["message"] == "there is no /commit"
+    os.remove(posixpath.join(root, ".nodecode/odin/cells.off"))
+
+    assert said("commit") == "nothing is changed, so there is nothing to commit" and re.search(r"(?m)^commit +on ", said("cells"))
+    client.say(type="start_turn", command_id="wait", request={"prompt": evaluate(f'nc.write_file("one", "1"); for !os.exists("{work}/go") {{ time.sleep(10 * time.Millisecond) }}')})
+    client.until(result("wait"))
+    eventually(lambda: os.path.exists(work + "/one"))
+    assert said("commit") == "a turn is running; let it end first"
+    open(work + "/go", "w").close()
+    client.until(fact("turn.completed"))
+
+    # Asked again, it looks again.
+    begun = slash("commit refuse 400 it")
+    client.until(fact("turn.failed"))
+    sent = str(Provider.asked[-1]["messages"][-1]["content"])
+    assert '<harness kind="sent with /commit">\n' in sent and '- "one": new, yours\n' in sent and '"two"' not in sent, (begun, sent)
+    open(work + "/two", "w").close()
+    slash("retry")
+    client.until(fact("turn.failed"))
+    sent = str(Provider.asked[-1]["messages"][-1]["content"])
+    assert '- "two": new, not yours\n' in sent and sent.endswith("\n/commit refuse 400 it"), sent
+    assert client.leave() == 0
+    checked(env, root, "commit")
+
+
 def cell_asked_for(run, env, root):
     """A cell is made of what was typed, once the person agreed to what it is to do."""
     folder = posixpath.join(root, ".nodecode/odin/cells/till")
@@ -9921,7 +9985,7 @@ def written(run, env, root):
     assert program.leave() == 0
 
 
-PARTS = {part.__name__: part for part in (shell, screen, written, drafts, once, completes, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, errand, errand_seen, forks_apart, worktrees, cells, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
+PARTS = {part.__name__: part for part in (shell, screen, written, drafts, once, completes, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, fork_kinds, fork_rows, errand, errand_seen, forks_apart, worktrees, cells, commit, cell_asked_for, context_looked_into, holds, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

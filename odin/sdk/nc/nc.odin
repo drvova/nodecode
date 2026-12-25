@@ -80,6 +80,7 @@ Verb :: enum i32 {
 	Turn_About,
 	Plan,
 	Cell_Agree,
+	Session_Files,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -361,6 +362,14 @@ sessions :: proc(limit := 20) -> string {
 @(require_results)
 turn_about :: proc(turn: string) -> string {
 	return taken(request(.Turn_About, turn))
+}
+
+// session_files is what the turns of a session did to each file, by its path
+// within root, which is a real path: {"PATH":[{"was","left"}]}, one for each turn that
+// wrote it, the oldest first, as git names their contents; "" is no file.
+@(require_results)
+session_files :: proc(session, root: string) -> (files, problem: string) {
+	return halves(request(.Session_Files, session, root))
 }
 
 // halves is an answer of the host that is one thing, or why there is none.

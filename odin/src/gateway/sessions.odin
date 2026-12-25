@@ -39,6 +39,9 @@ of_sessions :: proc(g: ^Gateway, cell: string, verb: nc.Verb, arguments: []strin
 			http.stop(&live.cancel)
 		}
 		return strings.clone(live.running)
+	case .Session_Files:
+		files, problem := files_json(g, arguments[0], arguments[1])
+		return fmt.aprintf("%s\n%s", files, problem)
 	}
 	context.allocator = context.temp_allocator
 	text: string
@@ -56,6 +59,40 @@ of_sessions :: proc(g: ^Gateway, cell: string, verb: nc.Verb, arguments: []strin
 		text = session_json(live)
 	}
 	return strings.clone(text, runtime.heap_allocator())
+}
+
+@(private)
+files_json :: proc(g: ^Gateway, session, root: string) -> (text, problem: string) {
+	context.allocator = context.temp_allocator
+	live: ^Live
+	if live, problem = find(g, session); problem != "" {
+		return
+	}
+	defer let_go(live)
+	// The files of a turn that just ended are written down behind its end.
+	if !at_rest(live) {
+		return "", BUSY
+	}
+	defer sync.unlock(&live.work)
+	traces: map[string]history.Trace
+	if traces, problem = history.traces(live.past, root); problem != "" {
+		return
+	}
+	b := strings.builder_make()
+	strings.write_byte(&b, '{')
+	for path, turns in traces {
+		wire.member(&b, path)
+		strings.write_byte(&b, '[')
+		for turn, i in turns {
+			strings.write_string(&b, ",{" if i > 0 else "{")
+			wire.str_member(&b, "was", turn[0])
+			wire.str_member(&b, "left", turn[1])
+			strings.write_byte(&b, '}')
+		}
+		strings.write_byte(&b, ']')
+	}
+	strings.write_byte(&b, '}')
+	return strings.to_string(b), ""
 }
 
 @(private)

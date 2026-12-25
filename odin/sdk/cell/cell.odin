@@ -172,6 +172,30 @@ session :: proc(id := "") -> (s: Session, there: bool) #optional_ok {
 		true
 }
 
+// Trace is what the turns of a session did to a file, the oldest first.
+Trace :: []Rewrite
+
+// Rewrite is a file before and after a turn that wrote it, as git's ids of its bytes;
+// "" where it was not there.
+Rewrite :: struct {
+	was, left: string,
+}
+
+// traces is that of every file the session changed, by its path within root, which
+// is a real path. problem says so while a turn runs.
+traces :: proc(root: string) -> (found: map[string]Trace, problem: string) {
+	context.allocator = context.temp_allocator
+	text: string
+	if text, problem = nc.session_files(nc.session(), root); problem != "" {
+		return
+	}
+	v, _ := wire.parse(text)
+	for path, turns in wire.object(v) {
+		found[path] = wire.read(Trace, turns)
+	}
+	return
+}
+
 // turn is how one stands or ended.
 turn :: proc(id: string) -> (t: Turn, there: bool) #optional_ok {
 	context.allocator = context.temp_allocator

@@ -8,6 +8,7 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 // The cells that come with the program. Their source is written among the
@@ -21,6 +22,9 @@ Bundled :: struct {
 	files:   []runtime.Load_Directory_File,
 	// A channel is set up, and not only turned on.
 	channel: bool,
+	// It is on without a word, for its one command, which has its name. It is brought
+	// when that is first given, so that a start compiles nothing for who never does.
+	starts_on: bool,
 	inside:  []Inside,
 }
 
@@ -40,6 +44,7 @@ BUNDLED := [?]Bundled {
 		files = #load_directory("../../cells/chrome"),
 		inside = {{"browser-extension", #load_directory("../../cells/chrome/browser-extension")}, {"chrome", #load_directory("../../cells/chrome/chrome")}},
 	},
+	{name = "commit", files = #load_directory("../../cells/commit"), starts_on = true},
 	{name = "context", files = #load_directory("../../cells/context")},
 	{name = "cron", files = #load_directory("../../cells/cron"), inside = {{"cron", #load_directory("../../cells/cron/cron")}}},
 	{name = "cyber-security", files = #load_directory("../../cells/cyber-security"), inside = {{"check-and-patch-a-site", #load_directory("../../cells/cyber-security/check-and-patch-a-site")}}},
@@ -80,6 +85,12 @@ bring :: proc(o: ^Organism, name: string) -> (problem: string) {
 	c.state = .Off
 	put_cell(o, c)
 	return
+}
+
+// waits says whether a cell is on that is to be brought yet: nobody turned it off.
+@(private)
+waits :: proc(o: ^Organism, b: ^Bundled) -> bool {
+	return b != nil && b.starts_on && !o.pristine && !os.exists(fmt.tprintf("%s/%s", o.cells_folder, b.name)) && !slice.contains(off_names(o), b.name)
 }
 
 @(private)
