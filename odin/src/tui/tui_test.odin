@@ -240,13 +240,13 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	hear(&tr, .Call, `{"run":"// First\none()"}`, "c1")
 	hear(&tr, .Result, "1", "c1")
 	hear(&tr, .Call, `{"run":"// Second\ntwo()"}`, "c1")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌  do\n▌|▸ 2 steps…|✓ First|● Second running|")
+	testing.expect_value(t, lines(&tr, true), "do|▸ 2 steps…|╭─── First ────────────────────────────────────────────────╮\n│ one()                                                    │\n├─── Output ───────────────────────────────────────────────┤\n│ 1                                                        │\n╰──────────────────────────────────────────────────────────╯|╭─── Second ───────────────────────────────────────────────╮\n│ two()                                                    │\n╰─── running ──────────────────────────────────────────────╯|")
 	hear(&tr, .Result, "2", "c1")
 	hear(&tr, .Text, "half an ans")
 	hear(&tr, .Voided, "")
 	hear(&tr, .Text, "all of ")
 	hear(&tr, .Text, "it")
-	testing.expect_value(t, lines(&tr, true), "▌\n▌  do\n▌|▸ 2 steps|✓ First|✓ Second|all of it|")
+	testing.expect_value(t, lines(&tr, true), "do|▸ 2 steps|╭─── First ────────────────────────────────────────────────╮\n│ one()                                                    │\n├─── Output ───────────────────────────────────────────────┤\n│ 1                                                        │\n╰──────────────────────────────────────────────────────────╯|╭─── Second ───────────────────────────────────────────────╮\n│ two()                                                    │\n├─── Output ───────────────────────────────────────────────┤\n│ 2                                                        │\n╰──────────────────────────────────────────────────────────╯|all of it|")
 	hear(&tr, .Answer, "all of it.")
 	hear(&tr, .Completed, "")
 	testing.expect_value(t, len(tr.rows), 4)
@@ -254,8 +254,17 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	take(&tr, {kind = .Call, turn = "t", name = "eval", call = "c2", text = `{"run":"nc.edit(a, b, c)"}`})
 	take(&tr, {kind = .Result, turn = "t", call = "c2", text = "printed\nERROR: why", failed = true, steps = `[{"kind":"read","what":"a"},{"kind":"edited","what":"a","added":1,"removed":1,"diff":"@@ -7 +7 @@\n-is one\n+is two\n"},{"kind":"failed","what":""}]`})
 	shows := lines(&tr, false)
-	testing.expect(t, strings.contains(shows, "▸ 3 steps · 1 read · 1 edit · 1 failed|✕ nc.edit(a, b, c) failed\n   why\n   Read a"), shows)
-	testing.expect(t, strings.contains(shows, "Edited a +1 −1\n     7 − is one\n     7 + is two"), shows)
+	for part in ([]string{
+		"▸ 3 steps · 1 read · 1 edit · 1 failed|✓ Read a\n",
+		"─── ✎ Edit: a ⟦+1/-1⟧ ───",
+		"\n│  -7│is one ",
+		"\n│   +│is two ",
+		"├─── Output ─",
+		"\n│ ERROR: why ",
+		"╰─── ✘ failed ─",
+	}) {
+		testing.expectf(t, strings.contains(shows, part), "%s in %s", part, shows)
+	}
 	testing.expect_value(t, tr.rows[1].result, "1")
 	tr.developer = true
 	testing.expect(t, strings.contains(lines(&tr, false), "two()"))
@@ -314,6 +323,26 @@ a_plan_goes_when_it_is_over_or_left :: proc(t: ^testing.T) {
 	testing.expect(t, tr.plan.shown && tr.plan.done == 2)
 	prompt(&tr)
 	testing.expect(t, !tr.plan.shown && len(tr.plan.steps) == 0)
+}
+
+@(test)
+the_plan_over_the_prompt_keeps_to_its_room :: proc(t: ^testing.T) {
+	app := new(App, context.temp_allocator)
+	defer delete(app.plan.steps)
+	for text in ([]string{"dig", "sow", "water", "wait", "reap"}) {
+		append(&app.plan.steps, text)
+	}
+	app.plan.done, app.plan.shown = 1, true
+	is :: proc(t: ^testing.T, app: ^App, height: int, wanted: string, loc := #caller_location) {
+		app.screen.height = height
+		testing.expect_value(t, shown(todo_lines(app, 40)), wanted, loc)
+	}
+	is(t, app, 30, " TODO\n  ├─ Tasks · 1/5\n  │  ├─ ▣ dig\n  │  ├─ ☐ sow\n  │  ├─ ☐ water\n  │  ├─ ☐ wait\n  │  └─ ☐ reap\n  └─────\n")
+	is(t, app, 18, " TODO\n  ├─ Tasks · 1/5\n  │  ├─ ▣ dig\n  │  ├─ ☐ sow\n  │  └─ … 3 more\n  └─────\n")
+	is(t, app, 12, " TODO\n  ├─ Tasks · 1/5\n  │  └─ ☐ sow\n  └─────\n")
+	is(t, app, 11, " TODO 1/5 · ☐ sow\n")
+	app.plan.done = 5
+	is(t, app, 15, " TODO\n  ├─ Tasks · 5/5\n  │  ├─ ▣ wait\n  │  └─ ▣ reap\n  └─────\n")
 }
 
 @(test)
@@ -447,16 +476,15 @@ what_is_on_the_screen_has_names :: proc(t: ^testing.T) {
 
 @(test)
 diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
-	DIFFS :: bit_set[Tone]{.Added, .Removed, .Card_Added, .Card_Removed, .Word_Added, .Word_Removed}
+	DIFFS :: bit_set[Tone]{.Added, .Removed}
 	for name in theme_names({}) {
 		usual, _ := palette_named({}, name, {})
 		p, _ := palette_named({}, name, {}, true)
 		for tone in Tone {
 			testing.expectf(t, (p[tone] != usual[tone]) == (tone in DIFFS), "%v of %s", tone, name)
 		}
-		for pair in ([][2]Tone{{.Added, .Card_Added}, {.Removed, .Card_Removed}}) {
-			sign, card := p[pair[0]].fg, p[pair[1]].bg
-			testing.expectf(t, contrast(sign, card) >= READABLE && contrast(sign, p[.Card].bg) >= READABLE, "%v of %s", pair[0], name)
+		for tone in DIFFS {
+			testing.expectf(t, contrast(p[tone].fg, p[.Band].bg) >= READABLE && contrast(p[tone].fg, p[.Sheet].bg) >= READABLE, "%v of %s", tone, name)
 		}
 		testing.expect(t, p[.Added].fg.b > p[.Added].fg.r && p[.Removed].fg.r > p[.Removed].fg.b, name)
 	}

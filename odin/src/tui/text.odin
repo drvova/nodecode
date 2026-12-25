@@ -22,6 +22,9 @@ Line :: struct {
 	gutter: int,
 	// And how many of its last.
 	trailer: int,
+	// How many of those after the gutter are marks for the indentation: a copy
+	// has blanks for them.
+	marked: int,
 	// Shown at the right end.
 	aside:  string,
 	// Of a heading its rank, from 1, and its words.

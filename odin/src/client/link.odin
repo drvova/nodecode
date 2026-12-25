@@ -81,8 +81,9 @@ Event :: struct {
 	// Result: what the call did, a JSON list or empty. Plan: that as it is made.
 	// See organism.stepped.
 	steps:         string,
-	// Answer: the model whose it is.
-	model:         string,
+	// Answer: how many tokens it took, in and out, but for those a cache had;
+	// 0 where that was not told.
+	tokens:        int,
 	wake:          bool,
 	// From a replay of the whole session, so it was there before.
 	past:          bool,
@@ -494,7 +495,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	case "turn.assistant_message_completed":
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
-		event.model = wire.str(payload, "message", "model")
+		event.tokens = wire.integer(payload, "tokens")
 	case "turn.tool_call_started":
 		event.kind, event.text = .Call, wire.str(payload, "arguments")
 		event.call, event.name = wire.str(payload, "call-id"), wire.str(payload, "tool-name")

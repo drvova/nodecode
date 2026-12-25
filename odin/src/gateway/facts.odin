@@ -48,6 +48,14 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 			wire.str_member(&b, "reasoning_content", strings.to_string(thought))
 		}
 		strings.write_byte(&b, '}')
+		// What was read from the cache is no work of this answer.
+		took := 0
+		for part in ([]string{"input", "output", "cache-write"}) {
+			took += wire.integer(about, "usage", part)
+		}
+		if took > 0 {
+			wire.raw_member(&b, "tokens", fmt.tprint(took))
+		}
 	case history.CALL:
 		wire.str_member(&b, "call-id", wire.str(about, "id"))
 		wire.str_member(&b, "tool-name", wire.str(about, "name"))

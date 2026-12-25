@@ -346,7 +346,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	app := (^App)(data)
 	context.allocator = runtime.heap_allocator()
 	kept := event
-	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.model}) {
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps}) {
 		text^ = strings.clone(text^)
 	}
 	{
@@ -368,7 +368,7 @@ hear :: proc(app: ^App) {
 		if event.session == "" || event.session == app.session {
 			on_news(app, event)
 		}
-		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.model}) {
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps}) {
 			delete(text)
 		}
 	}

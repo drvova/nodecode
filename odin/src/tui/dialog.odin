@@ -174,8 +174,8 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 			offer(d, prompt, first, fmt.tprintf("+%d lines", strings.count(rest, "\n") + 1) if rest != "" else "")
 		}
 	case .Viewport:
-		offer(d, "standard", "Standard", "each call as its name, input and output on a click", here = !app.developer)
-		offer(d, "developer", "Developer", "every call with its code, its output previewed", here = app.developer)
+		offer(d, "standard", "Standard", "the steps of a turn on one line, long ones cut", here = !app.developer)
+		offer(d, "developer", "Developer", "every step, and all of each", here = app.developer)
 	case .Evict:
 		offer(d, "50", "Half the history", "50% of the retained turns, oldest first")
 		offer(d, "25", "A quarter of it", "25% of the retained turns, oldest first")

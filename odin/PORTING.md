@@ -250,16 +250,26 @@ in a queue and wakes it.
 The dialogs, the header and the themes are the Lisp shell's. The transcript, the
 composer, the footer and the first screen are this shell's own, by these rules:
 
-- A few shades of ground set things apart, not lines. The tones that no theme
-  names are solved from those it does, so that every theme has them.
-- The edge of what is active, or waits for the person, has the accent.
+- The transcript is laid out as oh-my-pi's: what was said on a slab, a call, a
+  file's change and the plan each in a rounded frame, a row between any two. The
+  rule of a frame has the accent while the call runs, the colour of danger where it
+  failed, and is quiet when it is over. The tones that no theme names are solved from
+  those it does, so that every theme has them.
 - No meaning is in a colour alone: a sign or a word goes with it.
 
 What a call did is told by the host, not guessed from its code: each file read,
 written or edited, with its diff, and each command, with its exit and time. The
 steps are kept beside the call's result in the log, where a diff has 80 lines at
-most. The model is not sent them. The Standard viewport folds a turn's steps to
-one line and leaves the changed files standing.
+most. The model is not sent them. A search is a command like any other here, so it
+has no row of its own. The Standard viewport folds a turn's steps to one line and
+leaves the calls standing that changed files; it cuts what is long. Developer, which
+Ctrl+O switches to, shows every step whole, the code of each call and the time of each
+prompt. A click turns one step the other way. In a frame the output keeps the line that
+says why the call failed, whatever else is cut. A copy leaves the frames out, and has
+blanks for the marks that show a changed line's tabs.
+
+What a turn took is under its answer: the time, and the tokens in and out but for those
+a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.
 
 **Sessions.** `list_sessions` gives each session a `state`: `working`, `asking`
 while a question of its waits, else how its last turn ended: `done`, `stopped` or

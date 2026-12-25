@@ -442,6 +442,7 @@ chip :: proc(app: ^App, x, y: int, key: Key, does: string) -> int {
 
 @(private)
 placed_all :: proc(app: ^App, width: int) -> (placed: []Placed, total: int) {
+	app.expand = key_of(app, "/details")
 	placed, total = lay_out(&app.transcript, width, app.busy)
 	if lines := turn_lines(app, width); len(lines) > 0 {
 		with_turn := make([]Placed, len(placed) + 1, context.temp_allocator)
@@ -553,8 +554,8 @@ draw_landmarks :: proc(app: ^App, placed: []Placed, x, y, height, total, thumb, 
 		if part.mark == .Prompt && prompts * 3 > height {
 			continue
 		}
-		if row := min(part.y * height / total, height - 1); part.mark > shown[row] {
-			shown[row], line[row] = part.mark, part.y
+		if row := min(part.at * height / total, height - 1); part.mark > shown[row] {
+			shown[row], line[row] = part.mark, part.at
 		}
 	}
 	SIGNS := [Landmark]string{.None = "", .Prompt = "›", .Change = "±", .Failure = "!"}
@@ -595,7 +596,7 @@ draw_pinned :: proc(app: ^App, placed: []Placed, x, y, width, height: int) {
 	append(&lines, ..prompt.lines)
 	if cut := len(prompt.lines) - 2 - MOST; cut > 0 {
 		resize_dynamic_array(&lines, 1 + MOST)
-		lines[MOST] = {bg = prompt.lines[0].bg, spans = one(fmt.tprintf("   [+%d lines omitted]", cut + 1), p[.Muted])}
+		lines[MOST] = {bg = prompt.lines[0].bg, spans = one(fmt.tprintf(" [+%d lines omitted]", cut + 1), p[.Muted])}
 		append(&lines, prompt.lines[0])
 	}
 	if next <= app.top + len(lines) + 1 {
@@ -1455,6 +1456,9 @@ selection :: proc(app: ^App) -> string {
 				end = min(end, spans_width(text_line.spans) - text_line.trailer)
 			}
 			text := columns(plain_text(text_line), start, max(end, start))
+			if marks := text_line.gutter + text_line.marked - start; text_line.marked > 0 && marks > 0 {
+				text = strings.concatenate({strings.repeat(" ", min(marks, width_of(text)), context.temp_allocator), columns(text, marks, max(int))}, context.temp_allocator)
+			}
 			if wrote >= 0 && text_line.soft {
 				if !text_line.glued {
 					strings.write_byte(&b, ' ')
@@ -1642,7 +1646,7 @@ open_row :: proc(app: ^App, at: int) {
 			open_review(app)
 			return
 		} else {
-			row.detail = .Usual if row.detail == .Whole else .Whole
+			row.turned = !row.turned
 		}
 		// What was clicked stays where it is.
 		app.top, app.follow = app.view.first, false

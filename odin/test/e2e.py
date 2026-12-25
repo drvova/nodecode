@@ -405,10 +405,12 @@ def screen(run, env, root):
     row = [line.strip().startswith("▸ 1 step") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
     term.until("▾ 1 step")
-    term.until("✓ Say one")
-    # The other viewport shows the code and what it printed.
+    term.until("╭─── Say one ─")
+    # It has the code and what it printed, and so has the other viewport.
+    term.until(re.compile(r"Say one ─+╮.*\n.*│ nc\.print\(1\) .*\n.*├─── Output ─.*\n.*│ 1 ").search)
     term.keys("\x0f")
-    term.until(lambda text: "nc.print(1)" in text.split("⎿ 1")[0].split("Say one")[-1] if "⎿ 1" in text else False)
+    term.gone("▾ 1 step")
+    term.until("│ nc.print(1)")
     term.keys("\x0f")
     term.until("Standard viewport")
 
@@ -419,7 +421,7 @@ def screen(run, env, root):
     assert len(name) == 1 and name.isalpha(), row
     term.keys(name)
     term.until("▸ 1 step")
-    term.gone("✓ Say one")
+    term.gone("─── Say one")
     term.keys("\x1bo")
     term.until("Type a letter")
     term.keys("\r")
@@ -427,9 +429,10 @@ def screen(run, env, root):
     term.keys("\x1bo")
     row = next(line for line in term.until("Type a letter").split("\n") if "▸ 1 step" in line)
     term.keys(row.split("▸")[0].strip())
-    term.until("✓ Say one")
+    term.until("─── Say one")
 
     # A drag copies, without what moves the text in.
+    term.keys("\x1b[6~")
     before = len(term.raw)
     shown = term.until("heard: 1")
     row = [line.strip().startswith("heard: 1") for line in shown.split("\n")].index(True) + 1
@@ -447,7 +450,10 @@ def screen(run, env, root):
 
     # What it changed stays in sight, as the host saw it, and the model is not sent it.
     term.keys(evaluate('nc.write_file("made.txt", "one\\ntwo\\n")\nnc.edit("made.txt", "two", "three")\nnc.sh("exit 3")') + "\r")
-    term.until(lambda text: "✓ Created made.txt +2\n" in text and "Edited made.txt +1 −1\n" in text and "2 + three" in text and "Ran exit 3 exit 3" in text)
+    term.until(lambda text: "✎ Edit: made.txt ⟦+1/-1⟧ ─" in text and "-2│two" in text and "+│three" in text and "× exit 3  exit 3" in text)
+    term.keys("\x1b[5~")
+    term.until("✎ Write: made.txt · 2 lines ─")
+    term.keys("\x1b[6~")
     term.gone("1 running")
     assert "three" not in json.dumps([m for m in Provider.asked[-1]["messages"] if m["role"] == "tool"])
 
@@ -623,8 +629,8 @@ def plan(run, env, root):
     assert paused.search(term.text())[1] == at, term.text()
     term.keys("1")
     # The work and the wait are told apart.
-    shown = term.until(re.compile(r"◇ .* · 1 file changed /review").search)
-    assert re.search(r"· (0\.\ds|[1-9][^·]*) · waited [1-9][^·]* for you ·", shown), shown
+    shown = term.until(re.compile(r"⏱ .* · 1 file changed /review").search)
+    assert re.search(r"⏱ (0\.\ds|[1-9][^·]*) · (\d+ tok this turn · )?waited [1-9][^·]* for you ·", shown), shown
 
     # A wide window has it whole, beside what was changed.
     term.resize(140, 30)
@@ -643,7 +649,7 @@ def plan(run, env, root):
     term.until(lambda _: "±" in term.bar())
     row = term.bar().index("±") + 1
     term.keys(f"\x1b[<0;100;{row}M", f"\x1b[<0;100;{row}m")
-    term.until("Created made.txt +1")
+    term.until("✎ Write: made.txt · 1 line ")
     term.resize(100, 30)
 
     # A step is commented on, and the plan is still there for the prompt that is of it.
@@ -824,8 +830,8 @@ def pages(run, env, root):
 
     # Beside the themes a sample stands in the one stood on.
     term.keys("/themes\r")
-    shown = term.until("Edited src/lexer.odin +1 −1")
-    assert "Search themes" in shown and "✕ Run the tests failed" in shown, shown
+    shown = term.until("✎ Edit: src/lexer.odin ⟦+1/-1⟧")
+    assert "Search themes" in shown and "Run the tests ─" in shown and "✘ failed" in shown, shown
     term.keys(ESC)
     term.gone("Search themes")
     term.keys("/settings general\r")

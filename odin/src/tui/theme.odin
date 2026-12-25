@@ -20,7 +20,6 @@ Tone :: enum {
 	Success,
 	User,
 	Tool,
-	Thought,
 	System,
 	Danger,
 	Warning,
@@ -28,7 +27,6 @@ Tone :: enum {
 	Link,
 	User_Block,
 	System_Block,
-	Error_Block,
 	Selection,
 	Composer,
 	Composer_Steer,
@@ -47,13 +45,6 @@ Tone :: enum {
 	Punctuation,
 	Added,
 	Removed,
-	// What a file's changes stand on, and in them what came, what went and the
-	// words that differ.
-	Card,
-	Card_Added,
-	Card_Removed,
-	Word_Added,
-	Word_Removed,
 	// An answer's, solved from the accent: see answer_tones.
 	Inline_Strong,
 	Chip,
@@ -111,7 +102,6 @@ TONES := [Tone]Tone_Source{
 	.Success        = {{130, 214, 176}, NO, "success syntax-builtin accent4", "", false},
 	.User           = {{132, 178, 255}, NO, "user-input accent2", "", false},
 	.Tool           = {{228, 184, 96}, NO, "syntax-string accent1 info", "", false},
-	.Thought        = {{96, 140, 228}, NO, "", "", false},
 	.System         = {{178, 184, 196}, NO, "secondary foreground", "", false},
 	.Danger         = {{255, 126, 126}, NO, "error", "", false},
 	.Warning        = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
@@ -119,7 +109,6 @@ TONES := [Tone]Tone_Source{
 	.Link           = {{110, 168, 255}, NO, "link", "", false},
 	.User_Block     = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
 	.System_Block   = {{178, 184, 196}, {35, 39, 48}, "secondary foreground", "background-inset background-surface", false},
-	.Error_Block    = {{255, 126, 126}, {76, 42, 41}, "error", "", false},
 	.Selection      = {{242, 244, 248}, {58, 63, 76}, "foreground user-input", "background-selected background-hover", false},
 	.Composer       = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
 	.Composer_Steer = {{235, 238, 244}, {69, 58, 46}, "user-input foreground", "background-selected background-input background-surface", false},
@@ -138,11 +127,6 @@ TONES := [Tone]Tone_Source{
 	.Punctuation    = {{112, 123, 139}, NO, "syntax-punctuation", "", false},
 	.Added          = {{130, 214, 176}, NO, "success syntax-builtin accent4", "", false},
 	.Removed        = {{255, 126, 126}, NO, "error", "", false},
-	.Card           = {NO, NO, "", "", false},
-	.Card_Added     = {NO, NO, "", "", false},
-	.Card_Removed   = {NO, NO, "", "", false},
-	.Word_Added     = {NO, NO, "", "", false},
-	.Word_Removed   = {NO, NO, "", "", false},
 	.Inline_Strong  = {{253, 179, 118}, NO, "accent1 primary", "", true},
 	.Chip           = {NO, NO, "", "", false},
 	.List_Mark      = {NO, NO, "", "", false},
@@ -323,15 +307,9 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 		p[tone] = {fg = first(colors, source.fg_keys, source.fg), bg = first(colors, source.bg_keys, source.bg), bold = source.bold}
 	}
 
-	// The hue across from the tools'.
-	warm := p[.Tool].fg
-	sum := int(min(warm.r, warm.g, warm.b)) + int(max(warm.r, warm.g, warm.b))
-	p[.Thought].fg = {u8(sum - int(warm.r)), u8(sum - int(warm.g)), u8(sum - int(warm.b)), true}
 	text, panel := p[.Foreground].fg, p[.Composer].bg
 	p[.Toast].bg = blend(text, panel, 5)
 	p[.Panel_Lift].bg = blend(text, panel, 10)
-	p[.Error_Block].bg = blend(p[.Danger].fg, first(colors, "background-surface background-void", {24, 27, 34}), 18)
-	p[.Error_Block].fg = legible(p[.Error_Block].fg, text, p[.Error_Block].bg)
 
 	canvas := p[.Background].bg
 	if transparent && (!ground.set || (luminance(ground) < 0.2) == (luminance(canvas) < 0.2)) {
@@ -340,23 +318,16 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 			canvas = ground
 		}
 	}
-	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Thought, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title, .Accent}) {
+	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title, .Accent}) {
 		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg)
 	}
 	p[.Canvas].bg = canvas
-	p[.Card] = {fg = text, bg = blend(text, canvas, 7)}
-	came, went := p[.Success].fg, p[.Danger].fg
+	came, went := p[.Added].fg, p[.Removed].fg
 	if blue_orange {
 		came, went = {70, 150, 255, true}, {240, 140, 40, true}
 	}
-	p[.Card_Added] = {fg = text, bg = blend(came, canvas, 17)}
-	p[.Card_Removed] = {fg = text, bg = blend(went, canvas, 17)}
-	p[.Word_Added] = {fg = text, bg = blend(came, canvas, 38)}
-	p[.Word_Removed] = {fg = text, bg = blend(went, canvas, 38)}
-	if blue_orange {
-		p[.Added].fg = legible(came, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Card].bg, p[.Card_Added].bg)
-		p[.Removed].fg = legible(went, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Card].bg, p[.Card_Removed].bg)
-	}
+	p[.Added].fg = legible(came, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Band].bg)
+	p[.Removed].fg = legible(went, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Band].bg)
 	answer_tones(&p, canvas)
 	// A theme may name them.
 	for named in ([?]struct{tone: Tone, key: string}{{.Inline_Strong, "answer-strong"}, {.Heading, "answer-heading"}, {.Subheading, "answer-heading"}, {.Inline_Code, "answer-code"}, {.Code_Path, "answer-code"}, {.List_Mark, "answer-mark"}}) {

@@ -53,6 +53,111 @@ prompted :: proc(t: ^Transcript) {
 	}
 }
 
+// todo_item is a step as omp lists it: done, under way or to come.
+@(private)
+todo_item :: proc(p: ^Palette, text: string, step, done, width: int) -> Span {
+	// The row keeps its lines, and what fitted cuts is the frame's.
+	said := strings.clone(fitted(fmt.tprintf("%s %s", "▣" if step < done else "☐", text), width))
+	switch {
+	case step < done:
+		return {said, {fg = p[.Success].fg, struck = true}}
+	case step == done:
+		return {said, {fg = p[.Accent].fg, bold = true}}
+	}
+	return {said, {fg = p[.Muted].fg}}
+}
+
+// todo_window is which steps are listed where there is room for so many rows:
+// the last that is done, and what is left. `more` are to come after those, and
+// take a row to say so.
+@(private)
+todo_window :: proc(count, done, room: int) -> (first, end, more: int) {
+	first = max(done - 1, 0) if done < count else max(count - room, 0)
+	if room == 1 {
+		first = min(done, count - 1)
+	}
+	end = min(first + room, count)
+	if end < count && room > 1 {
+		end -= 1
+		more = count - end
+	}
+	return
+}
+
+// lay_todo is a change of the plan, as it stood then.
+@(private)
+lay_todo :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, whole: bool) {
+	LISTED :: 9
+	p := &t.palette
+	apart(lines)
+	card := Card{lines, width, {fg = p[.Border].fg}, {}}
+	steps := strings.split(step.what, "\n", context.temp_allocator)
+	head := with(one("☑ Todo", {fg = p[.Accent].fg}), {fmt.aprintf(" %d task%s", len(steps), "" if len(steps) == 1 else "s"), p[.Muted]})
+	card_edge(card, .Top, head)
+	first, end, more := todo_window(len(steps), step.done, LISTED)
+	if whole {
+		first, end, more = 0, len(steps), 0
+	}
+	made := make([dynamic]Line)
+	for text, i in steps[first:end] {
+		last := first + i == end - 1 && more == 0
+		item := one("", {})
+		item[0] = todo_item(p, text, first + i, step.done, max(int))
+		listed := wrap(item, width - FRAMED, one("└─ " if last else "├─ ", p[.Muted]), one("     " if last else "│    ", p[.Muted]))
+		for &line in listed {
+			line.gutter = 5
+		}
+		append(&made, ..listed)
+	}
+	if more > 0 {
+		append(&made, Line{spans = one(fmt.aprintf("└─ … %d more", more), p[.Muted])})
+	}
+	card_rows(card, made[:])
+	card_edge(card, .Bottom)
+}
+
+// todo_lines is the plan as it stands over the prompt, on at most a third of
+// the window's rows, or on one where that is too few for a tree. The rule at its
+// side fills with what is done. It is the temp allocator's.
+todo_lines :: proc(app: ^App, width: int) -> []Line {
+	context.allocator = context.temp_allocator
+	p, plan := &app.palette, &app.plan
+	count := len(plan.steps)
+	if !plan.shown || count == 0 {
+		return nil
+	}
+	accent, muted := Style{fg = p[.Accent].fg}, Style{fg = p[.Muted].fg}
+	title := one(" TODO", bold(accent))
+	far := fmt.tprintf("%d/%d", plan.done, count)
+	lines := make([dynamic]Line)
+	room := app.screen.height / 3 - 3
+	if room < 1 {
+		spans := with(title, {fmt.tprintf(" %s · ", far), muted})
+		now := min(plan.done, count - 1)
+		append(&lines, Line{spans = with(spans, todo_item(p, plan.steps[now], now, plan.done, width - 1 - spans_width(spans)))})
+		return lines[:]
+	}
+	append(&lines, Line{spans = title})
+	first, end, more := todo_window(count, plan.done, room)
+	TAIL :: "└─────"
+	rows := end - first + int(more > 0)
+	path := 1 + rows + width_of(TAIL)
+	filled := clamp(plan.done * path / count, 1 if plan.done > 0 else 0, path if plan.done == count else path - 1)
+	append(&lines, Line{spans = with(with(one("  ├─ ", accent if filled > 0 else muted), {"Tasks", bold(accent)}), {fmt.tprintf(" · %s", far), muted})})
+	for i in 0 ..< rows {
+		spans := with(one("  │  ", accent if i + 1 < filled else muted), {"└─ " if i == rows - 1 else "├─ ", muted})
+		if first + i < end {
+			spans = with(spans, todo_item(p, plan.steps[first + i], first + i, plan.done, width - 9))
+		} else {
+			spans = with(spans, {fmt.tprintf("… %d more", more), muted})
+		}
+		append(&lines, Line{spans = spans})
+	}
+	tail := max(filled - 1 - rows, 0)
+	append(&lines, Line{spans = with(one(fmt.tprintf("  %s", columns(TAIL, 0, tail)), accent), {columns(TAIL, tail, 6), muted})})
+	return lines[:]
+}
+
 @(private)
 plan_mark :: proc(app: ^App, step: int) -> (mark: string, tone, text: Tone) {
 	switch {

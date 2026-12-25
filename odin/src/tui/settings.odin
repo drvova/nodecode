@@ -111,7 +111,7 @@ own_page :: proc(app: ^App) -> Page {
 		guide = "How this shell looks, and every setting you changed given its default back.",
 		settings = slice.clone([]Setting{
 			{id = "theme", label = "Theme", kind = .theme, set = strings.trim_space(string(saved)) != "", doc = "The palette every shell on this machine paints with."},
-			{id = "viewport", label = "Transcript view", kind = .viewport, options = slice.clone([]string{"standard", "developer"}), doc = "Standard shows each call as its name and comment; Developer groups routine calls and previews what they wrote. Ctrl+O switches it too."},
+			{id = "viewport", label = "Transcript view", kind = .viewport, options = slice.clone([]string{"standard", "developer"}), doc = "Standard folds the steps of a turn to one line and cuts long ones; Developer shows every step whole. Ctrl+O switches it too."},
 			{id = "reset", label = "Reset to defaults", kind = .reset, doc = "Every setting changed here back to its default. The models, the secrets and what a section needs to work stay as they are."},
 		}),
 	}
