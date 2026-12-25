@@ -8286,7 +8286,6 @@ def holds(run, env, root):
     results = [m["content"] for m in asked[-1]["messages"] if m["role"] == "tool"]
     assert len(asked) == 6 and [("the third time in a row" in r) for r in results] == [False, False, True, False, False], results
 
-
     # The model, the log and the clients get a mark; what the person types stays.
     before = len(Provider.asked)
     term.say(evaluate('nc.print(nc.sh("env | grep SHOP_; echo $SHOP_API_KEY > key"))'))
@@ -9602,6 +9601,10 @@ def once(run, env, root):
     assert run("run", "plain").returncode == 0 and Provider.asked[-1]["model"] == "m"
     with open(settings_file, "rb") as f:
         assert f.read() == config
+
+    # The output limit cut it, and it is one answer all the same.
+    assert run("run", "tell it in two parts").stdout == "The first half and the second.\n"
+    assert object_of(run("run", "--json", "tell it in two parts"))["answer"] == "The first half and the second."
 
     # What it ran and asked goes to stderr, and a question holds up nothing.
     ran = run("run", evaluate('said, ok := nc.ask("Send it?"); nc.print(ok)'))
