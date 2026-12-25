@@ -70,7 +70,6 @@ Tone :: enum {
 	// What stands out, a frame's rule, and the band over the prompt.
 	Accent,
 	Border,
-	Band,
 }
 
 Palette :: [Tone]Style
@@ -138,15 +137,14 @@ TONES := [Tone]Tone_Source{
 	.Sheet_Undone   = {{142, 150, 164}, NO, "dim tertiary secondary", "", false},
 	.Sheet_Ask      = {{235, 238, 244}, {69, 58, 46}, "foreground", "background-selected background-active", false},
 	.Canvas         = {NO, NO, "", "", false},
-	.Accent         = {{0, 180, 255}, NO, "accent user-input accent2", "", false},
+	.Accent         = {{250, 139, 62}, NO, "accent user-input accent2", "", false},
 	.Border         = {{42, 48, 56}, NO, "border", "", false},
-	.Band           = {{235, 238, 244}, {15, 18, 22}, "foreground", "status-line background-inset background-surface", false},
 }
 
 // The default one, and that of a light terminal.
-DEFAULT_THEME :: "Titanium"
+DEFAULT_THEME :: "Tungstene"
 @(private)
-LIGHT_THEME :: "Light"
+LIGHT_THEME :: "Limestone"
 
 // How the config says it: see gateway.own_sections.
 @(private)
@@ -319,16 +317,6 @@ palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := 
 	p[.Added].fg = legible(came, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Band].bg)
 	p[.Removed].fg = legible(went, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Band].bg)
 	answer_tones(&p, canvas)
-	// A theme may name them.
-	for named in ([?]struct{tone: Tone, key: string}{{.Inline_Strong, "answer-strong"}, {.Heading, "answer-heading"}, {.Subheading, "answer-subheading"}, {.Inline_Code, "answer-code"}, {.List_Mark, "answer-mark"}, {.Address, "answer-address"}}) {
-		if color, found := colors[named.key]; found {
-			p[named.tone].fg = legible(color, text, canvas)
-		}
-	}
-	// It is no word, so it may be as faint as the theme wants.
-	if color, found := colors["answer-rule"]; found {
-		p[.Rule].fg = color
-	}
 	return
 }
 
