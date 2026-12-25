@@ -719,10 +719,17 @@ hooked :: proc(seat: ^Seat, prompt: string) -> (text: string, warnings: []string
 // news asks every hook_news what the model is to be told: "start" as a turn
 // begins, "round" with the results of its calls.
 news :: proc(seat: ^Seat, at: string) -> (text: string, warnings: []string) {
+	if at == "start" {
+		forget_written(seat)
+	}
 	b := strings.builder_make()
 	troubles := make([dynamic]string)
 	for h in hooks(seat.organism, HOOK_NEWS, ON_NEWS) {
 		said, ok := called(seat, h.module, h.cell, h.name, at, CALL_LIMIT)
+		if !ok && seat.stopped != nil && sync.atomic_load(seat.stopped) {
+			// It went with the turn, by the person's own word.
+			break
+		}
 		if !ok {
 			append(&troubles, fmt.aprintf("%s is passed over: %s", owner(h), said))
 			continue

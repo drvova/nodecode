@@ -12,7 +12,6 @@ LOOK_AGAIN :: 5 * time.Millisecond
 // run waits for a child to end. It is in a job of its own, with all it starts.
 run :: proc(options: Options, allocator := context.allocator) -> Result {
 	assert(len(options.argv) > 0)
-	limit := options.limit if options.limit > 0 else OUTPUT_LIMIT
 	refused :: proc(code: int, text: string, allocator := context.allocator) -> Result {
 		return {output = strings.clone(text, allocator), exit_code = code, ending = .Exited}
 	}
@@ -48,7 +47,8 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	defer sys.let_go(child)
 	pipe, _ := sys.handle_of(from)
 
-	out := strings.builder_make(allocator)
+	got := Taken{out = strings.builder_make(allocator)}
+	got.tail.allocator = allocator
 	ending := Ending.Exited
 	started := time.tick_now()
 	exited_at: time.Tick
@@ -60,16 +60,9 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		}
 		if there > 0 {
 			chunk: [16384]byte
-			n := max(sys.read(from, chunk[:]), 0)
-			if options.on_output != nil {
-				options.on_output(options.data, chunk[:n])
-			}
-			if options.on_output == nil || options.both {
-				strings.write_bytes(&out, chunk[:n])
-				if strings.builder_len(out) > limit {
-					ending = .Output_Limit
-					break
-				}
+			if n := sys.read(from, chunk[:]); n > 0 && !take(&got, options, chunk[:n]) {
+				ending = .Output_Limit
+				break
 			}
 		} else if exited && time.tick_since(exited_at) > DRAIN_AFTER_EXIT {
 			break
@@ -96,7 +89,9 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 	win.WaitForSingleObject(child.handle, win.INFINITE)
 	code: win.DWORD
 	win.GetExitCodeProcess(child.handle, &code)
-	return {output = strings.to_string(out), exit_code = int(code), ending = ending}
+	r := taken(&got)
+	r.exit_code, r.ending = int(code), ending
+	return r
 }
 
 // What a killed process ends with, as a shell elsewhere has it.

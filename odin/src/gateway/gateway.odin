@@ -101,7 +101,7 @@ create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := fa
 		return nil, "the system has no pipe to give"
 	}
 	pristine := !ephemeral && organism.begin_launch(h.root)
-	if g.body, g.warning, problem = organism.create(h.root, pristine); problem != "" {
+	if g.body, g.warning, problem = organism.create(h.root, pristine, ephemeral); problem != "" {
 		if !ephemeral {
 			// It never came to what is kept, so this is no early death.
 			organism.settled(h.root)

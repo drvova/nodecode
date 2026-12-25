@@ -60,6 +60,8 @@ Organism :: struct {
 	declared:                   string,
 	compiler, compiler_version: string,
 	root, cells_folder, memory: string,
+	// Where long outputs are kept; empty when nothing is to be.
+	outputs:                    string,
 	// The config as it last read, for the cells that run.
 	settings_lock:              sync.Mutex,
 	settings:                   string,
@@ -129,6 +131,11 @@ Seat :: struct {
 	// What they did, likewise, and how much of it is only counted.
 	steps:    [dynamic]Step,
 	unlisted: int,
+	// The files its code saw, by their key, and how often it looked at any.
+	seen:     map[string]Seen,
+	looks:    int,
+	// Those that the turn wrote.
+	written:  [dynamic]Written,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -179,6 +186,8 @@ Eval :: struct {
 	lock:          sync.Mutex,
 	output:        strings.Builder,
 	seen:          int,
+	// More was printed since the last look than is kept.
+	overran:       bool,
 	// What the commands that run now have printed. The code gets it once they
 	// end; until then only the person sees it.
 	under_way:     strings.Builder,
@@ -195,8 +204,8 @@ Eval :: struct {
 
 // create readies an organism whose layer lives under the home's root.
 // Problems with the layer do not stop it: it then runs without one, and says so.
-// A pristine one does not load it.
-create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, problem: string) {
+// A pristine one does not load it. An ephemeral one keeps no output.
+create :: proc(root: string, pristine := false, ephemeral := false) -> (o: ^Organism, warning, problem: string) {
 	o = new(Organism)
 	o.root, o.pristine = strings.clone(root), pristine
 	o.layer = fmt.aprintf("%s/odin/layer", root)
@@ -205,6 +214,10 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.memory = fmt.aprintf("%s/odin/memory", root)
 	o.ledger = fmt.aprintf("%s/odin/usage.jsonl", root)
 	o.images = fmt.aprintf("%s/odin/images", root)
+	if !ephemeral {
+		o.outputs = fmt.aprintf("%s/odin/outputs", root)
+		sweep_outputs(o.outputs)
+	}
 	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
 	if cache_home == "" {
 		cache_home = fmt.tprintf("%s/.cache", sys.own_home())
@@ -272,9 +285,12 @@ sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = 
 	return seat
 }
 
-// restore replaces the state evaluated code reads. It copies what it is given.
+// restore replaces the state evaluated code reads, as the session is read anew
+// after a move in its tree. That may have changed files too, so none counts as
+// seen. It copies what it is given.
 restore :: proc(seat: ^Seat, state: map[string]string) {
 	sync.guard(&seat.lock)
+	forget_all_seen(seat)
 	for key, value in seat.state {
 		delete(key)
 		delete(value)
@@ -302,6 +318,10 @@ leave :: proc(seat: ^Seat) -> bool {
 	}
 	delete(seat.past)
 	seat.past = nil
+	forget_written(seat)
+	delete(seat.written)
+	delete(seat.seen)
+	seat.seen, seat.written = nil, nil
 	return true
 }
 
@@ -577,9 +597,16 @@ report :: proc(e: ^Eval) -> string {
 	b := strings.builder_make()
 	output := strings.to_string(e.output)[e.seen:]
 	e.seen += len(output)
-	strings.write_string(&b, clipped(output))
-	if len(output) > 0 && output[len(output) - 1] != '\n' {
+	shown := plain(output)
+	defer delete(shown)
+	path := keep_output(e, output) if len(shown) > RESULT_LIMIT else ""
+	strings.write_string(&b, clipped(shown, path))
+	if len(shown) > 0 && shown[len(shown) - 1] != '\n' {
 		strings.write_byte(&b, '\n')
+	}
+	if e.overran {
+		e.overran = false
+		strings.write_string(&b, "[more was printed than is kept]\n")
 	}
 	unkept := "\nIts definitions were not kept." if len(e.changed) > 0 else ""
 	switch state {
@@ -849,17 +876,6 @@ forget_definition :: proc(o: ^Organism, name: string) -> (said: string, ok: bool
 		warning = seal(o, fmt.tprintf("forgot %s", name))
 	}
 	return fmt.aprintf("forgot %s; git in %s still has it%s%s", name, o.layer, "\n" if warning != "" else "", warning), true
-}
-
-// clipped keeps the head and the tail of a text over RESULT_LIMIT.
-@(private)
-clipped :: proc(text: string) -> string {
-	if len(text) <= RESULT_LIMIT {
-		return text
-	}
-	head := boundary(text, RESULT_LIMIT * 3 / 4)
-	tail := boundary(text, len(text) - RESULT_LIMIT / 4)
-	return fmt.aprintf("%s\n[... %d bytes cut; print less, or write it to a file ...]\n%s", text[:head], tail - head, text[tail:])
 }
 
 // boundary is the first index at or after `index` that does not split a rune.

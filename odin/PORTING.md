@@ -84,6 +84,36 @@ never come back, and a file written would take its place. `/dev/null`, and `nul`
 Windows, has nothing and takes everything. Code that opens such a thing by itself is
 not kept from it.
 
+**An edit that nearly fits** (`src/organism/near.odin`). `nc.edit` wants its old text
+exactly once. Where it is there but for the file's line endings, for one indentation that
+the whole block has more or less, or for blanks at line ends, and in one place only, the
+edit is made with the new text shifted likewise, and the output says so in a line. Another
+word, sign or inner blank never passes, and a file with mixed line endings, or one that is
+no UTF-8, is only matched exactly. An edit that misses is answered with the lines where the
+old text stands several times, or with the nearest place, twelve lines at most.
+
+**A file that changed meanwhile** (`src/organism/seen.odin`). The seat remembers, in
+memory, what the last 500 files held as `nc.read_file` read them or `nc.write_file` and
+`nc.edit` left them. `nc.write_file` does not replace one that holds something else by
+then: it fails with the difference, 40 lines at most, and a second try goes through. A file
+the session never saw is written as ever, and undo, redo and a move in the tree empty the
+memory. Over 256 KB the difference is not told, over 16 MB nothing is remembered. What a
+shell command read does not count as seen.
+
+**What is too long** (`src/organism/kept_output.odin`). The model reads 32,000 bytes of
+an output, three quarters from its head. The whole of a longer one is written to
+`~/.nodecode/odin/outputs/SESSION/EVAL-N.txt`, which only the account can read, and the
+mark at the cut names the file. A command that prints over 1 MB goes on: `nc.sh` gives
+back 256 KB from either end and the command's own exit, and the rest is in such a file.
+At 16 MB it is stopped. What `nc.print` is given past 1 MB unread is dropped, with a line
+that says so. The files go after seven days, the oldest sooner while they are more than
+200 MB. `--ephemeral` writes none.
+
+**What only a terminal understands** is left out of what the model reads, ahead of the
+measuring: escape sequences and control bytes, the earlier states of a line that was
+written over (`\r`), and the repeats of a line that comes four times or more in a row, which
+are counted. The string that `nc.sh` returns and the kept file have every byte.
+
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
 reported with advice to restart for that reason. SBCL had no such hazard in
@@ -211,7 +241,7 @@ Such a prompt is recorded with the cell that gave it and is shown as that cell's
 `on_turn` hears how every turn ended, and `on_news` adds to what the model reads next.
 Definitions of the layer cannot begin or prompt sessions, only cells.
 
-**Some come with nodecode**: the channels, and the thirteen of [CELLS.md](CELLS.md). They
+**Some come with nodecode**: the channels, and the fifteen of [CELLS.md](CELLS.md). They
 are in the program and are written to the home when they are turned on. An update renews
 a copy that nobody edited. [PORTING-CELLS.md](PORTING-CELLS.md) says how each is unlike the
 Lisp one.

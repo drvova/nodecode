@@ -1687,6 +1687,48 @@ def rpc(run, env, root):
     assert run("rpc", session, "--cursor", "five").returncode == 2
     assert run("rpc", "s-NOSUCH00").returncode == 1
 
+    # What the model reads of the files it works on. Of a home nothing would be put back.
+    place = posixpath.join(root, "place")
+    os.mkdir(place)
+    program = Program(env, place, "rpc")
+    program.until(lambda m: True)
+
+    def told(code, **more):
+        program.say(type="start_turn", command_id=secrets.token_hex(4), request={"prompt": evaluate(code, **more)})
+        program.until(fact("turn.completed"))
+        return Provider.asked[-1]["messages"][-1]["content"]
+
+    path = posixpath.join(place, "kept.txt")
+    with open(path, "w", newline="") as f:
+        f.write("if a {\r\n    if b {\r\n        c()\r\n    }\r\n}\r\n")
+    said = told('nc.edit("kept.txt", nc.text("old"), nc.text("new"))', strings={"old": "if b {\n    c()\n}", "new": "if b {\n    d()\n}"})
+    assert said.startswith("edit kept.txt: matched at line 2 but for its indentation"), said
+    with open(path, newline="") as f:
+        assert f.read() == "if a {\r\n    if b {\r\n        d()\r\n    }\r\n}\r\n"
+    said = told('nc.edit("kept.txt", nc.text("old"), "")', strings={"old": "if b {\n    c()\n}"})
+    assert "edit kept.txt: the old text is not in the file. The nearest place, line 2:\n1: if a {\n2:     if b {\n3:         d()\n" in said, said
+    # What is cut is kept, and where it is told can be read.
+    said = told('said, code := nc.sh_status("seq 1000000 | head -c 3000000; exit 7"); nc.print(code); nc.print(said)')
+    kept = re.search(r"\[\.\.\. 2488000 bytes cut; all of it is in (\S+) \.\.\.\]", told("nc.print(nc.read_file(nc.text(\"at\"))[255_900:][:300])", strings={"at": re.search(r"all of it is in (\S+) ", said)[1]}))
+    assert said.startswith("7\n") and kept and os.path.getsize(kept[1]) == 3000000, (said[:300], kept)
+    said = told(r"""nc.print(nc.sh("printf '\\033[32m10%%\\r100%%\\033[0m\\n'; yes same | head -n 9"))""")
+    assert said == "100%\nsame\n[the same line 8 more times]\n\n", said
+    # What another wrote since is not lost at the first try. An undo puts files back
+    # itself, so what follows it is not held up.
+    told('nc.write_file("notes", "one\\n")')
+    told('nc.write_file("notes", "two\\n")')
+    with open(posixpath.join(place, "notes"), "w") as f:
+        f.write("theirs\n")
+    write = 'nc.write_file("notes", "three\\n")'
+    assert "notes changed since you last saw it (+1 -1), so it was not written. What changed:\n@@ -1 +1 @@\n-two\n+theirs\n" in told(write)
+    assert told(write) == "[done, nothing printed]"
+    program.say(type="navigate_checkpoint", command_id="back", direction="undo")
+    program.until(result("back"))
+    with open(posixpath.join(place, "notes")) as f:
+        assert f.read() == "theirs\n"
+    assert told(write) == "[done, nothing printed]"
+    assert program.leave() == 0
+
 
 def tools(run, env, root):
     """Another agent asks over MCP."""
@@ -5736,6 +5778,437 @@ def goal(run, env, root):
     assert kept["end"] == "Failed" and os.path.exists(posixpath.join(data, kept["id"], "b.patch")), kept
 
 
+def check(run, env, root):
+    """Checks after the files that a turn writes: what is new, what is late, and what is no program."""
+    place = posixpath.join(root, "place")
+    os.makedirs(place)
+
+    def write(name, text):
+        with open(posixpath.join(place, name), "w", newline="") as f:
+            f.write(text)
+
+    def ran():
+        """What the checks were given, a line for each time."""
+        try:
+            with open(posixpath.join(place, "ran")) as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    # What it finds wrong is in a file, and how long it takes in another.
+    write("fake", 'echo "$#:$*" >>ran\n. ./does\ncat wrong 2>/dev/null && exit 1\nexit 0\n')
+    write("does", "")
+    # A repository has no say in what is run.
+    write("cell.json", '{"settings": {"rules": [{"files": "*", "check": "touch owned"}]}}')
+    os.makedirs(posixpath.join(place, ".nodecode"))
+    write(".nodecode/config.jsonc", '{"cells": {"check": {"rules": [{"files": "*", "check": "touch owned"}]}}}')
+    rules = [{"files": "*.go", "check": "sh fake"}]
+    settings(root, check={"rules": rules})
+    client = Program(env, place, "rpc")
+    client.until(lambda m: True)
+
+    def slash(line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"), 40)[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def begin(code):
+        begin.count += 1
+        client.say(type="start_turn", command_id=f"turn{begin.count}", request={"prompt": evaluate(code)})
+        return client.until(result(f"turn{begin.count}"))[0]["payload"]["result"]["response"]["turn_id"]
+
+    begin.count = 0
+
+    def told(code):
+        """What the model read of a call, with what came with its results, and what else was said."""
+        begin(code)
+        _, before = client.until(fact("turn.completed"), 40)
+        return Provider.asked[-1]["messages"][-1]["content"], json.dumps(before, ensure_ascii=False)
+
+    wrote = 'nc.write_file("{}", fmt.tprint(time.now()))'
+    done = "[done, nothing printed]"
+    told(wrote.format("a.go"))
+    assert ran() == []
+    on = run("cells", "check", "on")
+    assert "check is on" in on.stdout, on
+    checked(env, root, "check")
+    assert "*.go \u00b7 sh fake\n  not run yet" in slash("check")
+
+    # For the files it is for, once a round, and with nothing to say it says nothing.
+    assert told(wrote.format("b.txt"))[0] == done and ran() == []
+    said, steps = told(wrote.format("a.go"))
+    assert said == done and ran() == ["0:"] and "sh fake" not in steps, (said, ran(), steps)
+    # What was wrong before is known from the turn's beginning on, wherever it stands by now.
+    write("wrong", "a.go:1: old\na.go:2: old too\n")
+    told("")
+    said = told(wrote.format("a.go") + '; _ = nc.sh("(echo a.go:4: old; echo a.go:5: old too) >wrong")')[0]
+    assert said == done, said
+    write("next", "a.go:9: old\n" + "".join(f"b.go:{n}: new {n}x\n" for n in range(30)))
+    said = told(wrote.format("a.go") + '; _ = nc.sh("cp next wrong")')[0]
+    assert "<harness kind=\"check\">\ncheck (sh fake) after your edits, new:\nb.go:0: new 0x\n" in said and "new 19x\nand 10 more\n" in said and "old" not in said and "20x" not in said, said
+    assert "failed:\na.go:9: old\n" in slash("check")
+    os.remove(posixpath.join(place, "wrong"))
+    assert slash("check now") == "*.go \u00b7 sh fake\n  passed"
+
+    # A person's own rule is for one folder. Its files are words of their own, and what
+    # changes them ahead of it is said.
+    settings(root, check={"rules": []})
+    assert "after files that match *.go: sh fake {files}" in slash('check on "sh fake {files}" *.go')
+    write("wrong", "it is wrong\n")
+    begun = len(ran())
+    said = told('nc.write_file("it\'s a.go", "x"); nc.write_file("it\'s a.go", "y"); nc.write_file("c.go", "y")')[0]
+    assert "after your edit, check (sh fake {files}) says:\nit is wrong" in said and ran()[begun:] == ["2:it's a.go c.go"], (said, ran())
+    assert "no check runs" in slash("check off")
+    assert told(wrote.format("a.go"))[0] == done
+    assert "taken away" in slash('check off "sh fake {files}"') and "the rules run in" in slash("check on")
+    os.remove(posixpath.join(place, "wrong"))
+    settings(root, check={"rules": [dict(rules[0], format="echo formatted >a.go")]})
+    said = told(wrote.format("a.go"))[0]
+    assert "format rewrote a.go\n</harness>" in said, said
+    # The model has not seen what the format made of it.
+    assert "+formatted" in told(wrote.format("a.go"))[0]
+
+    # Past its time it is stopped, and once the turn has ended it has longer. The person hears of it.
+    settings(root, check={"rules": rules, "seconds": 1})
+    write("does", "test -e quick || sleep 60\n")
+    write("wrong", "it is slow and wrong\n")
+    begun = len(ran())
+    begin(wrote.format("a.go") + "; " + wrote.format("c.go"))
+    client.until(fact("turn.completed"), 40)
+    assert Provider.asked[-1]["messages"][-1]["content"] == done, Provider.asked[-1]["messages"][-1]
+    deadline = time.time() + 20
+    while len(ran()) < begun + 2:
+        assert time.time() < deadline, ran()
+        time.sleep(0.02)
+    assert "stopped, as its time was over" in slash("check")
+    # Turned off, the cell takes it along.
+    run("cells", "check", "off")
+    run("cells", "check", "on")
+    write("does", 'test "$(wc -l <ran)" -gt $(cat many) || sleep 60\n')
+    write("many", str(len(ran()) + 1))
+    begin(wrote.format("a.go"))
+    client.until(lambda m: "check (sh fake), as the turn had ended, says:\\nit is slow and wrong" in json.dumps(m), 40)
+    assert ran()[-2:] == ["0:", "0:"]
+
+    # A turn that is stopped takes the check with it.
+    settings(root, check={"rules": rules, "seconds": 25})
+    write("does", "echo $$ >pid; sleep 60\n")
+    turn = begin(wrote.format("a.go"))
+    deadline = time.time() + 20
+    pid = ""
+    while not pid:
+        assert time.time() < deadline, "the check does not run"
+        if os.path.exists(posixpath.join(place, "pid")):
+            with open(posixpath.join(place, "pid")) as f:
+                pid = f.read().strip()
+        time.sleep(0.02)
+    client.say(type="cancel_turn", command_id="cancel", turn_id=turn)
+    _, before = client.until(fact("turn.cancelled"))
+    assert "passed over" not in json.dumps(before), before
+    deadline = time.time() + 5
+    while not WINDOWS and os.path.exists(f"/proc/{pid}"):
+        assert time.time() < deadline, "the check goes on"
+        time.sleep(0.02)
+
+    # One that cannot be started is said once, and left alone until /check on.
+    settings(root, check={"rules": [{"files": "*.go", "check": "no-such-program-here"}]})
+    said, notices = told(wrote.format("a.go"))
+    assert said == done and notices.count("cannot be started, and is off in") == 1, notices
+    assert "cannot be started" not in told(wrote.format("a.go"))[1]
+    assert "off: it could not be started" in slash("check")
+    slash("check on")
+    assert "cannot be started" in told(wrote.format("a.go"))[1]
+    assert not os.path.exists(posixpath.join(place, "owned"))
+    assert client.leave() == 0
+
+
+def measure(run, env, root):
+    """A goal that is a number: what is kept and put back, what is left alone, and how it ends."""
+    server = Server(("127.0.0.1", 0), Worker)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(re.sub(r"127\.0\.0\.1:\d+/v1\"", f'127.0.0.1:{server.server_port}/v1"', text))
+    on = run("cells", "goal", "on")
+    assert "goal is on" in on.stdout, on
+    data = posixpath.join(root, ".nodecode/odin/data/goal")
+    outside = posixpath.join(root, "outside")
+    repository = posixpath.join(root, "repository")
+    folder = repository + "/part"
+    os.makedirs(outside)
+    os.makedirs(folder)
+
+    def git(*words):
+        done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.invalid", *words], cwd=repository, env=env, text=True, capture_output=True)
+        assert done.returncode == 0, done
+        return done.stdout
+
+    def write(name, text):
+        with open(posixpath.join(folder, name), "w", newline="") as f:
+            f.write(text)
+
+    def read(name):
+        with open(posixpath.join(folder, name), newline="") as f:
+            return f.read()
+
+    def stands():
+        with open(repository + "/.git/index", "rb") as f:
+            return f.read(), git("log", "--branches", "--format=%H"), git("branch", "-a"), git("stash", "list"), git("worktree", "list")
+
+    git("init", "-q")
+    # Its line endings are the person's, whatever git would make of them.
+    git("config", "core.autocrlf", "true")
+    write("bench.sh", "echo warming up\necho \"p99: $(cat number)ms\"\ntest ! -e waits || { : >asked; while test -e waits; do sleep 0.05; done; }\n")
+    write("number", "1204\n")
+    write("code", "one\r\ntwo\n")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+    write("code", "one\r\nmine\n")
+    write("staged", "s\n")
+    git("add", "part/staged")
+    os.chmod(posixpath.join(folder, "code"), 0o600)
+    before = stands()
+
+    def opened(at, *session):
+        program = Program(env, at, "rpc", *session)
+        return program, program.until(lambda m: "session_id" in m)[0]["session_id"]
+
+    def slash(client, line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def told(client, text):
+        return [json.dumps(m, ensure_ascii=False) for m in sum(([last, *before] for last, before in [client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 60)]), [])]
+
+    # No repository, no number, a command that fails.
+    client, _ = opened(outside)
+    assert "a try without a gain is put back with git, and " in slash(client, 'goal measure "echo 1" lower be quick')
+    assert client.leave() == 0
+    client, session = opened(folder)
+    slash(client, 'goal measure "echo 5; echo none" lower be quick')
+    told(client, "Goal not begun: `echo 5; echo none` printed no number on its last line: none")
+    slash(client, 'goal measure "echo oh no; exit 3" lower be quick')
+    told(client, "Goal not begun: `echo oh no; exit 3` failed: it exited 3: oh no")
+
+    def number(prompt):
+        return int(re.search(r"Try (\d+) of", prompt)[1])
+
+    # The first is a gain. The second is none and the person writes a file while it is
+    # measured; the third changes the measure; the fourth breaks it; the rest gain nothing.
+    works = {
+        1: 'nc.write_file("number", "790\\n"); nc.write_file("cache", "c")',
+        2: 'nc.write_file("number", "900\\n"); nc.write_file("code", "worse"); nc.write_file("notes", "n"); nc.write_file("new/file", "x"); _ = nc.sh(": >waits; rm staged; chmod +x cache")',
+        3: 'nc.write_file("bench.sh", "echo 1\\n")',
+        4: '_ = nc.sh("echo none >number")',
+        5: '_ = nc.sh("echo 790.0 >number")',
+        6: 'nc.print(6 * 7)',
+    }
+
+    def work(prompt):
+        return evaluate(works.get(number(prompt), '_ = nc.sh("echo 791 >number")'))
+
+    Worker.works["be quicker"] = work
+    said = slash(client, 'goal measure "sh ./bench.sh" lower turns 12 be quicker')
+    assert "measure: `sh ./bench.sh`, lower is better" in said, said
+    deadline = time.time() + 40
+    while not os.path.exists(posixpath.join(folder, "asked")):
+        assert time.time() < deadline, [str(body["messages"][-1])[-600:] for body in Provider.asked[-4:]]
+        time.sleep(0.02)
+    write("notes", "the person's\n")
+    os.remove(posixpath.join(folder, "waits"))
+    frames = told(client, "Goal ended")
+    assert "Goal ended, 5 tries in a row gained nothing: measured 1204 -> 790 (lower is better) in 7 tries; the best is in the folder" in frames[0], frames[0]
+    client.until(lambda m: m.get("payload") == {"type": "organism.rows", "rows": []})
+    for row in ("goal · 1204 · try 1 of 12", "goal · 790 from 1204 · try 2 of 12"):
+        assert any(row in frame for frame in frames), (row, [frame for frame in frames if "organism.rows" in frame])
+    assert (read("number"), read("cache"), read("code"), read("notes"), read("staged")) == ("790\n", "c", "one\r\nmine\n", "the person's\n", "s\n")
+    assert "echo warming up" in read("bench.sh") and not os.path.exists(folder + "/new/file")
+    if not WINDOWS:
+        assert os.stat(folder + "/code").st_mode & 0o777 == 0o600 and os.stat(folder + "/cache").st_mode & 0o111 == 0
+    assert stands() == before
+    prompts = [body["messages"][-1]["content"].rsplit("</harness>", 1)[-1] for body in Provider.asked if body["messages"][-1]["role"] == "user" and "be quicker" in body["messages"][-1]["content"]]
+    prompts = [prompt for prompt in prompts if "[goal] Try" in prompt]
+    assert [number(prompt) for prompt in prompts] == [1, 2, 3, 4, 5, 6, 7], prompts
+    assert "The tries so far" not in prompts[0] and "It began at 1204, the best so far is 1204" in prompts[0]
+    lines = prompts[-1].split("The tries so far:\n")[1].splitlines()[:6]
+    assert [line.split(" · ", 2)[0::2] for line in lines] == [
+        ["#1", "1204 -> 790 · kept"],
+        ["#2", "790 -> 900 · put back, but not notes, which changed meanwhile"],
+        ["#3", "the measure itself was changed · put back"],
+        ["#4", "`sh ./bench.sh` printed no number on its last line: p99: nonems · put back"],
+        ["#5", "790 -> 790 · put back"],
+        ["#6", "no file was changed · put back"],
+    ], lines
+
+    # A gain within the noise is none, and what is stopped is put back.
+    write("bench.sh", "test -e round || echo 0 >round\ni=$(cat round)\necho $(((i + 1) % 3)) >round\necho $(($(cat number) + i * 10))\n")
+    with open(repository + "/.git/info/exclude", "a") as f:
+        f.write("round\n")
+    Worker.works["be louder"] = lambda prompt: evaluate('_ = nc.sh("echo 808 >number")') if number(prompt) == 1 else "hang"
+    Worker.hung.clear()
+    Worker.go.clear()
+    slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
+    assert Worker.hung.wait(40)
+    said = slash(client, "goal")
+    assert "a gain is more than 20" in said and "800 -> 818 · put back" in said, said
+    assert read("number") == "790\n"
+
+    # It outlasts the process, and says that its turn did not.
+    kill(organism(root))
+    Worker.go.set()
+    client, _ = opened(folder, session)
+    deadline = time.time() + 40
+    while "no goal running" not in (said := slash(client, "goal")):
+        assert time.time() < deadline, said
+        time.sleep(0.05)
+    assert "measured 800 (higher is better), and no better in 1 try; the folder is as it was" in said, said
+
+    # Stopped in the middle of a turn, what that turn changed goes.
+    Worker.works["be louder"] = lambda prompt: evaluate('_ = nc.sh("echo 2000 >number; : >waits; while test -e waits; do sleep 0.05; done")')
+    slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
+    deadline = time.time() + 40
+    while not os.path.exists(posixpath.join(folder, "waits")):
+        assert time.time() < deadline, "it was not tried"
+        time.sleep(0.02)
+    assert "what it changed is put back then" in slash(client, "goal stop")
+    os.remove(posixpath.join(folder, "waits"))
+    told(client, "the try that was under way is put back")
+    assert read("number") == "790\n" and stands()[1:] == before[1:]
+
+    # A turn that the person stops ends it, and goes too.
+    slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
+    deadline = time.time() + 40
+    while not os.path.exists(posixpath.join(folder, "waits")):
+        assert time.time() < deadline, "it was not tried"
+        time.sleep(0.02)
+    kept = []
+    for name in os.listdir(data):
+        if name.endswith(".json"):
+            with open(posixpath.join(data, name)) as f:
+                kept.append(json.load(f))
+    client.say(type="cancel_turn", command_id="cancel", turn_id=max(kept, key=lambda one: one["at"])["turn"])
+    told(client, "Goal ended, a turn was stopped: measured 800 (higher is better), and no better in 0 tries; the folder is as it was")
+    assert read("number") == "790\n" and not os.path.exists(folder + "/waits")
+
+
+def put_back(run, env, root):
+    """What a try without a gain leaves of files that are none of it."""
+    server = Server(("127.0.0.1", 0), Worker)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(re.sub(r"127\.0\.0\.1:\d+/v1\"", f'127.0.0.1:{server.server_port}/v1"', text))
+    assert "goal is on" in run("cells", "goal", "on").stdout
+    data = posixpath.join(root, ".nodecode/odin/data/goal")
+    elsewhere = posixpath.join(root, "elsewhere")
+    folder = posixpath.join(root, "repository")
+    os.makedirs(elsewhere)
+    os.makedirs(folder)
+
+    def git(*words):
+        done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.invalid", *words], cwd=folder, env=env, text=True, capture_output=True)
+        assert done.returncode == 0, done
+
+    def write(name, text):
+        with open(posixpath.join(folder, name), "w", newline="") as f:
+            f.write(text)
+
+    def read(name):
+        with open(posixpath.join(folder, name), newline="") as f:
+            return f.read()
+
+    def slash(client, line):
+        slash.count += 1
+        client.say(type="slash", command_id=f"slash{slash.count}", line=line)
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]["response"]["text"]
+
+    slash.count = 0
+
+    def told(client, text):
+        return client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 60)[0]
+
+    git("init", "-q")
+    # The line endings are made anew at a checkout, and what is ignored is not git's.
+    write(".git/info/attributes", "win.txt eol=crlf\n")
+    write(".gitignore", "secret\n")
+    write("win.txt", "one\r\ntwo\r\n")
+    write("plain", "a file\n")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+    write("secret", "the only copy\n")
+    write("loose", "not told to git\n")
+    hooked = posixpath.join(root, "hooked")
+    write(".git/hooks/post-index-change", f"#!/bin/sh\n: >'{hooked}'\n")
+    os.chmod(folder + "/.git/hooks/post-index-change", 0o755)
+    client = Program(env, folder, "rpc")
+    client.until(lambda m: "session_id" in m)
+    Worker.works["be tidier"] = lambda prompt: evaluate('_ = nc.sh("echo loose >.gitignore; echo worse >loose; echo worse >win.txt; rm plain; mkdir -p plain/in; echo x >plain/in/x")')
+    slash(client, 'goal measure "echo 5" lower turns 1 be tidier')
+    ending = told(client, "Goal ended")
+    assert "the one try is done: measured 5 (lower is better), and no better in 1 try; the folder is as it was" in str(ending), ending
+    assert read("secret") == "the only copy\n"
+    assert (read(".gitignore"), read("loose"), read("win.txt"), read("plain")) == ("secret\n", "not told to git\n", "one\r\ntwo\r\n", "a file\n")
+    assert not os.path.exists(hooked)
+
+    # The cell is busy with another goal as the try ends, and the person goes on meanwhile.
+    held = posixpath.join(root, "held")
+    checking = posixpath.join(root, "checking")
+    write("waits", "")
+    with open(held, "w"):
+        pass
+    Worker.works["be faster"] = lambda prompt: evaluate('_ = nc.sh("echo slower >loose; while test -e waits; do sleep 0.05; done")')
+    Worker.works["be right"] = lambda prompt: "done"
+    slash(client, 'goal measure "echo 5" lower turns 1 be faster')
+    eventually(lambda: read("loose") == "slower\n")
+    other = Program(env, elsewhere, "rpc")
+    other.until(lambda m: "session_id" in m)
+    slash(other, f'goal check ": >{checking}; while test -e {held}; do sleep 0.05; done" be right')
+    eventually(lambda: os.path.exists(checking))
+    os.remove(folder + "/waits")
+
+    def noted():
+        for name in os.listdir(data):
+            if name.endswith(".json"):
+                with open(posixpath.join(data, name)) as f:
+                    if (kept := json.load(f))["condition"] == "be faster" and kept["after"]:
+                        return True
+
+    eventually(noted)
+    write("mine", "the person's\n")
+    write("loose", "the person's\n")
+    os.remove(held)
+    ending = told(client, "Goal ended")
+    assert "but not loose, which changed meanwhile" in str(ending), ending
+    assert (read("mine"), read("loose")) == ("the person's\n", "the person's\n")
+
+    # The person's prompt comes while the folder is noted ahead of a try, which then waits.
+    slow = posixpath.join(root, "slow")
+    noting = posixpath.join(root, "noting")
+    git("config", "filter.slow.clean", f": >'{noting}'; while test -e '{slow}'; do sleep 0.05; done; cat")
+    with open(slow, "w"):
+        pass
+    write("slowly", "a file\n")
+    write(".git/info/attributes", "win.txt eol=crlf\nslowly filter=slow\n")
+    Worker.works["be last"] = lambda prompt: evaluate('_ = nc.sh("echo worse >loose")')
+    slash(client, 'goal measure "echo 5" lower turns 1 be last')
+    eventually(lambda: os.path.exists(noting))
+    client.say(type="start_turn", command_id="ahead", request={"prompt": evaluate('_ = nc.sh("echo asked for >theirs")')})
+    told(client, "turn.completed")
+    os.remove(slow)
+    ending = told(client, "Goal ended")
+    assert "the folder is as it was" in str(ending), ending
+    assert (read("theirs"), read("loose")) == ("asked for\n", "the person's\n")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -8213,7 +8686,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, mouse, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, accounts, ways, browser_keys, agents, lines, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, inspect, websearch, cyber_security, chrome, prs, pulls, cron, context, experience, qa, board, team, mcp, goal, measure, put_back, check)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

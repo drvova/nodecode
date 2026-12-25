@@ -102,6 +102,16 @@ Session :: struct {
 	working:           bool,
 	// The prompts behind the one that runs.
 	waiting:           int,
+	// The files that the running turn, or the last, wrote with nc.write_file and
+	// nc.edit: each once, the newest last.
+	written:           []Written,
+}
+
+// Written is a file by its whole path. `at` only grows from one write to the
+// next, in any session, so that who remembers it knows what is new.
+Written :: struct {
+	path: string,
+	at:   int,
 }
 
 // busy says that a session has something to do yet.
@@ -118,6 +128,10 @@ session :: proc(id := "") -> (s: Session, there: bool) #optional_ok {
 		return
 	}
 	v := wire.parse(nc.session_about(of)) or_return
+	written := make([]Written, len(wire.array(v, "written")))
+	for w, i in wire.array(v, "written") {
+		written[i] = {wire.str(w, "path"), wire.integer(w, "at")}
+	}
 	return {
 			id = wire.str(v, "id"),
 			folder = wire.str(v, "folder"),
@@ -131,6 +145,7 @@ session :: proc(id := "") -> (s: Session, there: bool) #optional_ok {
 			room = yes(v, "room"),
 			working = yes(v, "working"),
 			waiting = wire.integer(v, "waiting"),
+			written = written,
 		},
 		true
 }

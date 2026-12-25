@@ -49,7 +49,7 @@ every_step :: proc() {
 }
 
 goal_start :: proc(call: own.Goal_Start) -> cell.Answer {
-	said, problem := begin(nc.session(), {strings.trim_space(call.condition.? or_else ""), strings.trim_space(call.check.? or_else ""), call.turns.? or_else 0, call.ways})
+	said, problem := begin(nc.session(), {strings.trim_space(call.condition.? or_else ""), strings.trim_space(call.check.? or_else ""), call.turns.? or_else 0, call.ways, .None})
 	return cell.answer(fmt.tprintf("%s\n%s", said, "the attempts start when this turn ends" if call.ways > 1 else "the check runs when this turn ends"), problem)
 }
 
@@ -61,7 +61,7 @@ goal_status :: proc() -> cell.Answer {
 
 goal_stop :: proc(call: own.Goal_Stop) -> cell.Answer {
 	g, problem := halt(nc.session(), strings.trim_space(call.reason))
-	return cell.answer(fmt.tprintf("goal stopped: %s\nsay in your answer what you need from the operator", g.condition), problem)
+	return cell.answer(fmt.tprintf("goal stopped: %s%s\nsay in your answer what you need from the operator", g.condition, "\nwhat this turn changed is put back as it ends" if g.aim != .None else ""), problem)
 }
 
 command_goal :: proc(args: string) -> cell.Answer {
@@ -75,6 +75,9 @@ command_goal :: proc(args: string) -> cell.Answer {
 		if problem != "" {
 			return cell.Problem{problem}
 		}
+		if g.aim != .None {
+			return fmt.tprintf("goal stopped: %s\n%s\na turn already running finishes, and what it changed is put back then", g.condition, g.detail)
+		}
 		return fmt.tprintf("goal stopped: %s\na turn already running finishes; stop it as you stop any turn%s", g.condition, "\nits attempts are stopped and their copies cleared away" if g.ways > 1 else "")
 	}
 	request, problem := parse_request(args)
@@ -85,14 +88,19 @@ command_goal :: proc(args: string) -> cell.Answer {
 	if said, problem = begin(session, request); problem != "" {
 		return cell.Problem{problem}
 	}
+	if request.aim != .None {
+		return said
+	}
 	return fmt.tprintf("%s\n%s", said, "the attempts start as soon as the session is idle" if request.ways > 1 else "its first turn starts as soon as the session is idle")
 }
 
-// on_turn notes that a turn was cancelled, and has `every_step` look.
+// on_turn notes that a turn was cancelled, and what a try left, and has
+// `every_step` look.
 on_turn :: proc(turn: cell.Turn) {
+	note_end(turn.id)
 	sync.guard(&lock)
 	for g in goals {
-		if g.end != .None && (g.ways == 1 || g.swept) {
+		if is_done(g) {
 			continue
 		}
 		if g.end == .None && g.session == turn.session && turn.stage == .Cancelled {
@@ -164,11 +172,14 @@ begin :: proc(session: string, r: Request) -> (said, problem: string) {
 		r.turns = own.settings().turns
 	}
 	r.ways = max(r.ways, 1)
+	if r.aim != .None {
+		r.turns = min(r.turns, MOST_TRIES)
+	}
 	top, prefix: string
-	if r.ways > 1 {
+	if r.ways > 1 || r.aim != .None {
 		places, code := nc.sh_status("git rev-parse --show-toplevel --show-prefix 2>/dev/null", about.folder)
 		if code != 0 {
-			return "", fmt.tprintf("each way is tried in a git worktree of the session's folder, and %s is in no git repository", about.folder)
+			return "", fmt.tprintf("%s, and %s is in no git repository", "a try without a gain is put back with git" if r.aim != .None else "each way is tried in a git worktree of the session's folder", about.folder)
 		}
 		top, _, prefix = strings.partition(places, "\n")
 		top, prefix = strings.trim_right(top, "\r"), strings.trim_right(prefix, "\r\n")
@@ -184,8 +195,11 @@ begin :: proc(session: string, r: Request) -> (said, problem: string) {
 	}
 	g := new_goal()
 	g.session, g.condition, g.check = kept(g, session), kept(g, r.condition), kept(g, r.check)
+	g.aim = r.aim
 	g.turns, g.ways, g.top, g.prefix = r.turns, r.ways, kept(g, top), kept(g, prefix)
-	if in_turn {
+	if g.aim != .None {
+		// Its turns are those it gives.
+	} else if in_turn {
 		g.turn, g.given = kept(g, about.turn), time.tick_now()
 	} else {
 		g.base = kept(g, about.turn)
@@ -225,6 +239,7 @@ halt :: proc(session, reason: string) -> (stopped: Goal, problem: string) {
 	}
 	end(g, .Stopped, reason)
 	// `every_step` may forget the goal as soon as the lock is free.
-	stopped.ways, stopped.condition = g.ways, strings.clone(g.condition, context.temp_allocator)
+	stopped.ways, stopped.aim, stopped.condition = g.ways, g.aim, strings.clone(g.condition, context.temp_allocator)
+	stopped.detail = strings.clone(outcome(g), context.temp_allocator)
 	return
 }

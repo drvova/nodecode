@@ -51,6 +51,18 @@ Goal :: struct {
 	// Its copies are cleared away.
 	swept:                         bool,
 
+	// Of one that is a number, whose command `check` is: where it began, the best
+	// so far, and how much is noise.
+	aim:                           Aim,
+	started:                       bool,
+	start, best, noise:            f64,
+	tries:                         [dynamic]Try,
+	before, after:                 string,
+	// What the last try changed could not be put back, and is in the folder.
+	stuck:                         bool,
+	// The line that stands for it.
+	row:                           string `json:"-"`,
+
 	// Of an attempt's own goal: whose it is, its copy of the folder, and the folder.
 	parent, letter:                string,
 	copied, original:              string,
@@ -132,7 +144,7 @@ new_goal :: proc() -> ^Goal {
 	g := new(Goal)
 	_ = virtual.arena_init_growing(&g.memory, 64 * 1024)
 	allocator := virtual.arena_allocator(&g.memory)
-	g.checks.allocator, g.attempts.allocator = allocator, allocator
+	g.checks.allocator, g.attempts.allocator, g.tries.allocator = allocator, allocator, allocator
 	return g
 }
 
@@ -175,6 +187,11 @@ count :: proc() {
 // stopped a goal, or set another, knows.
 is_news :: proc(g: ^Goal) -> bool {
 	return !g.told && g.parent == "" && g.end != .None && g.end != .Stopped && g.end != .Replaced
+}
+
+// is_done says whether nothing is left to be done for a goal.
+is_done :: proc(g: ^Goal) -> bool {
+	return g.end != .None && (g.ways == 1 || g.swept) && g.before == ""
 }
 
 path_of :: proc(id: string) -> string {
@@ -227,7 +244,7 @@ prune :: proc() {
 	over := 0
 	for i := len(goals) - 1; i >= 0; i -= 1 {
 		g := goals[i]
-		if g.end == .None || g.ways > 1 && !g.swept {
+		if !is_done(g) {
 			continue
 		}
 		if g.parent != "" {
@@ -238,6 +255,9 @@ prune :: proc() {
 			continue
 		}
 		os.remove(path_of(g.id))
+		if g.aim != .None {
+			os.remove_all(copies(g))
+		}
 		ordered_remove(&goals, i)
 		free_goal(g)
 	}

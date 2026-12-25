@@ -37,6 +37,35 @@ turn reads the number back from `nc.turn_about`, so the count outlasts a restart
   gone. Lisp makes it a session as it joins.
 - Times are told with their date, and Lisp's stores each have boards of their own.
 
+## check
+
+`cells/check` runs a person's commands after the rounds of calls that wrote files they
+are for. The Lisp has no such cell.
+
+**The files** are those that `nc.write_file` and `nc.edit` wrote in the running turn.
+`nc.session_about` lists them as `written`, each path once with the count of its last
+write, and `cell.Session` has the field. What a shell command wrote is not among them, nor
+what a cell wrote. A file outside the session's folder fits no rule. A pattern without a
+`/` is held against the file's name, another against its path in the folder.
+
+**What is new.** A problem is a line that a failing check printed. It is compared without
+the numbers that say where or how long: behind a colon, a bracket or `line`, at the line's
+beginning, and those with a unit of time. A line said more often than before is new. What
+was wrong before the turn's first write is known only when the check is for the whole
+folder and took under 5 s the last time: it then runs as the turn starts. Otherwise the
+first run is told as `after your edit, check (...) says:`. A check with `{files}` knows
+the files it was given in this turn.
+
+**Time.** nodecode gives up on an `on_news` after 30 s, so all commands of one round have
+26 s between them, and `seconds` is 25 at most. One that is stopped is left alone for the
+rest of the turn and runs once as it has ended, for at most 10 minutes, on the files it
+missed. What it says then is a notice, since the model's turn is over. After a cancelled
+turn nothing runs. A command that the shell cannot start (exit 126 or 127) gives one
+notice and is off in that folder until `/check on`.
+
+**The rules** are in the config, or in `folders.json` of the cell's own folder, bound to a
+folder by `/check on`. A session made for one task runs none.
+
 ## chrome
 
 The cell in `cells/chrome` lets the model drive the operator's own, signed-in Chrome.
@@ -276,6 +305,7 @@ with `/goal`, the model with its tool `goal`:
     /goal make the tests pass                      a judge decides
     /goal check "just test" make the tests pass    a command decides: done when it exits 0
     /goal turns 5 ways 3 check "just test" ...     at most 5 turns; tried 3 ways at once
+    /goal measure "./bench.sh" lower be faster     a number decides, a try a turn
     /goal                                          how it stands
     /goal stop
 
@@ -304,6 +334,27 @@ more than one meets the check, a picker reads their answers and changes, by lett
 in a shuffled order. The kept one's changes reach the folder as one `git apply`, whole
 or not at all. When they do not fit any more, the goal fails, and they stay in the copy
 and as a patch.
+
+**The number** (`measure.odin`), which the Lisp's cell has not. The command runs three
+times and the middle value counts: the last number of the last line it prints. Where it
+begins, the values' spread is the noise, and a gain has to be more. Before each try the
+folder is committed as for the ways, and once more as its turn ends, on the session's
+thread, so that nothing done after it is taken for the try's. A try without a gain is put
+back from the first commit, file by file: one that is no longer as the turn left it is
+somebody else's by now, stays, and is named to the model and in `/goal`. What changed
+while the turn itself ran counts as the turn's, since a shell command may have written it.
+Where nodecode came too late to see how a turn left the folder, nothing is put back, and
+the goal ends and says so. What git ignored ahead of a try is let be, whatever the try did
+to `.gitignore`. The files are taken as they are, without git's line endings or filters;
+where git insists on them, before 2.41 or by `.git/info/attributes`, it undoes them again.
+They are written into the file that is there, so its rights stay; a folder that a try made
+may stay empty. A try that changed a file among the command's words is put back
+unmeasured. It takes a turn but is none of the 5 tries in a row that end it. The
+repository, the command and its number are looked at first; the last two take as long as
+the command does, so they are refused in a notice and not in the answer to `/goal`. The
+verdict is in the goal's file ahead of the putting back, so a restart goes on from there;
+the model's turn that was cut off ends the goal, as with any other. The model's tool sets
+no such goal.
 
 **The end** is a notice to the operator, and the session's model is told of it once, as
 its next turn begins.

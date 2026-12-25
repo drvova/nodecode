@@ -153,7 +153,8 @@ the_helpers_work_in_the_sessions_folder :: proc(t: ^testing.T) {
 	defer os.remove_all(b.root)
 	texts, _ := wire.parse(`{"body": "a \"b\" \\n\nline\n"}`)
 	says(b, {run = `nc.write_file("d/f.txt", nc.text("body")); nc.edit("d/f.txt", "line", "LINE"); nc.print(nc.read_file("d/f.txt"))`, strings = texts}, "a \"b\" \\n\nLINE\n")
-	says(b, {run = `nc.edit("d/f.txt", "absent", "x")`}, "occurs 0 times")
+	says(b, {run = `nc.edit("d/f.txt", "absent", "x")`}, "edit d/f.txt: the old text is not in the file, and nothing in it is like the old text")
+	says(b, {run = `nc.write_file("d/i.txt", "x\n\tif a {\n\t\tb\n\t}\n"); nc.edit("d/i.txt", "if a {\n\tb\n}\n", "if c {\n\tb\n}\n"); nc.print(nc.read_file("d/i.txt"))`}, "edit d/i.txt: matched at line 2 but for its indentation\nx\n\tif c {\n\t\tb\n\t}\n")
 	says(b, {run = `nc.print(nc.sh("cat d/f.txt; exit 4"))`}, "LINE\n[exit 4]")
 	says(b, {run = `nc.text("other")`}, `no "other"`)
 	says(b, {run = `nc.print(nc.sh("echo a; sleep 30", seconds = 1))`}, "a\n[killed: not over after 1 s]\n[exit 124]")
@@ -248,4 +249,247 @@ a_diff_has_the_lines_that_changed :: proc(t: ^testing.T) {
 		testing.expect_value(t, added, c.added)
 		testing.expect_value(t, removed, c.removed)
 	}
+}
+
+@(test)
+an_edit_finds_its_text_but_for_blanks_and_line_endings :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	long := strings.repeat("line of a long file\n", 100_000)
+	Case :: struct {
+		text, old, new: string,
+		// What comes of it, and either how it matched or why not.
+		want, but_for, problem: string,
+		line: int,
+	}
+	for c in ([]Case{
+		{text = "a\nb\nc\n", old = "b", new = "x\ny", want = "a\nx\ny\nc\n", line = 2},
+		// Exactly there, it is not looked for in any other way.
+		{text = "  b\nb \n", old = "b \n", new = "c\n", want = "  b\nc\n", line = 2},
+		{text = "b\nb\n  b \n", old = "b", problem = "the old text occurs 3 times, at lines 1, 2 and 3; include more of what is around it"},
+		{text = "b\nb\nb\nb\nb\nb\nb\n", old = "b", problem = "the old text occurs 7 times, first at lines 1, 2, 3, 4 and 5; include more"},
+		{text = "a", old = "", problem = "occurs 0 times"},
+
+		{text = "a\r\nb\r\nc\r\n", old = "a\nb\n", new = "x\ny\nz\n", want = "x\r\ny\r\nz\r\nc\r\n", but_for = "its line endings", line = 1},
+		{text = "a\nb\nc\n", old = "b\r\nc\r\n", new = "x\r\n", want = "a\nx\n", but_for = "its line endings", line = 2},
+		{text = "a\r\nb\r\na\r\nb\r\n", old = "a\nb", problem = "but for its line endings, the old text occurs 2 times, at lines 1 and 3;"},
+		// A file with both kinds is left to an exact match.
+		{text = "a\r\nb\nc\n", old = "a\nb", problem = "the old text is not in the file"},
+		{text = "a\r\nb\nc\n", old = "b\nc", new = "d", want = "a\r\nd\n", line = 2},
+
+		{text = "x\n    if a {\n        b\n\n    }\ny\n", old = "if a {\n    b\n\n}", new = "if c {\n    b\n\n    d\n}", want = "x\n    if c {\n        b\n\n        d\n    }\ny\n", but_for = "its indentation", line = 2},
+		{text = "x\n\ta\n\t\tb\n", old = "\t\ta\n\t\t\tb\n", new = "\t\tc\n", want = "x\n\tc\n", but_for = "its indentation", line = 2},
+		{text = "\ta\n\tb\n", old = "\t\ta\n\t\tb\n", new = "c\n", problem = "less indentation"},
+		{text = "\ta\r\n\tb\r\nc\r\n", old = "a\nb", new = "d\ne", want = "\td\r\n\te\r\nc\r\n", but_for = "its indentation", line = 1},
+		{text = "a \nb\t\nc", old = "a\nb\n", new = "d\n", want = "d\nc", but_for = "blanks at line ends", line = 1},
+		{text = "a \nb", old = "a\nb\n", new = "d\n", want = "d", but_for = "blanks at line ends", line = 1},
+		// Not one shift for all, another kind of blank, another word, and inner blanks.
+		{text = "  a\n    b\n", old = "a\nb\n", problem = "The nearest place, line 1:\n1:   a\n2:     b"},
+		{text = "\ta\n\tb\n", old = "    a\n    b\n", problem = "not in the file"},
+		{text = "  a\n  b = 1\n", old = "a\nb = 2\n", problem = "not in the file"},
+		{text = "  a\n  b  = 1\n", old = "a\nb = 1\n", problem = "not in the file"},
+		{text = "  a\n  b\n    a\n    b\n", old = "a\nb\n", problem = "but for blanks, the old text occurs 2 times, at lines 1 and 3;"},
+		{text = "a\n\nb\n", old = "  \n", problem = "nothing in it is like the old text; read the file again"},
+
+		{text = "1\n2\n3\n4\n5\nfoo {\n\tone\n\ttwo\n}\n6\n7\n8\n9\n10\n11\n12\n", old = "foo {\n\tone\n\tthree\n}", problem = "The nearest place, line 6:\n5: 5\n6: foo {\n7: \tone\n8: \ttwo\n9: }\n10: 6\n11: 7\n12: 8\n13: 9\n14: 10\n15: 11\n16: 12"},
+		{text = long, old = "line of a long file\nand no more\n", problem = "the old text is not in the file"},
+		{text = "a \xff\nb\n", old = "a \xff \nb", problem = "the old text is not in the file"},
+	}) {
+		edited, line, but_for, problem := replaced(c.text, c.old, c.new)
+		testing.expect_value(t, edited, c.want)
+		testing.expect_value(t, line, c.line)
+		testing.expect_value(t, but_for, c.but_for)
+		testing.expectf(t, strings.contains(problem, c.problem) && (problem == "") == (c.problem == ""), "%q, not %q", problem, c.problem)
+		testing.expect(t, strings.count(problem, "\n") <= 12, problem)
+	}
+	_, _, _, problem := replaced(long, "line of a long file\nand no more\n", "x")
+	testing.expect_value(t, problem, "the old text is not in the file")
+}
+
+@(test)
+output_that_is_cut_is_kept_in_a_file :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	b.seat = sit(b.o, b.root, session = "s-ONE")
+	kept_at :: proc(said: string) -> string {
+		_, _, after := strings.partition(said, "bytes cut; all of it is in ")
+		path, _, _ := strings.partition(after, " ...]")
+		return path
+	}
+	said := says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`}, "bytes cut; all of it is in ", "\n19999\n")
+	path := kept_at(said)
+	testing.expect_value(t, path, fmt.tprintf("%s/odin/outputs/s-ONE/1-1.txt", b.root))
+	whole, err := os.read_entire_file(path, context.allocator)
+	testing.expect(t, err == nil && len(whole) == 108_890 && strings.has_prefix(string(whole), "0\n1\n") && strings.has_suffix(string(whole), "\n19999\n"))
+	when ODIN_OS != .Windows {
+		for at, i in ([]string{path, path[:len(path) - len("/1-1.txt")]}) {
+			info, _ := os.stat(at, context.allocator)
+			testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User} if i == 0 else os.Permissions{.Read_User, .Write_User, .Execute_User})
+		}
+	}
+	// Loaded again, a session numbers its evaluations from 1 and leaves what was kept.
+	b.seat = sit(b.o, b.root, session = "s-ONE")
+	testing.expect(t, strings.has_suffix(kept_at(says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`})), "/1-2.txt"))
+
+	said = says(b, {run = `said, code := nc.sh_status("yes 12345678 | head -c 3000000; exit 7"); nc.print(code, len(said)); nc.print(said[:9], said[len(said) - 9:]); at := strings.index(said, "[..."); nc.print(said[at:][:strings.index(said[at:], "\n")])`}, "7 512", "2488000 bytes cut; all of it is in ")
+	info, _ := os.stat(kept_at(said), context.allocator)
+	testing.expect_value(t, info.size, 3_000_000)
+	says(b, {run = `nc.sh("yes")`}, "ERROR: stopped: it printed more than 16 MB; the first 16 MB are in ")
+	says(b, {run = `for _ in 0 ..< 3 { nc.print(strings.repeat("a", 600_000)) }`}, "bytes cut", "\n[more was printed than is kept]\n")
+	testing.expect(t, !strings.contains(says(b, {run = `nc.print("a")`}), "more was printed"))
+
+	// Without a place to put it, it is as if none was wanted.
+	folder := b.o.outputs
+	b.o.outputs = fmt.aprintf("%s/none", path)
+	says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`}, "bytes cut; print less, or write it to a file ...]")
+	says(b, {run = `said, code := nc.sh_status("yes | head -c 3000000; exit 7"); nc.print(code); at := strings.index(said, "[..."); nc.print(said[at:][:60])`}, "7\n", "bytes cut; print less")
+	os.remove_all(folder)
+	b.o, _, _ = create(b.root, ephemeral = true)
+	b.seat = sit(b.o, b.root, session = "s-ONE")
+	says(b, {run = `for i in 0 ..< 20000 { nc.print(i) }`}, "bytes cut; print less, or write it to a file ...]")
+	testing.expect(t, !os.exists(folder))
+}
+
+@(test)
+kept_outputs_go_when_old_or_too_many :: proc(t: ^testing.T) {
+	root, _ := os.make_directory_temp("", "nc-outputs-*", context.temp_allocator)
+	defer os.remove_all(root)
+	put :: proc(root, name: string, days: int) {
+		path := fmt.tprintf("%s/%s", root, name)
+		os.make_directory(path[:strings.last_index_byte(path, '/')])
+		_ = os.write_entire_file(path, "0123456789")
+		at := time.time_add(time.now(), -time.Duration(days) * 24 * time.Hour)
+		_ = os.change_times(path, at, at)
+	}
+	put(root, "a/8", 8)
+	put(root, "b/6", 6)
+	put(root, "b/2", 2)
+	put(root, "c/3", 3)
+	there :: proc(root, name: string) -> bool {
+		return os.exists(fmt.tprintf("%s/%s", root, name))
+	}
+	sweep_outputs(root)
+	testing.expect(t, !there(root, "a") && there(root, "b/6") && there(root, "b/2") && there(root, "c/3"))
+	sweep_outputs(root, 29)
+	testing.expect(t, !there(root, "b/6") && there(root, "b/2") && there(root, "c/3"))
+	sweep_outputs(root, 10)
+	testing.expect(t, there(root, "b/2") && !there(root, "c"))
+}
+
+@(test)
+what_a_terminal_alone_understands_is_left_out :: proc(t: ^testing.T) {
+	same :: "y\ny\ny\n"
+	for c in ([][2]string{
+		{"", ""},
+		{"\x1b[1;31mred\x1b[0m and \x1b(B\x1b[mplain\n", "red and plain\n"},
+		{"a  10%\r a  50%\r a 100%\nb", " a 100%\nb"},
+		{"10%\r20%\r", "20%"},
+		{"one\r\ntwo\r\n\r\n", "one\r\ntwo\r\n\r\n"},
+		{"1%\r2%\r\nb\r\n", "2%\r\nb\r\n"},
+		{same, same},
+		{"x\n" + same + "y\nz", "x\ny\n[the same line 3 more times]\nz"},
+		{same + "y", "y\n[the same line 3 more times]"},
+		{"y\n\ny\n\ny\n\ny\n", "y\n\ny\n\ny\n\ny\n"},
+		{"y\r\ny\r\ny\r\ny\r\n", "y\r\n[the same line 3 more times]\r\n"},
+		{"see \x1b]8;;http://a.example\x1b\\the page\x1b]8;;\x1b\\ \x1b]0;title\a.", "see the page ."},
+		// Broken off by what follows, and by the end.
+		{"a\x1b[31\nb\x1b]0;tit\nc\x1b\x1b[1md", "a\nb\ncd"},
+		{"a\x1b[3", "a"},
+		{"a\x1b]0;tit", "a"},
+		{"a\x1b", "a"},
+		{"a\tb\x07\x08\x00c\x7f \u00e9", "a\tbc \u00e9"},
+		{"\xff\x1b[1m\xfe\r\xfd\n", "\xfd\n"},
+	}) {
+		got := plain(c[0])
+		defer delete(got)
+		testing.expect_value(t, got, c[1])
+	}
+	context.allocator = context.temp_allocator
+	testing.expect_value(t, plain(strings.repeat("y\n", 38)), "y\n[the same line 37 more times]\n")
+}
+
+@(test)
+only_what_the_model_reads_is_cleaned :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	says(b, {run = `said := nc.sh("printf '\\033[1mbold\\033[0m\\n'"); nc.print(len(said)); nc.print(said)`}, "13\nbold\n")
+	// A bar that was drawn a thousand times pushes nothing out.
+	said := says(b, {run = `nc.print("before"); for i in 0 ..= 9999 { nc.printf("\r%d of 9999", i) }; nc.print("\nafter")`}, "before\n9999 of 9999\nafter\n")
+	testing.expect(t, !strings.contains(said, "bytes cut"))
+	said = says(b, {run = `nc.printf("\x1b[1m\r"); for i in 0 ..< 20000 { nc.print(i) }`}, "all of it is in ")
+	testing.expect(t, strings.has_prefix(said, "0\n1\n"))
+	kept, _ := os.read_entire_file(fmt.tprintf("%s/odin/outputs/none/3-1.txt", b.root), context.allocator)
+	testing.expect(t, strings.has_prefix(string(kept), "\x1b[1m\r0\n1\n"))
+}
+
+@(test)
+a_file_that_changed_since_it_was_seen_is_not_overwritten :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	b := bench(t)
+	defer os.remove_all(b.root)
+	path := fmt.tprintf("%s/a.txt", b.root)
+	from_outside :: proc(path, text: string) {
+		_ = os.write_entire_file(path, text)
+	}
+	holds :: proc(b: Bench, path, wanted: string, loc := #caller_location) {
+		data, _ := os.read_entire_file(path, context.temp_allocator)
+		testing.expect_value(b.t, string(data), wanted, loc = loc)
+	}
+	write :: `nc.write_file("a.txt", "mine\n")`
+
+	// Never seen, and only seen in part.
+	from_outside(path, "1\n2\n3\n")
+	says(b, {run = `_ = nc.sh("head -n 1 a.txt"); ` + write}, "done")
+	// Its own, and touched but the same.
+	says(b, {run = write}, "done")
+	from_outside(path, "mine\n")
+	says(b, {run = `nc.write_file("a.txt", "1\n2\n3\n")`}, "done")
+
+	says(b, {run = `_ = nc.read_file("a.txt")`}, "done")
+	from_outside(path, "1\nx\ny\n3\n")
+	says(b, {run = write}, "ERROR: a.txt changed since you last saw it (+2 -1), so it was not written. What changed:\n@@ -1 +1 @@\n 1\n-2\n+x\n+y\n 3\nWrite it again to replace it, or edit the new text.")
+	holds(b, path, "1\nx\ny\n3\n")
+	says(b, {run = write}, "done")
+	holds(b, path, "mine\n")
+
+	// After an edit it is the whole of the new text that is known.
+	from_outside(path, "theirs\nmine\n")
+	says(b, {run = `nc.edit("a.txt", "mine", "ours")`}, "done")
+	says(b, {run = write}, "done")
+	// By another way to the same file.
+	when ODIN_OS == .Windows {
+		from_outside(path, "theirs\n")
+		says(b, {run = `nc.write_file("A.TXT", "mine\n")`}, "changed since you last saw it")
+	} else {
+		says(b, {run = `nc.sh("ln -s a.txt link; echo theirs >a.txt"); nc.write_file("link", "x")`}, "link changed since you last saw it")
+	}
+	// One that is gone is made again.
+	from_outside(path, "theirs\n")
+	os.remove(path)
+	says(b, {run = write}, "done")
+	// The session moved in its tree.
+	from_outside(path, "undone\n")
+	restore(b.seat, nil)
+	says(b, {run = write}, "done")
+
+	long := strings.repeat("a line\n", 40_000)
+	says(b, {run = `nc.write_file("a.txt", strings.repeat("a line\n", 40_000))`}, "done")
+	from_outside(path, fmt.tprintf("%smore\n", long))
+	says(b, {run = write}, "a.txt changed since you last saw it, so it was not written. Write it again")
+	says(b, {run = write}, "done")
+	// The most of a difference.
+	from_outside(path, strings.repeat("a line\n", 300))
+	said := says(b, {run = write}, "(+300 -1)")
+	testing.expect_value(t, strings.count(said, "\n"), 42)
+
+	// The one that was not used for longest goes first.
+	says(b, {run = `nc.write_file("first", "1"); nc.write_file("second", "1"); for i in 0 ..< 497 { nc.write_file(fmt.tprintf("n%d", i), "1") }; _ = nc.read_file("first"); nc.write_file("last", "1")`}, "done")
+	testing.expect_value(t, len(b.seat.seen), 500)
+	from_outside(path, "theirs\n")
+	from_outside(fmt.tprintf("%s/first", b.root), "theirs\n")
+	from_outside(fmt.tprintf("%s/second", b.root), "theirs\n")
+	says(b, {run = `nc.write_file("first", "x")`}, "first changed since")
+	says(b, {run = `nc.write_file("second", "x")`}, "second changed since")
+	says(b, {run = write}, "done")
 }

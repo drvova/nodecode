@@ -30,6 +30,8 @@ BEGINS :: 10 * time.Second
 
 step :: proc(g: ^Goal) -> Step {
 	switch {
+	case g.aim != .None:
+		return step_measured(g)
 	case g.end != .None:
 		return sweep(g) if g.ways > 1 && !g.swept else .Idle
 	case g.ways > 1:
@@ -272,7 +274,7 @@ hear_judge :: proc(g: ^Goal) -> Step {
 // output and errors as they came, or its output alone. Past check_seconds all
 // that it started is killed.
 //
-// The command writes to a file: nc.sh takes no more than a megabyte, and ends
+// The command writes to a file: nc.sh takes no more than 16 megabytes, and ends
 // the cell's thread over it. The shell is the leader of a group of its own, which nodecode
 // kills when the cell is turned off.
 shell :: proc(command, at: string, output_alone := false) -> (said: string, code: int, late: bool) {

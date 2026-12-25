@@ -145,6 +145,8 @@ session_json :: proc(live: ^Live) -> string {
 		head = strings.clone(past.head)
 	}
 	room := in_room(live.g, past.id)
+	// Without live.lock too: an evaluation that tells of something has the seat's.
+	written := organism.written(live.seat)
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "id", past.id)
@@ -155,6 +157,7 @@ session_json :: proc(live: ^Live) -> string {
 	sync.guard(&live.lock)
 	fmt.sbprintf(&b, `,"apart":%v,"room":%v,"working":%v,"waiting":%d`, past.apart || history.is_fork(past.id), room, live.working, len(live.queue))
 	wire.str_member(&b, "turn", head)
+	wire.raw_member(&b, "written", written)
 	wire.str_member(&b, "provider", target.provider if target.provider != "" else live.base.provider)
 	wire.str_member(&b, "model", target.model if target.model != "" else live.base.model)
 	strings.write_byte(&b, '}')

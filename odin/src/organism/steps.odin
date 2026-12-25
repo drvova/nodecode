@@ -56,6 +56,11 @@ AROUND :: 2
 
 @(private)
 did :: proc(e: ^Eval, step: Step) {
+	if e.name == HOOK_NEWS || e.name == ON_NEWS {
+		// It runs behind the calls, so it would be told as the next one's.
+		delete(step.diff)
+		return
+	}
 	seat := e.seat
 	sync.guard(&seat.lock)
 	if len(seat.steps) >= MOST_STEPS && step.kind != .Failed {
@@ -175,9 +180,9 @@ stepped :: proc(seat: ^Seat) -> string {
 }
 
 // line_diff is what became of a text, line by line: hunks, and how many lines
-// came and went in all. What is no text has none of it.
+// came and went in all, `most` of them shown. What is no text has none of it.
 @(private)
-line_diff :: proc(old, new: string) -> (diff: string, added, removed: int) {
+line_diff :: proc(old, new: string, most := DIFF_LINES) -> (diff: string, added, removed: int) {
 	line_start :: proc(text: string, at: int) -> bool {
 		return at == 0 || text[at - 1] == '\n'
 	}
@@ -267,7 +272,7 @@ line_diff :: proc(old, new: string) -> (diff: string, added, removed: int) {
 		for other in parts[max(at - AROUND, 0):min(at + AROUND + 1, len(parts))] {
 			near ||= other.sign != ' '
 		}
-		if near && listed < DIFF_LINES {
+		if near && listed < most {
 			if !shown {
 				fmt.sbprintf(&made, "@@ -%d +%d @@\n", left, right)
 			}
