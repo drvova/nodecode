@@ -1,5 +1,6 @@
 package tui
 
+import "../client"
 import "../home"
 import "../wire"
 import "core:fmt"
@@ -164,6 +165,10 @@ TONES := [Tone]Tone_Source{
 
 DEFAULT_THEME :: "Tungstene"
 
+// How the config says it: see gateway.own_sections.
+@(private)
+BLUE_ORANGE :: "blue_orange"
+
 @(private)
 BUNDLED_THEMES := #load("../../../resources/config/themes/default.json", string)
 
@@ -271,8 +276,9 @@ save_theme :: proc(h: home.Home, name: string) -> (problem: string) {
 // palette_named is the palette of a theme: what the person's own file says of
 // it over what the bundled one does. `ground` is the terminal's background,
 // where it said one. A theme that leaves the background to the terminal paints
-// its own after all where the two are not both dark or both light.
-palette_named :: proc(h: home.Home, name: string, ground: Color) -> (p: Palette, ok: bool) {
+// its own after all where the two are not both dark or both light. blue_orange
+// has what was added and removed in those, not in the theme's colours.
+palette_named :: proc(h: home.Home, name: string, ground: Color, blue_orange := false) -> (p: Palette, ok: bool) {
 	colors := make(map[string]Color, context.temp_allocator)
 	transparent := false
 	for text in ([]string{BUNDLED_THEMES, user_themes(h)}) {
@@ -326,10 +332,18 @@ palette_named :: proc(h: home.Home, name: string, ground: Color) -> (p: Palette,
 	}
 	p[.Canvas].bg = canvas
 	p[.Card] = {fg = text, bg = blend(text, canvas, 7)}
-	p[.Card_Added] = {fg = text, bg = blend(p[.Success].fg, canvas, 17)}
-	p[.Card_Removed] = {fg = text, bg = blend(p[.Danger].fg, canvas, 17)}
-	p[.Word_Added] = {fg = text, bg = blend(p[.Success].fg, canvas, 38)}
-	p[.Word_Removed] = {fg = text, bg = blend(p[.Danger].fg, canvas, 38)}
+	came, went := p[.Success].fg, p[.Danger].fg
+	if blue_orange {
+		came, went = {70, 150, 255, true}, {240, 140, 40, true}
+	}
+	p[.Card_Added] = {fg = text, bg = blend(came, canvas, 17)}
+	p[.Card_Removed] = {fg = text, bg = blend(went, canvas, 17)}
+	p[.Word_Added] = {fg = text, bg = blend(came, canvas, 38)}
+	p[.Word_Removed] = {fg = text, bg = blend(went, canvas, 38)}
+	if blue_orange {
+		p[.Added].fg = legible(came, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Card].bg, p[.Card_Added].bg)
+		p[.Removed].fg = legible(went, text, canvas, panel, p[.Toast].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg, p[.Card].bg, p[.Card_Removed].bg)
+	}
 	answer_tones(&p, canvas)
 	return
 }
@@ -444,4 +458,40 @@ detect_profile :: proc(env := proc(name: string) -> string {return os.get_env(na
 		return .Ansi
 	}
 	return .Ansi256
+}
+
+// draw_sample is a small conversation beside the themes, in the one stood on,
+// which is the screen's own by then.
+@(private)
+draw_sample :: proc(app: ^App, left, y, width, height: int) {
+	t := Transcript{palette = app.palette, look = app.look}
+	defer {
+		for row in t.rows {
+			discard(row)
+		}
+		delete(t.rows)
+	}
+	told := [?]client.Event {
+		{kind = .Asked, text = "Read == as one token"},
+		{kind = .Call, call = "1", name = "eval", text = `{"run":"// Look at the lexer"}`},
+		{kind = .Result, call = "1"},
+		{kind = .Call, call = "2", name = "eval", text = `{"run":"// Run the tests"}`},
+		{kind = .Result, call = "2", text = "ERROR: 1 of 12 failed", failed = true},
+		{kind = .Call, call = "3", name = "eval", text = `{"run":""}`},
+		{kind = .Result, call = "3", steps = `[{"kind":"edited","what":"src/lexer.odin","added":1,"removed":1,"diff":"@@ -7 +7 @@\n-\treturn .Assign\n+\treturn .Equal\n"}]`},
+		{kind = .Answer, text = "`next` now looks **one sign ahead**:\n\n```odin\nif l.at < 2 { // too short\n\treturn \"none\"\n}\n```"},
+	}
+	for event in told {
+		take(&t, event)
+	}
+	t.rows[1].unfolded = true
+	fill(&app.screen, left, y, width, height, app.palette[.Canvas].bg)
+	placed, _ := lay_out(&t, width - 4, false)
+	for part in placed {
+		for text_line, i in part.lines {
+			if at := y + 1 + part.y + i; at < y + height {
+				draw_line(app, text_line, left + 2, at, width - 4)
+			}
+		}
+	}
 }

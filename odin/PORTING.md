@@ -276,6 +276,12 @@ files as they are now: what a shell command or an editor changed is not in it. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text.
 
+**Colours.** `/themes` paints the screen in the theme stood on, and from 100 columns
+on a sample of a conversation stands beside the list. `general.diff_colors` in the
+config, on the General page of `/settings`, is `standard` or `blue_orange`: the latter
+has what was added in blue and what was removed in orange in every theme, for eyes
+that do not tell green from red. Nothing else changes colour with it.
+
 **Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
 how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at
 once (`organism.plan`), and the call's record in the log keeps the last word, so a

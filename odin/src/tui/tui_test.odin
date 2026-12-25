@@ -340,6 +340,23 @@ words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 }
 
 @(test)
+diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
+	DIFFS :: bit_set[Tone]{.Added, .Removed, .Card_Added, .Card_Removed, .Word_Added, .Word_Removed}
+	for name in theme_names({}) {
+		usual, _ := palette_named({}, name, {})
+		p, _ := palette_named({}, name, {}, true)
+		for tone in Tone {
+			testing.expectf(t, (p[tone] != usual[tone]) == (tone in DIFFS), "%v of %s", tone, name)
+		}
+		for pair in ([][2]Tone{{.Added, .Card_Added}, {.Removed, .Card_Removed}}) {
+			sign, card := p[pair[0]].fg, p[pair[1]].bg
+			testing.expectf(t, contrast(sign, card) >= READABLE && contrast(sign, p[.Card].bg) >= READABLE, "%v of %s", pair[0], name)
+		}
+		testing.expect(t, p[.Added].fg.b > p[.Added].fg.r && p[.Removed].fg.r > p[.Removed].fg.b, name)
+	}
+}
+
+@(test)
 every_colour_of_the_default_theme_can_be_read :: proc(t: ^testing.T) {
 	for ground in ([]Color{{}, {0, 0, 0, true}, {255, 255, 255, true}}) {
 		p, known := palette_named({}, DEFAULT_THEME, ground)

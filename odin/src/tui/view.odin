@@ -915,8 +915,8 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	x := 4 if s.width >= 24 else 1
 	right := s.width - x
 	gap := 1 if roomy && bottom - top >= ROOMY else 0
-	// Beside the sessions there is one of them, where both have room.
-	beside_list := d.kind == .Sessions && s.width >= WIDE && gap > 0
+	// Beside the sessions or the themes there is one of them, where both have room.
+	beside_list := (d.kind == .Sessions || d.kind == .Themes) && s.width >= WIDE && gap > 0
 	if beside_list {
 		right = x + (right - x) * 11 / 20
 	}
@@ -1009,7 +1009,11 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	fill(s, 0, y, s.width, bottom - y, panel)
 	row := y + gap
 	if beside_list && d.at < len(shown) {
-		draw_preview(app, d.items[shown[d.at]], right + 2, y, s.width - right - 2, bottom - y)
+		if d.kind == .Themes {
+			draw_sample(app, right + 2, y, s.width - right - 2, bottom - y)
+		} else {
+			draw_preview(app, d.items[shown[d.at]], right + 2, y, s.width - right - 2, bottom - y)
+		}
 	}
 
 	if d.kind == .Sessions || d.kind == .Usage {
