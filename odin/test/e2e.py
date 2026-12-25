@@ -325,6 +325,9 @@ class Screen:
                 self.y, self.x = int(said[1]) - 1, int(said[2]) - 1
             elif said[0] == "\x1b[2J":
                 self.clear()
+            elif said[0] in "\r\n":
+                # Of a program that has the terminal meanwhile.
+                self.x, self.y = 0 if said[0] == "\r" else self.x, min(self.y + (said[0] == "\n"), self.height - 1)
             elif said[0][0] != "\x1b":
                 assert self.x < self.width and self.y < self.height, (said[0], self.x, self.y)
                 self.rows[self.y][self.x] = said[0]
@@ -1485,6 +1488,7 @@ def models(run, env, root):
 
 def login(run, env, root):
     """A sign-in, against an account service of its own."""
+    started = time.time()
     server = Server(("127.0.0.1", 0), Account)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{server.server_port}"
@@ -1516,6 +1520,33 @@ def login(run, env, root):
     done = run("login")
     assert "Default model: nodecode free-model" in done.stdout, done
     assert json.loads(read("config.jsonc"))["general"]["default_model"] == {"provider": "nodecode", "model": "free-model"}
+
+    # The full screen opens without a model, and has the ways to one.
+    with open(posixpath.join(home, "config.jsonc"), "w") as f:
+        f.write("{}")
+    os.remove(posixpath.join(home, "auth.json"))
+    term = Screen(env, root)
+    term.until("No model yet")
+    term.keys("2")
+    term.until("No key found")
+    term.keys(ESC)
+    term.until("No model yet")
+    allowed, Account.grant["base_url"] = Account.grant["base_url"], "http://api.test/v1"
+    term.keys("1")
+    # Why it failed stays until it is read.
+    while b"Enter goes back" not in term.rest:
+        assert term.tty and time.time() < started + 60, term.rest
+        term.feed(0.1)
+    term.keys("\r")
+    term.until("not signed in")
+    Account.grant["base_url"] = allowed
+    term.keys("1")
+    # Nothing was asked in this home yet; what is worth knowing goes with the first prompt.
+    shown = term.until("free-model nodecode")
+    assert "No model yet" not in shown and "/undo  rewinds" in shown, shown
+    term.keys("\x04")
+    term.leave()
+
     # What cannot be trusted is not saved, and a broken file spends no code.
     os.remove(posixpath.join(home, "auth.json"))
     Account.grant["base_url"] = "http://api.test/v1"

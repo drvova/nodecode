@@ -9,7 +9,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 
-// The draft in an editor of the person's own, which has the terminal meanwhile.
+// Programs that have the terminal meanwhile: the draft's editor, and the sign-in.
 
 // Whether one has it: a Ctrl-C is then for the editor. Read atomically.
 @(private)
@@ -42,24 +42,11 @@ write_outside :: proc(app: ^App) {
 		return
 	}
 
-	sys.on_signal({.Interrupt}, proc "c" () {
-		if !sync.atomic_load(&outside) {
-			context = runtime.default_context()
-			sys.give_terminal_back()
-			sys.exit(130)
-		}
-	})
-	sync.atomic_store(&outside, true)
-	sys.give_terminal_back()
 	// As git calls one: the variable may have arguments of its own.
-	code, started := proc_run.attend({"sh", "-c", fmt.tprintf(`%s "$@"`, editor), "sh", path}, app.folder)
-	sync.atomic_store(&outside, false)
-	if problem := take_terminal(); problem != "" {
-		app.fatal, app.quit = strings.clone(problem), true
+	code, started, back := run_outside(app, {"sh", "-c", fmt.tprintf(`%s "$@"`, editor), "sh", path})
+	if !back {
 		return
 	}
-	resize(&app.screen, app.screen.width, app.screen.height)
-	keep(&app.said_title, "")
 
 	data, unread := os.read_entire_file(path, context.temp_allocator)
 	text, _ := strings.replace_all(string(data), "\r\n", "\n", context.temp_allocator)
@@ -80,4 +67,65 @@ write_outside :: proc(app: ^App) {
 		changed(app)
 		app.quiet = true
 	}
+}
+
+// run_outside gives a program the terminal, and takes it again when it ends.
+// back is false when that failed, which ends this one too. What `pauses` stays
+// to be read when it ends badly.
+@(private)
+run_outside :: proc(app: ^App, argv: []string, pauses := false) -> (code: int, started, back: bool) {
+	sys.on_signal({.Interrupt}, proc "c" () {
+		if !sync.atomic_load(&outside) {
+			context = runtime.default_context()
+			sys.give_terminal_back()
+			sys.exit(130)
+		}
+	})
+	sync.atomic_store(&outside, true)
+	sys.give_terminal_back()
+	code, started = proc_run.attend(argv, app.folder)
+	if pauses && started && code != 0 {
+		fmt.print("\nEnter goes back to nodecode. ")
+		line: [256]byte
+		os.read(os.stdin, line[:])
+	}
+	sync.atomic_store(&outside, false)
+	if problem := take_terminal(); problem != "" {
+		app.fatal, app.quit = strings.clone(problem), true
+		return code, started, false
+	}
+	resize(&app.screen, app.screen.width, app.screen.height)
+	keep(&app.said_title, "")
+	return code, started, true
+}
+
+// own_command is this program with arguments, for the home that is open.
+@(private)
+own_command :: proc(app: ^App, words: ..string) -> []string {
+	self, _ := sys.own_program()
+	argv := make([dynamic]string, context.temp_allocator)
+	append(&argv, self)
+	if own := home.name_of(app.home.root); own != "" {
+		append(&argv, "-p", own)
+	}
+	append(&argv, ..words)
+	return argv[:]
+}
+
+// sign_in is `nodecode-odin login`, which shows a code and waits for a browser.
+@(private)
+sign_in :: proc(app: ^App) {
+	code, started, back := run_outside(app, own_command(app, "login"), pauses = true)
+	switch {
+	case !back:
+		return
+	case !started:
+		notice(app, "the sign-in cannot be started; run nodecode-odin login", bad = true)
+	case code != 0:
+		notice(app, "not signed in", bad = true)
+	case:
+		notice(app, "signed in")
+	}
+	// It may have named the model to begin with.
+	send(app, .State, "get_state")
 }

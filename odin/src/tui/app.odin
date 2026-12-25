@@ -143,6 +143,8 @@ App :: struct {
 	models:          [dynamic]Item,
 	// Newest first; at is which one is in the composer, 0 being the draft itself.
 	prompts:         [dynamic]string,
+	// Whether those are all there were, or only not here yet.
+	prompts_known:   bool,
 	at_prompt:       int,
 	draft:           string,
 
@@ -688,6 +690,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 			return first < second || first == second && a.text < b.text
 		})
 	case .Prompts:
+		app.prompts_known = true
 		for prompt in wire.array(response, "prompts") {
 			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
 		}
@@ -909,6 +912,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/themes", about = "List themes or switch the active theme"},
 	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
 	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
+	{text = "/login", about = "Sign in to nodecode.ai in a browser"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
 	{text = "/review", about = "Read what this session changed, and comment on its lines"},
@@ -930,7 +934,7 @@ ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", 
 // The commands in the order they are looked for; the others follow by name.
 @(private)
 place_of :: proc(command: string) -> int {
-	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/plan", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/panel", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/plan", "/review", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/panel", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/login", "/import", "/update"}
 	for known, i in ORDER {
 		if known == command {
 			return i
@@ -985,17 +989,15 @@ line :: proc(app: ^App, text: string) {
 			return
 		}
 		// The launcher does it, beside the session as any command would run.
-		self, _ := sys.own_program()
 		argv := make([dynamic]string, context.temp_allocator)
-		append(&argv, self)
-		if own := home.name_of(app.home.root); own != "" {
-			append(&argv, "-p", own)
-		}
-		append(&argv, name)
+		append(&argv, ..own_command(app, name))
 		append(&argv, ..words)
 		close_dialog(app)
 		app.dialog.kind = .Local
 		app.dialog.local = run_local(argv[:], app.folder, text[1:])
+		return
+	case "login":
+		sign_in(app)
 		return
 	case "plan":
 		open_plan(app)
@@ -1261,6 +1263,10 @@ on_key :: proc(app: ^App, key: Key) {
 	}
 
 	bare := len(e.text) == 0
+	if ways := ways_to_model(app); bare && key.code == .Rune && key.mods == {} && key.r >= '1' && int(key.r - '1') < len(ways) {
+		line(app, ways[key.r - '1'].command)
+		return
+	}
 	suggested := suggestions(app)
 	if len(suggested.list) > 0 {
 		app.chosen = clamp(app.chosen, 0, len(suggested.list) - 1)

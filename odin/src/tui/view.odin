@@ -28,6 +28,8 @@ Target :: enum {
 	Question,
 	Glint,
 	Fact,
+	// A way to a model.
+	Way,
 	// The panel's: a step of the plan, and a file that was changed.
 	Plan,
 	Changed,
@@ -626,11 +628,73 @@ draw_logo :: proc(app: ^App, y: int) {
 	append(&app.view.regions, Region{left, y, 9, 3, .Glint, 0, {}})
 }
 
+Way :: struct {
+	command, about: string,
+}
+
+@(private)
+WAYS := [?]Way {
+	{"/login", "Sign in to nodecode.ai in a browser"},
+	{"/models", "Pick one, with an API key in the environment"},
+	{"/import", "Bring over another agent's keys and settings"},
+}
+
+// ways_to_model is what the first screen offers while there is no model.
+@(private)
+ways_to_model :: proc(app: ^App) -> []Way {
+	return WAYS[:] if at_home(app) && app.model == "" else nil
+}
+
+// draw_first is the first screen's guide: the ways to a model, or what is worth
+// knowing before the first prompt of this home. It answers the row under it.
+@(private)
+draw_first :: proc(app: ^App, x, y, width, last: int) -> int {
+	s, p := &app.screen, &app.palette
+	y, muted := y, p[.Muted]
+	end := x + width
+	if ways := ways_to_model(app); len(ways) > 0 {
+		if y + len(ways) + 1 > last {
+			return y
+		}
+		put(s, x + 3, y, "No model yet. Press a number:", p[.Title], end)
+		for way, i in ways {
+			y += 1
+			at := put(s, x + 3, y, fmt.tprintf(" %d ", i + 1), p[.Key_Chip])
+			put(s, at + 2, y, way.command, p[.Chrome])
+			put(s, at + 11, y, fitted(way.about, end - at - 11), muted)
+			append(&app.view.regions, Region{x, y, width, 1, .Way, i, {}})
+		}
+		return y + 2
+	}
+	menu := "/help"
+	if keys := app.keys.actions[.Open_Command_Palette]; len(keys) > 0 {
+		menu = chord_of(keys[0])
+	}
+	told := [?][2]string {
+		{"Ask", "in your own words; @ names a file"},
+		{"/", fmt.tprintf("lists the commands; %s has them with the rest", menu)},
+		{"/undo", "rewinds a turn, files too; Nodecode acts without asking"},
+	}
+	if y + len(told) > last {
+		return y
+	}
+	for row in told {
+		put(s, x + 3, y, row[0], p[.Chrome])
+		put(s, x + 10, y, fitted(row[1], end - x - 10), muted)
+		y += 1
+	}
+	return y + 1
+}
+
 // draw_under lists the sessions to go on with, a tip, and what this home has.
 @(private)
 draw_under :: proc(app: ^App, x, y, width, last: int) {
 	s, p := &app.screen, &app.palette
 	y, muted := y, p[.Muted]
+	first := app.model == "" || app.prompts_known && len(app.prompts) == 0
+	if first {
+		y = draw_first(app, x, y, width, last)
+	}
 	if len(app.recent) > 0 && y + len(app.recent) < last {
 		put(s, x + 3, y, "Continue", muted)
 		for past, i in app.recent {
@@ -659,12 +723,15 @@ draw_under :: proc(app: ^App, x, y, width, last: int) {
 	if y > last {
 		return
 	}
-	tip := TIPS[0 if app.generations == 0 else 1 + app.tip % (len(TIPS) - 1)]
-	at := put(s, x + 3, y, "Tip ", p[.Tool])
-	at = put(s, at, y, tip[0], muted)
-	at = put(s, at, y, tip[1], p[.Chrome])
-	put(s, at, y, tip[2], muted)
-	y += 1
+	at := 0
+	if !first {
+		tip := TIPS[0 if app.generations == 0 else 1 + app.tip % (len(TIPS) - 1)]
+		at = put(s, x + 3, y, "Tip ", p[.Tool])
+		at = put(s, at, y, tip[0], muted)
+		at = put(s, at, y, tip[1], p[.Chrome])
+		put(s, at, y, tip[2], muted)
+		y += 1
+	}
 
 	if y > last {
 		return
@@ -686,6 +753,10 @@ draw_under :: proc(app: ^App, x, y, width, last: int) {
 	}
 }
 
+// NO_KEYS is /models where no provider has a key.
+@(private)
+NO_KEYS :: "No key found. Set ANTHROPIC_API_KEY or another's, then start again"
+
 @(private)
 SUGGESTED :: 8
 
@@ -706,6 +777,8 @@ said_now :: proc(app: ^App) -> (text: string, bad: bool) {
 		return "a question waits: /questions", false
 	case len(app.queue) > 0:
 		return fmt.tprintf("Queued (%d waiting)", len(app.queue)), false
+	case len(ways_to_model(app)) > 0:
+		return "It needs a model first", false
 	case app.busy:
 		return "Steer it, or / for commands", false
 	case len(app.rows) > 0:
@@ -1074,7 +1147,7 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 	}
 	d.top = clamp(max(d.top, chosen - d.rows + 1), 0, max(count - d.rows, 0))
 	if count == 0 && d.kind != .Context && d.kind != .Rename {
-		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else "Nothing matches", p[.Muted], right)
+		put(s, x, row, ("Adding it up…" if d.kind == .Usage else "Reading…") if d.loading else "Nothing ran in this range" if d.kind == .Usage else NO_KEYS if d.kind == .Models && len(d.items) == 0 else "Nothing matches", p[.Muted], right)
 	}
 	end := right - (2 if count > d.rows else 0)
 	names := 0
@@ -1409,6 +1482,8 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		}
 	case .Glint:
 		app.home_since = time.tick_now()
+	case .Way:
+		line(app, WAYS[r.n].command)
 	case .Fact:
 		FACTS := [?]string{"/cells", "/generations"}
 		line(app, FACTS[r.n])

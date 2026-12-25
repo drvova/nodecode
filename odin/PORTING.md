@@ -276,6 +276,13 @@ files as they are now: what a shell command or an editor changed is not in it. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text.
 
+**First run.** The full screen opens without a model too, and under the composer
+stand the ways to one: `/login`, which gives the sign-in the terminal until it is
+over, `/models`, and `/import`. Their numbers choose them while the composer is
+empty. A home that has a model and no prompt yet has what is worth knowing there
+instead; both go by themselves, as the settings and the log say. Whatever else is
+wrong with the settings is said before the screen opens, as without the screen.
+
 **Plan.** `nc.plan("one step", "another", done = 1)` tells what is to be done and
 how many of its steps are; `nc.plan(done = 2)` only moves that. A client is told at
 once (`organism.plan`), and the call's record in the log keeps the last word, so a

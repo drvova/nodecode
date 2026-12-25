@@ -356,6 +356,10 @@ close_dialog :: proc(app: ^App) {
 	}
 	if d.local != nil {
 		close_local(d.local)
+		if app.model == "" {
+			// An import may have brought one.
+			send(app, .State, "get_state")
+		}
 	}
 	if d.exec != nil {
 		close_exec(d.exec)
@@ -459,7 +463,7 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			name := wire.str(entry, "name")
 			offer(d, fmt.tprintf("%s/%s", provider, model), model, name if name != model else "", here = provider == app.provider && model == app.model).group = strings.clone(provider)
 		}
-		if !slice.contains(taken[:], fmt.tprintf("%s/%s", app.provider, app.model)) {
+		if app.model != "" && !slice.contains(taken[:], fmt.tprintf("%s/%s", app.provider, app.model)) {
 			// One the config names that neither it nor the catalog lists.
 			offer(d, fmt.tprintf("%s/%s", app.provider, app.model), app.model, "", here = true).group = strings.clone(app.provider)
 		}

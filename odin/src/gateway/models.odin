@@ -195,7 +195,15 @@ offers :: proc(g: ^Gateway) -> (found: []home.Offer, problem: string) {
 
 @(private)
 list_models :: proc(g: ^Gateway) -> Answer {
+	// A machine that never ran a turn has no catalog, and a key alone names no model.
+	unfetched: string
+	if !home.has_catalog() {
+		unfetched = home.fetch_catalog()
+	}
 	found, problem := offers(g)
+	if problem == "" && len(found) == 0 {
+		problem = unfetched
+	}
 	if problem != "" {
 		return rejected("invalid_request", problem)
 	}
