@@ -117,6 +117,8 @@ Observer :: struct {
 	retry:  proc(data: rawptr, r: Retry),
 	// What the answer said so far does not count: it is asked again whole.
 	voided: proc(data: rawptr),
+	// The turn waits until then for a limit to end; zero is that it does no more.
+	waiting: proc(data: rawptr, until: time.Time),
 }
 
 // Retry is a try to come: the count-th of so many, and why it is needed.
@@ -150,6 +152,8 @@ Assembly :: struct {
 	// An error the provider sent inside a 200 answer. status is 0 when it named none.
 	error:    string,
 	status:   int,
+	// When a limit it speaks of ends.
+	until:    time.Time,
 	// openai-responses: the answer's name there.
 	id:       string,
 	observer: Observer,

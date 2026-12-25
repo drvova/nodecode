@@ -30,6 +30,10 @@ Session :: struct {
 	withheld:     string,
 	// The person knows that a secret was hidden from the model.
 	told_hidden:  bool,
+	// Whether a turn waits for a limit to end when no model is left.
+	waits:        bool,
+	// What was last told of a model that is out.
+	out_said:     string,
 	journal:      Journal,
 	// What the prompt says of what is kept. It stands while the conversation goes
 	// on, or no request could be read from the cache, and is taken anew when the
@@ -144,6 +148,17 @@ move_on :: proc(s: ^Session, r: ^Route, trouble: home.Trouble, detail: string, o
 	}
 	r.borrowed |= r.at == 0 && trouble == .Refusal
 	r.at += 1
+	// One that is out is passed over, unless all behind it are too.
+	for at := r.at; at <= len(s.failover.chain); at += 1 {
+		if _, out := out_until(candidate(s, {at = at})^); !out {
+			for r.at < at {
+				passed := candidate(s, r^)
+				append(&r.failures, fmt.aprintf("%d. %s/%s · its limit is reached", len(r.failures) + 1, passed.id, passed.model))
+				r.at += 1
+			}
+			break
+		}
+	}
 	next := candidate(s, r^)
 	if observer.notice != nil {
 		observer.notice(observer.data, fmt.tprintf("%s/%s: %s; going on with %s/%s", p.id, p.model, detail, next.id, next.model))
@@ -187,7 +202,9 @@ may_be_images :: proc(s: ^Session, p: home.Provider, status: int) -> bool {
 continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, problem: string) {
 	system := system_prompt(s, observer)
 	refusals := 0
-	route: Route
+	route := begin_route(s, observer)
+	// How often this turn waited for a limit to end.
+	waited := 0
 	withhold(s, "")
 	// The model was told that its window is nearly full, and has this round to
 	// make room itself.
@@ -225,7 +242,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			request := window(s, p^)
 			defer delete(request)
 			waits := route.at < len(s.failover.chain) && (route.at > 0 || .Slow_Start in s.failover.on)
-			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers(s))
+			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers(s), route.at < len(s.failover.chain) && .Rate_Limit in s.failover.on || s.waits && waited < MOST_WAITS)
 		}
 		if answer.outcome == .Cancelled {
 			return .Cancelled, ""
@@ -254,6 +271,17 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		}
 		if problem != "" {
 			if move_on(s, &route, answer.trouble, answer.detail, observer) {
+				continue
+			}
+			if until, near := earliest(s, route); near && s.waits && waited < MOST_WAITS && (route.at > 0 || answer.trouble == .Rate_Limit) {
+				waited += 1
+				if !wait_out(s, until, observer) {
+					return .Cancelled, ""
+				}
+				if s.steered != nil && sync.atomic_load(s.steered) {
+					return .Completed, ""
+				}
+				route = begin_route(s, observer)
 				continue
 			}
 			return .Failed, all_failed(route, problem)

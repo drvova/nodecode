@@ -2,8 +2,8 @@ package gateway
 
 import "../history"
 import "../store"
+import "../sys"
 import "../wire"
-import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -102,11 +102,6 @@ file_name :: proc(title, id: string) -> string {
 	slug = strings.trim_right(slug[:min(len(slug), 60)], "-")
 	return fmt.tprintf("%s.md", slug if slug != "" else id)
 }
-
-@(private)
-region: ^datetime.TZ_Region
-@(private)
-region_read: sync.Once
 
 // local_time is a log's stamp as a clock on this machine showed it, to the
 // minute: a day, a space and a time. The answer is the temp allocator's.
@@ -222,19 +217,7 @@ list_prompts :: proc(log: ^store.Store) -> Answer {
 	return accepted("prompts", strings.to_string(b))
 }
 
-// local_clock is a moment as a clock on this machine shows it.
-@(private)
-local_clock :: proc(moment: time.Time) -> (local: datetime.DateTime) {
-	utc, ok := time.time_to_datetime(moment)
-	sync.once_do(&region_read, proc() {
-		region, _ = timezone.region_load("local", runtime.heap_allocator())
-	})
-	local = utc
-	if ok && region != nil {
-		local, _ = timezone.datetime_to_tz(utc, region)
-	}
-	return
-}
+local_clock :: sys.local_clock
 
 // midnight is when the local day that many days ago began.
 @(private)

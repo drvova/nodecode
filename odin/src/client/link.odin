@@ -89,6 +89,8 @@ Event :: struct {
 	wake:          bool,
 	// Note: a try to come, if of is not 0.
 	retry:         Retry,
+	// Note: the turn waits until then for a limit to end.
+	until:         time.Time,
 	// From a replay of the whole session, so it was there before.
 	past:          bool,
 	// Ready, Busy: the link was lost before this, and which connection it is of.
@@ -459,7 +461,7 @@ hear :: proc(link: ^Link, line: string) {
 			count = wire.integer(payload, "retry", "count"),
 			of    = wire.integer(payload, "retry", "of"),
 		}
-		tell(link, {kind = .Note, text = wire.str(payload, "text"), retry = retry})
+		tell(link, {kind = .Note, text = wire.str(payload, "text"), retry = retry, until = moment_of(payload, "until_ms")})
 	case "organism.notice":
 		text := wire.str(payload, "text")
 		if cell := wire.str(payload, "cell"); cell != "" {
@@ -707,4 +709,10 @@ follow :: proc(link: ^Link, cursor: int) -> bool {
 	}
 	strings.write_string(&b, "}\n")
 	return send(link, strings.to_string(b))
+}
+
+// moment_of is a member that counts milliseconds as Unix does; zero without it.
+moment_of :: proc(value: wire.Value, name: string) -> time.Time {
+	at := i64(wire.integer(value, name))
+	return time.unix(at / 1000, at % 1000 * 1_000_000) if at > 0 else {}
 }

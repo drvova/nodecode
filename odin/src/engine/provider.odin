@@ -6,7 +6,6 @@ import "../organism"
 import "../wire"
 import "core:fmt"
 import "core:math/rand"
-import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -30,6 +29,8 @@ Attempt :: struct {
 	status:      int,
 	detail:      string,
 	retry_after: time.Duration,
+	// When the limit that was reached ends, where that was said.
+	until:       time.Time,
 	message:     Message,
 	usage:       Usage,
 	finish:      Finish,
@@ -40,14 +41,18 @@ Attempt :: struct {
 // may pass. A stream that fails is asked again whole. The two budgets multiply,
 // as src/engine/provider.lisp's do: each stream attempt has its own requests.
 // An answer that has not begun after first_token is given up at once; 0 waits.
+// gives_way: there is something better to do than to ask again before a limit ends.
 @(private)
-ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0, tools: []organism.Tool = nil) -> (answer: Attempt, problem: string) {
+ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0, tools: []organism.Tool = nil, gives_way := false) -> (answer: Attempt, problem: string) {
 	request_failures, stream_failures := 0, 0
 	for {
 		answer = attempt(p, system, messages, cancel, observer, first_token, tools)
 		count, budget: int
 		switch answer.outcome {
-		case .Answered, .Cancelled:
+		case .Answered:
+			answers(p)
+			return answer, ""
+		case .Cancelled:
 			return answer, ""
 		case .Request_Failed:
 			request_failures += 1
@@ -60,7 +65,14 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http
 		if learn_thinking(p, answer) {
 			continue
 		}
-		if !retryable(answer.status) || count > budget || answer.trouble == .Slow_Start {
+		if answer.until != {} {
+			hold_out(p, answer.until)
+		}
+		far := gives_way && answer.until != {} && time.diff(wall(), answer.until) > SHORT_LIMIT
+		if !retryable(answer.status) || count > budget || answer.trouble == .Slow_Start || far {
+			if answer.until != {} && time.diff(wall(), answer.until) > 0 {
+				answer.detail = fmt.aprintf("%s; limit reached until %s", answer.detail, clock_text(answer.until))
+			}
 			return answer, answer.detail
 		}
 		delay := retry_delay(count, answer.status, answer.retry_after)
@@ -255,8 +267,13 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		if response.status != 0 {
 			result.detail = fmt.aprintf("%s answered HTTP %d: %s", p.id, response.status, said(response.body))
 		}
-		if seconds, ok := strconv.parse_f64(http.header(response, "retry-after")); ok && seconds > 0 {
-			result.retry_after = time.Duration(seconds * f64(time.Second))
+		if at, ok := moment_of(http.header(response, "retry-after"), wall()); ok {
+			result.retry_after = max(time.diff(wall(), at), 0)
+		}
+		if response.status == 429 || says_limit(response.body) {
+			result.trouble = .Rate_Limit
+			body_value, _ := wire.parse(response.body, false, context.temp_allocator)
+			result.until, _ = reset_of(response.headers[:], body_value)
 		}
 		return
 	}
@@ -280,6 +297,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	case answer.error != "":
 		result.status = answer.status
 		result.trouble = .Rate_Limit if answer.status == 429 else .Outage
+		result.until = answer.until
 		result.detail = fmt.aprintf("%s failed while it answered: %s", p.id, answer.error)
 	case events.garbled:
 		result.detail = fmt.aprintf("%s sent an event that cannot be read", p.id)

@@ -602,6 +602,9 @@ state :: proc(live: ^Live) -> Answer {
 	if live.running != "" {
 		wire.str_member(&b, "turn_id", live.running)
 	}
+	if live.resting != {} {
+		wire.raw_member(&b, "resting_until_ms", fmt.tprint(time.to_unix_nanoseconds(live.resting) / 1_000_000))
+	}
 	wire.member(&b, "queue_depth")
 	fmt.sbprintf(&b, `%d,"session":{{`, len(live.queue))
 	wire.str_member(&b, "session_id", live.past.id)

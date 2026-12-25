@@ -159,6 +159,10 @@ the model is sent, and `/evict results` only the large output of old commands. T
 keeps both, and the model can read them back. The provider's cache is lost once by either, so
 the next request costs more.
 
+When a provider's usage limit is reached, the failure says until when, and with a
+`failover.chain` the next model answers until then. `limits.wait_for_reset` in `/settings` has
+a turn wait instead when no model is left, up to a day; Escape ends that.
+
 The plans of GitHub Copilot, Codex, Cursor, Gemini CLI and fifteen others work through the
 vendor's own program: install it, pick it in `/login`, and it does the turns on the
 sign-in it has. It brings its own tools, so nodecode's cells are not part of such a turn.

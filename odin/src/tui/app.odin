@@ -150,6 +150,8 @@ App :: struct {
 		at:        time.Tick,
 		count, of: int,
 	},
+	// Until when the turn waits for a limit to end.
+	resting:         time.Time,
 	// What the session had spent when the turn began.
 	before:          Usage,
 	stopping:        bool,
@@ -419,7 +421,7 @@ hear :: proc(app: ^App) {
 on_news :: proc(app: ^App, event: client.Event) {
 	app.heard = time.tick_now()
 	if event.kind in (bit_set[client.Kind]{.Started, .Text, .Thinking, .Answer, .Call, .Completed, .Failed, .Cancelled, .Lost, .Replay}) {
-		app.retry.of = 0
+		app.retry.of, app.resting = 0, {}
 	}
 	switch event.kind {
 	case .Reply:
@@ -535,6 +537,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 			app.retry.count, app.retry.of = event.retry.count, event.retry.of
 			break
 		}
+		app.resting = event.until
 		keep(&app.activity, event.text)
 		if !app.busy {
 			// Nothing runs whose line would show it.
@@ -1009,6 +1012,7 @@ add_queued :: proc(app: ^App, id, text: string, steer: bool) {
 @(private)
 on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.where_, wire.str(state, "session", "cwd"))
+	app.resting = client.moment_of(state, "resting_until_ms")
 	keep(&app.branch, branch_of(app.where_))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))

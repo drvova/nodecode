@@ -273,7 +273,7 @@ event that belongs to no turn, so undo leaves it alone and a fork inherits it.
 
 **Failover.** When a model fails for good in a way `failover.on` lists, the
 turn goes on with the next of `failover.chain`. The next turn starts from the
-session's model again.
+session's model again, unless that model's limit is known to be reached still.
 
 **Images** are kept once each under `~/.nodecode/odin/images/`, and the log
 names them. The model sees what a person attached, and what `nc.look` showed it
@@ -285,6 +285,16 @@ call and its result leave together. The edit is an event of its turn: a restart
 replays it, undo takes it back, and `nc.recall` still finds what left.
 
 ## Turns that hold
+
+**A provider's limit is remembered** (`src/engine/held_limits.odin`), for each login and
+model, in the process alone. When it ends is read from `retry-after`, from Anthropic's
+`anthropic-ratelimit-…-reset`, or from `resets_at` or `resets_in_seconds` in the error. While
+the chosen model is out a turn starts at the first of `failover.chain` that is not, and says so
+once; picking a model with `/models` clears its mark. With `limits.wait_for_reset`, which is
+off by default, a turn for which no model is left waits, by the clock on the wall: a day at
+most, and three times at most. Forks, cells' turns, turns with a time of their own, and one
+that a restart took up again do not wait. A prompt that is to steer goes with the first
+request after the wait.
 
 **An answer that reaches the output limit goes on**, at most twice in a row. The harness
 asks for the rest, or for less thinking where nothing else was written. What it asks is kept

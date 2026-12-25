@@ -84,6 +84,7 @@ own_sections :: proc() -> []Section {
 		{key = "limits", label = "Limits", group = "Agent", guide = "What may be spent, at the prices /usage goes by. Before each request nodecode adds up what was; at the limit the turn ends and says so. A model whose price is not known counts for nothing.", settings = slice.clone([]Setting{
 			{id = "limits.session_dollars", label = "A session may spend", type = .number, least = 1, unit = "dollars", kept = true, doc = "its forks' share included; without a number there is no limit"},
 			{id = "limits.day_dollars", label = "A day may spend", type = .number, least = 1, unit = "dollars", kept = true, doc = "every session of this home since midnight; without a number there is no limit"},
+			{id = "limits.wait_for_reset", label = "Wait for a provider's limit", type = .toggle, usual = "false", doc = "When a provider says until when its limit is reached, and no model of the failover chain is left, the turn waits for that, a day at most. It can hold a session for hours; Esc ends it."},
 		})},
 		{key = "workspace", label = "Workspace", group = "System", guide = "What a rewind of the conversation does to the files.", settings = slice.clone([]Setting{
 			{id = "workspace.captures", label = "Copy files each turn", type = .toggle, usual = "true", doc = "A copy of the folder at every turn is what /undo and /tree put the files back from. It holds for sessions opened from then on."},

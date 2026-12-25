@@ -75,6 +75,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     named = []
     # Whether it was too busy once, and asked for three seconds.
     was_busy = False
+    # The models whose limit is reached for two hours.
+    limited = ()
 
     def log_message(self, *args):
         pass
@@ -114,6 +116,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         if "a busy day" in str(body["messages"][-1]["content"]) and not Provider.was_busy:
             Provider.was_busy = True
             self.refuse(529, "too many at once", Retry_After="3")
+            return
+        if body["model"] in Provider.limited:
+            self.refuse(429, '{"error":{"message":"slow down"}}', Retry_After="7200")
             return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
@@ -6479,6 +6484,45 @@ def holds(run, env, root):
     term.until("heard: mine is swordfish-and-more")
     term.until("› ")
     assert "two parts" not in json.dumps(Provider.asked[-1])
+
+    # A model whose limit is reached is not asked again until it ends, or a person picks it.
+    Provider.limited = ("m",)
+    term.say("who is there")
+    term.until("going on with fake/thinker")
+    term.until("heard: who is there")
+    term.until("› ")
+    before = len(Provider.asked)
+    term.say("and now")
+    said = term.until("heard: and now")
+    assert re.search(r"fake/m is out until [\w :]*\d\d:\d\d; answering with fake/thinker", said), said
+    term.until("› ")
+    assert [a["model"] for a in Provider.asked[before:]] == ["thinker"]
+    Provider.limited = ()
+    term.say("/models fake/m")
+    term.until("› ")
+    term.say("back again")
+    term.until("heard: back again")
+    assert Provider.asked[-1]["model"] == "m"
+    term.say("/quit")
+    term.tty.wait()
+    ended(root)
+
+    # With the setting, a turn waits when no model is left, and Escape ends that.
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        text = f.read()
+    with open(config, "w") as f:
+        f.write(text.replace('"failover"', '"limits": {"wait_for_reset": true}, "failover"'))
+    Provider.limited = ("m", "thinker")
+    term = Screen(env, root)
+    term.until("▌ ")
+    term.keys("wait for it\r")
+    row = term.until(re.compile(r"limit reached; goes on at [\w :]*\d\d:\d\d · \d+.*s · esc stops").search)
+    assert "every model failed" not in row, row
+    term.keys(ESC)
+    term.gone("esc stops")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
 
 
 def questions(run, env, root):
