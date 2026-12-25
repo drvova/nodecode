@@ -166,6 +166,10 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		defer let_go(next)
 		return answered(fmt.tprintf("%s goes on from %s", past.id, live.past.id), past.id)
 	case "context":
+		// Ahead of a first turn nothing is known of the model yet.
+		if problem := resolve(live, wanted(live, live.past.asked)); problem != "" {
+			return answered(problem)
+		}
 		occupied := engine.occupancy(c, "")
 		if window := c.provider.window; window > 0 {
 			return answered(fmt.tprintf("~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100)))

@@ -57,7 +57,7 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http
 			request_failures = 0
 			count, budget = stream_failures, p.stream_retries
 		}
-		if learn_off(p, answer) {
+		if learn_thinking(p, answer) {
 			continue
 		}
 		if !retryable(answer.status) || count > budget || answer.trouble == .Slow_Start {
