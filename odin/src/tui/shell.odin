@@ -15,6 +15,9 @@ import "core:time"
 // SUGGESTED is how many completions are in view.
 @(private)
 SUGGESTED :: 10
+// And how many of what a command takes.
+@(private)
+MOST_WORDS :: 8
 
 // EDGE runs along what is typed, and what opens in its place.
 @(private)
@@ -49,7 +52,7 @@ draw_shell :: proc(app: ^App, width: int) {
 	bottom -= typed + 2 * pad
 	draw_prompt(app, bottom, width, rows, typed, pad)
 	found := suggestions(app)
-	listed := clamp(len(found.list), 0, clamp(bottom - KEPT, 0, SUGGESTED))
+	listed := clamp(len(found.list), 0, clamp(bottom - KEPT, 0, MOST_WORDS if found.argument else SUGGESTED))
 	if found.others > 0 && listed == len(found.list) && bottom - listed > KEPT {
 		bottom -= 1
 		put(s, 2, bottom, fitted(fmt.tprintf("%d more: keep typing, or /help for all", found.others), width - 4), {fg = app.palette[.Muted].fg})
@@ -469,6 +472,8 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 		if whole := found.list[clamp(app.chosen, 0, len(found.list) - 1)].text; strings.has_prefix(whole, text) {
 			last = put(s, s.cursor_x, s.cursor_y, whole[len(text):], muted, width)
 		}
+	} else if hint := hint_of(text, app.commands[:]); hint != "" && e.at == len(text) {
+		last = put(s, s.cursor_x + 1, s.cursor_y, fitted(hint, max(width - s.cursor_x - 2, 0)), muted, width)
 	}
 
 	// What does not fit beside the words stays away.
@@ -559,7 +564,7 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 	names = min(names, width - 8)
 	about_end := width - 3
 	for item, i in found.list[first:][:shown] {
-		chosen := first + i == app.chosen
+		chosen := first + i == app.chosen && (app.picked || !found.argument)
 		name, muted := Style{fg = p[.Foreground].fg}, Style{fg = p[.Muted].fg}
 		if chosen {
 			name = {fg = p[.Accent].fg, bold = true}

@@ -477,6 +477,22 @@ list_cells :: proc(g: ^Gateway) -> Answer {
 	return accepted("cells", strings.to_string(b))
 }
 
+// list_kept is the definitions, memories and skills by name, which /forget takes.
+@(private)
+list_kept :: proc(seat: ^organism.Seat) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"kept":[`)
+	for entry in organism.kept(seat) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "name", entry.name)
+		wire.str_member(&b, "description", entry.about)
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("kept", strings.to_string(b))
+}
+
 // add_cell tells of a cell of the hub, or with the commit that a person then
 // saw, installs it.
 @(private)

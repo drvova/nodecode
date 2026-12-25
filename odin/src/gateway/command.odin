@@ -18,7 +18,7 @@ import "core:sync"
 import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
-// list_sessions, list_commands, list_models, list_turns, list_prompts, export,
+// list_sessions, list_commands, list_kept, list_models, list_turns, list_prompts, export,
 // select_model, previous_model, select_effort, organism, usage, overview, list_generations,
 // way_back, go_back, list_settings, change_setting, reset_settings, list_cells, list_context,
 // list_logins, save_login, use_login, drop_login,
@@ -184,7 +184,7 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
 	case "answer_question":
 		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "stop_beside", "select_model", "previous_model", "select_effort", "list_turns", "list_context", "export":
+	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "stop_beside", "select_model", "previous_model", "select_effort", "list_turns", "list_context", "list_kept", "export":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
 			break
@@ -274,6 +274,8 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 		return list_turns(live)
 	case "list_context":
 		return list_context(live, wire.str(command, "of"), wire.str(command, "entry"))
+	case "list_kept":
+		return list_kept(live.seat)
 	case "export":
 		return export_session(live)
 	case "stop_beside":

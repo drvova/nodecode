@@ -37,6 +37,8 @@ Asked :: enum {
 	Line,
 	Rename,
 	Commands,
+	// What a command takes; the text says for which opening of them.
+	Words,
 	Prompts,
 	Sessions,
 	// For the first screen.
@@ -162,6 +164,9 @@ App :: struct {
 	commands:        [dynamic]Suggestion,
 	// Files with the name of another command.
 	unused:          [dynamic]Suggestion,
+	words:           Words,
+	// The person went to one of the suggestions.
+	picked:          bool,
 	models:          [dynamic]Item,
 	// Newest first; at is which one is in the composer, 0 being the draft itself.
 	prompts:         [dynamic]string,
@@ -701,7 +706,7 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 		}
 		if kind == .Beside {
 			beside_answered(app, request, "the organism is not there; try again in a moment", bad = true)
-		} else if kind != .State {
+		} else if kind != .State && kind != .Words {
 			notice(app, "the organism is not there; try again in a moment", bad = true)
 		}
 		return
@@ -731,7 +736,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		release(app, begun = wire.str(response, "session_id") == app.session)
 	}
 	if wire.str(result, "status") == "rejected" {
-		if waited.kind == .State {
+		if waited.kind == .State || waited.kind == .Words {
 			return
 		}
 		if waited.kind == .Prompt && wire.str(result, "code") == "turn_mismatch" {
@@ -792,6 +797,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		send(app, .Sessions, "list_sessions")
 	case .Commands:
 		take_commands(app, wire.array(response, "commands"))
+	case .Words:
+		take_words(&app.words, waited.text, response)
 	case .Prompts:
 		app.prompts_known = true
 		for prompt in wire.array(response, "prompts") {
@@ -941,10 +948,10 @@ take_recent :: proc(app: ^App, response: wire.Value) {
 	}
 }
 
-// branch_of is the branch checked out in a folder or the one it is in, or
-// nothing: read from git's own files, as it is asked for often.
+// git_folder is where the repository that a folder is in has its own files, or
+// nothing.
 @(private)
-branch_of :: proc(folder: string) -> string {
+git_folder :: proc(folder: string) -> string {
 	for at := folder; at != ""; at = at[:max(strings.last_index_byte(at, '/'), 0)] {
 		inside := fmt.tprintf("%s/.git", at)
 		if !os.exists(inside) {
@@ -956,14 +963,60 @@ branch_of :: proc(folder: string) -> string {
 			place := strings.trim_space(strings.trim_prefix(string(data), "gitdir:"))
 			inside = place if sys.is_absolute(place) else fmt.tprintf("%s/%s", at, place)
 		}
-		data, _ := os.read_entire_file(fmt.tprintf("%s/HEAD", inside), context.temp_allocator)
-		head := strings.trim_space(string(data))
-		if !strings.has_prefix(head, "ref: refs/heads/") {
-			return ""
-		}
-		return head[len("ref: refs/heads/"):]
+		return inside
 	}
 	return ""
+}
+
+// branch_of is the branch checked out in a folder or the one it is in, or
+// nothing: read from git's own files, as it is asked for often.
+@(private)
+branch_of :: proc(folder: string) -> string {
+	data, _ := os.read_entire_file(fmt.tprintf("%s/HEAD", git_folder(folder)), context.temp_allocator)
+	head := strings.trim_space(string(data))
+	if !strings.has_prefix(head, "ref: refs/heads/") {
+		return ""
+	}
+	return head[len("ref: refs/heads/"):]
+}
+
+// branches_of is the local branches of a repository, from the same files. They
+// are the temp allocator's.
+@(private)
+branches_of :: proc(folder: string) -> []string {
+	HEADS :: "refs/heads/"
+	context.allocator = context.temp_allocator
+	inside := git_folder(folder)
+	if inside == "" {
+		return nil
+	}
+	// A worktree has its branches with the repository it is of.
+	if data, err := os.read_entire_file(fmt.tprintf("%s/commondir", inside), context.allocator); err == nil {
+		place := strings.trim_space(string(data))
+		inside = place if sys.is_absolute(place) else fmt.tprintf("%s/%s", inside, place)
+	}
+	found := make([dynamic]string)
+	packed, _ := os.read_entire_file(fmt.tprintf("%s/packed-refs", inside), context.allocator)
+	text := string(packed)
+	for row in strings.split_lines_iterator(&text) {
+		if _, _, name := strings.partition(row, " "); strings.has_prefix(name, HEADS) {
+			append(&found, name[len(HEADS):])
+		}
+	}
+	walk_heads :: proc(found: ^[dynamic]string, heads, under: string, depth: int) {
+		entries, _ := os.read_all_directory_by_path(fmt.tprintf("%s%s", heads, under), context.allocator)
+		for entry in entries {
+			name := fmt.tprintf("%s%s", under, entry.name)
+			if entry.type == .Directory && depth < 8 {
+				walk_heads(found, heads, fmt.tprintf("%s/", name), depth + 1)
+			} else if entry.type == .Regular && !strings.has_suffix(name, ".lock") && !slice.contains(found[:], name) {
+				append(found, name)
+			}
+		}
+	}
+	walk_heads(&found, fmt.tprintf("%s/%s", inside, HEADS), "", 0)
+	slice.sort(found[:])
+	return found[:]
 }
 
 @(private)
@@ -1620,7 +1673,8 @@ on_paste :: proc(app: ^App, text: string) {
 // changed is told that the draft is another.
 @(private)
 changed :: proc(app: ^App) {
-	app.quiet, app.chosen, app.at_prompt = false, 0, 0
+	app.quiet, app.chosen, app.at_prompt, app.picked = false, 0, 0, false
+	open_words(app)
 }
 
 @(private)
@@ -1678,14 +1732,18 @@ on_key :: proc(app: ^App, key: Key) {
 			return
 		case key.code == .Up || key == {.Rune, 'p', {.Ctrl}}:
 			app.chosen = (app.chosen + len(suggested.list) - 1) % len(suggested.list)
+			app.picked = true
 			return
 		case key.code == .Down || key == {.Rune, 'n', {.Ctrl}}:
-			app.chosen = (app.chosen + 1) % len(suggested.list)
+			if app.picked || !suggested.argument {
+				app.chosen = (app.chosen + 1) % len(suggested.list)
+			}
+			app.picked = true
 			return
 		case is(k, key, .Accept_Suggestion):
 			accept(app, suggested, false)
 			return
-		case is(k, key, .Submit):
+		case is(k, key, .Submit) && (app.picked || !suggested.argument):
 			accept(app, suggested, suggested.command && !suggested.guessed)
 			return
 		}
@@ -1808,7 +1866,7 @@ suggestions :: proc(app: ^App) -> Suggestions {
 	if app.quiet || app.dialog.kind != .None {
 		return {}
 	}
-	return suggest(&app.editor, app.commands[:], &app.files, app.where_)
+	return suggest(&app.editor, app.commands[:], &app.files, &app.words, app.where_)
 }
 
 @(private)
@@ -1825,6 +1883,8 @@ accept :: proc(app: ^App, s: Suggestions, run: bool) {
 		insert(e, taken.text, over)
 	case s.command:
 		insert(e, fmt.tprintf("%s ", taken.text), over)
+	case s.argument:
+		insert(e, fmt.tprintf("%s%s", taken.text, s.behind), over)
 	case:
 		add_file(e, taken.text, over)
 	}

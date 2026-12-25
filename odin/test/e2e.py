@@ -7663,7 +7663,9 @@ def drive(part):
 def written(run, env, root):
     """Commands from Markdown files: in the list, run, shown as typed, and in each client."""
     lay(root, {
-        "app/.git/HEAD": "x",
+        "app/.git/HEAD": "ref: refs/heads/main",
+        "app/.git/packed-refs": "# pack-refs with: peeled\n0123 refs/heads/main\n0123 refs/remotes/origin/far\n",
+        "app/.git/refs/heads/feature/one": "0123",
         "app/.claude/commands/check-api.md": "---\r\ndescription: Look the interface over\r\nargument-hint: FILE\r\n---\r\nFirst line for the model.\r\nLook at $1, all of: $@\r\n",
         "app/.claude/commands/undo.md": "mine",
         "app/.claude/commands/review.md": "mine too",
@@ -7713,6 +7715,33 @@ def written(run, env, root):
     assert re.search(r"/undo +not used: the name is taken", told) and re.search(r"/review +not used: the name is taken", told), told
     term.keys("\x03")
     term.gone("Shortcuts")
+    # What a command takes, from the gateway and from git's files; Enter takes none unasked.
+    term.keys("/check-api ")
+    term.until("▌ /check-api  FILE")
+    term.keys("\x03/models thi")
+    term.until("  fake/thinker")
+    term.keys(DOWN)
+    term.until("› fake/thinker")
+    term.keys("\r")
+    term.until("▌ /models fake/thinker")
+    term.keys(" ")
+    term.until("for this session alone")
+    term.keys("\t\r")
+    term.until("this session now uses fake/thinker")
+    term.keys("/effort l")
+    term.until("  low")
+    term.keys("\r")
+    term.until('"l" is not a reasoning effort')
+    term.keys("/review ")
+    term.until(lambda text: "what is not committed" in text and "feature/one" in text and "  main" in text)
+    term.keys("\x03/forget ")
+    term.until("▌ /forget")
+    term.keys("\x03/cells guar")
+    term.until("off · Refuses risky")
+    term.keys("\t")
+    term.until("▌ /cells guard")
+    term.until("take its folder out")
+    term.keys("\x03")
     last = term.leave_with("/exit\r")
     session = re.search(r"resume (s-\S+)", last)[1]
     ended(root)

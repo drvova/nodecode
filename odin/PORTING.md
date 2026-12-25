@@ -149,7 +149,7 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
+`preview_session`, `search_sessions`, `list_commands`, `list_kept`, `list_models`, `select_model`,
 `previous_model`, `select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
 `stop_beside`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
@@ -613,6 +613,14 @@ question waits.
 
 Ctrl+P opens one menu of commands, sessions, models and themes. A name that
 begins with what is typed comes first.
+
+**What a command takes.** `ARGUMENTS` in `src/tui/complete.odin` says for each command where
+its words come from: what the shell has, a file, or a list of the gateway's, which is asked
+for once as the first word begins; an answer that comes after is dropped by the number of its
+opening. The words that begin as was typed stand first, then those that have the letters
+in their order. Enter sends the line as it is typed unless an arrow went to a row, for a
+list that comes late must not change what is sent. A command of a cell's or a file's has its
+hint behind it instead.
 
 **Help.** `/help` or `?` lists what there is to type and to press by what it is for,
 a command and its keys in one row. `GUIDE` in `src/tui/app.odin` is its one table;

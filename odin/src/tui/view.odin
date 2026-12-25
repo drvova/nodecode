@@ -490,6 +490,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 		}
 		if n := region_at(v, m.x, m.y); n >= 0 && v.regions[n].target == .Suggestion {
 			app.chosen += by
+			app.picked = true
 			return
 		}
 		if app.dialog.kind != .None && !inside {

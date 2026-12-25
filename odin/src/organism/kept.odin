@@ -247,6 +247,15 @@ index_text :: proc(seat: ^Seat, text: string) -> string {
 	return knowledge.search(entries(o, seat.folder), text, o.ledger, knowledge.settings_of(config))
 }
 
+// kept is what forget can take out, the names in order.
+kept :: proc(seat: ^Seat) -> []knowledge.Entry {
+	o := seat.organism
+	sync.guard(&o.lock)
+	found := slice.clone(entries(o, seat.folder), context.temp_allocator)
+	slice.sort_by(found, proc(a, b: knowledge.Entry) -> bool {return a.name < b.name})
+	return found
+}
+
 // help reads one of what is kept, or a topic of the manual.
 help :: proc(seat: ^Seat, name: string) -> (text, problem: string) {
 	for topic in MANUAL {
