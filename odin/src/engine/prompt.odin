@@ -41,7 +41,7 @@ nc.ask(title, ..choices, detail = "", seconds = 120) -> (string, bool)   asks th
 nc.plan(..steps, done = 0)                          shows the operator your steps, the first done of them ticked; without steps it only moves done. For work of several steps: before you begin, and after each. If it is to be agreed on first, nc.ask
 nc.notice(text, level = .Info, key = "")   nc.row(key, text)   tells the operator; keeps one line on the screen
 nc.generations()   nc.rollback(number)              how your definitions and cells were before, and back to it
-nc.cells()   nc.cell_make(name, sentence)   nc.cell_on(name)   nc.cell_off(name)   parts of you with tools, settings or work of their own; read nc.help("cells") first
+nc.cells()   nc.cell_make(name, sentence)   nc.cell_agree(name)   nc.cell_on(name)   nc.cell_off(name)   parts of you with tools, settings or work of their own; read nc.help("cells") first
 
 Relative paths start at the session's folder. A package variable starts over at every evaluation, so keep state with nc.state_set. A kept command_NAME :: proc(args: string) -> string is the operator's /NAME, and a kept hook_prompt :: proc(prompt: string) -> string rewrites your system prompt. A kept hook_tool :: proc(call: string) -> string is asked before every tool call, with {"tool","arguments"}, and refuses it by answering why.`
 

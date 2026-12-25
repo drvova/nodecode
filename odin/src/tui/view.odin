@@ -480,6 +480,10 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 			sheet_wheel(app, by)
 			return
 		}
+		if app.dialog.kind == .Question && app.dialog.fits > 0 {
+			app.dialog.read += by * WHEEL
+			return
+		}
 		if app.dialog.kind != .None && !inside {
 			if app.dialog.kind == .Local || app.dialog.kind == .Exec || app.dialog.kind == .Beside {
 				dialog_move(app, by * WHEEL)

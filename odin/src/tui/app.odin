@@ -1145,6 +1145,7 @@ GUIDE := []Guide_Part{
 		{command = "/web"},
 		{command = "/link"},
 		{command = "/channels"},
+		{command = "/cell"},
 		{command = "/cells"},
 		{command = "/generations"},
 		{command = "/rollback"},

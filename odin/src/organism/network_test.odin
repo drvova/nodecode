@@ -1,13 +1,14 @@
 package organism
 
+import "../../sdk/nc"
 import "../http"
+import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import "../wire"
 import "core:thread"
 import "core:time"
 
@@ -343,6 +344,102 @@ till_total :: proc() -> cell.Answer { return fmt.tprint(total) }
 	testing.expect(t, strings.contains(said, "The one that ran goes on"), said)
 	answer, _ = use(seat, "till", `{"action":"add","cents":3}`)
 	testing.expect_value(t, answer, "3")
+	stop_cells(o)
+}
+
+// What a cell is to do is agreed on in words that come from its cell.json, and a
+// cell.json that says something else is not turned on.
+@(test)
+a_cell_is_agreed_on_before_it_is_written :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-agreed-*", context.allocator)
+	defer os.remove_all(root)
+	MANIFEST :: `{"name":"till","description":"Counts money.","settings":{"key":{"type":"secret","required":true}},
+"tools":{"till":{"description":"A till.","actions":{"add":{"cents":{"type":"integer","required":true},"note":{"type":"string"}},"total":{}}}},
+"commands":{"till":"What is in it"},"on":["start","call"],"every":{"count":"10m"},
+"examples":[
+  {"tool":"till","call":{"action":"add","cents":-1,"note":"a gift"},"wrong":"less than nothing"},
+  {"command":"till","args":"","answer":"0"},
+  {"on":"call","call":{"tool":"eval","arguments":{"run":"rob()"}},"answer":"no robbing"}
+]}`
+	WORDS :: `Counts money.
+
+You can type
+  /till: What is in it
+
+I can use
+  till add (cents, note)
+  till total
+
+By itself
+  looks at every tool call before it runs, and may stop it
+  count, every 10m
+
+You can set
+  key, a secret, which it needs
+
+It is turned on only when
+  till add, cents -1, note a gift: refuses with "less than nothing"
+  /till: says "0"
+  before eval, run rob(): stops it with "no robbing"
+
+Nothing checks
+  till total
+  count, which goes by the clock`
+	Operator :: struct {
+		asked:  [dynamic]string,
+		answer: string,
+	}
+	operator: Operator
+	o, _, _ := create(root)
+	start_cells(o, {})
+	seat := sit(o, root, {data = &operator, request = proc(data: rawptr, cell: string, verb: nc.Verb, arguments: []string, cancel: ^bool) -> (text, problem: string) {
+		operator := (^Operator)(data)
+		append(&operator.asked, strings.clone(arguments[0]), strings.clone(arguments[1]))
+		return strings.clone(operator.answer), ""
+	}})
+	seat.session = "s"
+	folder := fmt.tprintf("%s/till", o.cells_folder)
+	manifest := fmt.aprintf("%s/cell.json", folder)
+	os.make_directory(folder)
+	_ = os.write_entire_file(manifest, MANIFEST)
+
+	prompt := want_cell(seat, "count my money")
+	testing.expect(t, strings.has_prefix(prompt, "Make a cell for this: count my money\n"), prompt)
+	on, ask := `nc.print(nc.cell_on("till"))`, `nc.print(nc.cell_agree("till"))`
+	said := eval(seat, {run = on})
+	testing.expect(t, strings.contains(said, "the operator has yet to agree"), said)
+	testing.expect(t, !os.exists(fmt.tprintf("%s/till.odin", folder)), "code was written before they agreed")
+
+	said = eval(seat, {run = ask})
+	testing.expect(t, strings.contains(said, "nobody answered"), said)
+	operator.answer = OTHERWISE
+	said = eval(seat, {run = ask})
+	testing.expect(t, strings.contains(said, "want it otherwise"), said)
+	testing.expect(t, strings.contains(eval(seat, {run = on}), "has yet to agree"))
+	operator.answer = AGREED
+	said = eval(seat, {run = ask})
+	testing.expect(t, strings.contains(said, "they agreed."), said)
+	testing.expect_value(t, len(operator.asked), 6)
+	testing.expect_value(t, operator.asked[4], "Is this what the cell till is to do?")
+	testing.expect_value(t, operator.asked[5], WORDS)
+	said = eval(seat, {run = on})
+	testing.expect(t, strings.contains(said, "till.odin now has command_till, on_call, on_start, every_count") || strings.contains(said, "till.odin now has till_add"), said)
+
+	// An example that is made to fit the code is seen.
+	altered, _ := strings.replace_all(MANIFEST, "less than nothing", "no")
+	_ = os.write_entire_file(manifest, altered)
+	said = eval(seat, {run = on})
+	testing.expect(t, strings.contains(said, "is not what the operator agreed to") && strings.contains(said, "+   till add, cents -1, note a gift: refuses with \"no\"") && strings.contains(said, "-   till add, cents -1, note a gift: refuses with \"less than nothing\""), said)
+	// Another session is held to it as well, and what nobody was told of may change.
+	second := sit(o, root)
+	testing.expect(t, strings.contains(eval(second, {run = on}), "is not what the operator agreed to"))
+	altered, _ = strings.replace_all(MANIFEST, "A till.", "A drawer.")
+	_ = os.write_entire_file(manifest, altered)
+	said = eval(seat, {run = on})
+	testing.expect(t, strings.contains(said, "cells.till.key is needed"), said)
+	testing.expect(t, strings.contains(eval(seat, {run = ask}), "they agreed to till as it is"))
+	testing.expect_value(t, len(operator.asked), 6)
 	stop_cells(o)
 }
 

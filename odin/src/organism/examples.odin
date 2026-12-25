@@ -105,18 +105,23 @@ encoded :: proc(value: wire.Value) -> string {
 	return strings.to_string(b)
 }
 
+@(private)
+has_example :: proc(c: ^Cell, part: string) -> bool {
+	for x in c.examples {
+		if x.part == part {
+			return true
+		}
+	}
+	return false
+}
+
 // without_example names the parts whose answer no example says.
 @(private)
 without_example :: proc(c: ^Cell) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	each: for p in c.parts {
-		if p.tool == "" && !strings.has_prefix(p.name, TOOL_PREFIX) && !strings.has_prefix(p.name, COMMAND_PREFIX) && p.name != ON_CALL {
+	for p in c.parts {
+		if p.tool == "" && !strings.has_prefix(p.name, TOOL_PREFIX) && !strings.has_prefix(p.name, COMMAND_PREFIX) && p.name != ON_CALL || has_example(c, p.name) {
 			continue
-		}
-		for x in c.examples {
-			if x.part == p.name {
-				continue each
-			}
 		}
 		fmt.sbprintf(&b, "%s%s", ", " if strings.builder_len(b) > 0 else "", p.name)
 	}

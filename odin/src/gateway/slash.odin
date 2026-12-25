@@ -44,6 +44,7 @@ SLASHES := []Slash{
 	{"layer", "list the definitions this home keeps", false},
 	{"index", "list what is kept, or what of it mentions a text", false},
 	{"forget", "take out a definition, a memory or a skill", false},
+	{"cell", "Have a cell made: /cell WHAT IT IS TO DO. You agree to what it does before it is written", false},
 	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it; port FOLDER begins one from a Lisp cell", false},
 	{"generations", "Browse the earlier selves this home can go back to", false},
 	{"rollback", "Restore generation N of the layer and the cells", false},
@@ -126,6 +127,11 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 			return answered(problem)
 		}
 		return enqueue(live, text, images)
+	case "cell":
+		if args == "" {
+			return answered("/cell takes what the cell is to do, as you would say it: /cell remind me to stand up every hour")
+		}
+		return enqueue(live, organism.want_cell(live.seat, args))
 	case "models":
 		return answered(models_text(live, args))
 	case "effort", "think":

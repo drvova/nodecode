@@ -106,9 +106,6 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 	if c.parts, c.problem = parts_of(c.manifest); c.problem != "" {
 		return
 	}
-	if c.problem = unfilled(c, declares[:]); c.problem != "" {
-		return
-	}
 	left := make([dynamic]string)
 	names := make([dynamic]string)
 	for p in c.parts {
@@ -125,6 +122,10 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 		return
 	}
 	if c.examples, c.problem = examples_of(c); c.problem != "" {
+		return
+	}
+	// Last of what cell.json alone says, so that a cell without its code has the rest.
+	if c.problem = unfilled(c, declares[:]); c.problem != "" {
 		return
 	}
 	digest: string

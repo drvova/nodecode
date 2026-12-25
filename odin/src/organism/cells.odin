@@ -527,6 +527,10 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	if problem == "" {
 		problem = set_off(o, name, true)
 	}
+	if problem == "" {
+		// One of this name that is gone may have been agreed on.
+		problem = keep_agreement(o, name, "")
+	}
 	if problem != "" {
 		return
 	}
