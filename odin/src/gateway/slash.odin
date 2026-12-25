@@ -23,26 +23,27 @@ Slash :: struct {
 
 @(private)
 SLASHES := []Slash{
-	{"undo", "step back before the last turn; its files follow", true},
-	{"redo", "return to where the last step back came from", true},
-	{"tree", "list the session's turns, or go to turn N", true},
-	{"fork", "a session that goes on from here", true},
-	{"new", "an empty session", true},
-	{"clear", "an empty session", true},
-	{"sessions", "list the sessions", false},
-	{"rename", "name this session", false},
-	{"models", "the models there is a key for, or choose one: PROVIDER/MODEL", false},
-	{"effort", "how hard the model is to think", false},
-	{"think", "how hard the model is to think", false},
-	{"context", "how full the model's window is", false},
-	{"evict", "take the oldest finished turns out of the window", false},
-	{"usage", "the tokens this session spent", false},
+	{"undo", "Rewind the last turn; its files follow", true},
+	{"redo", "Return to the branch the last rewind left", true},
+	{"tree", "Browse the session tree: continue from a turn, or rewind", true},
+	{"fork", "Fork a new session at the current head", true},
+	{"new", "Start a fresh session", true},
+	{"clear", "Start a fresh session", true},
+	{"sessions", "Pick a session and switch to it", false},
+	{"rename", "Name this session, or give the made name back", false},
+	{"models", "Pick the model: PROVIDER/MODEL", false},
+	{"effort", "Set how hard the model reasons", false},
+	{"think", "Set how hard the model reasons", false},
+	{"context", "Show what fills the model's window", false},
+	{"evict", "Drop the oldest turns from what the model is sent", false},
+	{"status", "Overview what needs attention and what runs now", false},
+	{"usage", "Show what every session spent: today, 7d, 30d, all", false},
 	{"layer", "list the definitions this home keeps", false},
 	{"index", "list what is kept, or what of it mentions a text", false},
 	{"forget", "take out a definition, a memory or a skill", false},
 	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it; port FOLDER begins one from a Lisp cell", false},
-	{"generations", "list how the layer and the cells were before", false},
-	{"rollback", "put the layer and the cells back to generation N", false},
+	{"generations", "Browse the earlier selves this home can go back to", false},
+	{"rollback", "Restore generation N of the layer and the cells", false},
 	{"channels", "the chats this organism answers in; pair NAME CODE lets somebody in, unpair NAME ID takes it back", false},
 	{"web", "the link to this machine's page, for a browser here; off closes it", false},
 	{"link", "the page from any browser: where it stands; on, off, allow CODE, remove ID", false},
@@ -117,12 +118,22 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		}
 		defer let_go(next)
 		return answered("a new session", next.past.id)
+	case "status":
+		return answered(overview_text(overview(live.g, live.past.id)))
 	case "usage":
+		range, ok := range_named(args)
+		if !ok {
+			return answered(NO_RANGE)
+		}
 		u, problem := history.spent(live.past)
+		t: Tally
+		if problem == "" {
+			t, problem = tally(live.g, range)
+		}
 		if problem != "" {
 			return answered(problem)
 		}
-		return answered(fmt.tprintf("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output))
+		return answered(fmt.tprintf("This session: %d tokens in, %d read from cache, %d written to it, %d out\n\n%s", u.input, u.cache_read, u.cache_write, u.output, usage_text(t)))
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)

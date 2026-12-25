@@ -5,7 +5,7 @@ nc.cell_on(name)    builds it as its files are now and turns it on; also after e
 nc.cell_off(name)   nc.cells()
 nc.cell_port(folder, name)   begins one from the folder of a cell of the Lisp build, off. Its declarations are written; its PORT.md lists what is left to translate, in order
 
-The files are in ~/.nodecode/odin/cells/NAME, under git, and committed as you turn it on. Edit them with nc.write_file and nc.edit. The package may have any name and any number of files and folders. Import what it uses: "nodecode:nc", "nodecode:wire" for JSON, "core:...", and another cell as "cells:OTHER", which depends_on must then name.
+The files are in ~/.nodecode/odin/cells/NAME, under git, and committed as you turn it on. Edit them with nc.write_file and nc.edit. The package may have any name and any number of files and folders. Import what it uses: "nodecode:nc", "nodecode:wire" for JSON, "nodecode:files" to put a file you wrote in place of another at once, "core:...", and another cell as "cells:OTHER", which depends_on must then name.
 
 What it declares under these names is called by nodecode, so no other procedure's name may begin with command_, tool_ or hook_:
 

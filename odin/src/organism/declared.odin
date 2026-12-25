@@ -19,7 +19,6 @@ import "core:strings"
 @(private)
 MEMBER_TYPES :: "string, integer, number, boolean, array or object"
 
-@(private)
 type_of :: proc(schema: wire.Value) -> string {
 	if said := wire.str(schema, "type"); said != "" {
 		return said
@@ -64,7 +63,6 @@ kind_of :: proc(value: wire.Value) -> string {
 
 // amiss says what is wrong with a value, beginning with where it is. Null is no
 // value: it stands for a member that was not given.
-@(private)
 amiss :: proc(schema, value: wire.Value, where_: string) -> (problem: string) {
 	type, is := type_of(schema), kind_of(value)
 	fits := type == "" || type == is

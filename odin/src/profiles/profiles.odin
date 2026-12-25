@@ -79,8 +79,9 @@ Kind :: enum {
 	Fork,
 }
 
-@(private)
-list :: proc(own: string) -> string {
+// names is every profile there is, the default one first. They are the temp
+// allocator's.
+names :: proc() -> []string {
 	names := make([dynamic]string, context.temp_allocator)
 	append(&names, home.DEFAULT_PROFILE)
 	folder, _ := home.base(context.temp_allocator)
@@ -91,6 +92,12 @@ list :: proc(own: string) -> string {
 		}
 	}
 	slice.sort(names[1:])
+	return names[:]
+}
+
+@(private)
+list :: proc(own: string) -> string {
+	names := names()
 	active := home.active()
 	b := strings.builder_make()
 	for name in names {

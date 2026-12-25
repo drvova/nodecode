@@ -237,12 +237,27 @@ weight :: proc(m: Message) -> int {
 
 @(private)
 standing :: proc(s: ^Session, system: string) -> int {
-	size := len(system) + len(EVAL_TOOL_TEXT) + len(EVAL_TOOL_SCHEMA)
+	return (len(system) + len(rules(s)) + tools_size(s)) / 4
+}
+
+@(private)
+tools_size :: proc(s: ^Session) -> int {
+	size := len(EVAL_TOOL_TEXT) + len(EVAL_TOOL_SCHEMA)
 	for tool in s.tools {
 		size += len(tool.about) + len(tool.schema)
 	}
-	size += len(rules(s))
-	return size / 4
+	return size
+}
+
+// weights is what the tools and the history take of the window, about; the
+// rest of what it holds is the standing prompt.
+weights :: proc(s: ^Session) -> (tools, history: int) {
+	for m, i in s.messages {
+		if carried(s, i) {
+			history += weight(m)
+		}
+	}
+	return tools_size(s) / 4, history
 }
 
 // occupancy is about how many tokens the next request carries: what the

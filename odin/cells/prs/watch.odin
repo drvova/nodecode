@@ -9,6 +9,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:files"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -132,7 +133,7 @@ save_admissions :: proc() -> (problem: Problem) {
 	if err := os.write_entire_file(new, strings.to_string(b)); err != nil {
 		return fmt.tprintf("%s cannot be written: %v", new, err)
 	}
-	if err := os.rename(new, path); err != nil {
+	if err := files.replace(new, path); err != nil {
 		return fmt.tprintf("%s cannot be replaced: %v", path, err)
 	}
 	return nil

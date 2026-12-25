@@ -7,6 +7,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:files"
 import "nodecode:wire"
 
 // What is kept. A board is one text file that is only ever added to, and is the
@@ -492,7 +493,7 @@ keep_cursors :: proc() -> (problem: string) {
 	beside := fmt.tprintf("%s.new", path)
 	err := os.write_entire_file(beside, strings.to_string(b), PRIVATE)
 	if err == nil {
-		err = os.rename(beside, path)
+		err = files.replace(beside, path)
 	}
 	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
 }

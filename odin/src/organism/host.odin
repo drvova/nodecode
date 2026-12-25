@@ -51,7 +51,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		sh = proc "c" (call: rawptr, command, directory: string, exit_code: ^i32) -> string {
 			e := entered(call)
 			context = runtime.default_context()
-			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), cancel = &e.cancel})
+			show_command(e, command)
+			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), cancel = &e.cancel, on_output = show_output, both = true, data = e})
+			command_over(e)
 			entered(call)
 			exit_code^ = i32(r.exit_code)
 			switch r.ending {

@@ -296,7 +296,7 @@ class Terminal:
 class Screen:
     """The full screen, and a terminal of the few things it asks of one."""
 
-    SAID = re.compile(r"\x1b\[(\d+);(\d+)H|\x1b\[2J|\x1b\[[<>?]?[\d;]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.?|[^\x1b]")
+    SAID = re.compile(r"\x1b\[(\d+);(\d+)H|\x1b\[2J|\x1b\[[<>?]?[\d;]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b.?|[^\x1b]")
 
     def __init__(self, env, folder, *args, width=100, height=30):
         self.width, self.height = width, height
@@ -383,31 +383,33 @@ def screen(run, env, root):
         return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
 
     term = Screen(env, work)
-    term.until("commands")
+    term.until("sessions")
     # A file by a part of its name; a folder of others' code is not looked in.
     term.keys("look at @pars")
     assert "parser.js" not in term.until("@src/parser.odin")
     term.keys("\t", "please\r")
     term.until("heard: look at @src/parser.odin please")
-    term.until("Completed in")
+    term.gone("1 running")
 
-    # A call is a line, which the viewport or a click opens.
+    # What a turn ran is one line once it is over, which a click opens.
     term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
-    term.until("▸ Say one")
-    term.until("heard: 1")
-    term.keys("\x0f")
-    term.until("nc.print(1)\n")
-    term.keys("\x0f")
-    shown = term.until(lambda text: "▸ Say one" in text and "Standard viewport" in text)
-    row = [line.strip().startswith("▸ Say one") for line in shown.split("\n")].index(True) + 1
+    shown = term.until(lambda text: "▸ Ran 1 command\n" in text and "heard: 1" in text and "1 running" not in text)
+    assert "Say one\n" not in shown.split("▸ Ran 1 command")[1], shown
+    row = [line.strip().startswith("▸ Ran 1 command") for line in shown.split("\n")].index(True) + 1
     term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
-    term.until("▾ Say one")
+    term.until("▾ Ran 1 command")
+    term.until("     Say one\n")
+    # The other viewport shows the code and what it printed.
+    term.keys("\x0f")
+    term.until(lambda text: "nc.print(1)" in text.split("⎿ 1")[0].split("Say one")[-1] if "⎿ 1" in text else False)
+    term.keys("\x0f")
+    term.until("Standard viewport")
 
     # A drag copies, without what moves the text in.
     before = len(term.raw)
     shown = term.until("heard: 1")
     row = [line.strip().startswith("heard: 1") for line in shown.split("\n")].index(True) + 1
-    term.keys(f"\x1b[<0;3;{row}M", f"\x1b[<32;14;{row}M", f"\x1b[<0;14;{row}m")
+    term.keys(f"\x1b[<0;6;{row}M", f"\x1b[<32;15;{row}M", f"\x1b[<0;15;{row}m")
     term.until("copied")
     copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
     assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
@@ -416,12 +418,12 @@ def screen(run, env, root):
     term.keys("a slow one\r")
     term.until("thinking it over")
     term.keys("behind it\t")
-    term.until("next  behind it")
+    term.until("behind it  — esc dispatches now")
     term.keys(UP)
-    term.gone("next  behind it")
+    term.gone("esc dispatches now")
     term.until("   behind it")
     term.keys("\x03")
-    term.until("Steer the turn")
+    term.gone("   behind it")
     term.keys(ESC)
     term.gone("thinking it over")
     term.until(lambda text: text.count("a slow one") == 1)
@@ -432,7 +434,7 @@ def screen(run, env, root):
     term.keys(ESC)
     time.sleep(0.1)
     term.keys(ESC)
-    term.until("left behind")
+    term.until(" turns · ")
     term.keys("look at\r")
     term.until("at turn 1")
     term.gone("heard: 1")
@@ -462,13 +464,14 @@ def screen(run, env, root):
 
     # Models, then a session anew, and back through the list.
     term.keys("/models\r")
-    term.until("fake/thinker")
+    term.until("Search models")
+    term.until("thinker")
     term.keys("thinker\r")
     term.until("fake thinker")
     term.keys("/new\r")
     term.gone("heard:")
     term.keys(LEFT)
-    term.until("~/work · now")
+    term.until("just now  look at")
     term.keys("\r")
     term.until("heard: !important")
 
@@ -494,6 +497,271 @@ def screen(run, env, root):
     term.until("heard: [interrupted")
     os.kill(term.tty.pid, signal.SIGTERM)
     assert term.leave() == ""
+
+
+def pages(run, env, root):
+    """What stands over the transcript: /status, /usage, /generations and /settings."""
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(env["NODECODE_MODELS_CATALOG"]) as f:
+        catalog = json.load(f)
+    # Dollars a million, so high that a title of 900 and 9 tokens shows.
+    catalog["fake"]["models"]["m"]["cost"] = {"input": 1000, "output": 10000}
+    with open(env["NODECODE_MODELS_CATALOG"], "w") as f:
+        json.dump(catalog, f)
+    folder = posixpath.join(root, ".nodecode/odin/cells/lamp")
+    os.makedirs(folder)
+    with open(folder + "/cell.json", "w") as f:
+        json.dump({"name": "lamp", "description": "Lights the lamp.", "settings": {
+            "key": {"type": "secret", "doc": "What opens it"},
+            "mode": {"type": "string", "enum": ["warm", "cold"], "default": "warm", "doc": "Its light"},
+            "rooms": {"type": "array", "items": {"type": "string"}, "doc": "Those it lights"}}}, f)
+    with open(folder + "/lamp.odin", "w") as f:
+        f.write('package lamp\ncommand_lamp :: proc(args: string) -> string { return "lit" }\n')
+
+    def section(*path):
+        with open(config) as f:
+            value = json.loads(re.sub(r"(?m)(^|\s)//.*$", "", f.read()).replace("}, }", "}}"))
+        for name in path:
+            value = value.get(name) or {}
+        return value
+
+    Provider.title = "Lighting it"
+    term = Screen(env, root, width=110, height=34)
+    term.until("sessions")
+    term.keys("please light the lamp in the hall for us\r")
+    term.until("heard: please light")
+    term.until("Lighting it")
+    for turned in ("on", "off"):
+        term.keys(f"/cells lamp {turned}\r")
+        term.until(f"lamp is {turned}")
+
+    # What was spent, and the session it was spent in.
+    term.keys("/usage today\r")
+    shown = term.until("Spend ")
+    assert "Today, $0.99 across 1 session" in shown and "2 model calls" in shown, shown
+    term.keys("\x1b[F")
+    term.until("Costliest sessions")
+    term.keys("\t")
+    term.until("This week, $0.99")
+    term.keys(ESC)
+    term.gone("This week")
+    term.keys("/usage never\r")
+    term.until("no range by that name")
+    term.keys("/status\r")
+    term.until("serving organism")
+    term.keys(ESC)
+    term.gone("serving organism")
+
+    # Back to the lamp on: asked in place, with what it moves.
+    term.keys("/generations\r")
+    shown = term.until("You are here")
+    assert "lamp turned off" in shown, shown
+    term.keys("#1")
+    shown = term.until("Undoes 1 change: 1 cell change")
+    assert "lamp turned off" not in shown, shown
+    term.keys("\r")
+    term.until("The cell lamp is turned on")
+    term.keys(ESC)
+    term.gone("The cell lamp is turned on")
+    term.keys("\r")
+    term.until("The cell lamp is turned on")
+    term.keys("\r")
+    term.until("back to generation")
+    assert re.search(r"lamp +on", run("cells").stdout)
+    term.keys("/generations 99\r")
+    term.until("There is no generation 99")
+    term.keys(ESC)
+    term.gone("You are here")
+
+    # A number: a step, one too small, which stays to be mended, and its default.
+    term.keys("/settings memory\r")
+    term.until("8192")
+    term.keys("\x1b[C")
+    term.until("Saved")
+    assert section("index", "hot_budget") == 8292, section("index")
+    term.keys("\r")
+    term.until("ctrl+u")
+    term.keys("\x15" "20\r")
+    term.until("must be at least 120")
+    assert section("index", "hot_budget") == 8292, section("index")
+    term.keys("\x15" "4000\r")
+    term.gone("ctrl+u")
+    assert section("index", "hot_budget") == 4000, section("index")
+    term.keys("\x1b[3~")
+    term.until("8192")
+    assert "hot_budget" not in section("index"), section("index")
+
+    # Of a cell: found by its name; a secret is never shown and goes to a file.
+    term.keys("lamp")
+    term.until("3 settings match")
+    term.keys("\r")
+    term.until("ctrl+u")
+    term.keys("sesame")
+    assert "sesame" not in term.until("******")
+    term.keys("\r")
+    term.until(re.compile(r"Key +Set\b").search)
+    with open(section("cells", "lamp", "key_file")) as f:
+        assert f.read().strip() == "sesame"
+    term.keys(DOWN, "\x1b[C")
+    term.until("Saved")
+    term.until(lambda _: section("cells", "lamp", "mode") == "cold")
+    term.keys(DOWN, "\r")
+    term.until("ctrl+u")
+    term.keys("hall, attic\r")
+    term.until("hall attic")
+    assert section("cells", "lamp", "rooms") == ["hall", "attic"], section("cells")
+
+    # A model is picked from the list, and that leads back.
+    term.keys(ESC)
+    term.until("Search every setting")
+    term.keys("side work")
+    term.until("2 settings match")
+    term.keys("\r")
+    term.until("Search models")
+    # Before the list is there, Enter has nothing to choose.
+    term.until("  thinker")
+    term.keys("thinker\r")
+    term.until("thinker on fake")
+    assert section("general", "auxiliary_model") == {"provider": "fake", "model": "thinker"}, section("general")
+
+    # A reset leaves the models and the secret.
+    term.keys("reset")
+    term.until("2 changed")
+    term.keys("\r")
+    shown = term.until("Enter again gives these 2 their defaults back")
+    assert "Lamp › Rooms  hall attic" in shown, shown
+    term.keys("\r")
+    term.until("Reset 2 settings")
+    assert list(section("cells", "lamp")) == ["key_file"] and section("general", "auxiliary_model"), section("cells")
+    term.keys("\x03")
+    term.gone("Nothing changed")
+    term.keys("\x04")
+    term.leave()
+
+
+def aside(run, env, root):
+    """What goes on beside the conversation: notices, the execs, an editor, and finding a place in it."""
+    config = posixpath.join(root, ".nodecode/config.jsonc")
+    notices = posixpath.join(root, ".nodecode/notices")
+    with open(config) as f:
+        text = f.read()
+    notify = {"command": ["sh", "-c", 'echo "$1|$2" >> notices', "sh", "{title}", "{body}"]}
+    with open(config, "w") as f:
+        f.write(text.rstrip()[:-1] + f'"notify": {json.dumps(notify)}}}')
+    work = posixpath.join(root, "work")
+    os.makedirs(work)
+    script = posixpath.join(root, "editor.sh")
+    with open(script, "w", newline="\n") as f:
+        f.write('test -t 0 && test -t 1 || exit 9\ncp "$2" seen\n[ "$1" = fail ] && exit 3\nprintf "one\\ntwo words\\n\\n" > "$2"\n')
+
+    def popped(wanted):
+        term.until(lambda _: os.path.exists(notices) and wanted in open(notices, encoding="utf-8").read())
+
+    term = Screen(dict(env, VISUAL=f"sh '{script}' ok"), work)
+    term.until("sessions")
+    term.keys("/execs\r")
+    term.until("no exec has run here yet")
+
+    # The draft goes out to the editor whole, and what it wrote comes back.
+    term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
+    term.until("[Paste #1]")
+    term.keys("\x07")
+    term.until(lambda text: "one\n" in text and "two words" in text)
+    with open(posixpath.join(work, "seen")) as f:
+        assert f.read().count("many lines") == 11
+    assert not [name for name in os.listdir(posixpath.join(root, ".nodecode/odin")) if name.startswith("prompt-")]
+    term.keys("\r")
+    term.until("heard: two words")
+    popped("Nodecode|Ready for input — work\n")
+
+    # What a command prints is seen while it runs, and it can be stopped.
+    term.keys(evaluate('// Count up\nnc.sh("echo first; echo second; touch going; sleep 30")') + "\r")
+    term.until(lambda _: os.path.exists(posixpath.join(work, "going")), 60)
+    term.keys("/execs\r")
+    shown = term.until("second\n")
+    assert "Exec 1  running · 3 lines" in shown and "$ echo first" in shown, shown
+    term.keys("\x18")
+    shown = term.until("Exec 1  stopped")
+    assert "second\n" in shown, shown
+    term.keys(ESC)
+    term.gone("Exec 1")
+    term.until("heard: [stopped]")
+    term.keys(evaluate('// Fall over\nnc.print("so far"); panic("on purpose")') + "\r")
+    term.until("ERROR: run.odin")
+    term.gone("1 running")
+    term.keys("/execs\r")
+    shown = term.until("Execs (2)")
+    assert "Fall over" in shown.split("Execs (2)")[1].split("Count up")[0], shown
+    assert "exec 2 · failed" in shown and "exec 1 · stopped" in shown, shown
+    term.keys("\r")
+    shown = term.until("error: ")
+    assert "Exec 2  failed · 1 line" in shown and "so far" in shown and "on purpose" in shown, shown
+    term.keys(ESC)
+    term.gone("Exec 2")
+
+    # Every place a word is at, whatever its case, from the last one up.
+    for i in range(12):
+        term.keys(f"prompt {i} of the Needle{i % 6}\r")
+        term.until(f"heard: prompt {i} of")
+        term.gone("1 running")
+    term.keys("\x1b/")
+    term.until("Type to find")
+    term.keys("needle1")
+    term.until("4 of 4")
+    term.keys("\r", "\r", "\r")
+    term.until("1 of 4")
+    term.until("prompt 1 of the")
+    term.keys(DOWN)
+    term.until("2 of 4")
+    term.keys("x")
+    term.until("not there")
+    term.keys(ESC)
+    term.gone("not there")
+    # From prompt to prompt, and past the last to the end.
+    term.keys("\x1b[F")
+    term.until("heard: prompt 11")
+
+    def top(prompt):
+        """The first line under the title is the prompt's."""
+        return lambda text: f"prompt {prompt} of" in next((line for line in text.split("\n")[3:] if line.strip()), "")
+    jumps = 0
+    while not top(3)(term.text()):
+        jumps += 1
+        assert jumps < 12, term.text()
+        before = term.text()
+        term.keys("\x1b[5;3~")
+        term.until(lambda text: text != before)
+    term.keys("\x1b[6;3~")
+    term.until(top(4))
+    for _ in range(9):
+        term.keys("\x1b[6;3~")
+    term.until("heard: prompt 11")
+
+    # A question waits: that is told too, and what it asks.
+    term.keys(evaluate('nc.print(nc.ask("Shall it rain?", "Yes", "No"))') + "\r")
+    term.until("Shall it rain?")
+    popped("Nodecode|A question waits — work: Shall it rain?\n")
+    time.sleep(1.1)
+    term.keys("2")
+    term.until("heard: No")
+
+    # An editor that fails leaves the draft, and without the section nothing pops up.
+    term.keys("\x04")
+    term.leave()
+    with open(config, "w") as f:
+        f.write(text)
+    before = os.path.getsize(notices)
+    term = Screen(dict(env, VISUAL="", EDITOR=f"sh '{script}' fail"), work)
+    term.until("sessions")
+    term.keys("a draft", "\x07")
+    term.until("ended with 3; the draft is as it was")
+    term.until("   a draft")
+    term.keys("\r")
+    term.until("heard: a draft")
+    term.gone("1 running")
+    assert os.path.getsize(notices) == before
+    term.keys("\x04")
+    term.leave()
 
 
 def evaluate(run, **more):
@@ -2604,8 +2872,14 @@ def cron(run, env, root):
         return out.stdout
 
     def stored():
-        with open(kept, encoding="utf-8") as f:
-            return {job["id"]: job for job in json.load(f)["jobs"]}
+        while True:
+            try:
+                with open(kept, encoding="utf-8") as f:
+                    return {job["id"]: job for job in json.load(f)["jobs"]}
+            except PermissionError:
+                # Windows refuses a file for the moment another takes its place.
+                assert WINDOWS
+                time.sleep(0.01)
 
     def until(true, what):
         deadline = time.time() + 30
@@ -2845,8 +3119,14 @@ def experience(run, env, root):
         deadline = time.time() + seconds
         while time.time() < deadline:
             if os.path.exists(kept):
-                with open(kept) as f:
-                    text = f.read()
+                try:
+                    with open(kept) as f:
+                        text = f.read()
+                except PermissionError:
+                    # Windows refuses a file for the moment another takes its place.
+                    assert WINDOWS
+                    time.sleep(0.01)
+                    continue
                 now = json.loads(text)
                 if wanted(now):
                     return now
@@ -4620,7 +4900,7 @@ def questions(run, env, root):
 
     # The full screen puts it up by itself; the row stands over the footer.
     term = Screen(env, root)
-    term.until("commands")
+    term.until("sessions")
     term.keys(evaluate('nc.row("tide", "high at nine"); nc.print(nc.ask("Send it?", "yes", "not now", detail = "to everyone"))') + "\r")
     term.until("1  yes")
     term.until("to everyone")
@@ -4638,18 +4918,19 @@ def questions(run, env, root):
     # A cell is turned on from its list.
     term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
     term.until("lamp")
-    term.until("Completed in")
+    term.gone("1 running")
     term.keys("/cells\r")
-    term.until("type to look")
+    term.until("Search cells")
     term.keys("lamp")
-    term.until("off · Lights up.")
+    term.until("Off ──")
+    term.until("lamp  Lights up.")
     term.keys("\r")
-    term.until("on · Lights up.")
+    term.until("● lamp  Lights up.")
     # The first Escape takes back what was looked for.
     term.keys(ESC)
-    term.until("type to look")
+    term.until("Search cells")
     term.keys(ESC)
-    term.gone("type to look")
+    term.gone("Search cells")
     term.keys("/lam")
     term.until("/lamp")
     os.kill(term.tty.pid, signal.SIGTERM)
@@ -4702,10 +4983,10 @@ def profiles(run, env, root):
     term.keys("/profile switch gone\r")
     term.until("there is no profile gone")
     term.keys("/profile\r")
-    term.until(posixpath.join(base, "profiles/work"))
-    term.until("exit 0")
+    term.until("● default")
+    term.until("profiles/work")
     term.keys(ESC)
-    term.gone("exit 0")
+    term.gone("Search profiles")
     term.keys("/profile switch work\r")
     term.until("work ·")
     term.keys("\x03")
@@ -4782,7 +5063,7 @@ def gateway(run, env, root):
 
         # A shell goes on with the one that comes back, and starts none of its own.
         term = Screen(env, root)
-        term.until("commands")
+        term.until("sessions")
         before = kept()
         assert run("gateway", "restart").returncode == 0
         assert kept() != before
@@ -5626,7 +5907,7 @@ def imports(run, env, root):
     term.keys("go on\r")
     term.until("heard: go on")
     # Ctrl-C ends a turn that still runs before it leaves.
-    term.until("Completed in")
+    term.gone("1 running")
     asked = json.dumps(Provider.asked[-1])
     assert "why is it red" in asked and "A semicolon is missing." in asked and "Small diffs." in asked, asked
     # The skill and the memories are in the index the model is given.
@@ -5713,7 +5994,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

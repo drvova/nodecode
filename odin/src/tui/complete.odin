@@ -12,6 +12,8 @@ Suggestion :: struct {
 	// What takes the word's place.
 	text:   string,
 	about:  string,
+	// A command's other name.
+	alias:  string,
 	// Taken, it is not whole yet: a folder.
 	opens:  bool,
 }
@@ -39,8 +41,8 @@ suggest :: proc(e: ^Editor, commands: []Suggestion, files: ^Files, folder: strin
 		found := make([dynamic]Suggestion, context.temp_allocator)
 		for within in ([]bool{false, true}) {
 			for command in commands {
-				begins := strings.has_prefix(command.text[1:], look)
-				if !within && begins || within && !begins && strings.contains(command.text, look) {
+				begins := strings.has_prefix(command.text[1:], look) || command.alias != "" && strings.has_prefix(command.alias[1:], look)
+				if !within && begins || within && !begins && (strings.contains(command.text, look) || strings.contains(command.alias, look)) {
 					append(&found, command)
 				}
 			}

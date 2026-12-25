@@ -5,6 +5,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "nodecode:files"
 
 // What is kept between starts. Its texts are the heap's, and every procedure
 // here is for who holds the lock.
@@ -66,7 +67,7 @@ save :: proc() {
 	}
 	fresh := fmt.tprintf("%s.new", state_path)
 	if os.write_entire_file(fresh, data) == nil {
-		os.rename(fresh, state_path)
+		files.replace(fresh, state_path)
 	}
 }
 

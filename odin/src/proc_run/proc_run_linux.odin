@@ -71,7 +71,8 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 			n := posix.read(pipe[0], &chunk[0], len(chunk))
 			if n > 0 && options.on_output != nil {
 				options.on_output(options.data, chunk[:n])
-			} else if n > 0 {
+			}
+			if n > 0 && (options.on_output == nil || options.both) {
 				strings.write_bytes(&out, chunk[:n])
 				if strings.builder_len(out) > limit {
 					ending = .Output_Limit
@@ -148,15 +149,46 @@ become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool
 	posix._exit(127)
 }
 
+// attend runs a program on this terminal, as a shell does, and waits for it.
+attend :: proc(argv: []string, directory: string) -> (exit_code: int, started: bool) {
+	words := make([]cstring, len(argv) + 1, context.temp_allocator)
+	for arg, i in argv {
+		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
+	}
+	folder := strings.clone_to_cstring(directory, context.temp_allocator)
+	pid := posix.fork()
+	if pid == 0 {
+		posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
+		posix.chdir(folder)
+		posix.execvp(words[0], raw_data(words))
+		posix._exit(127)
+	}
+	if pid < 0 {
+		return -1, false
+	}
+	status: c.int
+	for posix.waitpid(pid, &status, {}) != pid && posix.errno() == .EINTR {
+	}
+	return int(posix.WEXITSTATUS(status)) if posix.WIFEXITED(status) else 128 + int(posix.WTERMSIG(status)), true
+}
+
 // detach starts a process that outlives this one: in a session of its own, so
 // no terminal's signal reaches it, and the child of nobody here. It gets the
-// three descriptors as its standard ones.
+// three descriptors as its standard ones. false is that it did not start.
 detach :: proc(argv: []string, directory: string, input, output, errors: sys.FD) -> bool {
 	words := make([]cstring, len(argv) + 1, context.temp_allocator)
 	for arg, i in argv {
 		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
 	}
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
+	// An exec that works closes it with nothing said.
+	failed: [2]posix.FD
+	if posix.pipe(&failed) != .OK {
+		return false
+	}
+	posix.fcntl(failed[0], .SETFD, posix.FD_CLOEXEC)
+	posix.fcntl(failed[1], .SETFD, posix.FD_CLOEXEC)
+	defer posix.close(failed[0])
 	pid := posix.fork()
 	if pid == 0 {
 		posix.setsid()
@@ -169,13 +201,21 @@ detach :: proc(argv: []string, directory: string, input, output, errors: sys.FD)
 		posix.dup2(errors, posix.STDERR_FILENO)
 		posix.chdir(folder)
 		posix.execvp(words[0], raw_data(words))
+		no := byte(1)
+		posix.write(failed[1], &no, 1)
 		posix._exit(127)
 	}
+	posix.close(failed[1])
 	if pid < 0 {
 		return false
 	}
 	status: c.int
 	for posix.waitpid(pid, &status, {}) != pid && posix.errno() == .EINTR {
 	}
-	return true
+	no: byte
+	n := posix.read(failed[0], &no, 1)
+	for n < 0 && posix.errno() == .EINTR {
+		n = posix.read(failed[0], &no, 1)
+	}
+	return n == 0
 }

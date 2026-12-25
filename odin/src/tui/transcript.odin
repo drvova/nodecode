@@ -5,6 +5,8 @@ import "../gateway"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -15,15 +17,14 @@ Row_Kind :: enum {
 	Call,
 	Note,
 	Problem,
-	// What a command answered. This shell's alone: no log has it.
-	Said,
+	// How a turn ended that did not get to its end.
+	Ended,
 }
 
 Detail :: enum {
-	// As the viewport has it: Standard shows a title, Developer a preview.
+	// As the viewport has it: Standard shows a name, Developer a preview.
 	Usual,
 	Whole,
-	Title,
 }
 
 Row :: struct {
@@ -31,19 +32,23 @@ Row :: struct {
 	turn, call:   string,
 	// The prompt, the answer, the thought, the note. Of a call, its arguments.
 	text:         strings.Builder,
-	// Said: the line that was answered. Call: what it does.
+	// Call: what it does.
 	title:        string,
 	result:       string,
 	done, failed: bool,
 	// Still being written.
 	live:         bool,
+	// The turn was stopped as this was written.
+	cut:          bool,
+	// Which answer of the session a call belongs to: those of one run side by side.
+	round:        int,
 	clock:        string,
 	began:        time.Tick,
 	// When the log has it begun.
 	at:           time.Time,
 	took:         time.Duration,
 	detail:       Detail,
-	// Whether the run of work this row begins is shown whole.
+	// Whether the work of the turn this row begins is listed.
 	unfolded:     bool,
 
 	// Counts what changed, so that lines are only laid out again when they must be.
@@ -66,6 +71,8 @@ Transcript :: struct {
 	palette:   Palette,
 	// Counts the changes of palette.
 	look:      int,
+	// Counts the answers.
+	round:     int,
 }
 
 @(private)
@@ -102,21 +109,12 @@ last_live :: proc(t: ^Transcript, kind: Row_Kind) -> ^Row {
 	return nil
 }
 
-// begin_replay empties the transcript for the session's rows to come, and hands
-// back what commands answered after the last of the old ones: an undo's answer
-// stands under what the undo left.
-begin_replay :: proc(t: ^Transcript) -> (kept: []^Row) {
-	at := len(t.rows)
-	for at > 0 && t.rows[at - 1].kind == .Said {
-		at -= 1
-	}
-	kept = make([]^Row, len(t.rows) - at)
-	copy(kept, t.rows[at:])
-	for row in t.rows[:at] {
+// begin_replay empties the transcript for the session's rows to come.
+begin_replay :: proc(t: ^Transcript) {
+	for row in t.rows {
 		discard(row)
 	}
 	clear(&t.rows)
-	return
 }
 
 // take writes an event of the session down. Of a whole replay it is told `past`,
@@ -126,12 +124,15 @@ take :: proc(t: ^Transcript, event: client.Event) {
 	case .Asked:
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
 		row.clock = clock_of(event.at)
+		row.at, _ = time.rfc3339_to_time_utc(event.at)
 	case .Thinking, .Text:
 		kind := Row_Kind.Thought if event.kind == .Thinking else .Answer
 		row := last_live(t, kind)
 		if row == nil {
 			row = add(t, kind, event.turn, "")
 			row.live = true
+			now, _ := time.time_to_rfc3339(time.now(), allocator = context.temp_allocator)
+			row.clock = clock_of(now)
 		}
 		if kind == .Answer {
 			if thought := last_live(t, .Thought); thought != nil && thought.took == 0 {
@@ -146,6 +147,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			discard(pop(&t.rows))
 		}
 	case .Answer:
+		t.round += 1
 		settle(t, .Thought, event, event.thinking)
 		settle(t, .Answer, event, event.text)
 		for row in t.rows {
@@ -153,7 +155,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 	case .Call:
 		row := add(t, .Call, event.turn, event.text)
-		row.call = strings.clone(event.call)
+		row.call, row.round = strings.clone(event.call), t.round
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
 		title, _ := gateway.call_title(event.name, event.text)
 		row.title = strings.clone(title)
@@ -174,6 +176,10 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 	case .Completed, .Failed, .Cancelled:
 		for row in t.rows {
+			if row.live && event.kind != .Completed {
+				row.cut = true
+				row.version += 1
+			}
 			row.live = false
 			if row.kind == .Call && !row.done && row.turn == event.turn {
 				row.done = true
@@ -182,8 +188,18 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 		if event.kind == .Failed {
 			add(t, .Problem, event.turn, event.text)
-		} else if event.kind == .Cancelled {
-			add(t, .Note, event.turn, "interrupted")
+		}
+		if event.kind != .Completed {
+			outcome := "failed" if event.kind == .Failed else "interrupted"
+			row := add(t, .Ended, event.turn, outcome)
+			row.clock = clock_of(event.at)
+			#reverse for asked in t.rows {
+				if asked.kind == .User && asked.turn == event.turn {
+					ended, _ := time.rfc3339_to_time_utc(event.at)
+					row.took = time.diff(asked.at, ended)
+					break
+				}
+			}
 		}
 	case .Note:
 		add(t, .Note, event.turn, event.text)
@@ -202,6 +218,7 @@ settle :: proc(t: ^Transcript, kind: Row_Kind, event: client.Event, text: string
 	}
 	strings.builder_reset(&row.text)
 	strings.write_string(&row.text, strings.trim_space(text))
+	delete(row.clock)
 	row.clock = clock_of(event.at)
 	row.version += 1
 }
@@ -209,11 +226,16 @@ settle :: proc(t: ^Transcript, kind: Row_Kind, event: client.Event, text: string
 @(private)
 clock_of :: proc(at: string) -> string {
 	_, _, clock := strings.partition(gateway.local_time(at), " ")
-	return strings.clone(clock)
+	hour, _, minute := strings.partition(clock, ":")
+	h, read := strconv.parse_int(hour, 10)
+	if !read {
+		return ""
+	}
+	return fmt.aprintf("%d:%s %s", (h + 11) % 12 + 1, minute, "AM" if h < 12 else "PM")
 }
 
 // Placed is a part of the transcript as it is shown: a row, or the one line
-// that stands for a run of work.
+// that stands for a turn's work.
 Placed :: struct {
 	row:   ^Row,
 	fold:  bool,
@@ -222,12 +244,15 @@ Placed :: struct {
 	y:     int,
 }
 
-// The text of a block begins here; what marks a row stands two columns before.
+// The text of a block begins here; what marks a row stands before.
 @(private)
 INDENT :: 3
 
 // lay_out places every row, and answers how many lines they take. What is
 // placed is the temp allocator's; the lines are their rows'.
+//
+// Developer shows all in the order it came. Standard shows of a turn that it
+// worked, what it is at while it runs, and the last thing it said.
 lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed, height: int) {
 	list := make([dynamic]Placed, context.temp_allocator)
 	put_row :: proc(t: ^Transcript, list: ^[dynamic]Placed, height: ^int, row: ^Row, width: int, gap: bool) {
@@ -239,35 +264,49 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 		append(list, Placed{row = row, lines = row.lines, y = height^})
 		height^ += len(row.lines)
 	}
-	is_work :: proc(row: ^Row) -> bool {
-		return row.kind == .Call || row.kind == .Thought
+	of_turn :: proc(row: ^Row) -> bool {
+		return row.kind == .Call || row.kind == .Thought || row.kind == .Answer
 	}
 	for i := 0; i < len(t.rows); {
 		first := t.rows[i]
-		if !is_work(first) {
+		if t.developer || !of_turn(first) {
 			put_row(t, &list, &height, first, width, true)
 			i += 1
 			continue
 		}
 		end := i
-		for end < len(t.rows) && is_work(t.rows[end]) && t.rows[end].turn == first.turn {
-			end += 1
-		}
-		// What goes on now stands by itself.
-		settled := end - 1 if running && end == len(t.rows) else end
-		gap := true
-		if !t.developer && settled - i > 1 {
-			height += 1 if len(list) > 0 else 0
-			append(&list, Placed{row = first, fold = true, lines = fold_line(t, t.rows[i:settled], first.unfolded), y = height})
-			height += 1
-			gap = false
-			if !first.unfolded {
-				i = settled
+		calls, thoughts := 0, 0
+		said: ^Row
+		// It is at something of it now.
+		busy := false
+		for ; end < len(t.rows) && of_turn(t.rows[end]) && t.rows[end].turn == first.turn; end += 1 {
+			#partial switch t.rows[end].kind {
+			case .Call:
+				calls += 1
+				busy = !t.rows[end].done
+			case .Thought:
+				thoughts += 1
+				busy = t.rows[end].live && t.rows[end].took == 0
+			case .Answer:
+				said = t.rows[end]
 			}
 		}
-		for row in t.rows[i:end] {
-			put_row(t, &list, &height, row, width, gap)
-			gap = false
+		rows := t.rows[i:end]
+		going := running && end == len(t.rows)
+		if calls + thoughts > 0 {
+			height += 1 if len(list) > 0 else 0
+			append(&list, Placed{row = first, fold = true, lines = fold_line(t, calls, first.unfolded, busy), y = height})
+			height += 1
+			gap := !first.unfolded
+			for row in rows {
+				if row.kind != .Answer && (first.unfolded || going && row.kind == .Call && row.round == t.round) {
+					put_row(t, &list, &height, row, width, gap)
+					gap = false
+				}
+			}
+		}
+		if said != nil {
+			put_row(t, &list, &height, said, width, true)
 		}
 		i = end
 	}
@@ -275,25 +314,13 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 }
 
 @(private)
-fold_line :: proc(t: ^Transcript, rows: []^Row, unfolded: bool) -> []Line {
+fold_line :: proc(t: ^Transcript, calls: int, unfolded, busy: bool) -> []Line {
 	context.allocator = context.temp_allocator
-	calls, failed := 0, 0
-	for row in rows {
-		if row.kind == .Call {
-			calls += 1
-			failed += 1 if row.failed else 0
-		}
+	what := "Thinking" if busy else "Thought"
+	if calls > 0 {
+		what = fmt.tprintf("Ran %d command%s", calls, "" if calls == 1 else "s")
 	}
-	muted := t.palette[.Muted]
-	spans := make([dynamic]Span)
-	append(&spans, Span{" ▾ " if unfolded else " ▸ ", muted})
-	append(&spans, Span{fmt.tprintf("Ran %d evaluation%s", calls, "" if calls == 1 else "s") if calls > 0 else "Thought", muted})
-	if failed > 0 {
-		append(&spans, Span{fmt.tprintf(" · %d failed", failed), t.palette[.Danger]})
-	}
-	lines := make([]Line, 1)
-	lines[0] = {spans = spans[:]}
-	return lines
+	return slice.clone([]Line{{spans = one(fmt.tprintf(" %s %s%s", "▾" if unfolded else "▸", what, "…" if busy else ""), t.palette[.Muted])}})
 }
 
 @(private)
@@ -310,96 +337,110 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	text := strings.to_string(row.text)
 	inset := one(strings.repeat(" ", INDENT), {})
 	// Beside the first line there is a clock.
-	room := width - len(row.clock) - 2 if row.clock != "" && width > 40 else width
+	short := len(row.clock) + 1 if row.clock != "" && width > 40 else 0
+	painted :: proc(lines: ^[dynamic]Line, made: []Line, bg: Color) {
+		for line in made {
+			grounded := line
+			grounded.bg = bg
+			append(lines, grounded)
+		}
+	}
 	switch row.kind {
 	case .User:
 		block := p[.User_Block]
 		append(&lines, Line{bg = block.bg})
-		for line in wrap(one(tabs(strings.trim_space(text)), block), room - 1, inset, inset) {
-			painted := line
-			painted.bg = block.bg
-			append(&lines, painted)
-		}
+		painted(&lines, wrap(one(tabs(strings.trim_space(text)), block), width - 1, inset, inset, short), block.bg)
 		append(&lines, Line{bg = block.bg})
-		if room < width {
+		if short > 0 {
 			lines[1].aside = row.clock
 		}
 	case .Answer:
-		for line in markdown(text, room - INDENT - 1, p) {
-			moved := line
-			moved.spans = make([]Span, len(line.spans) + 1)
-			moved.spans[0] = inset[0]
-			copy(moved.spans[1:], line.spans)
-			append(&lines, moved)
+		faded := p^
+		if row.cut {
+			faded[.Foreground] = p[.Muted]
 		}
-		if room < width && len(lines) > 0 {
+		append(&lines, ..markdown(text, width, &faded, short))
+		if short > 0 && len(lines) > 0 {
 			lines[0].aside = row.clock
 		}
 	case .Thought:
-		whole := row.detail == .Whole || (row.detail == .Usual && t.developer)
-		title := "Thought"
-		if row.live && row.took == 0 {
-			title = "Thinking"
-		} else if row.took >= time.Second {
-			title = fmt.aprintf("Thought for %s", span_of(row.took))
-		}
-		append(&lines, Line{spans = marked(whole, title, p[.Thought], p)})
-		if whole {
-			style := p[.Muted]
-			style.italic = true
-			append(&lines, ..wrap(one(tabs(strings.trim_space(text)), style), width - 1, inset, inset))
-		}
+		lay_thought(t, row, &lines, width)
 	case .Call:
 		lay_call(t, row, &lines, width)
 	case .Note:
-		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, inset, inset))
-	case .Problem, .Said:
-		block := p[.Error_Block if row.kind == .Problem else .System_Block]
-		if row.title != "" {
-			for line in wrap(one(row.title, p[.Muted]), width - 1, inset, inset) {
-				append(&lines, line)
-			}
+		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, one(" ■ ", p[.Muted]), inset))
+	case .Problem:
+		block := p[.Error_Block]
+		words := make([]Span, 2)
+		words[0], words[1] = {"Error: ", p[.Danger]}, {tabs(strings.trim_space(text)), block}
+		painted(&lines, wrap(words, width - 1, one(" ■ ", p[.Danger]), inset), block.bg)
+	case .Ended:
+		b := strings.builder_make()
+		if row.took > 0 {
+			fmt.sbprintf(&b, "%s ", span_of(row.took))
 		}
-		for line in wrap(one(tabs(strings.trim_space(text)), block), width - 1, inset, inset) {
-			painted := line
-			painted.bg = block.bg
-			append(&lines, painted)
+		strings.write_string(&b, text)
+		if row.clock != "" {
+			fmt.sbprintf(&b, " (%s)", row.clock)
 		}
+		append(&lines, Line{spans = with(one("×  ", p[.Danger]), {strings.to_string(b), p[.Muted]})})
 	}
 	row.lines = lines[:]
 }
 
-// marked is a row's first line: what opens or closes it, and its title.
+// lay_thought: its one line, unless it was opened, and with the calls' code the
+// end of it while it is thought.
 @(private)
-marked :: proc(open: bool, title: string, style: Style, p: ^Palette) -> []Span {
-	spans := make([]Span, 2)
-	spans[0] = {" ▾ " if open else " ▸ ", p[.Muted]}
-	spans[1] = {title, style}
-	return spans
+lay_thought :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
+	TAIL :: 4
+	p := &t.palette
+	quiet, name := p[.Muted], p[.Thought]
+	quiet.italic = true
+	name.italic, name.bold = true, true
+	inset := one("   ", {})
+	thought := tabs(strings.trim_space(strings.to_string(row.text)))
+	whole := wrap(one(thought, quiet), width - 1, inset, inset)
+	thinking := row.live && row.took == 0
+	switch {
+	case row.detail == .Whole:
+		append(lines, ..whole)
+	case !t.developer:
+		line, _, _ := strings.partition(thought, "\n")
+		if thinking {
+			line = thought[strings.last_index_byte(thought, '\n') + 1:]
+		}
+		// The row keeps its lines, and what fitted cuts is the frame's.
+		said := strings.clone(fitted(line, max(width - INDENT - 7, 8)))
+		append(lines, Line{spans = with(with(inset, {"Think", name}), {fmt.aprintf(" %s", said), quiet})})
+	case thinking:
+		append(lines, Line{spans = with(inset, {"Thinking…", name})})
+		append(lines, ..whole[max(len(whole) - TAIL, 0):])
+	case:
+		head := with(inset, {"Thought", name})
+		append(lines, Line{spans = with(head, {fmt.aprintf(" for %s", span_of(row.took)), quiet}) if row.took > 0 else head})
+	}
 }
 
+// lay_call shows a call by its name, and once it is clicked its code and its
+// output beneath. Developer has them at once, the output cut to a window.
 @(private)
 lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
-	CODE_LINES, OUTPUT_LINES :: 12, 5
+	WINDOW, ENDS :: 5, 2
 	p := &t.palette
-	open := row.detail == .Whole || (row.detail == .Usual && t.developer)
-	// The row keeps its lines, and what fitted cuts is the frame's.
-	name := strings.clone(fitted(row.title, max(width - INDENT - 10, 10)))
-	title := Line{spans = marked(open, name, p[.Tool] if row.done else p[.Title], p)}
-	if row.failed {
-		title.spans[1].style = p[.Danger]
+	inset := one("   ", {})
+	open := t.developer || row.detail == .Whole
+	whole := row.detail == .Whole
+	if !t.developer {
+		spans := make([dynamic]Span)
+		tail := " running" if !row.done else " ✕" if row.failed else ""
+		// The row keeps its lines, and what fitted cuts is the frame's.
+		name := strings.clone(fitted(row.title, max(width - INDENT - 1 - width_of(tail), 8)))
+		append(&spans, inset[0], Span{name, p[.Muted] if row.done else p[.Tool]}, Span{tail, p[.Danger] if row.failed else p[.Muted]})
+		append(lines, Line{spans = spans[:]})
+		inset = one("     ", {})
 	}
-	if row.took >= 100 * time.Millisecond && row.done {
-		title.aside = span_of(row.took)
-	}
-	append(lines, title)
 	if !open {
 		return
-	}
-	whole := row.detail == .Whole
-	inset := one("     ", {})
-	more :: proc(lines: ^[dynamic]Line, count: int, p: ^Palette) {
-		append(lines, Line{spans = one(fmt.aprintf("     … %d more line%s", count, "" if count == 1 else "s"), p[.Muted])})
 	}
 	asked, _ := wire.parse(strings.to_string(row.text), false, context.temp_allocator)
 	for key in ([]string{"define", "run"}) {
@@ -407,40 +448,60 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 		if source == "" {
 			continue
 		}
-		code := strings.split(tabs(source, 4), "\n", context.temp_allocator)
 		comment := false
-		for text, i in code {
-			if !whole && i == CODE_LINES {
-				more(lines, len(code) - i, p)
-				break
-			}
+		for text in strings.split(tabs(source, 4), "\n", context.temp_allocator) {
 			append(lines, ..wrap(colored(text, "odin", p, &comment), width - 1, inset, inset))
 		}
 	}
 	for key, value in wire.object(asked, "strings") {
 		append(lines, ..wrap(one(fmt.tprintf("%s: %d characters", key, strings.rune_count(value.(string) or_else "")), p[.Muted]), width - 1, inset, inset))
 	}
-	if output := strings.trim_space(row.result); output != "" {
-		style := p[.Danger] if row.failed else p[.Muted]
-		said := strings.split(tabs(output), "\n", context.temp_allocator)
-		for text, i in said {
-			if !whole && i == OUTPUT_LINES {
-				more(lines, len(said) - i, p)
-				break
+	output := strings.trim_space(row.result)
+	if t.developer {
+		status := make([dynamic]Span, context.temp_allocator)
+		if !row.done {
+			append(&status, Span{"  — running", p[.Muted]})
+		} else {
+			if row.took >= time.Second {
+				append(&status, Span{fmt.aprintf(" · %s", span_of(row.took)), p[.Muted]})
 			}
-			append(lines, ..wrap(one(text, style), width - 1, one("   ⌎ ", p[.Muted]) if i == 0 else inset, inset))
+			if row.failed {
+				append(&status, Span{" failed", p[.Danger]})
+			}
+		}
+		if n := len(lines); n > 0 && len(status) > 0 {
+			last := &lines[n - 1]
+			for span in status {
+				last.spans = with(last.spans, span)
+			}
 		}
 	}
+	if output == "" {
+		return
+	}
+	style := p[.Danger] if row.failed else p[.Muted]
+	first := with(slice.clone(inset), {"⎿ ", p[.Muted]})
+	rest := one(strings.repeat(" ", spans_width(first)), {})
+	said := make([dynamic]Line, context.temp_allocator)
+	for text, i in strings.split(tabs(output), "\n", context.temp_allocator) {
+		append(&said, ..wrap(one(text, style), width - 1, first if i == 0 else rest, rest))
+	}
+	if whole || len(said) <= WINDOW {
+		append(lines, ..said[:])
+		return
+	}
+	append(lines, ..said[:ENDS])
+	mark := with(slice.clone(inset), {"⋮ ", p[.Muted]})
+	append(lines, Line{spans = with(mark, {fmt.aprintf("+%d lines (click to expand)", len(said) - 2 * ENDS), p[.Muted]})})
+	append(lines, ..said[len(said) - ENDS:])
 }
 
 // span_of is how long something took, for a person.
 span_of :: proc(d: time.Duration) -> string {
 	seconds := int(time.duration_seconds(d))
 	switch {
-	case d < 10 * time.Second:
-		return fmt.aprintf("%.1fs", time.duration_seconds(d))
 	case seconds < 60:
-		return fmt.aprintf("%ds", seconds)
+		return fmt.aprintf("%d.%ds", seconds, int(time.duration_milliseconds(d)) % 1000 / 100)
 	case seconds < 3600:
 		return fmt.aprintf("%dm %02ds", seconds / 60, seconds % 60)
 	}

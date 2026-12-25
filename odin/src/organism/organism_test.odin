@@ -108,10 +108,17 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 	testing.expect(t, strings.contains(ended, "[eval 1 ended]\nb\n[layer: kept slow]"), ended)
 	testing.expect_value(t, finished(b.seat), "")
 
+	// A person still sees how it went.
+	kept := execs(b.seat, 1)
+	testing.expect_value(t, len(kept), 1)
+	testing.expect_value(t, kept[0].state, "done")
+	testing.expect_value(t, kept[0].output, "a\nb")
+
 	says(b, {run = "n := 0; for { n += 1 }", yield_ms = 50}, "eval 2")
 	says(b, {run = "nc.print(nc.eval_stop(2))"}, "[stopped]")
 	// What it had started goes with it.
 	says(b, {run = `nc.sh("(sleep 1; touch late) & sleep 27")`, yield_ms = 50}, "eval 4")
+	testing.expect(t, strings.has_prefix(execs(b.seat, 4)[0].output, "$ (sleep 1"))
 	testing.expect(t, interrupt(b.seat, 4))
 	time.sleep(1500 * time.Millisecond)
 	testing.expect(t, !os.exists(fmt.tprintf("%s/late", b.root)))

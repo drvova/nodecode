@@ -23,7 +23,6 @@ import "core:time"
 
 @(private)
 MOST_LINES :: 20000
-@(private)
 SESSION_BUDGET :: 200
 
 @(private)

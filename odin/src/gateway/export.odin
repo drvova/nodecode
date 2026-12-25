@@ -115,14 +115,7 @@ local_time :: proc(at: string) -> string {
 	if read == 0 {
 		return at
 	}
-	utc, ok := time.time_to_datetime(moment)
-	sync.once_do(&region_read, proc() {
-		region, _ = timezone.region_load("local", runtime.heap_allocator())
-	})
-	local := utc
-	if ok && region != nil {
-		local, _ = timezone.datetime_to_tz(utc, region)
-	}
+	local := local_clock(moment)
 	return fmt.tprintf("%04d-%02d-%02d %02d:%02d", local.year, local.month, local.day, local.hour, local.minute)
 }
 
@@ -138,13 +131,19 @@ call_title :: proc(name, arguments: string) -> (title, kind: string) {
 		kind = "edit"
 	}
 	if source != "" {
-		title, _, _ = strings.partition(source, "\n")
-		if strings.has_prefix(title, "//") {
-			title = strings.trim_left(title, "/")
-		}
-		title = strings.trim_space(title)
+		title = title_of(source)
 	}
 	return
+}
+
+// title_of is code in one line: the note it begins with, else its first.
+@(private)
+title_of :: proc(source: string) -> string {
+	title, _, _ := strings.partition(source, "\n")
+	if strings.has_prefix(title, "//") {
+		title = strings.trim_left(title, "/")
+	}
+	return strings.trim_space(title)
 }
 
 @(private)
@@ -192,6 +191,10 @@ list_turns :: proc(live: ^Live) -> Answer {
 		fmt.sbprint(&b, t.parent)
 		wire.raw_member(&b, "shown", "true" if t.shown else "false")
 		wire.raw_member(&b, "head", "true" if t.head else "false")
+		wire.str_member(&b, "at", t.at)
+		wire.str_member(&b, "state", t.state)
+		wire.member(&b, "calls")
+		fmt.sbprintf(&b, `%d,"took_ms":%d`, t.calls, int(time.duration_milliseconds(t.took)))
 		strings.write_byte(&b, '}')
 	}
 	strings.write_byte(&b, ']')
@@ -213,4 +216,29 @@ list_prompts :: proc(log: ^store.Store) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("prompts", strings.to_string(b))
+}
+
+// local_clock is a moment as a clock on this machine shows it.
+@(private)
+local_clock :: proc(moment: time.Time) -> (local: datetime.DateTime) {
+	utc, ok := time.time_to_datetime(moment)
+	sync.once_do(&region_read, proc() {
+		region, _ = timezone.region_load("local", runtime.heap_allocator())
+	})
+	local = utc
+	if ok && region != nil {
+		local, _ = timezone.datetime_to_tz(utc, region)
+	}
+	return
+}
+
+// midnight is when the local day that many days ago began.
+@(private)
+midnight :: proc(days_ago: int) -> time.Time {
+	local := local_clock(time.now())
+	day, _ := datetime.add_days_to_date(local.date, i64(-days_ago))
+	// By the local clock of then: summer time may have begun since.
+	utc, _ := timezone.datetime_to_utc({date = day, tz = local.tz})
+	moment, _ := time.datetime_to_time(utc)
+	return moment
 }

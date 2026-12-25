@@ -4,6 +4,7 @@
 package tui
 
 import "../client"
+import "../gateway"
 import "../home"
 import "../profiles"
 import "../sys"
@@ -11,6 +12,7 @@ import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:terminal"
@@ -40,7 +42,17 @@ Asked :: enum {
 	Models,
 	Cells,
 	Cell,
+	Facts,
 	Answer,
+	Generations,
+	Way_Back,
+	Go_Back,
+	Execs,
+	Stop_Exec,
+	Settings,
+	// Of one setting, and of all.
+	Setting,
+	Reset,
 }
 
 @(private)
@@ -53,7 +65,8 @@ Question :: struct {
 @(private)
 Waiting :: struct {
 	kind:    Asked,
-	// Prompt: the draft, should it be refused. Line: the line.
+	// Prompt: the draft, should it be refused. Line: the line. Setting: which.
+	// Reset: what to say once it is done.
 	text:    string,
 	// Prompt: what asks for it as a turn of its own.
 	request: string,
@@ -73,6 +86,11 @@ Outcome :: enum {
 	Failed,
 }
 
+@(private)
+Usage :: struct {
+	input, output, cache_read, cache_write: int,
+}
+
 App :: struct {
 	using options:   Options,
 	screen:          Screen,
@@ -88,9 +106,11 @@ App :: struct {
 	provider, model, effort: string,
 	efforts:         []string,
 	tokens, window:  int,
-	usage:           struct {
-		input, output, cache_read, cache_write: int,
-	},
+	// Of the tokens, about: the tools' and the history's.
+	tool_tokens, tool_count, past_tokens: int,
+	usage:           Usage,
+	// How many other sessions run, and what this home has.
+	elsewhere, cells, generations: int,
 	stored:          bool,
 	// Its rows came; before that nothing is said of it.
 	entered:         bool,
@@ -104,7 +124,8 @@ App :: struct {
 	began, heard:    time.Tick,
 	activity:        string,
 	outcome:         Outcome,
-	lasted:          time.Duration,
+	// What the session had spent when the turn began.
+	before:          Usage,
 	stopping:        bool,
 	// The turn this shell stopped last, and its prompt, for when it is taken back.
 	stopped, stopped_prompt: string,
@@ -128,6 +149,10 @@ App :: struct {
 	quiet:           bool,
 	dialog:          Dialog,
 
+	// The first screen: since when it shows, and which tip.
+	home_since:      time.Tick,
+	tip:             int,
+
 	// The transcript's view.
 	follow:          bool,
 	top:             int,
@@ -136,6 +161,8 @@ App :: struct {
 	toast:           string,
 	toast_bad:       bool,
 	toast_until:     time.Tick,
+	// A failure, or more than a line: it stays until Escape or the next prompt.
+	toast_held:      bool,
 	escaped:         time.Tick,
 	quit:            bool,
 	next:            string,
@@ -207,11 +234,12 @@ loop :: proc(app: ^App) {
 			dirty = true
 		}
 		now := time.tick_now()
-		if app.toast != "" && time.tick_diff(now, app.toast_until) <= 0 {
-			app.toast = ""
+		if app.toast != "" && !app.toast_held && time.tick_diff(now, app.toast_until) <= 0 {
+			keep(&app.toast, "")
 			dirty = true
 		}
 		since := time.tick_diff(drawn, now)
+		dirty |= glinting(app)
 		if (dirty && since >= FRAME) || (app.busy && since >= SPIN) {
 			draw(app)
 			write(flush(&app.screen))
@@ -234,7 +262,10 @@ loop :: proc(app: ^App) {
 			dirty |= since >= time.Second
 			sooner(&wait, time.Second - since)
 		}
-		if app.toast != "" {
+		if left := pulse_execs(app, now); left >= 0 {
+			sooner(&wait, left)
+		}
+		if app.toast != "" && !app.toast_held {
 			sooner(&wait, time.tick_diff(now, app.toast_until))
 		}
 		if len(typed) > 0 {
@@ -324,8 +355,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		return
 	case .Replay:
 		if event.past {
-			kept := begin_replay(&app.transcript)
-			append(&app.rows, ..kept)
+			begin_replay(&app.transcript)
 			app.stored = false
 			app.view.selected = false
 		}
@@ -339,8 +369,6 @@ on_news :: proc(app: ^App, event: client.Event) {
 	case .Ready, .Busy:
 		app.entered = true
 		if event.past {
-			// What stood under the rows that were there stands under these.
-			slice.stable_sort_by(app.rows[:], proc(a, b: ^Row) -> bool {return a.kind != .Said && b.kind == .Said})
 			return_prompt(app)
 		}
 		app.busy = event.kind == .Busy
@@ -370,7 +398,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		app.stored = true
 		keep(&app.running, event.turn)
 		app.busy, app.stopping = true, false
-		app.began, app.outcome = app.heard, .None
+		app.began, app.outcome, app.before = app.heard, .None, app.usage
 		keep(&app.activity, "")
 		if waited, ours := app.waiting[event.command]; ours && event.command != "" {
 			keep(&app.own, event.turn)
@@ -388,7 +416,6 @@ on_news :: proc(app: ^App, event: client.Event) {
 		}
 	case .Completed, .Failed, .Cancelled:
 		if event.turn == app.running {
-			app.lasted = time.tick_since(app.began)
 			app.outcome = .Completed if event.kind == .Completed else .Failed if event.kind == .Failed else .Interrupted
 			if event.past {
 				app.outcome = .None
@@ -412,7 +439,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 	case .Thinking:
 		keep(&app.activity, "thinking")
 	case .Text:
-		keep(&app.activity, "writing")
+		keep(&app.activity, "streaming")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
 	case .Rows:
@@ -434,11 +461,9 @@ on_news :: proc(app: ^App, event: client.Event) {
 			notice(app, event.text)
 		}
 	case .Call:
+		keep(&app.activity, "evaluating")
 	}
 	take(&app.transcript, event)
-	if event.kind == .Call {
-		keep(&app.activity, app.rows[len(app.rows) - 1].title)
-	}
 	if !event.past && (event.kind == .Answer || event.kind == .Completed || event.kind == .Failed || event.kind == .Cancelled) {
 		send(app, .State, "get_state")
 	}
@@ -513,6 +538,8 @@ enter :: proc(app: ^App, state: wire.Value) {
 	clear(&app.rows)
 	app.busy, app.stopping, app.entered, app.stored = false, false, false, false
 	app.outcome, app.follow, app.began = .None, true, {}
+	app.home_since = time.tick_now()
+	app.tip += 1
 	app.view.selected = false
 	forget_files(&app.files)
 	clear_board(app)
@@ -572,7 +599,16 @@ on_reply :: proc(app: ^App, id, text: string) {
 			send(app, .Prompt, "start_turn", raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
 			return
 		}
-		notice(app, wire.str(result, "message"), bad = true)
+		message := wire.str(result, "message")
+		#partial switch waited.kind {
+		case .Setting, .Reset:
+			setting_changed(app, waited.kind, waited.text, nil, message)
+			return
+		case .Way_Back, .Go_Back:
+			went_back(app, message, false)
+			return
+		}
+		notice(app, message, bad = true)
 		if waited.kind == .Prompt && len(app.editor.text) == 0 {
 			set_text(&app.editor, waited.text)
 		}
@@ -610,21 +646,63 @@ on_reply :: proc(app: ^App, id, text: string) {
 		for command in LOCAL_COMMANDS {
 			append(&app.commands, command)
 		}
-		for entry in wire.array(response, "commands") {
-			append(&app.commands, Suggestion{text = fmt.aprintf("/%s", wire.str(entry, "name")), about = strings.clone(wire.str(entry, "description"))})
+		add_commands: for entry in wire.array(response, "commands") {
+			name := fmt.aprintf("/%s", wire.str(entry, "name"))
+			for known in ALIASES {
+				if name == known[1] {
+					continue add_commands
+				}
+			}
+			append(&app.commands, Suggestion{text = name, about = strings.clone(wire.str(entry, "description"))})
 		}
-		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {return a.text < b.text})
+		for &command in app.commands {
+			for known in ALIASES {
+				if command.text == known[0] {
+					command.alias = known[1]
+				}
+			}
+		}
+		slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {
+			first, second := place_of(a.text), place_of(b.text)
+			return first < second || first == second && a.text < b.text
+		})
 	case .Prompts:
 		for prompt in wire.array(response, "prompts") {
 			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
 		}
-	case .Sessions, .Turns, .Models, .Cells:
+	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
 	case .Cell:
 		notice(app, wire.str(response, "text"))
 		if app.dialog.kind == .Cells {
 			send(app, .Cells, "list_cells")
 		}
+	case .Generations:
+		if app.dialog.kind == .Generations {
+			fill_selves(app, response)
+		}
+	case .Way_Back:
+		if app.dialog.kind == .Generations {
+			fill_way_back(app, response)
+		}
+	case .Go_Back:
+		went_back(app, wire.str(response, "text"), true)
+		send(app, .State, "get_state")
+		send(app, .Commands, "list_commands")
+	case .Execs:
+		fill_execs(app, waited.text != "", response)
+	case .Stop_Exec:
+		if app.dialog.kind == .Execs || app.dialog.kind == .Exec {
+			ask_execs(app)
+		}
+	case .Settings:
+		if app.dialog.kind == .Settings {
+			fill_settings(app, response)
+		}
+	case .Setting, .Reset:
+		setting_changed(app, waited.kind, waited.text, response, "")
+		// The model a new session starts on may be another.
+		send(app, .State, "get_state")
 	case .Answer:
 	}
 }
@@ -707,7 +785,9 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	if title := wire.str(state, "title"); title != "" {
 		keep(&app.title, title)
 	}
+	app.elsewhere, app.cells, app.generations = wire.integer(state, "elsewhere"), wire.integer(state, "cells"), wire.integer(state, "generations")
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
+	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
 	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write")}
 	for len(app.queue) > 0 {
 		unqueue(app, len(app.queue) - 1)
@@ -720,27 +800,61 @@ on_state :: proc(app: ^App, state: wire.Value) {
 // notice shows a line for a few seconds.
 @(private)
 notice :: proc(app: ^App, text: string, bad := false) {
-	line, _, _ := strings.partition(strings.trim_space(text), "\n")
-	keep(&app.toast, line)
+	keep(&app.toast, strings.trim_space(text))
 	app.toast_bad = bad
-	app.toast_until = time.tick_add(time.tick_now(), 4 * time.Second)
+	app.toast_held = bad || strings.contains(app.toast, "\n")
+	app.toast_until = time.tick_add(time.tick_now(), 5 * time.Second)
 }
 
 // Commands this shell answers itself.
 @(private)
 LOCAL_COMMANDS := []Suggestion{
-	{text = "/help", about = "the keys and the commands"},
-	{text = "/history", about = "pick a past prompt"},
-	{text = "/themes", about = "pick a theme"},
-	{text = "/profile", about = "list the profiles; switch NAME goes on in one, help tells more"},
-	{text = "/gateway", about = "whether the organism runs in the background; on, off, restart, logs"},
-	{text = "/import", about = "bring over what other agents keep here; it asks for --yes first"},
-	{text = "/update", about = "move to the newest release; --check only says what there is"},
-	{text = "/questions", about = "answer what the organism asks"},
-	{text = "/details", about = "the viewport: standard or developer"},
-	{text = "/export", about = "write the session to a Markdown file: /export [PATH]"},
-	{text = "/resume", about = "switch to a session by its ID"},
-	{text = "/quit", about = "leave; what runs goes on"},
+	{text = "/help", about = "Show commands and key bindings"},
+	{text = "/history", about = "Pick a past prompt into the composer"},
+	{text = "/settings", about = "Every setting, a page for each part; /settings NAME opens at one"},
+	{text = "/themes", about = "List themes or switch the active theme"},
+	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
+	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
+	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
+	{text = "/update", about = "Move to the newest release; --check only says what there is"},
+	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
+	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
+	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
+	{text = "/questions", about = "Answer what the organism asks"},
+	{text = "/details", about = "Switch between the Standard and Developer viewport"},
+	{text = "/export", about = "Save this session as Markdown: /export [PATH]"},
+	{text = "/exit", about = "Leave; what runs goes on"},
+}
+
+// A command's other name stands beside it, not in the list.
+@(private)
+ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", "/effort"}, {"/exit", "/quit"}}
+
+// The commands in the order they are looked for; the others follow by name.
+@(private)
+place_of :: proc(command: string) -> int {
+	ORDER := [?]string{"/help", "/clear", "/sessions", "/rename", "/export", "/tree", "/undo", "/redo", "/fork", "/history", "/themes", "/models", "/think", "/evict", "/context", "/status", "/usage", "/settings", "/details", "/find", "/editor", "/execs", "/cells", "/generations", "/rollback", "/profile", "/gateway", "/web", "/link", "/channels", "/import", "/update"}
+	for known, i in ORDER {
+		if known == command {
+			return i
+		}
+	}
+	return len(ORDER)
+}
+
+// key_of is the chord that does what a command does.
+@(private)
+key_of :: proc(app: ^App, command: string) -> string {
+	KEYED := [?]struct {
+		command: string,
+		action:  Action,
+	}{{"/help", .Help}, {"/sessions", .Sessions_Dialog}, {"/history", .History_Dialog}, {"/details", .Toggle_Viewport}, {"/find", .Find}, {"/editor", .Open_Editor}, {"/exit", .Quit}}
+	for keyed in KEYED {
+		if keys := app.keys.actions[keyed.action]; keyed.command == command && len(keys) > 0 {
+			return titled(chord_of(keys[0]))
+		}
+	}
+	return ""
 }
 
 // line runs a slash line.
@@ -760,6 +874,10 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "profile", "profiles", "gateway", "import", "update":
 		words := strings.fields(args, context.temp_allocator)
+		if len(words) == 0 && (strings.has_prefix(name, "profile") || name == "gateway") {
+			open_dialog(app, .Gateway if name == "gateway" else .Profiles)
+			return
+		}
 		if strings.has_prefix(name, "profile") && len(words) == 2 && words[0] == "switch" {
 			next, why := profiles.switched(app.home.root, words[1])
 			if why != "" {
@@ -785,15 +903,42 @@ line :: proc(app: ^App, text: string) {
 	case "questions":
 		open_dialog(app, .Question)
 		return
+	case "execs":
+		ask_execs(app, opening = true)
+		return
+	case "editor":
+		write_outside(app)
+		return
+	case "find":
+		open_dialog(app, .Find)
+		dialog_type(app, args)
+		return
 	case "details":
 		switch args {
 		case "":
-			toggle_viewport(app)
+			open_dialog(app, .Viewport)
 		case "standard", "developer":
 			app.developer = args == "standard"
 			toggle_viewport(app)
 		case:
 			notice(app, "/details takes standard or developer", bad = true)
+		}
+		return
+	case "usage":
+		if range, ok := gateway.range_named(args); ok {
+			open_usage(app, range)
+		} else {
+			notice(app, gateway.NO_RANGE, bad = true)
+		}
+		return
+	case "settings":
+		open_settings(app, args)
+		return
+	case "generations":
+		if number, ok := strconv.parse_int(strings.trim_prefix(args, "#"), 10); ok && number > 0 || args == "" {
+			open_selves(app, number)
+		} else {
+			notice(app, "generations: no generation by that number; /generations alone lists them", bad = true)
 		}
 		return
 	case "export":
@@ -805,8 +950,6 @@ line :: proc(app: ^App, text: string) {
 			switch_to(app, args)
 			return
 		}
-		open_dialog(app, .Sessions)
-		return
 	case "themes":
 		if args == "" {
 			open_dialog(app, .Themes)
@@ -819,7 +962,7 @@ line :: proc(app: ^App, text: string) {
 	}
 	if args == "" {
 		switch name {
-		case "sessions":
+		case "sessions", "resume":
 			open_dialog(app, .Sessions)
 			return
 		case "tree":
@@ -831,8 +974,20 @@ line :: proc(app: ^App, text: string) {
 		case "cells":
 			open_dialog(app, .Cells)
 			return
+		case "status":
+			open_dialog(app, .Status)
+			return
 		case "effort", "think":
 			open_dialog(app, .Effort)
+			return
+		case "context":
+			open_dialog(app, .Context)
+			return
+		case "evict":
+			open_dialog(app, .Evict)
+			return
+		case "rename":
+			open_dialog(app, .Rename)
 			return
 		}
 	}
@@ -850,12 +1005,10 @@ on_line :: proc(app: ^App, asked: string, response: wire.Value) {
 	if prompt := wire.str(response, "prompt"); prompt != "" && len(app.editor.text) == 0 {
 		set_text(&app.editor, prompt)
 	}
-	if text != "" && !strings.contains(text, "\n") && width_of(text) < app.screen.width / 2 {
+	if len(wrap(one(tabs(text), {}), max(app.view.draft_width, 1))) <= composer_most(&app.screen) {
 		notice(app, text)
-	} else if text != "" {
-		row := add(&app.transcript, .Said, "", text)
-		row.title = strings.clone(asked)
-		app.follow = true
+	} else {
+		open_answer(app, asked, text)
 	}
 	send(app, .State, "get_state")
 	// A command may have been kept, or forgotten.
@@ -865,7 +1018,7 @@ on_line :: proc(app: ^App, asked: string, response: wire.Value) {
 @(private)
 toggle_viewport :: proc(app: ^App) {
 	app.developer = !app.developer
-	notice(app, fmt.tprintf("%s viewport", "Developer" if app.developer else "Standard"))
+	notice(app, fmt.tprintf("Switched to %s viewport", "Developer" if app.developer else "Standard"))
 }
 
 @(private)
@@ -889,6 +1042,7 @@ submit :: proc(app: ^App, queue := false) {
 	// A blank ahead of the mark makes it a prompt.
 	here := said(&app.editor)[0] == '!' && len(text) > 1
 	empty(&app.editor)
+	keep(&app.toast, "")
 	app.quiet, app.chosen = false, 0
 	forget_files(&app.files)
 	is_line := is_slash_line(text)
@@ -944,7 +1098,8 @@ interrupt :: proc(app: ^App) {
 		return
 	}
 	app.stopping = true
-	raw := `"retract":true` if app.own == app.running else ""
+	// With a prompt waiting it only makes way: what was asked stays asked.
+	raw := `"retract":true` if app.own == app.running && len(app.queue) == 0 else ""
 	client.send(app.link, client.command("cancel_turn", app.session, {"turn_id", app.running}, raw = raw))
 }
 
@@ -1045,6 +1200,14 @@ on_key :: proc(app: ^App, key: Key) {
 			paste_picture(e, picture)
 			changed(app)
 		}
+	case is(k, key, .Open_Editor):
+		write_outside(app)
+	case is(k, key, .Find):
+		open_dialog(app, .Find)
+	case is(k, key, .Previous_Prompt):
+		to_prompt(app, -1)
+	case is(k, key, .Next_Prompt):
+		to_prompt(app, 1)
 	case is(k, key, .Page_Up):
 		scroll(app, -max(app.view.height - 2, 1))
 	case is(k, key, .Page_Down):

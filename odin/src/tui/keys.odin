@@ -30,6 +30,10 @@ Action :: enum {
 	Open_Command_Palette,
 	Paste_Image,
 	Copy_Selection,
+	Open_Editor,
+	Find,
+	Previous_Prompt,
+	Next_Prompt,
 }
 
 @(private)
@@ -37,29 +41,33 @@ Action_About :: struct {
 	name, chords, about: string,
 }
 
-// The names are keybinds.json's, the Lisp shell's own.
+// The names are keybinds.json's, the Lisp shell's own but for the last four.
 @(private)
 ACTIONS := [Action]Action_About{
-	.Quit                     = {"quit", "ctrl+q ctrl+d", "quit; ctrl+d with an empty composer"},
-	.Submit                   = {"submit", "enter", "send; while a turn runs, steer it"},
-	.Submit_Turn_Queue        = {"submit_turn_queue", "tab", "queue the prompt behind the running turn"},
-	.Insert_Newline           = {"insert_newline", "shift+enter alt+enter ctrl+j", "new line"},
-	.Accept_Suggestion        = {"accept_suggestion", "tab", "take the suggestion"},
-	.History_Previous         = {"history_previous", "up", "the prompt before; or take the last queued one back"},
-	.History_Next             = {"history_next", "down", "the prompt after"},
-	.History_Dialog           = {"history_dialog", "ctrl+r", "pick a past prompt"},
-	.Sessions_Dialog          = {"sessions_dialog", "ctrl+s", "pick a session"},
-	.Rename                   = {"rename", "f2", "in the sessions, name the chosen one"},
-	.Toggle_Viewport          = {"toggle_viewport", "ctrl+o", "switch between Standard and Developer"},
-	.Toggle_Dialog_Fullscreen = {"toggle_dialog_fullscreen", "ctrl+f", "give a dialog the full height"},
-	.Page_Up                  = {"page_up", "pgup", "scroll up"},
-	.Page_Down                = {"page_down", "pgdn", "scroll down"},
-	.Scroll_Home              = {"scroll_home", "home", "with an empty composer, go to the top"},
-	.Scroll_End               = {"scroll_end", "end", "with an empty composer, go to the end"},
-	.Help                     = {"help", "?", "with an empty composer, show this"},
-	.Open_Command_Palette     = {"open_command_palette", "ctrl+p", "with an empty composer, list the commands"},
-	.Paste_Image              = {"paste_image", "ctrl+v ctrl+alt+v", "paste an image from the clipboard"},
-	.Copy_Selection           = {"copy_selection", "ctrl+shift+c", "copy the selection"},
+	.Quit                     = {"quit", "ctrl+q ctrl+d", "Quit"},
+	.Submit                   = {"submit", "enter", "Submit message; while a turn runs, steer it"},
+	.Submit_Turn_Queue        = {"submit_turn_queue", "tab", "Queue the message behind the running turn"},
+	.Insert_Newline           = {"insert_newline", "shift+enter alt+enter ctrl+j", "Insert newline"},
+	.Accept_Suggestion        = {"accept_suggestion", "tab", "Accept suggestion"},
+	.History_Previous         = {"history_previous", "up", "Previous prompt / suggestion; edit the last queued prompt"},
+	.History_Next             = {"history_next", "down", "Next prompt / suggestion"},
+	.History_Dialog           = {"history_dialog", "ctrl+r", "Browse every past prompt"},
+	.Sessions_Dialog          = {"sessions_dialog", "ctrl+s", "Open or close the sessions picker"},
+	.Rename                   = {"rename", "f2", "Rename the highlighted session in the sessions picker"},
+	.Toggle_Viewport          = {"toggle_viewport", "ctrl+o", "Switch Developer / Standard viewport"},
+	.Toggle_Dialog_Fullscreen = {"toggle_dialog_fullscreen", "ctrl+f", "Expand dialog to full height"},
+	.Page_Up                  = {"page_up", "pgup", "Scroll transcript up"},
+	.Page_Down                = {"page_down", "pgdn", "Scroll transcript down"},
+	.Scroll_Home              = {"scroll_home", "home", "Jump to transcript top"},
+	.Scroll_End               = {"scroll_end", "end", "Jump to transcript bottom"},
+	.Help                     = {"help", "?", "Open keyboard help"},
+	.Open_Command_Palette     = {"open_command_palette", "ctrl+p", "Open command palette"},
+	.Paste_Image              = {"paste_image", "ctrl+v ctrl+alt+v", "Paste image from clipboard"},
+	.Copy_Selection           = {"copy_selection", "ctrl+shift+c", "Copy selection"},
+	.Open_Editor              = {"open_editor", "ctrl+g", "Write the message in $VISUAL or $EDITOR"},
+	.Find                     = {"find", "alt+/", "Find text in the conversation"},
+	.Previous_Prompt          = {"previous_prompt", "alt+pgup", "Jump to the prompt before"},
+	.Next_Prompt              = {"next_prompt", "alt+pgdn", "Jump to the prompt after"},
 }
 
 // Keys is what each chord does.

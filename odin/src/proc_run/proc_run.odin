@@ -29,8 +29,10 @@ Options :: struct {
 	input:     string,
 	// 0 is OUTPUT_LIMIT.
 	limit:     int,
-	// Set to be given the output as it comes, in place of the result and with no limit.
+	// Set to be given the output as it comes, in place of the result and with no
+	// limit; or beside it, with `both`.
 	on_output: proc(data: rawptr, piece: []byte),
+	both:      bool,
 	data:      rawptr,
 }
 

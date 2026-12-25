@@ -4,13 +4,141 @@ import "core:fmt"
 import "core:strings"
 import "core:unicode"
 
-// markdown lays an answer out. It takes what models write: headings, lists,
-// quotes, fenced code, tables and the inline marks. What it does not know
-// shows as it was written. The lines are context.allocator's.
-markdown :: proc(text: string, width: int, p: ^Palette) -> []Line {
+// markdown lays an answer out on lines of a width, the gutter before its words
+// among it. It takes what models write: headings, lists, quotes, fenced code,
+// tables and the inline marks. What it does not know shows as it was written,
+// and a line break is one. `short` is what the first line leaves free at its
+// end. The lines are context.allocator's.
+markdown :: proc(text: string, width: int, p: ^Palette, short := 0) -> []Line {
 	lines := make([dynamic]Line)
-	source := strings.split(tabs(text, 4), "\n", context.temp_allocator)
-	blocks(&lines, source, width, p, nil)
+	source := strings.split(tabs(strings.trim_right_space(text), 4), "\n", context.temp_allocator)
+	blank :: proc(lines: ^[dynamic]Line) {
+		if n := len(lines); n > 0 && len(lines[n - 1].spans) > 0 {
+			append(lines, Line{})
+		}
+	}
+	// What is as wide as the screen has no room beside it.
+	whole :: proc(lines: ^[dynamic]Line, short: int) {
+		if len(lines) == 0 && short > 0 {
+			append(lines, Line{})
+		}
+	}
+	body := p[.Foreground]
+	room := width - 1
+	for i := 0; i < len(source); {
+		line := source[i]
+		bare := strings.trim_space(line)
+		indent := len(line) - len(strings.trim_left_space(line))
+		free := short if len(lines) == 0 else 0
+		switch {
+		case bare == "":
+			append(&lines, Line{})
+			i += 1
+
+		case fence_of(bare) != "":
+			fence := fence_of(bare)
+			language, _, _ := strings.partition(strings.trim_space(bare[len(fence):]), " ")
+			first := i + 1
+			i = first
+			for i < len(source) && !(strings.has_prefix(strings.trim_space(source[i]), fence) && strings.trim_left(strings.trim_space(source[i]), fence[:1]) == "") {
+				i += 1
+			}
+			blank(&lines)
+			whole(&lines, short)
+			code_block(&lines, source[first:i], indent, strings.to_lower(language, context.temp_allocator), width, i < len(source), p)
+			i += 1
+			if i < len(source) && strings.trim_space(source[i]) != "" {
+				blank(&lines)
+			}
+
+		case heading_of(bare) > 0:
+			level := heading_of(bare)
+			said := strings.trim_space(bare[level:])
+			if closed := strings.trim_right(said, "#"); closed == "" || strings.has_suffix(closed, " ") {
+				said = strings.trim_space(closed)
+			}
+			if level < 3 {
+				style := p[.Heading]
+				style.underline = level == 1
+				for made in wrap(inline(said, style, p), room, edge(p), one(" ▌ ", p[.Subheading]), free) {
+					append(&lines, banded(made, max(int), p[.Title_Band if level == 1 else .Heading_Band].bg, width, p))
+				}
+			} else {
+				style := p[.Subheading]
+				style.bold = level == 3
+				append(&lines, ..wrap(inline(said, style, p), room, one("   ", {}), one("   ", {}), free))
+			}
+			i += 1
+
+		case is_rule(bare):
+			whole(&lines, short)
+			append(&lines, Line{spans = with(one("   ", {}), {strings.repeat("─", max(width - INDENT - 1, 1)), p[.Rule]}), gutter = INDENT})
+			i += 1
+
+		case bare[0] == '>':
+			bars := 0
+			for bare != "" && bare[0] == '>' {
+				bars += 1
+				bare = strings.trim_prefix(bare[1:], " ")
+			}
+			head := with(one("   ", {}), {strings.repeat("▌ ", bars), p[.Bar]})
+			for made in wrap(inline(bare, p[.Muted], p), room, head, head, free) {
+				quoted := made
+				quoted.gutter = INDENT + 2 * bars
+				append(&lines, quoted)
+			}
+			i += 1
+
+		case strings.contains(bare, "|") && i + 1 < len(source) && is_table_rule(source[i + 1]):
+			first := i
+			for i < len(source) && strings.contains(source[i], "|") {
+				i += 1
+			}
+			whole(&lines, short)
+			table(&lines, source[first:i], width, p)
+
+		case:
+			mark, skip := item_of(bare, indent)
+			first, rest := one("   ", {}), one("   ", {})
+			style := body
+			lead := 0
+			if mark != "" {
+				numbered := mark[0] >= '0' && mark[0] <= '9'
+				lane := INDENT + indent
+				if numbered {
+					// Its last digit and dot stand where a bullet would, whatever
+					// the numbers of the list are wide.
+					lane += widest_number(source, i, indent) - len(mark) - 1
+				}
+				tone := p[.List_Mark]
+				if mark == DONE {
+					tone, style = p[.Rule], p[.Muted]
+				}
+				first = with(one(strings.repeat(" ", lane), {}), {mark, tone})
+				first = with(first, {" ", {}})
+				rest = one(strings.repeat(" ", spans_width(first)), {})
+			} else if strong := opening(bare); strong > 0 {
+				first, rest = edge(p), edge(p)
+				lead = strong
+			}
+			spans := inline(strings.trim_suffix(bare[skip:], "\\") if i + 1 < len(source) else bare[skip:], style, p)
+			until := 0
+			if lead > 0 {
+				// The words it opens on are its heading.
+				for &span in spans {
+					if span.style.bg != p[.Chip].bg {
+						break
+					}
+					span.style.fg, span.style.bg = p[.Heading].fg, {}
+					until += width_of(span.text)
+				}
+			}
+			for made, n in wrap(spans, room, first, rest, free) {
+				append(&lines, banded(made, INDENT + until, p[.Heading_Band].bg, width, p) if lead > 0 && n == 0 else made)
+			}
+			i += 1
+		}
+	}
 	for len(lines) > 0 && len(lines[len(lines) - 1].spans) == 0 {
 		pop(&lines)
 	}
@@ -18,103 +146,75 @@ markdown :: proc(text: string, width: int, p: ^Palette) -> []Line {
 }
 
 @(private)
-blocks :: proc(lines: ^[dynamic]Line, source: []string, width: int, p: ^Palette, head: []Span) {
-	body := p[.Foreground]
-	blank :: proc(lines: ^[dynamic]Line, head: []Span) {
-		if n := len(lines); n > 0 && len(lines[n - 1].spans) > len(head) {
-			append(lines, Line{spans = head})
+edge :: proc(p: ^Palette) -> []Span {
+	return one(" ▌ ", p[.Subheading])
+}
+
+// banded puts a line on a band that begins at the gutter, is whole under its
+// words up to column `solid`, and goes out into the canvas after that.
+@(private)
+banded :: proc(line: Line, solid: int, band: Color, width: int, p: ^Palette) -> Line {
+	FADE :: 36
+	spans := make([dynamic]Span)
+	at := 0
+	canvas := p[.Canvas].bg
+	last := min(solid, spans_width(line.spans))
+	ground :: proc(at, last: int, band, canvas: Color) -> Color {
+		return band if at < last else blend(band, canvas, 100 - (at - last + 1) * 100 / (FADE + 1)) if at < last + FADE else {}
+	}
+	for span in line.spans {
+		if at + width_of(span.text) <= last && at > 0 {
+			style := span.style
+			style.bg = band
+			append(&spans, Span{span.text, style})
+			at += width_of(span.text)
+			continue
+		}
+		it := glyphs(span.text)
+		for glyph, wide in next_glyph(&it) {
+			style := span.style
+			if at > 0 && !style.bg.set {
+				style.bg = ground(at, last, band, canvas)
+			}
+			append(&spans, Span{glyph, style})
+			at += wide
 		}
 	}
-	i := 0
-	for i < len(source) {
-		line := source[i]
-		bare := strings.trim_space(line)
-		indent := len(line) - len(strings.trim_left_space(line))
-		switch {
-		case bare == "":
-			blank(lines, head)
-			i += 1
-
-		case fence_of(bare) != "":
-			fence := fence_of(bare)
-			language := strings.trim_space(strings.trim_left(bare, fence[:1]))
-			first := i + 1
-			i = first
-			for i < len(source) && !(strings.has_prefix(strings.trim_space(source[i]), fence) && strings.trim_space(strings.trim_left(strings.trim_space(source[i]), fence[:1])) == "") {
-				i += 1
-			}
-			blank(lines, head)
-			code_block(lines, source[first:i], indent, language, width, p, head)
-			i += 1
-			if i < len(source) {
-				blank(lines, head)
-			}
-
-		case heading_of(bare) > 0:
-			level := heading_of(bare)
-			blank(lines, head)
-			style := p[.Title] if level < 3 else p[.Strong]
-			style.underline = level == 1
-			append(lines, ..wrap(inline(strings.trim_space(strings.trim_right(bare[level:], "#")), style, p), width, head, head))
-			i += 1
-			if i < len(source) {
-				blank(lines, head)
-			}
-
-		case is_rule(bare):
-			blank(lines, head)
-			append(lines, Line{spans = with(head, {strings.repeat("─", max(width - spans_width(head), 1)), p[.Muted]})})
-			i += 1
-
-		case bare[0] == '>':
-			inner := make([dynamic]string, context.temp_allocator)
-			for i < len(source) && strings.has_prefix(strings.trim_space(source[i]), ">") {
-				said := strings.trim_space(source[i])[1:]
-				append(&inner, strings.trim_prefix(said, " "))
-				i += 1
-			}
-			blocks(lines, inner[:], width, p, with(head, {"│ ", p[.Muted]}))
-
-		case strings.contains(bare, "|") && i + 1 < len(source) && is_table_rule(source[i + 1]):
-			first := i
-			for i < len(source) && strings.contains(source[i], "|") {
-				i += 1
-			}
-			blank(lines, head)
-			table(lines, source[first:i], width, p, head)
-			if i < len(source) {
-				blank(lines, head)
-			}
-
-		case:
-			mark, skip := item_of(bare)
-			said := make([dynamic]string, context.temp_allocator)
-			append(&said, bare[skip:])
-			broken := strings.has_suffix(line, "  ") || strings.has_suffix(line, "\\")
-			i += 1
-			// Lines that only go on are one paragraph.
-			for i < len(source) && !begins_block(source, i) {
-				next := source[i]
-				last := &said[len(said) - 1]
-				if broken {
-					last^ = strings.trim_suffix(last^, "\\")
-					append(&said, strings.trim_space(next))
-				} else {
-					last^ = fmt.tprintf("%s %s", strings.trim_right_space(last^), strings.trim_space(next))
-				}
-				broken = strings.has_suffix(next, "  ") || strings.has_suffix(next, "\\")
-				i += 1
-			}
-			first, rest := head, head
-			if mark != "" {
-				depth := strings.repeat("  ", min(indent / 2, 8))
-				lead := fmt.aprintf("%s%s ", depth, mark)
-				first = with(head, {lead, p[.Muted]})
-				rest = with(head, {strings.repeat(" ", width_of(lead)), {}})
-			}
-			append(lines, ..wrap(inline(strings.join(said[:], "\n", context.temp_allocator), body, p), width, first, rest))
-		}
+	for ; at < min(last + FADE, width); at += 1 {
+		append(&spans, Span{" ", {bg = ground(at, last, band, canvas)}})
 	}
+	made := line
+	made.spans = spans[:]
+	return made
+}
+
+// opening is how long the strong run is that a paragraph begins with.
+@(private)
+opening :: proc(bare: string) -> int {
+	if !strings.has_prefix(bare, "**") || strings.has_prefix(bare, "***") {
+		return 0
+	}
+	return max(closing(bare, 0, 2), 0)
+}
+
+@(private)
+widest_number :: proc(source: []string, i, indent: int) -> (widest: int) {
+	number :: proc(line: string, indent: int) -> (width: int, item: bool) {
+		mark, _ := item_of(strings.trim_space(line), 0)
+		if mark == "" || mark[0] < '0' || mark[0] > '9' {
+			return
+		}
+		return len(mark) if len(line) - len(strings.trim_left_space(line)) == indent else 0, true
+	}
+	for at := i; at >= 0; at -= 1 {
+		width := number(source[at], indent) or_break
+		widest = max(widest, width)
+	}
+	for at := i; at < len(source); at += 1 {
+		width := number(source[at], indent) or_break
+		widest = max(widest, width)
+	}
+	return
 }
 
 @(private)
@@ -169,13 +269,16 @@ is_table_rule :: proc(line: string) -> bool {
 	return strings.contains(bare, "-") && strings.contains(bare, "|") && strings.trim_left(bare, "|:- ") == ""
 }
 
+@(private)
+DONE :: "▣"
+
 // item_of is a list item's mark as it is shown, and how much of the line it takes.
 @(private)
-item_of :: proc(bare: string) -> (mark: string, skip: int) {
+item_of :: proc(bare: string, indent: int) -> (mark: string, skip: int) {
 	if len(bare) >= 2 && (bare[0] == '-' || bare[0] == '*' || bare[0] == '+') && bare[1] == ' ' {
-		mark, skip = "•", 2
+		mark, skip = "•" if indent < 2 else "◦", 2
 		if len(bare) >= 6 && bare[2] == '[' && bare[4:6] == "] " {
-			mark, skip = "☐" if bare[3] == ' ' else "☑", 6
+			mark, skip = "□" if bare[3] == ' ' else DONE, 6
 		}
 		return
 	}
@@ -189,20 +292,18 @@ item_of :: proc(bare: string) -> (mark: string, skip: int) {
 	return
 }
 
+// code_block stands on a ground of its own, with an edge: the language, the
+// code, and when it is over a blank.
 @(private)
-begins_block :: proc(source: []string, i: int) -> bool {
-	bare := strings.trim_space(source[i])
-	if bare == "" || bare[0] == '>' || fence_of(bare) != "" || heading_of(bare) > 0 || is_rule(bare) {
-		return true
+code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, language: string, width: int, over: bool, p: ^Palette) {
+	head := with(one("   ", {}), {"▌ ", p[.Bar]})
+	rest := with(with(one("   ", {}), {"▌", p[.Bar]}), {"↦", p[.Muted]})
+	row :: proc(lines: ^[dynamic]Line, line: Line, p: ^Palette) {
+		made := line
+		made.bg, made.from, made.gutter = p[.Slab].bg, INDENT, INDENT + 2
+		append(lines, made)
 	}
-	mark, _ := item_of(bare)
-	return mark != "" || strings.contains(bare, "|") && i + 1 < len(source) && is_table_rule(source[i + 1])
-}
-
-@(private)
-code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, language: string, width: int, p: ^Palette, head: []Span) {
-	ground := p[.System_Block].bg
-	inset := with(head, {" ", {}})
+	row(lines, {spans = with(head, {strings.clone(language), p[.Muted]})}, p)
 	comment := false
 	for text in source {
 		// What the fence itself is moved in by is not the code's.
@@ -210,11 +311,12 @@ code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, languag
 		for skip < indent && skip < len(text) && text[skip] == ' ' {
 			skip += 1
 		}
-		for line in wrap(colored(text[skip:], language, p, &comment), width - 1, inset, inset) {
-			painted := line
-			painted.bg = ground
-			append(lines, painted)
+		for line in wrap(colored(text[skip:], language, p, &comment), width - 1, head, rest) {
+			row(lines, line, p)
 		}
+	}
+	if over {
+		row(lines, {spans = head}, p)
 	}
 }
 
@@ -252,10 +354,8 @@ marks :: proc(spans: ^[dynamic]Span, text: string, base: Style, p: ^Palette) {
 			}
 			if end := strings.index(text[i + size:], text[i:][:size]); end >= 0 {
 				flush_to(spans, text[from:i], base)
-				style := base
-				style.fg = p[.Code].fg
 				code := text[i + size:][:end]
-				flush_to(spans, strings.trim_space(code) if size > 1 else code, style)
+				code_spans(spans, strings.trim_space(code) if size > 1 else code, base, p)
 				i += end + 2 * size
 				from = i
 				continue
@@ -282,7 +382,7 @@ marks :: proc(spans: ^[dynamic]Span, text: string, base: Style, p: ^Palette) {
 				style.struck = true
 			} else {
 				if size >= 2 {
-					style.bold, style.fg = true, p[.Strong].fg
+					style.bold, style.fg, style.bg = true, p[.Inline_Strong].fg, p[.Chip].bg
 				}
 				style.italic |= size != 2
 			}
@@ -296,10 +396,8 @@ marks :: proc(spans: ^[dynamic]Span, text: string, base: Style, p: ^Palette) {
 				flush_to(spans, text[from:i], base)
 				style := base
 				style.fg, style.underline = p[.Link].fg, true
+				style.link = link_to(address)
 				marks(spans, name, style, p)
-				if address != name && !strings.has_prefix(address, "#") {
-					flush_to(spans, fmt.tprintf(" (%s)", address), {fg = p[.Muted].fg, bg = base.bg})
-				}
 				i = at + size
 				from = i
 				continue
@@ -327,6 +425,7 @@ marks :: proc(spans: ^[dynamic]Span, text: string, base: Style, p: ^Palette) {
 				flush_to(spans, text[from:i], base)
 				style := base
 				style.fg, style.underline = p[.Link].fg, true
+				style.link = link_to(text[at:end])
 				flush_to(spans, text[at:end], style)
 				i = whole
 				from = i
@@ -336,6 +435,40 @@ marks :: proc(spans: ^[dynamic]Span, text: string, base: Style, p: ^Palette) {
 		i += 1
 	}
 	flush_to(spans, text[from:], base)
+}
+
+// code_spans has what a reader looks for in a code run stand out: of a path its
+// last part, of a name all but its package and its signs. An id is quiet.
+@(private)
+code_spans :: proc(spans: ^[dynamic]Span, code: string, base: Style, p: ^Palette) {
+	bright, quiet := base, base
+	bright.fg, quiet.fg = p[.Inline_Code].fg, p[.Code_Quiet].fg
+	hex := len(code) >= 7
+	for i in 0 ..< len(code) {
+		hex &= code[i] >= '0' && code[i] <= '9' || code[i] >= 'a' && code[i] <= 'f'
+	}
+	if hex {
+		append(spans, Span{code, quiet})
+		return
+	}
+	if cut := strings.last_index_byte(strings.trim_suffix(code, "/"), '/'); cut > 0 && !strings.contains(code, " ") {
+		bright.fg = p[.Code_Path].fg
+		append(spans, Span{code[:cut + 1], quiet}, Span{code[cut + 1:], bright})
+		return
+	}
+	from := 0
+	if at := strings.last_index(code, "::"); at > 0 {
+		from = at + 2
+		append(spans, Span{code[:from], quiet})
+	}
+	for i in from ..< len(code) {
+		style := quiet if strings.index_byte("*+{},", code[i]) >= 0 else bright
+		if n := len(spans); i > from && spans[n - 1].style == style {
+			spans[n - 1].text = code[i - len(spans[n - 1].text):i + 1]
+		} else {
+			append(spans, Span{code[i:i + 1], style})
+		}
+	}
 }
 
 // closing is where the emphasis that opens at i ends, or -1. A mark beside a
@@ -413,77 +546,77 @@ link_of :: proc(text: string) -> (name, address: string, size: int) {
 	return
 }
 
-// table lays rows out in columns, each as wide as its widest cell while they all
-// fit; else the wide ones give way, and their cells wrap.
+// table lays rows out in columns, each as wide as its widest cell. One that is
+// too wide for that is told as records instead, a name and a value on a line.
 @(private)
-table :: proc(lines: ^[dynamic]Line, source: []string, width: int, p: ^Palette, head: []Span) {
+table :: proc(lines: ^[dynamic]Line, source: []string, width: int, p: ^Palette) {
+	GAP :: " │ "
 	rows := make([dynamic][][]Span, context.temp_allocator)
-	count := 0
+	columns := len(cells_of(source[0]))
+	widths := make([]int, columns, context.temp_allocator)
 	for line, i in source {
 		if i == 1 {
 			continue
 		}
-		cells := make([dynamic][]Span, context.temp_allocator)
-		style := p[.Title] if i == 0 else p[.Foreground]
-		for cell in cells_of(line) {
-			append(&cells, inline(cell, style, p))
-		}
-		count = max(count, len(cells))
-		append(&rows, cells[:])
-	}
-	widths := make([]int, count, context.temp_allocator)
-	for row in rows {
-		for cell, i in row {
-			widths[i] = max(widths[i], spans_width(cell), 1)
-		}
-	}
-	GAP :: 3
-	room := width - spans_width(head) - GAP * (count - 1)
-	for {
-		total, widest := 0, 0
-		for w, i in widths {
-			total += w
-			if w > widths[widest] {
-				widest = i
+		cells := make([][]Span, columns, context.temp_allocator)
+		for cell, n in cells_of(line) {
+			if n < columns {
+				cells[n] = inline(cell, p[.Heading] if i == 0 else p[.Foreground], p)
+				widths[n] = max(widths[n], spans_width(cells[n]))
 			}
 		}
-		if total <= room || widths[widest] <= 4 {
-			break
-		}
-		widths[widest] -= 1
+		append(&rows, cells)
 	}
+	total := 1 + 3 * columns
+	names := 0
+	for w, i in widths {
+		total += w
+		names = max(names, spans_width(rows[0][i]))
+	}
+	if total > width - INDENT - 1 {
+		names = min(names, max(width - INDENT - 14, 4))
+		for row, r in rows[1:] {
+			if r > 0 {
+				append(lines, Line{spans = with(one("   ", {}), {strings.repeat("─", max(width - INDENT - 1, 1)), p[.Rule]}), gutter = INDENT})
+			}
+			for cell, i in row {
+				name := plain_text({spans = rows[0][i]})
+				label := p[.Foreground]
+				label.bold = true
+				shown := fitted(name, names)
+				first := with(one("    ", {}), {strings.clone(shown), label})
+				first = with(first, {strings.repeat(" ", names - width_of(shown) + 2), {}})
+				append(lines, ..wrap(cell, width - 1, first, one(strings.repeat(" ", names + 6), {})))
+			}
+		}
+		return
+	}
+	sides := cells_of(source[1])
 	for row, r in rows {
-		laid := make([][]Line, count, context.temp_allocator)
-		tall := 1
-		for cell, i in row {
-			laid[i] = wrap(cell, widths[i])
-			tall = max(tall, len(laid[i]))
-		}
-		for t in 0 ..< tall {
-			spans := make([dynamic]Span)
-			append(&spans, ..head)
-			for w, i in widths {
-				used := 0
-				if t < len(laid[i]) {
-					append(&spans, ..laid[i][t].spans)
-					used = spans_width(laid[i][t].spans)
-				}
-				if i + 1 < count {
-					append(&spans, Span{strings.repeat(" ", max(w - used, 0)), {}}, Span{" │ ", p[.Muted]})
-				}
+		spans := make([dynamic]Span)
+		append(&spans, Span{"   ", {}})
+		for w, i in widths {
+			pad := w - spans_width(row[i])
+			side := sides[i] if i < len(sides) else ""
+			before := 0
+			if strings.has_suffix(side, ":") {
+				before = pad / 2 if strings.has_prefix(side, ":") else pad
 			}
-			append(lines, Line{spans = spans[:]})
+			if i > 0 {
+				append(&spans, Span{GAP, p[.Rule]})
+			}
+			append(&spans, Span{strings.repeat(" ", before), {}})
+			for span in row[i] {
+				append(&spans, Span{strings.clone(span.text), span.style})
+			}
+			append(&spans, Span{strings.repeat(" ", pad - before), {}})
 		}
 		if r == 0 {
-			rule := strings.builder_make()
-			for w, i in widths {
-				strings.write_string(&rule, "─┼─" if i > 0 else "")
-				for _ in 0 ..< w {
-					strings.write_string(&rule, "─")
-				}
+			for &span in spans[1:] {
+				span.style.bg = p[.Heading_Band].bg
 			}
-			append(lines, Line{spans = with(head, {strings.to_string(rule), p[.Muted]})})
 		}
+		append(lines, Line{spans = spans[:]})
 	}
 }
 
@@ -510,7 +643,7 @@ cells_of :: proc(line: string) -> []string {
 }
 
 @(private)
-KEYWORDS :: " and as async await bool break case catch class const continue context defer delete do elif else end enum except export extends extern false finally fn for foreign from func function go goto if impl import in int interface is lambda let match mut new nil none None not null or package pass private proc protected pub public raise return self static string struct super switch then this throw trait true True False try type typeof union use using var void when where while with yield "
+KEYWORDS :: " and as async await bool break case catch class const continue context def defer delete do elif else end enum except export extends extern false finally fn for foreign from func function go goto if impl import in int interface is lambda let match mut new nil none None not null or package pass private proc protected pub public raise return self static string struct super switch then this throw trait true True False try type typeof union use using var void when where while with yield "
 
 // colored tells code's words apart, in the way most languages share: strings,
 // numbers, comments and the usual keywords. `comment` carries an open block
@@ -526,12 +659,12 @@ colored :: proc(line, language: string, p: ^Palette, comment: ^bool) -> []Span {
 	if language == "diff" || language == "patch" {
 		style := base
 		switch {
+		case strings.has_prefix(line, "@@"), strings.has_prefix(line, "+++"), strings.has_prefix(line, "---"):
+			style = p[.Muted]
 		case strings.has_prefix(line, "+"):
-			style = p[.Success]
+			style = p[.Added]
 		case strings.has_prefix(line, "-"):
-			style = p[.Danger]
-		case strings.has_prefix(line, "@@"):
-			style = p[.Thought]
+			style = p[.Removed]
 		}
 		spans := make([]Span, 1, context.temp_allocator)
 		spans[0] = {line, style}
@@ -577,9 +710,16 @@ colored :: proc(line, language: string, p: ^Palette, comment: ^bool) -> []Span {
 			for size < len(rest) && (rest[size] == '_' || rest[size] >= 0x80 || unicode.is_alpha(rune(rest[size])) || unicode.is_digit(rune(rest[size]))) {
 				size += 1
 			}
-			if strings.contains(KEYWORDS, fmt.tprintf(" %s ", rest[:size])) {
+			switch {
+			case strings.contains(KEYWORDS, fmt.tprintf(" %s ", rest[:size])):
 				style = p[.Keyword]
+			case c >= 'A' && c <= 'Z':
+				style = p[.Type]
+			case strings.has_prefix(strings.trim_left_space(rest[size:]), "("):
+				style = p[.Function]
 			}
+		case strings.index_byte("()[]{},;:.", c) >= 0:
+			style = p[.Punctuation]
 		}
 		if n := len(spans); n > 0 && spans[n - 1].style == style {
 			// Side by side in the line, so one slice covers both.

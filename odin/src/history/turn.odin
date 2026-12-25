@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:time"
 
 @(private)
 count :: proc(text: string) -> int {
@@ -174,6 +175,10 @@ answer_payload :: proc(m: engine.Message) -> string {
 	wire.str_member(&b, "model", m.model)
 	wire.str_member(&b, "prefix", m.prefix)
 	usage_member(&b, m.usage)
+	if m.first > 0 {
+		wire.member(&b, "first-ms")
+		fmt.sbprint(&b, int(time.duration_milliseconds(m.first)))
+	}
 	wire.member(&b, "thinking")
 	strings.write_byte(&b, '[')
 	for t in m.thinking {

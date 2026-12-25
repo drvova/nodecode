@@ -1,5 +1,6 @@
 package organism
 
+import "../../sdk/files"
 import "../proc_run"
 import "../sys"
 import "core:crypto/hash"
@@ -382,7 +383,7 @@ write_atomically :: proc(path, text: string) -> (problem: string) {
 	if err := os.write_entire_file(beside, text, mode); err != nil {
 		return fmt.aprintf("%s cannot be written: %v", path, err)
 	}
-	if err := os.rename(beside, path); err != nil {
+	if err := files.replace(beside, path); err != nil {
 		os.remove(beside)
 		return fmt.aprintf("%s cannot be written: %v", path, err)
 	}

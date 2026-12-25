@@ -177,6 +177,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		events.begun = &late.begun
 		late.watcher = thread.create_and_start_with_poly_data(&late, cut_when_late)
 	}
+	asked := time.tick_now()
 	response := http.send({
 		method = "POST", url = url, headers = headers[:], body = body, proxy = p.proxy,
 		idle = p.idle, cancel = cancel, on_body = events_feed, data = &events,
@@ -222,6 +223,9 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	}
 	result.message = message_of(&answer)
 	result.message.prefix = prefix
+	if events.first != {} {
+		result.message.first = time.tick_diff(asked, events.first)
+	}
 	result.usage, result.finish = answer.usage, answer.finish
 	result.outcome, result.trouble = .Stream_Failed, .Broken_Answer
 	whole := answer.complete || (response.failure == .None && answer.finish != .None)

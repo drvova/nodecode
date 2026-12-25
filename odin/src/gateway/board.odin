@@ -72,7 +72,7 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 	case .Session:
 		return strings.clone(live.past.id) if live != nil else "", ""
 	case .Ask:
-		return ask(g, live.past.id if live != nil else "", arguments, cancel), ""
+		return ask(g, live, arguments, cancel), ""
 	case .Fork:
 		if live == nil {
 			return "", "there is no session here to fork"
@@ -306,14 +306,14 @@ someone_answers :: proc(g: ^Gateway) -> bool {
 
 // ask puts a question up and waits. Empty is that nobody answered.
 @(private)
-ask :: proc(g: ^Gateway, session: string, arguments: []string, cancel: ^bool) -> string {
+ask :: proc(g: ^Gateway, live: ^Live, arguments: []string, cancel: ^bool) -> string {
 	context.allocator = runtime.heap_allocator()
 	if !someone_answers(g) {
 		return ""
 	}
 	seconds, _ := strconv.parse_int(arguments[2], 10)
 	q := Question {
-		session = session,
+		session = live.past.id if live != nil else "",
 		title   = arguments[0],
 		detail  = arguments[1],
 		choices = arguments[3:],
@@ -322,6 +322,7 @@ ask :: proc(g: ^Gateway, session: string, arguments: []string, cancel: ^bool) ->
 	if len(q.choices) == 0 {
 		q.choices = {"Allow", "Deny"}
 	}
+	pop_question(g, live, q.title)
 	b := &g.board
 	sync.guard(&b.lock)
 	b.asked += 1

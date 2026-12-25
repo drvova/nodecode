@@ -494,6 +494,17 @@ channel_form :: proc(g: ^Gateway, name: string) -> Answer {
 	return accepted("form", strings.to_string(b))
 }
 
+// keep_secret puts a cell's secret into a file for its owner's eyes alone, and
+// only that file's path into the config.
+@(private)
+keep_secret :: proc(h: home.Home, folder, cell, key, secret: string) -> (problem: string) {
+	file := fmt.tprintf("%s/%s.%s", folder, cell, key)
+	if problem = home.write_private(file, fmt.tprintf("%s\n", secret)); problem != "" {
+		return
+	}
+	return home.save(h, home.CONFIG, {{"cells", cell, fmt.tprintf("%s_file", key)}, home.quoted(file)}, {path = {"cells", cell, fmt.tprintf("%s_env", key)}})
+}
+
 // channel_setup keeps what a person gave, turns the channel on, and says how
 // that went. The secrets go into files of their owner's alone, and only their
 // paths into the config. They are this home's: a bot answers for one.
@@ -512,11 +523,7 @@ channel_setup :: proc(g: ^Gateway, name: string, secrets: wire.Value) -> Answer 
 		if secret == "" || strings.contains_any(secret, " \t\r\n") {
 			return rejected("not_done", fmt.tprintf("%s is needed, as one word", s.key))
 		}
-		file := fmt.tprintf("%s/%s.%s", channel.folder_of(g.root, context.temp_allocator), name, s.key)
-		if problem = home.write_private(file, fmt.tprintf("%s\n", secret)); problem == "" {
-			problem = home.save(h, home.CONFIG, {{"cells", name, fmt.tprintf("%s_file", s.key)}, home.quoted(file)}, {path = {"cells", name, fmt.tprintf("%s_env", s.key)}})
-		}
-		if problem != "" {
+		if problem = keep_secret(h, channel.folder_of(g.root, context.temp_allocator), name, s.key, secret); problem != "" {
 			return rejected("not_done", problem)
 		}
 	}

@@ -124,15 +124,15 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	is :: proc(t: ^testing.T, p: ^Palette, text, wanted: string, width := 40, loc := #caller_location) {
 		testing.expect_value(t, shown(markdown(text, width, p)), wanted, loc)
 	}
-	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", "Top\n\nwords bold and co*de* on\n")
-	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) ~~x~~", "snake_case_name * 2 * 3 a (b_c) x\n")
-	is(t, &p, "- one\n  - two\n- [x] done\n3. three", "• one\n  • two\n☑ done\n3. three\n")
-	is(t, &p, "- one two three four", "• one two\n  three\n  four\n", 10)
-	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", "a\n\n if (x) {\n\n     y\n }\n\nb\n")
+	is(t, &p, "# Top\nwords **bold** and `co*de*`\non", " ▌ Top\n   words bold and co*de*\n   on\n")
+	is(t, &p, "snake_case_name * 2 * 3 [a](b_c) ~~x~~", "   snake_case_name * 2 * 3 a x\n")
+	is(t, &p, "- one\n  - two\n- [x] done\n3. three", "   • one\n     ◦ two\n   ▣ done\n  3. three\n")
+	is(t, &p, "- one two three four", "   • one two\n     three\n     four\n", 14)
+	is(t, &p, "a\n```c\nif (x) {\n\n\ty\n}\n```\nb", "   a\n\n   ▌ c\n   ▌ if (x) {\n   ▌\n   ▌     y\n   ▌ }\n   ▌\n\n   b\n")
 	// It is still being written.
-	is(t, &p, "```\nopen", " open\n")
-	is(t, &p, "> quoted\n> on", "│ quoted on\n")
-	is(t, &p, "| a | b |\n|---|---|\n| long | `x|y` |", "a    │ b\n─────┼────\nlong │ x|y\n")
+	is(t, &p, "```\nopen", "   ▌\n   ▌ open\n")
+	is(t, &p, "> quoted\n> on", "   ▌ quoted\n   ▌ on\n")
+	is(t, &p, "| a | b |\n|---|---|\n| long | `x|y` |", "   a    │ b\n   long │ x|y\n")
 }
 
 @(test)
@@ -196,19 +196,50 @@ work_folds_when_it_is_over :: proc(t: ^testing.T) {
 	hear(&tr, .Call, `{"run":"// First\none()"}`, "c1")
 	hear(&tr, .Result, "1", "c1")
 	hear(&tr, .Call, `{"run":"// Second\ntwo()"}`, "c1")
-	testing.expect_value(t, lines(&tr, true), "do|▸ First|▸ Second|")
+	testing.expect_value(t, lines(&tr, true), "do|▸ Ran 2 commands…|First|Second running|")
 	hear(&tr, .Result, "2", "c1")
 	hear(&tr, .Text, "half an ans")
 	hear(&tr, .Voided, "")
 	hear(&tr, .Text, "all of ")
 	hear(&tr, .Text, "it")
-	testing.expect_value(t, lines(&tr, true), "do|▸ Ran 2 evaluations|all of it|")
+	testing.expect_value(t, lines(&tr, true), "do|▸ Ran 2 commands|First|Second|all of it|")
 	hear(&tr, .Answer, "all of it.")
 	hear(&tr, .Completed, "")
 	testing.expect_value(t, len(tr.rows), 4)
 	testing.expect_value(t, tr.rows[1].result, "1")
 	tr.developer = true
 	testing.expect(t, strings.contains(lines(&tr, false), "two()"))
+}
+
+@(test)
+words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
+	app := new(App)
+	defer {
+		for row in app.rows {
+			discard(row)
+		}
+		delete(app.rows)
+		delete(app.view.found)
+		empty(&app.dialog.look)
+		delete(app.dialog.look.text)
+		free(app)
+	}
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&app.transcript, {kind = .Asked, turn = "t", text = "The quick brown Fox, a fox"})
+	take(&app.transcript, {kind = .Answer, turn = "t", text = "Ünïcode and a_word_too_long_for_its_line"})
+	places :: proc(app: ^App, look: string, width: int) -> int {
+		set_text(&app.dialog.look, look)
+		seek(app, width)
+		return len(app.view.found)
+	}
+	for width in ([]int{12, 17, 80}) {
+		testing.expect_value(t, places(app, "FOX", width), 2)
+		testing.expect_value(t, places(app, "quick brown fox", width), 1)
+		testing.expect_value(t, places(app, "ünïcode AND", width), 1)
+		testing.expect_value(t, places(app, "long_for_its_line", width), 1)
+		testing.expect_value(t, places(app, "a fox ünï", width), 0)
+	}
+	testing.expect_value(t, places(app, "", 80), 0)
 }
 
 @(test)

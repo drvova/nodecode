@@ -5,8 +5,10 @@ import "../store"
 import "../wire"
 import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:time"
 
 Turn :: struct {
 	id, prompt: string,
@@ -14,6 +16,11 @@ Turn :: struct {
 	number, parent: int,
 	// On the line the session shows.
 	shown, head: bool,
+	// When it began, how many calls it made, how it ended ("" while it has
+	// not) and how long it took.
+	at, state:   string,
+	calls:       int,
+	took:        time.Duration,
 }
 
 // turns is every turn a session can go to, oldest first: those it shows, and
@@ -36,7 +43,21 @@ turns :: proc(s: ^Session) -> (found: []Turn, problem: string) {
 		numbers[event.turn] = i + 1
 		found[i] = {
 			id = event.turn, prompt = event.text, number = i + 1, parent = numbers[wire.str(about, "parent-turn-id")],
-			shown = slice.contains(line, event.turn), head = event.turn == s.head,
+			shown = slice.contains(line, event.turn), head = event.turn == s.head, at = event.at,
+		}
+	}
+	tallies: [][]string
+	if tallies, problem = store.rows(s.log, strings.concatenate({"select e.turn, sum(e.kind = '" + CALL + "'), max(case when e.kind in " + ENDS + " then e.kind else '' end), max(case when e.kind in " + ENDS + " then e.at else '' end) from events e where ", seen, " group by e.turn"}, context.temp_allocator), ..args[:]); problem != "" {
+		return
+	}
+	for tally in tallies {
+		number := numbers[tally[0]] or_continue
+		turn := &found[number - 1]
+		turn.calls, _ = strconv.parse_int(tally[1], 10)
+		turn.state = strings.trim_prefix(tally[2], "turn.")
+		if began, read := time.rfc3339_to_time_utc(turn.at); read > 0 && turn.state != "" {
+			ended, _ := time.rfc3339_to_time_utc(tally[3])
+			turn.took = time.diff(began, ended)
 		}
 	}
 	return

@@ -17,9 +17,10 @@ import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
-// select_model, select_effort, organism, list_cells, add_cell, web, link,
-// channels, channel_form, channel_setup and slash are this port's own: the Lisp
-// gateway has HTTP routes for what they do, or nothing.
+// select_model, select_effort, organism, usage, overview, list_generations,
+// way_back, go_back, list_settings, change_setting, reset_settings, list_cells,
+// add_cell, web, link, channels, channel_form, channel_setup and slash are this
+// port's own: the Lisp gateway has HTTP routes for what they do, or nothing.
 
 @(private)
 Status :: enum {
@@ -116,6 +117,22 @@ obey :: proc(peer: ^Peer, line: string) {
 		} else {
 			answer = answered(said) if done else rejected("not_done", said)
 		}
+	case "usage":
+		answer = usage_page(peer.g, wire.str(command, "range"))
+	case "overview":
+		answer = facts_answer(overview(peer.g, session), "")
+	case "list_generations":
+		answer = list_generations(peer.g)
+	case "way_back":
+		answer = way_back(peer.g, wire.integer(command, "number"))
+	case "go_back":
+		answer = go_back(peer.g, wire.integer(command, "number"))
+	case "list_settings":
+		answer = list_settings(peer.g)
+	case "change_setting":
+		answer = change_setting(peer.g, wire.str(command, "setting"), wire.at(command, "text"))
+	case "reset_settings":
+		answer = reset_settings(peer.g)
 	case "web":
 		answer = web_page(peer.g, wire.str(command, "cwd"), wire.str(command, "line"))
 	case "channels":
@@ -132,7 +149,7 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
 	case "answer_question":
 		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort", "list_turns", "export":
+	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "list_execs", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort", "list_turns", "export":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
 			break
@@ -186,6 +203,8 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 			http.stop(&live.cancel)
 		}
 		return accepted("cancellation requested", turn_member(turn))
+	case "list_execs":
+		return list_execs(live, wire.integer(command, "exec_id"))
 	case "interrupt_exec":
 		exec, found := wire.integer(command, "exec_id")
 		if !found {
@@ -211,6 +230,32 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 		return slash(live, wire.str(command, "line"))
 	}
 	unreachable()
+}
+
+// list_execs tells of a session's evaluations, and of the one with the id all
+// there is to see.
+@(private)
+list_execs :: proc(live: ^Live, id: int) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"execs":[`)
+	for x in organism.execs(live.seat, id) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.raw_member(&b, "exec_id", fmt.tprint(x.id))
+		wire.str_member(&b, "title", title_of(x.code))
+		wire.str_member(&b, "state", x.state)
+		wire.raw_member(&b, "running", "true" if x.running else "false")
+		if x.id == id {
+			wire.str_member(&b, "code", x.code)
+			wire.str_member(&b, "failure", x.failure)
+			wire.str_member(&b, "output", x.output)
+			wire.raw_member(&b, "lines", fmt.tprint(x.lines))
+			wire.raw_member(&b, "hidden", fmt.tprint(x.hidden))
+		}
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("execs", strings.to_string(b))
 }
 
 @(private)
@@ -437,19 +482,31 @@ state :: proc(live: ^Live) -> Answer {
 	if problem != "" && p.id == "" {
 		p.id, p.model, p.reasons = target.provider, target.model, .No
 	}
-	occupied: int
+	occupied, tools, past, tool_count: int
 	{
 		c := &live.conversation
 		sync.guard(&c.lock)
 		occupied = engine.occupancy(c, "")
+		tools, past = engine.weights(c)
+		// The one that evaluates is always there.
+		tool_count = len(c.tools) + 1
 		if c.provider.id == p.id && c.provider.model == p.model && c.provider.window > 0 {
 			// It may have been learned from a refusal since.
 			p.window = c.provider.window
 		}
 	}
 	spent, _ := history.spent(live.past)
-	sync.guard(&live.lock)
 	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, `"elsewhere":%d`, running_beside(live))
+	if title == "" {
+		// The first screen tells what this home has.
+		installed := 0
+		for c in organism.cells(live.g.body) {
+			installed += 1 if c.state == "on" else 0
+		}
+		fmt.sbprintf(&b, `,"cells":%d,"generations":%d`, installed, len(organism.generation_numbers(live.g.body)))
+	}
+	sync.guard(&live.lock)
 	if live.running != "" {
 		wire.str_member(&b, "turn_id", live.running)
 	}
@@ -464,7 +521,7 @@ state :: proc(live: ^Live) -> Answer {
 	wire.str_member(&b, "title", title)
 	wire.str_member(&b, "admission_state", "active" if live.running != "" else "ready")
 	wire.member(&b, "cursor")
-	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d}}`, cursor, target_member(p), occupied, p.window)
+	fmt.sbprintf(&b, `%d,%s,"context":{{"tokens":%d,"window":%d,"tools":%d,"tool_count":%d,"history":%d}}`, cursor, target_member(p), occupied, p.window, tools, tool_count, past)
 	fmt.sbprintf(&b, `,"usage":{{"input":%d,"output":%d,"cache_read":%d,"cache_write":%d}}`, spent.input, spent.output, spent.cache_read, spent.cache_write)
 	strings.write_string(&b, `,"pending_prompts":[`)
 	for prompt in live.queue {
@@ -477,6 +534,20 @@ state :: proc(live: ^Live) -> Answer {
 	}
 	strings.write_byte(&b, ']')
 	return accepted("session state", strings.to_string(b))
+}
+
+// running_beside is how many sessions other than this one run a turn.
+@(private)
+running_beside :: proc(live: ^Live) -> (count: int) {
+	g := live.g
+	sync.guard(&g.lock)
+	for _, other in g.sessions {
+		if other != nil && other != live {
+			sync.guard(&other.lock)
+			count += 1 if other.running != "" else 0
+		}
+	}
+	return
 }
 
 @(private)
@@ -524,6 +595,7 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 		wire.str_member(&b, "working_directory", entry.folder)
 		wire.str_member(&b, "title", entry.title)
 		wire.str_member(&b, "updated_at", entry.at)
+		wire.raw_member(&b, "turns", entry.turns)
 		if live := g.sessions[entry.id]; live != nil {
 			sync.guard(&live.lock)
 			if live.running != "" {

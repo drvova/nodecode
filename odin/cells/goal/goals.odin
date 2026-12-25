@@ -9,6 +9,7 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:files"
 import "nodecode:nc"
 
 // A goal is a file of its own, ID.json in the cell's folder, written whole at
@@ -167,7 +168,7 @@ save :: proc(g: ^Goal) -> (problem: string) {
 	path := path_of(g.id)
 	err := os.write_entire_file(fmt.tprintf("%s.new", path), data)
 	if err == nil {
-		err = os.rename(fmt.tprintf("%s.new", path), path)
+		err = files.replace(fmt.tprintf("%s.new", path), path)
 	}
 	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
 }

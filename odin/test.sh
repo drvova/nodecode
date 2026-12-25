@@ -32,9 +32,11 @@ done
 if [ "$what" != e2e ]; then
     # The cells' own library, which finds nodecode:wire where a cell does.
     mkdir -p "$work/sdk"
-    cp -r sdk/nc src/wire "$work/sdk/"
+    cp -r sdk/nc sdk/files src/wire "$work/sdk/"
     "$odin" test "$work/sdk/nc" -vet -collection:nodecode="$work/sdk" -out:"$work/nc$suffix" >"$work/nc.log" 2>&1 &
     jobs[nc]=$!
+    "$odin" test sdk/files -vet -out:"$work/files$suffix" >"$work/files.log" 2>&1 &
+    jobs[files]=$!
 fi
 if [ "$what" != packages ]; then
     ./build.sh

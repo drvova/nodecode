@@ -25,7 +25,11 @@ import "core:time"
 
 // The packages evaluated code imports from "nodecode:".
 @(private)
-SDK := [?][2]string{{"nc", #load("../../sdk/nc/nc.odin", string)}, {"wire", #load("../wire/wire.odin", string)}}
+SDK := [?][2]string {
+	{"nc", #load("../../sdk/nc/nc.odin", string)},
+	{"files", #load("../../sdk/files/files.odin", string)},
+	{"wire", #load("../wire/wire.odin", string)},
+}
 
 DEFAULT_YIELD_MS :: 30_000
 MAX_YIELD_MS :: 600_000
@@ -91,6 +95,8 @@ Request :: proc(data: rawptr, cell: string, verb: nc.Verb, arguments: []string, 
 // never the other way round.
 Seat :: struct {
 	organism: ^Organism,
+	// Whose seat it is, for the record of what it changes. Empty for nobody's.
+	session:  string,
 	// Set by whoever runs the session: whether its turn was asked to stop.
 	stopped:  ^bool,
 	memory:   Memory,
@@ -106,6 +112,8 @@ Seat :: struct {
 	folder:   string,
 	state:    map[string]string,
 	evals:    [dynamic]^Eval,
+	// The last of those that were let go, as they ended.
+	past:     [dynamic]Exec,
 	next_id:  int,
 	// Images the running evaluations showed, for the turn to take.
 	looked:   [dynamic]Image,
@@ -134,6 +142,8 @@ Input :: struct {
 Eval :: struct {
 	id:            int,
 	seat:          ^Seat,
+	// What the model wrote, for the person.
+	code:          string,
 	module:        Module,
 	// Empty runs the module's body; else the command or hook to call with arg.
 	name, arg:     string,
@@ -157,6 +167,10 @@ Eval :: struct {
 	lock:          sync.Mutex,
 	output:        strings.Builder,
 	seen:          int,
+	// What the commands that run now have printed. The code gets it once they
+	// end; until then only the person sees it.
+	under_way:     strings.Builder,
+	commands:      int,
 	result:        string,
 	failure:       string,
 	note:          string,
@@ -210,7 +224,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.compiler_version = strings.trim_space(version.output)
 
 	digest: [32]byte
-	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s", SDK[0][1], SDK[1][1]), digest[:])
+	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s%s", SDK[0][1], SDK[1][1], SDK[2][1]), digest[:])
 	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
 	for each in SDK {
 		folder := fmt.tprintf("%s/%s", o.sdk, each[0])
@@ -234,10 +248,10 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 }
 
 // sit gives a session its seat. stopped may be nil, when nothing stops its turns.
-sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = nil) -> ^Seat {
+sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = nil, session := "") -> ^Seat {
 	seat := new(Seat)
 	seat.organism, seat.memory, seat.stopped = o, memory, stopped
-	seat.folder = strings.clone(folder)
+	seat.folder, seat.session = strings.clone(folder), strings.clone(session)
 	seat.next_id = 1
 	return seat
 }
@@ -267,6 +281,11 @@ leave :: proc(seat: ^Seat) -> bool {
 		seat.memory, seat.stopped = {}, nil
 	}
 	restore(seat, nil)
+	for x in seat.past {
+		forget_exec(x)
+	}
+	delete(seat.past)
+	seat.past = nil
 	return true
 }
 
@@ -374,6 +393,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 	}
 	e := new(Eval)
 	e.seat = seat
+	e.code = strings.clone(strings.trim_space(input.run if strings.trim_space(input.run) != "" else input.define))
 	for name, value in wire.object(input.strings) {
 		e.texts[strings.clone(name)] = strings.clone(value.(string) or_else "")
 	}
@@ -511,7 +531,7 @@ keep :: proc(e: ^Eval) -> string {
 		warning = fmt.tprintf("kept, but the layer no longer builds whole: %s", problem)
 	}
 	if warning == "" {
-		warning = seal(o, fmt.tprintf("kept %s", list))
+		warning = seal(o, fmt.tprintf("kept %s", list), e.seat.session)
 	}
 	return fmt.aprintf("[layer: kept %s]%s%s", list, "\n" if warning != "" else "", warning)
 }
@@ -608,6 +628,11 @@ finished :: proc(seat: ^Seat) -> string {
 	// One still running may be looking at any of the others.
 	if !running {
 		for e in seat.evals {
+			if len(seat.past) == EXECS_KEPT {
+				forget_exec(seat.past[0])
+				ordered_remove(&seat.past, 0)
+			}
+			append(&seat.past, exec_of(e, true))
 			release(e)
 		}
 		clear(&seat.evals)
@@ -680,10 +705,13 @@ release :: proc(e: ^Eval) {
 	for text in e.owned {
 		delete(text)
 	}
+	delete(e.code)
+	e.code = ""
 	delete(e.owned)
 	e.owned = nil
 	strings.builder_destroy(&e.output)
-	e.output, e.seen = {}, 0
+	strings.builder_destroy(&e.under_way)
+	e.output, e.under_way, e.seen = {}, {}, 0
 }
 
 // call runs a command or hook of the layer, else of a cell. ok is false, with

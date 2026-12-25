@@ -34,12 +34,13 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `gateway/gateway.lisp`, `gateway/protocol.lisp` and what admits turns | `src/gateway` |
 | `cli/rpc.lisp`, `cli/mcp.lisp`, `cli/acp.lisp` | `src/client` |
 | `cli/entry.lisp` | `src/app` |
-| the shell's half of `src/tui`, themes included | `src/tui` |
+| the shell's half of `src/tui`, themes included | `src/tui`; `/execs` over `src/organism/execs.odin` |
 | `organism/cells.lisp`, `organism/made-cells.lisp`, `organism/generation.lisp` | `src/organism/cells.odin`, `cell_files.odin`, `generations.odin` |
 | `lib/contract.lisp` and `define-section`, for cells | `src/organism/declared.odin`; read from Lisp in `src/port` |
 | the hub | `src/hub`, `src/organism/install.odin` |
 | `organism/knowledge.lisp` | `src/knowledge`, `src/organism/kept.odin` |
 | `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
+| `gateway/notify.lisp` | `src/gateway/notify.odin` |
 | `organism/fork.lisp` | `src/gateway/fork.odin` |
 | `organism/profile.lisp` | `src/profiles`, `src/home/profile.odin` |
 | `gateway/background.lisp` | `src/service`: systemd only |
@@ -81,7 +82,8 @@ ordinary code.
 
 **The boundary.** `sdk/nc` is the only thing a module shares with the host. It
 is C ABI with a version number, so a module built by another compiler release
-still fits.
+still fits. `sdk/files` and `src/wire` are plain code that each side compiles for
+itself.
 
 ## Sessions
 
@@ -244,6 +246,11 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 `src/tui` is a client like the others, and asks the gateway for all it shows. One
 thread owns the screen and the keyboard. The link's thread leaves what it hears
 in a queue and wakes it.
+
+Its look is the Lisp shell's: the rows, columns, colours and words of the
+transcript, the composer, the footer, the first screen and the dialogs. Where
+the two differ and [Differences](#differences) does not say so, that is a defect.
+To compare, run both in tmux at one size, against one model.
 
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when
@@ -521,11 +528,17 @@ a note rather than guess. No home but the tests' own has been imported yet.
   from then on. How a model wants thinking turned off is learned from its first refusal.
 - **Left opens the list of sessions** over the session. In Lisp a fresh session
   stands behind it.
-- **The full screen shows no images, and its links cannot be clicked.** An
-  address stands beside its text. There is no `$` lane, no `sigils.json`, no
-  hover, no folding in the lists of sessions and turns, and Ctrl+V pastes images only.
-- **The header has no cost, and the footer no account, no count of running
-  sessions and no link to the web page.** `/web` gives the link.
+- **The full screen shows no images.** There is no `$` lane, no `sigils.json`, no
+  hover, no folding in the lists of sessions and turns, nothing fades in, and
+  Ctrl+V pastes images only.
+- **The header has no cost, and the footer no account and no link to the web
+  page.** `/web` gives the link.
+- **`/tree` lists the start too**, and `/models` is one list with a heading for each
+  provider: it has no tabs for the other roles, whose model `/settings` picks, and adds no
+  provider or key.
+- **`/evict` offers no turn to pick, `/gateway` sets up no channel and `/profile`
+  makes no profile** from their dialogs. `/settings` and
+  `nodecode-odin profile create` do the last two.
 - **The web page is the conversation and what goes with it**: sessions, the
   composer with pictures and commands, the model, questions, cells and remote
   access. It has no pages for settings, channels, schedules, MCP servers or
@@ -535,8 +548,28 @@ a note rather than guess. No home but the tests' own has been imported yet.
   minutes, or as `update.check_minutes` says.
 - **The installer takes flags, not `NODECODE_*` variables**, and on Linux leaves your
   shell's startup files alone. It says so when `~/.local/bin` is not on the PATH.
-- **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
-  tabs of `/usage`. What belongs to a later stage comes with it.
+- **`/settings` has a page for what this build has settings for.** It has no
+  *Latest changes*, picks no ids from a list that a platform tells, and runs no
+  section's own check: ids are typed, and a channel says in `/channels` whether
+  it is on the line. An object, or a list of other things than words, is changed
+  in `config.jsonc`.
+- **`/generations` lists the changes to this home's own cells and layer.** Nodecode
+  itself is not in them, for its releases are an install's and not a commit of
+  the folder. Going back is always a change of its own, so there is no way
+  forward to show and no edit it would lose.
+- **`/usage` prices a call at what models.dev says for its model**, without the
+  dearer rate some have past a length. `/status` stands as it was
+  read: Enter on *Refresh snapshots* reads it again.
+- **`/execs` knows an evaluation by nodecode's number for it**, and keeps the last
+  eight that ended for as long as the organism has the session. What `nc.sh` runs is
+  shown as it prints; the code still gets it whole, at the command's end.
+- **`notify` has an `enabled` of its own**, which is true where the section is
+  there, and tells of a question that waits as well as of a turn's end. It does so
+  only where a shell could answer one.
+- **Not in the Lisp shell:** Ctrl+G or `/editor` opens the draft in
+  `$VISUAL` or `$EDITOR`, Alt+/ or `/find` finds text in the conversation as the
+  viewport shows it, and Alt+PgUp and Alt+PgDn go from prompt to prompt.
+- **Without a command yet:** `/setup`.
 - **TLS is 1.3 only**, which is what Odin's client speaks. `src/tls` is
   `core:crypto/tls` as it is in Odin's commit `dfb805bc`, unchanged: that of the
   release `dev-2026-12` refuses a server that names the key exchanges it prefers, as

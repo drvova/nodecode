@@ -23,9 +23,8 @@ Tone :: enum {
 	System,
 	Danger,
 	Warning,
-	Strong,
+	Warn,
 	Link,
-	Code,
 	User_Block,
 	System_Block,
 	Error_Block,
@@ -36,11 +35,44 @@ Tone :: enum {
 	Panel_Lift,
 	Key_Chip,
 	Toast,
+	Track,
 	Thumb,
 	Keyword,
 	Quoted,
+	Type,
+	Function,
 	Number,
 	Comment,
+	Punctuation,
+	Added,
+	Removed,
+	// An answer's, solved from the accent: see answer_tones.
+	Inline_Strong,
+	Chip,
+	List_Mark,
+	Heading,
+	Heading_Band,
+	Title_Band,
+	Subheading,
+	Inline_Code,
+	Code_Path,
+	Code_Quiet,
+	Bar,
+	Rule,
+	Slab,
+	// What a chosen tab stands on.
+	Tab,
+	// A sheet's own, its rail of pages, what is stood on in it, its chips, and
+	// what goes back.
+	Sheet,
+	Sheet_Rail,
+	Sheet_Focus,
+	Sheet_Chip,
+	Sheet_Restart,
+	Sheet_Undone,
+	Sheet_Ask,
+	// The ground words are read on, where the background is the terminal's too.
+	Canvas,
 }
 
 Palette :: [Tone]Style
@@ -58,10 +90,10 @@ NO :: [3]int{-1, -1, -1}
 // The Lisp shell's palette and the keys it reads, for the tones this one has.
 @(private)
 TONES := [Tone]Tone_Source{
-	.Background     = {NO, {28, 31, 38}, "", "background-canvas background", false},
+	.Background     = {NO, {28, 31, 38}, "", "background-void background", false},
 	.Foreground     = {{235, 238, 244}, NO, "foreground", "", false},
 	.Title          = {{242, 244, 248}, NO, "primary foreground", "", true},
-	.Session_Title  = {{246, 192, 117}, NO, "accent1 user-input", "", false},
+	.Session_Title  = {{246, 192, 117}, NO, "accent1 syntax-keyword foreground", "", false},
 	.Chrome         = {{210, 214, 222}, NO, "secondary foreground", "", false},
 	.Muted          = {{142, 150, 164}, NO, "tertiary secondary", "", false},
 	.Success        = {{130, 214, 176}, NO, "success syntax-builtin accent4", "", false},
@@ -71,24 +103,51 @@ TONES := [Tone]Tone_Source{
 	.System         = {{178, 184, 196}, NO, "secondary foreground", "", false},
 	.Danger         = {{255, 126, 126}, NO, "error", "", false},
 	.Warning        = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
-	.Strong         = {{246, 192, 117}, NO, "accent1", "", true},
+	.Warn           = {{253, 186, 116}, NO, "info accent1", "", false},
 	.Link           = {{110, 168, 255}, NO, "", "", false},
-	.Code           = {{127, 176, 215}, NO, "", "", false},
 	.User_Block     = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
 	.System_Block   = {{178, 184, 196}, {35, 39, 48}, "secondary foreground", "background-inset background-surface", false},
 	.Error_Block    = {{255, 126, 126}, {76, 42, 41}, "error", "", false},
 	.Selection      = {{242, 244, 248}, {58, 63, 76}, "foreground user-input", "background-selected background-hover", false},
 	.Composer       = {{235, 238, 244}, {61, 65, 74}, "foreground user-input", "background-input background-inset background-surface", false},
-	.Composer_Steer = {{235, 238, 244}, {69, 58, 46}, "foreground user-input", "background-selected background-input background-surface", false},
+	.Composer_Steer = {{235, 238, 244}, {69, 58, 46}, "user-input foreground", "background-selected background-input background-surface", false},
 	.Dialog_Accent  = {{235, 238, 244}, NO, "user-input foreground", "", false},
 	.Panel_Lift     = {NO, {78, 82, 91}, "", "", false},
 	.Key_Chip       = {{242, 244, 248}, {87, 91, 100}, "primary foreground", "background-floating background-elevated background-active", false},
 	.Toast          = {{210, 214, 222}, {45, 49, 58}, "secondary foreground", "", false},
-	.Thumb          = {NO, {58, 63, 76}, "", "background-thumb background-selected background-hover", false},
-	.Keyword        = {{246, 192, 117}, NO, "syntax-keyword accent2", "", false},
-	.Quoted         = {{130, 214, 176}, NO, "syntax-string accent1", "", false},
-	.Number         = {{228, 184, 96}, NO, "syntax-number accent3", "", false},
-	.Comment        = {{142, 150, 164}, NO, "syntax-comment tertiary", "", false},
+	.Track          = {NO, {35, 39, 48}, "", "background-surface background-track", false},
+	.Thumb          = {{142, 150, 164}, {58, 63, 76}, "tertiary secondary", "background-thumb background-selected background-hover", false},
+	.Keyword        = {{71, 208, 177}, NO, "syntax-keyword", "", true},
+	.Quoted         = {{110, 168, 255}, NO, "syntax-string", "", false},
+	.Type           = {{90, 175, 255}, NO, "syntax-type", "", false},
+	.Function       = {{232, 236, 244}, NO, "syntax-function", "", false},
+	.Number         = {{255, 198, 93}, NO, "syntax-number", "", false},
+	.Comment        = {{134, 145, 160}, NO, "syntax-comment", "", false},
+	.Punctuation    = {{112, 123, 139}, NO, "syntax-punctuation", "", false},
+	.Added          = {{130, 214, 176}, NO, "success syntax-builtin accent4", "", false},
+	.Removed        = {{255, 126, 126}, NO, "error", "", false},
+	.Inline_Strong  = {{253, 179, 118}, NO, "accent1 primary", "", true},
+	.Chip           = {NO, NO, "", "", false},
+	.List_Mark      = {NO, NO, "", "", false},
+	.Heading        = {NO, NO, "", "", true},
+	.Heading_Band   = {NO, NO, "", "", false},
+	.Title_Band     = {NO, NO, "", "", false},
+	.Subheading     = {NO, NO, "", "", true},
+	.Inline_Code    = {NO, NO, "", "", false},
+	.Code_Path      = {NO, NO, "", "", false},
+	.Code_Quiet     = {NO, NO, "", "", false},
+	.Bar            = {NO, NO, "", "", false},
+	.Rule           = {NO, NO, "", "", false},
+	.Slab           = {NO, NO, "", "", false},
+	.Tab            = {{28, 31, 38}, {246, 192, 117}, "background-canvas background", "user-input accent2", false},
+	.Sheet          = {{235, 238, 244}, {35, 39, 48}, "foreground", "background-surface background-inset background-input", false},
+	.Sheet_Rail     = {{210, 214, 222}, {30, 33, 41}, "secondary foreground", "background-subtle background-chrome background-surface", false},
+	.Sheet_Focus    = {{235, 238, 244}, {49, 54, 65}, "foreground", "background-active background-hover background-selected", false},
+	.Sheet_Chip     = {{210, 214, 222}, {58, 63, 76}, "secondary foreground", "background-elevated background-badge background-active", false},
+	.Sheet_Restart  = {{255, 206, 115}, NO, "info syntax-type accent1", "", false},
+	.Sheet_Undone   = {{142, 150, 164}, NO, "dim tertiary secondary", "", false},
+	.Sheet_Ask      = {{235, 238, 244}, {69, 58, 46}, "foreground", "background-selected background-active", false},
+	.Canvas         = {NO, NO, "", "", false},
 }
 
 DEFAULT_THEME :: "Tungstene"
@@ -250,10 +309,81 @@ palette_named :: proc(h: home.Home, name: string, ground: Color) -> (p: Palette,
 			canvas = ground
 		}
 	}
-	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Thought, .Success, .Strong, .Link, .Code, .Keyword, .Quoted, .Number, .Session_Title}) {
-		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg)
+	for tone in ([]Tone{.Muted, .Danger, .Comment, .Chrome, .Tool, .Thought, .Success, .Warn, .Keyword, .Quoted, .Number, .Session_Title}) {
+		p[tone].fg = legible(p[tone].fg, text, canvas, panel, p[.Composer_Steer].bg, p[.Sheet].bg, p[.Sheet_Rail].bg, p[.Sheet_Focus].bg)
 	}
+	p[.Canvas].bg = canvas
+	answer_tones(&p, canvas)
 	return
+}
+
+// hsl_rgb: the hue is in degrees, the others from 0 to 1.
+@(private)
+hsl_rgb :: proc(hue, saturation, lightness: f64) -> Color {
+	channel :: proc(hue, saturation, lightness, n: f64) -> u8 {
+		k := math.mod(n + hue / 30, 12)
+		return u8(clamp(math.floor(0.5 + 255 * (lightness - saturation * min(lightness, 1 - lightness) * max(-1, min(k - 3, 9 - k, 1)))), 0, 255))
+	}
+	return {channel(hue, saturation, lightness, 0), channel(hue, saturation, lightness, 8), channel(hue, saturation, lightness, 4), true}
+}
+
+@(private)
+hue_of :: proc(c: Color) -> f64 {
+	r, g, b := f64(c.r), f64(c.g), f64(c.b)
+	most := max(r, g, b)
+	d := most - min(r, g, b)
+	if d == 0 {
+		return 0
+	}
+	hue := 60 * (g - b) / d if most == r else 120 + 60 * (b - r) / d if most == g else 240 + 60 * (r - g) / d
+	return math.mod(hue + 360, 360)
+}
+
+// standing is a hue at the lightness where it stands `target`:1 off the canvas,
+// on the side away from it. One that cannot stand so far goes to the end.
+@(private)
+standing :: proc(hue, saturation, target: f64, canvas: Color) -> Color {
+	lighter := luminance(canvas) < 0.2
+	low, high := 0.0, 1.0
+	for _ in 0 ..< 40 {
+		middle := (low + high) / 2
+		c := hsl_rgb(hue, saturation, middle)
+		// On the other side of the canvas none is far enough, however far it is.
+		far := lighter == (luminance(c) > luminance(canvas)) && contrast(c, canvas) >= target
+		if lighter == far {
+			high = middle
+		} else {
+			low = middle
+		}
+	}
+	return hsl_rgb(hue, saturation, high if lighter else low)
+}
+
+// answer_tones solves the colours an answer adds, so that a light theme's stand
+// as far off its paper as a dark one's off the dark. What an answer finds, its
+// strong words and its lists' marks, is in the accent's hue. How it is laid out,
+// headings and code and bars and rules, is in the hue across from it.
+@(private)
+answer_tones :: proc(p: ^Palette, canvas: Color) {
+	accent := p[.Inline_Strong].fg
+	warm := hue_of(accent)
+	cool := math.mod(warm + 180, 360)
+	p[.Inline_Strong].fg = standing(warm, 0.97, 10.5, canvas)
+	p[.Chip].bg = standing(warm, 0.5, 1.55, canvas)
+	p[.List_Mark].fg = standing(warm, 0.62, 5.6, canvas)
+	p[.Heading].fg = standing(cool, 0.75, 13, canvas)
+	p[.Heading_Band].bg = standing(cool, 0.45, 1.5, canvas)
+	p[.Title_Band].bg = standing(cool, 0.5, 1.9, canvas)
+	p[.Subheading].fg = standing(cool, 0.626, 10, canvas)
+	p[.Code_Path].fg = p[.Subheading].fg
+	p[.Inline_Code].fg = standing(cool, 0.52, 8, canvas)
+	p[.Bar].fg = standing(cool, 0.4, 6, canvas)
+	p[.Code_Quiet].fg = standing(cool, 0.3, 4.7, canvas)
+	p[.Rule].fg = standing(cool, 0.24, 2.7, canvas)
+	p[.Slab].bg = standing(cool, 0.16, 1.14, canvas)
+	if contrast(p[.Link].fg, canvas) < READABLE {
+		p[.Link].fg = standing(hue_of(p[.Link].fg), 0.7, 4.6, canvas)
+	}
 }
 
 @(private)

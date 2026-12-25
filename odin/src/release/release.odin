@@ -30,7 +30,6 @@ INSTALL_LIMIT :: 30 * time.Minute
 @(private)
 POINTER_IDLE :: 20 * time.Second
 // How long the poller waits between looks when the config does not say.
-@(private)
 CHECK_MINUTES :: 30
 
 // Build is a release: its label, and when the commit it was built from was
