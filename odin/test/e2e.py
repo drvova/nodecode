@@ -1409,9 +1409,20 @@ def ended(root):
     deadline = time.time() + 10
     while os.path.exists(posixpath.join(root, ".nodecode/odin/gateway.sock")):
         if time.time() > deadline:
+            print("e2e: TRACE", subprocess.run(["tasklist", "/v"], text=True, capture_output=True).stdout if WINDOWS else "", flush=True)
+            try:
+                os.remove(posixpath.join(root, ".nodecode/odin/gateway.sock"))
+                print("e2e: TRACE the test could remove it")
+            except OSError as error:
+                print("e2e: TRACE", error)
             with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
                 raise AssertionError(f"process {organism(root)} serves on; its log:\n{f.read()}")
         time.sleep(0.02)
+    time.sleep(0.3)
+    with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
+        for line in f:
+            if "TRACE remove" in line:
+                print("e2e:", line.strip())
 
 
 def stop(process, how=signal.SIGTERM):
@@ -6565,8 +6576,9 @@ def main():
     # Side by side: each has its own home, provider and organism. They wait more than
     # they work, but with all at once the limits inside them are missed.
     failed = False
+    RUNS = [*PARTS, *["cells"] * 60] if WINDOWS else [*PARTS]
     with concurrent.futures.ThreadPoolExecutor(3 * os.cpu_count()) as pool:
-        for name, (said, passed) in zip(PARTS, pool.map(played, PARTS)):
+        for name, (said, passed) in zip(RUNS, pool.map(played, RUNS)):
             if not passed:
                 failed = True
                 print(f"e2e: {name} failed\n{said}")

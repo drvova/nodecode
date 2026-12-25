@@ -197,6 +197,7 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 	started := time.tick_now()
 	told := started
 	settled := false
+	traced := started
 	for !sync.atomic_load(&g.stopping) {
 		ready := sys.wait({g.wake.from, g.listener} if g.listener != sys.NONE else {g.wake.from}, time.Second)
 		if 0 in ready {
@@ -218,6 +219,18 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 			if g.follows && release.overtaken() && !busy(g) {
 				fmt.println("ending, for the release that is current now to start")
 				break
+			}
+		}
+		if g.used && time.tick_since(traced) > 2 * time.Second {
+			traced = time.tick_now()
+			if sync.try_lock(&g.lock) {
+				fmt.eprintfln("TRACE %v peers %d while_used %v", time.tick_since(started), len(g.peers), g.while_used)
+				for p in g.peers {
+					fmt.eprintfln("TRACE  over %v follows %d beside %d", p.over, len(p.follows), len(p.beside))
+				}
+				sync.unlock(&g.lock)
+			} else {
+				fmt.eprintln("TRACE lock held")
 			}
 		}
 		if !settled && time.tick_since(started) > SETTLED {
@@ -262,12 +275,22 @@ nudge :: proc "contextless" (g: ^Gateway) {
 @(private)
 close :: proc(g: ^Gateway) {
 	sync.atomic_store(&g.stopping, true)
+	fmt.eprintln("TRACE close")
 	context.allocator = runtime.heap_allocator()
 	// Before the socket goes: who finds none may start the next at once.
 	organism.settled(g.root)
 	if g.listener != sys.NONE {
 		// Gone before the log's lock is, so the next gateway's is not the one removed.
-		os.remove(g.path)
+		if err := os.remove(g.path); err != nil {
+			fmt.eprintfln("TRACE remove: %v", err)
+			for i in 1 ..= 200 {
+				time.sleep(20 * time.Millisecond)
+				if again := os.remove(g.path); again == nil {
+					fmt.eprintfln("TRACE removed at try %d", i)
+					break
+				}
+			}
+		}
 		sys.close(g.listener)
 	}
 	organism.stop_cells(g.body)
