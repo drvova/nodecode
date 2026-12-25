@@ -985,7 +985,9 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	keep(&app.branch, branch_of(app.where_))
 	keep(&app.provider, wire.str(state, "target", "provider"))
 	keep(&app.model, wire.str(state, "target", "model"))
-	keep(&app.effort, wire.str(state, "target", "effort"))
+	if !effort_asked(app) {
+		keep(&app.effort, wire.str(state, "target", "effort"))
+	}
 	for rung in app.efforts {
 		delete(rung)
 	}
@@ -1464,6 +1466,21 @@ remember :: proc(app: ^App, draft: string) {
 	}
 }
 
+// effort_asked says whether a change of it is still to be answered: a state that
+// comes before then may be from before it. The one asked for after it settles it.
+@(private)
+effort_asked :: proc(app: ^App) -> bool {
+	for _, waited in app.waiting {
+		if waited.kind == .Line && waited.session == app.session && strings.has_prefix(waited.text, EFFORT) {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+EFFORT :: "/effort "
+
 // next_effort goes a level up, and from the last one to the default.
 @(private)
 next_effort :: proc(app: ^App) {
@@ -1478,7 +1495,7 @@ next_effort :: proc(app: ^App) {
 		}
 	}
 	next := app.efforts[at] if at < len(app.efforts) else ""
-	line(app, fmt.tprintf("/effort %s", next if next != "" else "default"))
+	line(app, fmt.tprintf("%s%s", EFFORT, next if next != "" else "default"))
 	// The next press may come before the host has said so.
 	keep(&app.effort, next)
 }

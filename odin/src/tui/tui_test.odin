@@ -311,6 +311,22 @@ markdown_shows_without_its_marks :: proc(t: ^testing.T) {
 	is(t, &p, "| a | bee |\n|---|---|\n| one | two three |\n| x | y |", " a    one\n bee  two\n      three\n ──────────\n a    x\n bee  y\n", 12)
 }
 
+// Pressed again before the host answered the press before, the level goes on
+// from what was pressed last.
+@(test)
+a_late_answer_does_not_put_an_effort_back :: proc(t: ^testing.T) {
+	app := new(App, context.temp_allocator)
+	context.allocator = context.temp_allocator
+	app.session, app.effort = strings.clone("s"), strings.clone("low")
+	old, _ := wire.parse(`{"target":{"effort":"off"}}`, false, context.temp_allocator)
+	app.waiting["c"] = {kind = .Line, session = "s", text = "/effort low"}
+	on_state(app, old)
+	testing.expect_value(t, app.effort, "low")
+	delete_key(&app.waiting, "c")
+	on_state(app, old)
+	testing.expect_value(t, app.effort, "off")
+}
+
 @(test)
 the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
 	app := new(App)
