@@ -148,6 +148,12 @@ chooses one. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 
+What a command prints reaches the model without the keys and passwords that can be told for
+one: the values of variables named like one, nodecode's own keys, and what has the form of a
+known kind. The model reads `[secret NAME]` instead. That guards against accidents and is no
+wall: a picture, encoded text, a value split over lines and the vendors' own programs get past
+it. `/settings` turns it off.
+
 A long session fills the model's window. `/evict 40` drops the oldest 40% of the turns from what
 the model is sent, and `/evict results` only the large output of old commands. The transcript
 keeps both, and the model can read them back. The provider's cache is lost once by either, so

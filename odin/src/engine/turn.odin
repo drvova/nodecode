@@ -28,6 +28,8 @@ Session :: struct {
 	asked:        [dynamic]Edit,
 	// Why the running turn's images are not sent; "" when they are.
 	withheld:     string,
+	// The person knows that a secret was hidden from the model.
+	told_hidden:  bool,
 	journal:      Journal,
 	// What the prompt says of what is kept. It stands while the conversation goes
 	// on, or no request could be read from the cache, and is taken anew when the
@@ -310,6 +312,9 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 				}
 			}
 			result := Message{role = .Tool, call_id = call.id, text = text, images = images, steps = steps}
+			result.text = organism.hidden(result.text)
+			text = result.text
+			tell_hidden(s, text, observer)
 			if last {
 				if same = round_over(&rounds); same == SAME_TOLD {
 					result.text = fmt.aprintf("%s\n\n%s", text, SAME_TEXT)
@@ -338,6 +343,27 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			return .Failed, fmt.aprintf("stopped: the same call was made %d times with the same result", same)
 		}
 	}
+}
+
+// tell_hidden says once in a session that the model was not given a secret.
+@(private)
+tell_hidden :: proc(s: ^Session, result: string, observer: Observer) {
+	if s.told_hidden || observer.notice == nil {
+		return
+	}
+	names := organism.marks_in(result)
+	if len(names) == 0 {
+		return
+	}
+	s.told_hidden = true
+	// The session may have been told before nodecode was started anew.
+	for m in s.messages {
+		if m.role == .Tool && strings.contains(m.text, "[secret") {
+			return
+		}
+	}
+	more := fmt.tprintf(" and %d more", len(names) - 3) if len(names) > 3 else ""
+	observer.notice(observer.data, fmt.tprintf("%s hidden from the model (%s%s)", "a secret was" if len(names) == 1 else "secrets were", strings.join(names[:min(len(names), 3)], ", ", context.temp_allocator), more))
 }
 
 // withhold keeps the running turn's images out of its requests, for that reason.

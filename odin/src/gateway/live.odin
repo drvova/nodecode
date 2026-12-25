@@ -308,6 +308,7 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	sync.guard(&live.work)
 	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, barred = on_request, voided = on_voided}
 	ending: engine.Ending
+	hide_secrets(live.g)
 	target := prompt.origin.target if prompt.origin.turn != "" else live.past.asked
 	problem := resolve(live, wanted(live, target))
 	live.told = false
@@ -383,6 +384,14 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	}
 	live.running, live.working = "", false
 	live.used_at = time.tick_now()
+}
+
+// hide_secrets has the results of the coming turn hidden as the settings say now.
+@(private)
+hide_secrets :: proc(g: ^Gateway) {
+	h, problem := home.open(g.root)
+	organism.hide_secrets(problem != "" || home.is_on(h, true, "general", "hide_secrets"))
+	home.note_secrets(h)
 }
 
 // unload lets a session out of memory unless somebody came for it meanwhile.

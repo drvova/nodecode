@@ -66,9 +66,10 @@ own_sections :: proc() -> []Section {
 		return {id = id, label = label, doc = doc, type = .number, usual = fmt.tprint(usual), least = least, unit = unit}
 	}
 	sections := [?]Section {
-		{key = "general", label = "General", guide = "How the terminal looks.", settings = slice.clone([]Setting{
+		{key = "general", label = "General", guide = "How the terminal looks, and what nodecode does by itself.", settings = slice.clone([]Setting{
 			{id = "general.diff_colors", label = "Diff colours", type = .choice, options = slice.clone([]string{"standard", "blue_orange"}), usual = "standard", doc = "What was added and removed in the theme's green and red, or in blue and orange, which nearly every eye tells apart. The + and − stay."},
 			{id = "general.diff_layout", label = "Diff layout", type = .choice, options = slice.clone([]string{"auto", "stacked", "side_by_side"}), usual = "auto", doc = "What a file was beside what it is, or both in one column. Automatic has them side by side where the window is wide enough; s in /review switches too."},
+			{id = "general.hide_secrets", label = "Hide secrets", type = .toggle, usual = "true", doc = "What a call answers reaches the model without the keys and tokens that can be told for one. It is no wall: what is encoded or in a picture gets past."},
 		})},
 		{key = "models", label = "Models", guide = "The model every new session starts on, and the one that does the small work beside it.", settings = slice.clone([]Setting{
 			{id = "general.default_model", label = "Default model", type = .model, kept = true, doc = "The model every new session starts on; /models picks this session's own as well."},

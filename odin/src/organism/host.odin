@@ -99,6 +99,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			} else if what := no_file(target); what != "" {
 				failed(e, "%s cannot be written: it is %s", path, what)
 			}
+			if why := smuggled(text); why != "" {
+				failed(e, "%s", why)
+			}
 			if slash := strings.last_index_byte(target, '/'); slash > 0 && !os.is_directory(target[:slash]) {
 				if err := sys.make_folders(target[:slash]); err != nil {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
@@ -124,6 +127,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
 			text := string(data)
+			if why := smuggled(new, old) if strings.contains(text, old) else smuggled(old); why != "" {
+				failed(e, "%s", why)
+			}
 			count := strings.count(text, old) if old != "" else 0
 			if count != 1 {
 				failed(e, "edit %s: the old text occurs %d times, not once", path, count)

@@ -339,6 +339,9 @@ filled :: proc(home: Home, id, template: string) -> (address, problem: string) {
 // credential takes the first key found, in the order docs/models.mdx lists.
 @(private)
 credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: string) {
+	defer if !strings.has_prefix(key, AWS_PROFILE) {
+		note_secret(key_name(p.id), key)
+	}
 	configured := first_set("" if stand_in else env("NODECODE_API_KEY"), wire.str(home.config, "providers", p.id, "api_key"))
 	if strings.has_prefix(configured, "!") {
 		r := proc_run.run({argv = {"sh", "-lc", configured[1:]}, timeout = 10 * time.Second, stdout_only = true})

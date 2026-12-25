@@ -458,7 +458,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 			e.module, problem = load(library)
 		}
 		if problem != "" {
-			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(problem))
+			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(hidden(problem)))
 		}
 		note_calls(o, input.run)
 	}
@@ -575,7 +575,8 @@ report :: proc(e: ^Eval) -> string {
 	b := strings.builder_make()
 	output := strings.to_string(e.output)[e.seen:]
 	e.seen += len(output)
-	strings.write_string(&b, clipped(output))
+	// Whole: of a key that is cut in two neither half is known for one.
+	strings.write_string(&b, clipped(hidden(output)))
 	if len(output) > 0 && output[len(output) - 1] != '\n' {
 		strings.write_byte(&b, '\n')
 	}
@@ -591,7 +592,7 @@ report :: proc(e: ^Eval) -> string {
 			strings.write_string(&b, "[done, nothing printed]")
 		}
 	case .Failed:
-		fmt.sbprintf(&b, "ERROR: %s%s", e.failure, unkept)
+		fmt.sbprintf(&b, "ERROR: %s%s", hidden(e.failure), unkept)
 	case .Faulted:
 		fmt.sbprintf(&b, "ERROR: the code crashed: %s%s\nIts thread is parked and nodecode runs on. If the code wrote through a bad pointer, memory may be damaged: advise the operator to restart.", describe(e), unkept)
 	case .Stopped:

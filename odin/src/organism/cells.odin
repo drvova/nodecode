@@ -639,7 +639,7 @@ use :: proc(seat: ^Seat, tool, arguments: string) -> (text: string, known: bool)
 	if text, ok = called(seat, c.module, c, name, arguments, TOOL_LIMIT); !ok {
 		return fmt.aprintf("ERROR: %s", text), true
 	}
-	return clipped(text), true
+	return clipped(hidden(text)), true
 }
 
 @(private)

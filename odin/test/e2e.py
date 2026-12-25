@@ -4637,9 +4637,9 @@ def mcp(run, env, root):
     prompt = Provider.asked[-1]["messages"][0]["content"]
     assert "- local: say-back, tool0, tool1, tool2" in prompt and "- web: look_up" in prompt and "wrong" not in prompt, prompt[-3000:]
 
-    # A call, with its secret and without what is not its own.
+    # A call, with its secret, which the model gets a mark for, and without what is not its own.
     ask(server="local", tool="say_back", arguments={"text": "é", "n": [1, {"b": None}]})
-    heard('heard: back: {"n": [1, {"b": null}], "text": "\\u00e9"} the-key-of-it None')
+    heard('heard: back: {"n": [1, {"b": null}], "text": "\\u00e9"} [secret ITS_KEY] None')
     ask(server="local", tool="nothing")
     heard('has no tool "nothing"; it has say-back')
     ask(server="else", tool="x")
@@ -6433,8 +6433,8 @@ def context_looked_into(run, env, root):
 
 
 def holds(run, env, root):
-    """What would break a turn: the same call again and again."""
-    term = Terminal(env, root)
+    """What would break a turn, or tell too much: the same call again and again, a secret in a result."""
+    term = Terminal(dict(env, SHOP_API_KEY="swordfish-and-more"), root)
     term.until("› ")
     before = len(Provider.asked)
     term.say("over and over")
@@ -6443,6 +6443,27 @@ def holds(run, env, root):
     asked = Provider.asked[before:]
     results = [m["content"] for m in asked[-1]["messages"] if m["role"] == "tool"]
     assert len(asked) == 6 and [("the third time in a row" in r) for r in results] == [False, False, True, False, False], results
+
+
+    # The model, the log and the clients get a mark; what the person types stays.
+    before = len(Provider.asked)
+    term.say(evaluate('nc.print(nc.sh("env | grep SHOP_; echo $SHOP_API_KEY > key"))'))
+    term.until("a secret was hidden from the model (SHOP_API_KEY)")
+    said = term.until("› ")
+    assert "heard: SHOP_API_KEY=[secret SHOP_API_KEY]" in said and "swordfish" not in said, said
+    term.say(evaluate('nc.edit("key", "sword", "[secret SHOP_API_KEY]")'))
+    said = term.until("› ")
+    assert "which stands for a value that was hidden" in said and "from the model (" not in said, said
+    with open(posixpath.join(root, "key")) as f:
+        assert f.read() == "swordfish-and-more\n"
+    asked = json.dumps(Provider.asked[before:])
+    assert "[secret SHOP_API_KEY]" in asked and "swordfish-and-more" not in asked
+    folder = posixpath.join(root, ".nodecode/odin")
+    log = b"".join(open(posixpath.join(folder, name), "rb").read() for name in os.listdir(folder) if name.startswith("history.db"))
+    assert b"[secret SHOP_API_KEY]" in log and b"swordfish-and-more" not in log
+    term.say("mine is swordfish-and-more")
+    term.until("heard: mine is swordfish-and-more")
+    term.until("› ")
 
 
 def questions(run, env, root):

@@ -286,6 +286,17 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
 
 ## Turns that hold
 
+**Secrets do not reach the model** (`src/organism/secrets.odin`). In every result a mark
+such as `[secret OPENAI_API_KEY]` or `[secret: a private key]` takes the place of: the value
+of a variable whose name has KEY, TOKEN, SECRET, PASSWORD, PASSWD or CREDENTIAL for a word;
+the keys and tokens nodecode holds; and what has the form of one, such as `ghp_…`, a PEM
+block or the password in an address. It is done before the text is cut to length, logged or
+shown, and nothing puts the value back. `nc.write_file` and `nc.edit` refuse a text with a
+mark that was made, so that no mark replaces a real key. The person is told once in a
+session. A variable that holds a path, a number or fewer than 8 bytes is left alone.
+`general.hide_secrets` turns it off. It is no wall: pictures, encoded text, a value split
+over lines, and the coding agents that do turns themselves get past it.
+
 **The same call again and again.** A round is compared with the one before: its calls and
 their results, without the number of an evaluation in the background. The third in a row
 that is the same has a line behind its result that says so, and the sixth ends the turn as
