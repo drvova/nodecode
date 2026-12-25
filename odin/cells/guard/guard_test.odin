@@ -15,7 +15,7 @@ Case :: struct {
 @(private)
 with :: proc(settings: string) -> Rules {
 	value, _ := wire.parse(settings)
-	return compile(own.read_Settings(value))
+	return compile(wire.read(own.Settings, value))
 }
 
 // The id of the rule that stops the code, or "" when it passes.

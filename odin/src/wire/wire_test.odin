@@ -2,6 +2,7 @@ package wire
 
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(test)
 a_wrong_type_reads_as_nothing :: proc(t: ^testing.T) {
@@ -84,4 +85,51 @@ settings_are_edited_in_place :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	_, ok = set(`{"a": `, "2", "b")
 	testing.expect(t, !ok)
+}
+
+@(test)
+a_value_is_read_by_the_type_it_is_for :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	Often :: enum {
+		Hourly,
+		Twice_A_Day,
+	}
+	Job :: struct {
+		name:  string,
+		often: Often `default:"twice_a_day"`,
+		most:  int `default:"3"`,
+	}
+	All :: struct {
+		jobs:   []Job,
+		wait:   time.Duration `default:"30s"`,
+		share:  f64,
+		loud:   bool,
+		most:   Maybe(int),
+		none:   Maybe(string),
+		often:  Maybe(Often),
+		any_:   Value `json:"any"`,
+		names:  []string `default:"['a']"`,
+		small:  u8,
+		empty:  int,
+	}
+	v, _ := parse(`{"jobs": [{"name": "a", "most": 4, "often": "hourly"}, {"name": 7}], "wait": "5m", "share": 2, "loud": true, "most": 0, "none": null, "often": "HOURLY", "any": {"x": 1}, "small": 200, "empty": "x"}`)
+	a := read(All, v)
+	testing.expect_value(t, len(a.jobs), 2)
+	testing.expect_value(t, a.jobs[0], Job{"a", .Hourly, 4})
+	testing.expect_value(t, a.jobs[1], Job{"", .Twice_A_Day, 3})
+	testing.expect_value(t, a.wait, 5 * time.Minute)
+	testing.expect_value(t, a.share, 2)
+	testing.expect(t, a.loud)
+	testing.expect_value(t, a.most, 0)
+	testing.expect_value(t, a.none, nil)
+	testing.expect_value(t, a.often, Often.Hourly)
+	testing.expect_value(t, integer(a.any_, "x"), 1)
+	testing.expect_value(t, a.names[0], "a")
+	testing.expect_value(t, a.small, 200)
+	testing.expect_value(t, a.empty, 0)
+	testing.expect_value(t, read(All, nil).wait, 30 * time.Second)
+	for each in ([]string{"", "3", "s", "-3s", "99999999999h", "3 s"}) {
+		_, ok := duration(each)
+		testing.expect(t, !ok, each)
+	}
 }

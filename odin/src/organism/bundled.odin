@@ -161,18 +161,25 @@ write_bundled :: proc(b: Bundled, folder: string) -> (problem: string) {
 // shipped is its files by their path in its folder, the tests left out.
 @(private)
 shipped :: proc(b: Bundled) -> []runtime.Load_Directory_File {
-	files := make([dynamic]runtime.Load_Directory_File, context.temp_allocator)
-	for file in b.files {
-		if !strings.has_suffix(file.name, "_test.odin") {
-			append(&files, file)
-		}
-	}
+	files := sources_among(b.files)
 	for each in b.inside {
 		for file in each.files {
 			append(&files, runtime.Load_Directory_File{fmt.tprintf("%s/%s", each.folder, file.name), file.data})
 		}
 	}
 	return files[:]
+}
+
+// sources_among is a folder's files without its tests.
+@(private)
+sources_among :: proc(files: []runtime.Load_Directory_File) -> [dynamic]runtime.Load_Directory_File {
+	found := make([dynamic]runtime.Load_Directory_File, context.temp_allocator)
+	for file in files {
+		if !strings.has_suffix(file.name, "_test.odin") {
+			append(&found, file)
+		}
+	}
+	return found
 }
 
 // whole_of names what the program has of one.

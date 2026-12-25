@@ -109,7 +109,7 @@ current :: proc() -> ^Rules {
 	made: ^Rules
 	{
 		context.allocator = runtime.heap_allocator()
-		made = new_clone(compile(own.read_Settings(value)))
+		made = new_clone(compile(wire.read(own.Settings, value)))
 		made.source = strings.clone(source)
 	}
 	nc.notice(strings.join(made.skipped, "\n"), .Warning, key = "patterns")

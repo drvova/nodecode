@@ -82,7 +82,7 @@ parts_of :: proc(manifest: wire.Value) -> (parts: []Part, problem: string) {
 				return
 			}
 			type := call_type(tool)
-			append(&found, Part{name = fmt.aprintf("%s%s", TOOL_PREFIX, tool), form = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), call = fmt.aprintf("part(own.read_%s(given))", type)})
+			append(&found, Part{name = fmt.aprintf("%s%s", TOOL_PREFIX, tool), form = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), call = fmt.aprintf("part(nc_wire.read(own.%s, given, context.temp_allocator))", type)})
 			continue
 		}
 		if problem = actions_flaw(said, at); problem != "" {
@@ -96,7 +96,7 @@ parts_of :: proc(manifest: wire.Value) -> (parts: []Part, problem: string) {
 			p := Part{name = fmt.aprintf("%s_%s", tool, word), form = "proc() -> cell.Answer", call = "part()", tool = strings.clone(tool), action = strings.clone(action)}
 			if len(wire.object(actions, action)) > 0 {
 				type := call_type(tool, action)
-				p.form, p.call = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), fmt.aprintf("part(own.read_%s(given))", type)
+				p.form, p.call = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), fmt.aprintf("part(nc_wire.read(own.%s, given, context.temp_allocator))", type)
 			}
 			append(&found, p)
 		}

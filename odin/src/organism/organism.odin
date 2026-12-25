@@ -23,14 +23,14 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 
-// The packages evaluated code imports from "nodecode:".
+// The packages evaluated code and cells import from "nodecode:".
 @(private)
-SDK := [?][2]string {
-	{"nc", #load("../../sdk/nc/nc.odin", string)},
-	{"files", #load("../../sdk/files/files.odin", string)},
-	{"cell", #load("../../sdk/cell/cell.odin", string)},
-	{"wire", #load("../wire/wire.odin", string)},
-	{"sys", #load("../sys/thread.odin", string)},
+SDK := [?]Inside {
+	{"nc", #load_directory("../../sdk/nc")},
+	{"files", #load_directory("../../sdk/files")},
+	{"cell", #load_directory("../../sdk/cell")},
+	{"wire", #load_directory("../wire")},
+	{"sys", {{"sys.odin", #load("../sys/thread.odin")}}},
 }
 
 DEFAULT_YIELD_MS :: 30_000
@@ -254,16 +254,22 @@ create :: proc(root: string, pristine := false, ephemeral := false) -> (o: ^Orga
 	digest: [32]byte
 	whole := strings.builder_make(context.temp_allocator)
 	for each in SDK {
-		strings.write_string(&whole, each[1])
+		for file in sources_among(each.files) {
+			fmt.sbprintf(&whole, "%s/%s\x00%s", each.folder, file.name, string(file.data))
+		}
 	}
 	hash.hash_string_to_buffer(.SHA256, strings.to_string(whole), digest[:])
 	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
 	for each in SDK {
-		folder := fmt.tprintf("%s/%s", o.sdk, each[0])
-		if file := fmt.tprintf("%s/%s.odin", folder, each[0]); !os.exists(file) {
+		folder := fmt.tprintf("%s/%s", o.sdk, each.folder)
+		for source in sources_among(each.files) {
+			file := fmt.tprintf("%s/%s", folder, source.name)
+			if os.exists(file) {
+				continue
+			}
 			sys.make_folders(folder)
 			// Another process may just have put the same one there, and read it (place).
-			if problem = write_atomically(file, each[1]); problem != "" && !os.exists(file) {
+			if problem = write_atomically(file, string(source.data)); problem != "" && !os.exists(file) {
 				return nil, "", problem
 			}
 			problem = ""

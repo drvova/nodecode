@@ -341,10 +341,11 @@ unfit :: proc(c: ^Cell, tool, arguments: string) -> (why: string) {
 @(private)
 generated :: proc(c: ^Cell) -> (source, problem: string) {
 	settings, tools := wire.at(c.manifest, "settings"), wire.at(c.manifest, "tools")
-	b := strings.builder_make()
+	b := strings.builder_make(context.temp_allocator)
 	// A cell built on this one is one program with both, so each has a name of its own.
 	word, _ := field_name(c.name)
-	fmt.sbprintf(&b, "// Generated from the cell.json of %s as it is turned on. Edit that, not this.\npackage declared_%s\n\nimport \"nodecode:nc\"\nimport \"nodecode:wire\"\n%s", c.name, word, "import \"core:time\"\nimport \"nodecode:cell\"\n" if len(wire.object(c.manifest, "every")) > 0 else "")
+	fmt.sbprintf(&b, "// Generated from the cell.json of %s as it is turned on. Edit that, not this.\npackage declared_%s\n\n", c.name, word)
+	head := strings.builder_len(b)
 
 	// The settings as one object, of which those with a default are always there.
 	all := make(json.Object, context.temp_allocator)
@@ -368,7 +369,7 @@ generated :: proc(c: ^Cell) -> (source, problem: string) {
 		if problem = write_type(&b, "Settings", all, "settings"); problem != "" {
 			return
 		}
-		strings.write_string(&b, "\n// settings are what they are now: the operator may change one while the cell runs.\n// They are in the temporary allocator.\nsettings :: proc() -> Settings {\n\tcontext.allocator = context.temp_allocator\n\tvalue, _ := wire.parse(nc.settings())\n\treturn read_Settings(value)\n}\n")
+		strings.write_string(&b, "\n// settings are what they are now: the operator may change one while the cell runs.\n// They are in the temporary allocator.\nsettings :: proc() -> Settings {\n\tcontext.allocator = context.temp_allocator\n\tvalue, _ := wire.parse(nc.settings())\n\treturn wire.read(Settings, value)\n}\n")
 	}
 	for tool in sorted_keys(tools) {
 		if parameters := wire.at(tools, tool, "parameters"); parameters != nil {
@@ -393,7 +394,14 @@ generated :: proc(c: ^Cell) -> (source, problem: string) {
 		}
 		strings.write_string(&b, "\t}\n}\n")
 	}
-	return strings.to_string(b), ""
+	whole := strings.to_string(b)
+	imports := strings.builder_make(context.temp_allocator)
+	for each in ([][2]string{{"time.", "core:time"}, {"cell.", "nodecode:cell"}, {"nc.", "nodecode:nc"}, {"wire.", "nodecode:wire"}}) {
+		if strings.contains(whole[head:], each[0]) {
+			fmt.sbprintf(&imports, "import %q\n", each[1])
+		}
+	}
+	return strings.concatenate({whole[:head], strings.to_string(imports), whole[head:]}), ""
 }
 
 @(private)
@@ -441,14 +449,14 @@ RESERVED := []string {
 
 @(private)
 Field :: struct {
-	key, name, type, of, usual, doc: string,
-	kind:                            string,
-	optional:                        bool,
+	key, name, type, usual, doc: string,
+	kind:                        string,
+	optional:                    bool,
 }
 
-// write_type writes a struct for an object's description, and read_NAME, which
-// reads one that amiss found nothing wrong with, into the temporary allocator. An optional member without a
-// default is a Maybe, unless its type has an empty value of its own that says as much.
+// write_type writes a struct for an object's description, which wire.read reads.
+// An optional member without a default is a Maybe, unless its type has an empty
+// value of its own that says as much.
 @(private)
 write_type :: proc(b: ^strings.Builder, name: string, schema: wire.Value, about: string) -> (problem: string) {
 	members := wire.at(schema, "properties")
@@ -475,23 +483,23 @@ write_type :: proc(b: ^strings.Builder, name: string, schema: wire.Value, about:
 		}
 		if usual, found := wire.given(member, "default"); found {
 			f.optional = false
-			encoded := strings.builder_make(context.temp_allocator)
-			wire.encode(&encoded, usual)
-			f.usual = strings.to_string(encoded)
+			text, is_text := usual.(string)
+			f.usual = text if is_text else encoded(usual)
 		}
 		nested := fmt.tprintf("%s_%s", name, titled(key))
 		if f.kind == "array" {
 			of := wire.at(member, "items")
-			if f.of, ok = simple_type(type_of(of)); !ok {
-				f.of = "wire.Value"
+			each: string
+			if each, ok = simple_type(type_of(of)); !ok {
+				each = "wire.Value"
 				if len(wire.object(of, "properties")) > 0 {
-					f.of = nested
+					each = nested
 					if problem = write_type(b, nested, of, fmt.tprintf("%s.%s", about, key)); problem != "" {
 						return
 					}
 				}
 			}
-			f.type = fmt.tprintf("[]%s", f.of)
+			f.type = fmt.tprintf("[]%s", each)
 		} else if f.type, ok = simple_type(f.kind); !ok {
 			f.type = "wire.Value"
 			if len(wire.object(member, "properties")) > 0 {
@@ -509,25 +517,21 @@ write_type :: proc(b: ^strings.Builder, name: string, schema: wire.Value, about:
 			one_line, _ := strings.replace_all(f.doc, "\n", " ", context.temp_allocator)
 			fmt.sbprintf(b, "\t// %s\n", one_line)
 		}
-		fmt.sbprintf(b, "\t%s: %s,\n", f.name, fmt.tprintf("Maybe(%s)", f.type) if f.optional && f.kind != "array" && f.type != "wire.Value" else f.type)
-	}
-	fmt.sbprintf(b, "}}\n\nread_%s :: proc(value: wire.Value) -> (it: %s) {{\n", name, name)
-	for f in fields {
-		fmt.sbprint(b, "\tif x, found := wire.given(value, ")
-		wire.quote(b, f.key)
+		type := fmt.tprintf("Maybe(%s)", f.type) if f.optional && f.kind != "array" && f.type != "wire.Value" else f.type
+		fmt.sbprintf(b, "\t%s: %s", f.name, type)
+		tag := ""
+		if f.name != f.key {
+			tag = fmt.tprintf("json:%q ", f.key)
+		}
 		if f.usual != "" {
-			strings.write_string(b, ", ")
-			wire.quote(b, f.usual)
+			tag = fmt.tprintf("%sdefault:%q", tag, f.usual)
 		}
-		strings.write_string(b, "); found {\n")
-		if f.kind == "array" {
-			fmt.sbprintf(b, "\t\titems := wire.array(x)\n\t\tit.%s = make(%s, len(items), context.temp_allocator)\n\t\tfor item, i in items {{\n\t\t\tit.%s[i] = %s\n\t\t}}\n", f.name, f.type, f.name, reading(f.of, "item"))
-		} else {
-			fmt.sbprintf(b, "\t\tit.%s = %s\n", f.name, reading(f.type, "x"))
+		if tag != "" {
+			fmt.sbprintf(b, " %q", strings.trim_space(tag))
 		}
-		strings.write_string(b, "\t}\n")
+		strings.write_string(b, ",\n")
 	}
-	strings.write_string(b, "\treturn\n}\n")
+	strings.write_string(b, "}\n")
 	return ""
 }
 
@@ -544,23 +548,6 @@ simple_type :: proc(kind: string) -> (type: string, ok: bool) {
 		return "bool", true
 	}
 	return "", false
-}
-
-@(private)
-reading :: proc(type, from: string) -> string {
-	switch type {
-	case "string":
-		return fmt.tprintf(`%s.(string) or_else ""`, from)
-	case "int":
-		return fmt.tprintf("wire.integer(%s)", from)
-	case "f64":
-		return fmt.tprintf("wire.number(%s)", from)
-	case "bool":
-		return fmt.tprintf("%s.(bool) or_else false", from)
-	case "wire.Value":
-		return from
-	}
-	return fmt.tprintf("read_%s(%s)", type, from)
 }
 
 @(private)
