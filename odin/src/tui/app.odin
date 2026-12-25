@@ -48,6 +48,7 @@ Asked :: enum {
 	Cells,
 	Cell,
 	Facts,
+	Held,
 	Answer,
 	Generations,
 	Way_Back,
@@ -803,6 +804,8 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 	case .Sessions, .Turns, .Models, .Cells, .Facts:
 		fill_dialog(app, waited.kind, response)
+	case .Held:
+		fill_dialog(app, .Held, response, waited.text)
 	case .Preview:
 		take_preview(app, response)
 	case .Mentions:

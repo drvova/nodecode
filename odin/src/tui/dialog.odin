@@ -35,8 +35,9 @@ Dialog_Kind :: enum {
 	Gateway,
 	Profiles,
 	Rename,
-	// What fills the model's window.
+	// What fills the model's window: its parts, and what one of them holds.
 	Context,
+	Held,
 	// How the organism stands, and what was spent: a line for each fact.
 	Status,
 	Usage,
@@ -113,6 +114,9 @@ Dialog :: struct {
 	// Question: the first line shown of one that is too long, and how many are, as
 	// last drawn. 0 when all of it is there.
 	read, fits: int,
+	// Held, and an Answer that is one of its entries: the part, by its place in
+	// CONTEXT_PARTS, one up. Then the entry that was stood on.
+	within, stood: int,
 	// Themes: the one to go back to.
 	theme:   string,
 	// Tree: why files cannot go along, when they cannot.
@@ -152,7 +156,8 @@ DIALOGS := [Dialog_Kind]struct {
 	.Gateway  = {"Gateway", "", "do it", false, "This organism kept running by the operating system: in the background, at every login"},
 	.Profiles = {"Profiles", "Search profiles", "go on in it", true, ""},
 	.Rename   = {"Name this session", "Type a new name", "name it", false, ""},
-	.Context  = {"Context", "", "", false, ""},
+	.Context  = {"Context", "", "look inside", false, ""},
+	.Held     = {"Context", "Search what it holds", "read it", false, ""},
 	.Status   = {"Status", "", "details / refresh", false, ""},
 	.Usage    = {"Usage", "", "open session", false, ""},
 	.Generations = {},
@@ -254,6 +259,10 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		d.expires, d.came = q.expires, time.tick_now()
 		for choice in q.choices {
 			offer(d, choice, choice, "")
+		}
+	case .Context:
+		for part in CONTEXT_PARTS {
+			offer(d, part, part, "")
 		}
 	case .Effort:
 		offer(d, "default", "Default", "Use the provider default", here = app.effort == "")
@@ -452,7 +461,7 @@ close_dialog :: proc(app: ^App) {
 }
 
 @(private)
-fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
+fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value, title := "") {
 	d := &app.dialog
 	#partial switch kind {
 	case .Sessions:
@@ -563,6 +572,21 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 		if d.at < len(d.items) && d.items[d.at].still {
 			dialog_move(app, 1)
 		}
+	case .Held:
+		if d.kind != .Held || CONTEXT_PARTS[d.within - 1] != wire.str(response, "of") {
+			return
+		}
+		if wire.str(response, "entry") != "" {
+			part, stood := d.within, d.stood
+			open_answer(app, fmt.tprintf("Context · %s · %s", CONTEXT_PARTS[part - 1], title), wire.str(response, "text"))
+			d.within, d.stood = part, stood
+			return
+		}
+		clear_items(d)
+		for entry in wire.array(response, "entries") {
+			offer(d, wire.str(entry, "id"), wire.str(entry, "label"), wire.str(entry, "about")).aside = strings.clone(short_count(wire.integer(entry, "tokens")))
+		}
+		d.at = clamp(d.stood, 0, max(len(d.items) - 1, 0))
 	case .Cells:
 		if d.kind != .Cells {
 			return
@@ -763,7 +787,13 @@ dialog_key :: proc(app: ^App, key: Key) {
 	case key.code == .Escape,
 	     is(k, key, .Sessions_Dialog) && d.kind == .Sessions,
 	     is(k, key, .History_Dialog) && d.kind == .History:
-		if back := d.back; back != "" {
+		if d.within > 0 && d.kind == .Held {
+			part := d.within - 1
+			open_dialog(app, .Context)
+			d.at = part
+		} else if d.within > 0 {
+			open_held(app, d.within - 1, d.stood)
+		} else if back := d.back; back != "" {
 			open_settings(app, back)
 		} else if d.kind == .Move {
 			turn := strings.clone(d.id, context.temp_allocator)
@@ -866,6 +896,15 @@ dialog_choose :: proc(app: ^App) {
 	value := strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
 	if kind == .Question {
 		send(app, .Answer, "answer_question", {"question_id", d.id}, {"answer", value}, session = d.session)
+	}
+	if kind == .Context {
+		open_held(app, d.at)
+		return
+	}
+	if kind == .Held {
+		d.stood = shown[d.at]
+		send(app, .Held, "list_context", {"of", CONTEXT_PARTS[d.within - 1]}, {"entry", value}, text = d.items[d.stood].label)
+		return
 	}
 	if kind == .Cells {
 		on := d.items[shown[d.at]].here
@@ -1138,8 +1177,11 @@ draw_dialog :: proc(app: ^App, top, bottom: int, roomy: bool) -> int {
 		draw_search(app, x, row, end, "The new name" if d.naming != "" else about.look)
 		row += 1 + gap
 	}
-	for text_line in told {
+	for text_line, i in told {
 		draw_line(app, text_line, x, row, width)
+		if part := i - CONTEXT_HEAD; d.kind == .Context && part >= 0 && part < len(d.items) {
+			append(&app.view.regions, Region{x, row, width, 1, .Dialog_Row, part, {}})
+		}
 		row += 1
 	}
 	if streams {
@@ -1215,6 +1257,8 @@ dialog_title :: proc(app: ^App) -> string {
 	d := &app.dialog
 	title := DIALOGS[d.kind].title
 	#partial switch d.kind {
+	case .Held:
+		return fmt.tprintf("%s · %s · %d", title, CONTEXT_PARTS[d.within - 1], len(d.items))
 	case .Answer:
 		return d.title
 	case .Local:
@@ -1309,6 +1353,10 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 	// Narrower than this it would only be a ragged column.
 	READABLE :: 24
 	d, p := &app.dialog, &app.palette
+	if d.kind == .Context {
+		// Its rows are beside the field: see context_lines.
+		return
+	}
 	context.allocator = context.temp_allocator
 	list := make([dynamic]Shown)
 	for item in shown {
@@ -1676,12 +1724,30 @@ dialog_hints :: proc(app: ^App, over: bool) -> []Hint {
 	if !is_sheet(d.kind) && (d.full || over) {
 		of(&hints, k.actions[.Toggle_Dialog_Fullscreen], "restore" if d.full else "full screen")
 	}
-	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "close"))
+	append(&hints, hint(escape, "later" if d.kind == .Question else "back" if d.kind == .Move else "clear" if len(d.look.text) > 0 else "back" if d.within > 0 else "close"))
 	return hints[:]
 }
 
+// The parts of the context that can be looked into, as the organism names them.
+@(private)
+CONTEXT_PARTS := [?]string{"prompt", "tools", "history"}
+
+// How many lines stand over the first of them.
+@(private)
+CONTEXT_HEAD :: 2
+
+// open_held lists what a part of the context holds, on the entry that was stood on.
+@(private)
+open_held :: proc(app: ^App, part: int, stood := 0) {
+	close_dialog(app)
+	d := &app.dialog
+	d.kind, d.within, d.stood, d.loading = .Held, part + 1, stood, true
+	send(app, .Held, "list_context", {"of", CONTEXT_PARTS[part]})
+}
+
 // context_lines draw the window as a field of cells, each the same share of
-// it, with what takes them beside.
+// it, with what takes them beside. The cells of the part that is stood on have
+// their color, and those of the others step back.
 @(private)
 context_lines :: proc(app: ^App, width: int) -> []Line {
 	COLUMNS, ROWS :: 40, 5
@@ -1726,12 +1792,13 @@ context_lines :: proc(app: ^App, width: int) -> []Line {
 					break
 				}
 			}
-			append(&spans, Span{of.cell, {fg = of.color}})
+			append(&spans, Span{of.cell, {fg = of.color if of == parts[app.dialog.at] else p[.Muted].fg if at < app.tokens else p[.Border].fg}})
 		}
 		if row < 3 || app.window > 0 {
 			part := parts[row]
 			tenths := part.tokens * 1000 / whole
-			append(&spans, Span{"     " if columns > 0 else "", {}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), p[.Foreground]}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
+			chosen := row == app.dialog.at
+			append(&spans, Span{"   " if columns > 0 else "", {}}, Span{"▌ " if chosen else "  ", {fg = p[.Accent].fg}}, Span{part.cell, {fg = part.color}}, Span{fmt.tprintf(" %-18s", part.name), {fg = p[.Foreground].fg, bold = chosen}}, Span{fmt.tprintf("%7s  %3d.%d%%", short_count(part.tokens), tenths / 10, tenths % 10), muted})
 		}
 		append(&lines, Line{spans = spans[:]})
 	}

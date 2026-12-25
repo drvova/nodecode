@@ -5428,6 +5428,58 @@ def cell_asked_for(run, env, root):
     term.tty.wait()
 
 
+def context_looked_into(run, env, root):
+    """The line that says how full the context is opens what fills it, down to one entry."""
+    term = Screen(dict(env, NODECODE_CONTEXT_TOKENS="20000"), root)
+    term.until("▌ ")
+    term.keys("the first prompt\r")
+    term.until("heard: the first prompt")
+    term.gone("esc stops")
+    term.keys(evaluate('nc.print("a result to find")') + "\r")
+    term.until("heard: a result to find")
+    term.gone("esc stops")
+
+    def click(text, last=False):
+        rows = term.text().split("\n")
+        row = [i for i, line in enumerate(rows) if text in line][-1 if last else 0]
+        column = rows[row].index(text) + 2
+        term.keys(f"\x1b[<0;{column};{row + 1}M", f"\x1b[<0;{column};{row + 1}m")
+
+    click("% of ", last=True)
+    shown = term.until("standing prompt")
+    assert "never filled" in shown and not re.search(r"standing prompt +0 ", shown) and "▌ ■ standing prompt" in shown, shown
+    term.keys("\x1b[A")
+    term.until("▌ ▤ history")
+    click("▤ history")
+    shown = term.until("a result to find")
+    assert "Context · history · 6" in shown and "the first prompt" in shown, shown
+    term.keys("call eval")
+    term.until("1 found")
+    term.keys("\r")
+    shown = term.until(re.compile(r"Context · history · call eval").search)
+    assert "a result to find" in shown, shown
+    # Escape goes up a step at a time.
+    term.keys(ESC)
+    term.until("Context · history · 6")
+    term.keys(ESC)
+    term.until("▌ ▤ history")
+    term.keys("\x1b[A", "\r")
+    term.until("Context · tools · 1")
+    term.keys("\r")
+    term.until("Evaluate Odin in the running process.")
+    term.keys(ESC)
+    term.until("Context · tools · 1")
+    term.keys(ESC, "\x1b[A", "\r")
+    term.until("Context · prompt · ")
+    term.until("instructions")
+    term.keys(ESC)
+    term.until("standing prompt")
+    term.keys(ESC)
+    term.gone("standing prompt")
+    os.kill(term.tty.pid, signal.SIGTERM)
+    term.tty.wait()
+
+
 def questions(run, env, root):
     """Evaluated code asks the person, and a pipe has nobody to ask."""
     ask = evaluate('said, ok := nc.ask("Send it?", "yes", "not now", detail = "to everyone"); nc.print(said, ok)')
@@ -6571,7 +6623,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
+PARTS = {part.__name__: part for part in (shell, screen, aside, plan, pages, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, cell_asked_for, context_looked_into, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, guard, websearch, cyber_security, chrome, prs, cron, context, experience, qa, board, team, mcp, goal)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

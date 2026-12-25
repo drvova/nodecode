@@ -249,7 +249,7 @@ draw_standing :: proc(app: ^App, y, width: int) {
 	}
 	if app.window > 0 && app.tokens * 100 >= app.window * NEAR {
 		past := app.tokens * 100 >= app.window * EVICTS
-		append(&right, Segment{one("evicts next request" if past else fmt.tprintf("evicts at %s", short_count(app.window * EVICTS / 100)), {fg = p[.Danger if past else .Warn].fg}), .None, 1})
+		append(&right, Segment{one("evicts next request" if past else fmt.tprintf("evicts at %s", short_count(app.window * EVICTS / 100)), {fg = p[.Danger if past else .Warn].fg}), .Context, 1})
 	}
 	if u := app.usage; app.developer && u.input + u.cache_read + u.cache_write > 0 {
 		append(&right, Segment{one(fmt.tprintf("↑ %s (cache %s) ↓ %s", short_count(u.input + u.cache_write), hit_rate(u), short_count(u.output)), muted), .None, 7})
@@ -263,7 +263,7 @@ draw_standing :: proc(app: ^App, y, width: int) {
 		return
 	}
 	if app.window > 0 || app.tokens > 0 {
-		append(&right, Segment{context_cells(app, 20), .None, 1})
+		append(&right, Segment{context_cells(app, 20), .Context, 1})
 		if taken(left[:]) + taken(right[:]) + 6 > width {
 			right[len(right) - 1].spans = context_cells(app, 10 if width >= 60 else 0)
 		}

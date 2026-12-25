@@ -32,6 +32,36 @@ history :: proc() -> (s: Session) {
 	return
 }
 
+// What a person looks into is what the next request carries, not the whole log.
+@(test)
+what_fills_the_window_can_be_read :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	s := history()
+	s.system, s.index = "You are.\n\nKept: a note", "Kept: a note"
+	evict_to(&s, "", occupancy(&s, "") - 900, {})
+
+	prompt := held(&s, .Prompt)
+	testing.expect_value(t, len(prompt), 3)
+	for want, i in ([]string{"You are.", "Kept: a note", "RULES"}) {
+		text, found := held_text(&s, prompt[i].id)
+		testing.expect(t, found && text == want, text)
+	}
+	tools := held(&s, .Tools)
+	testing.expect(t, len(tools) == 1 && tools[0].label == "eval")
+	past := held(&s, .History)
+	testing.expect_value(t, len(past), 1 + len(s.messages) - s.floor)
+	testing.expect_value(t, past[0].label, "put away")
+	testing.expect_value(t, past[1].about, "two")
+	testing.expect(t, past[2].label == "call eval" && past[2].about == "// reads the log", past[2].about)
+	code, _ := held_text(&s, past[2].id)
+	testing.expect_value(t, code, "eval:\n// reads the log\nx")
+	_, found := held_text(&s, "1")
+	testing.expect(t, !found, "what was put away is still read")
+	// A cell that rewrites the prompt leaves nothing to tell apart.
+	s.system = "Rewritten."
+	testing.expect_value(t, len(held(&s, .Prompt)), 2)
+}
+
 @(test)
 eviction_takes_whole_turns_then_rounds :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

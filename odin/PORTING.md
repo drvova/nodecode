@@ -293,8 +293,13 @@ generations. Other terminals were studied for ideas, none for its looks.
 - Under the prompt one line says who answers, where, and how full the context is, as
   a row of cells: full (`■`), with room (`□`), and dots for those that never fill,
   as from 85% on the oldest part is put away. `/context` draws the same row larger,
-  with a sign for each part, and `/usage` sets amounts side by side so. What has no room there goes, the least
-  needed first. Each part does on a click what it is about.
+  with a sign for each part, and is what a click on that row opens. Its three parts,
+  the standing prompt, the tools and the history, are chosen there with the arrows or a
+  click: each lists what it holds with about how many tokens, which can be searched, and
+  each entry can be read whole, as the next request would carry it. Escape goes up a
+  step. Nothing is taken out there; `/evict` does that. `/usage` sets amounts side by
+  side so too. What has no room under the prompt goes, the least needed first. Each part
+  does on a click what it is about.
 - `▌` stands before what the person says, typed or sent. Code stands along a rail
   that names its language.
 - One accent, for what is alive or can be acted on; the rest is shades of one ink.

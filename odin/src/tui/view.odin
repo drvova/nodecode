@@ -13,6 +13,8 @@ Target :: enum {
 	Press,
 	Models,
 	Effort,
+	// How full the context is.
+	Context,
 	Sessions,
 	Scrollbar,
 	Pinned,
@@ -562,6 +564,8 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		open_dialog(app, .Models)
 	case .Effort:
 		open_dialog(app, .Effort)
+	case .Context:
+		open_dialog(app, .Context)
 	case .Sessions:
 		open_dialog(app, .Sessions)
 	case .Menu:
