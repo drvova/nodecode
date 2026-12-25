@@ -923,7 +923,7 @@ def aside(run, env, root):
         term.until(f"heard: prompt {i} of")
         term.gone("esc stops")
     term.keys("\x1b/")
-    term.until("Type to find")
+    term.until("Find in the conversation")
     term.keys("needle1")
     term.until("4 of 4")
     term.keys("\r", "\r", "\r")

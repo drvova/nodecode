@@ -269,12 +269,15 @@ draw_landmarks :: proc(app: ^App, placed: []Placed, x, y, height, total, thumb, 
 	}
 }
 
-// draw_pinned keeps the prompt on the screen whose answer is being read, and
-// under it the headings above what is read. It
-// lets go once the next prompt comes up to it.
+// PINNED is the rows that stay over what is read: the prompt, and the heading.
+@(private)
+PINNED :: 2
+
+// draw_pinned keeps on the screen the first line of the prompt whose answer is
+// being read, and under it the headings above what is read. It lets go once the
+// next prompt comes up to it.
 @(private)
 draw_pinned :: proc(app: ^App, placed: []Placed, x, y, width, height: int) {
-	MOST :: 3
 	s, p := &app.screen, &app.palette
 	prompt: ^Placed
 	next := max(int)
@@ -291,25 +294,24 @@ draw_pinned :: proc(app: ^App, placed: []Placed, x, y, width, height: int) {
 	if prompt == nil || height < 10 {
 		return
 	}
-	lines := make([dynamic]Line, context.temp_allocator)
-	append(&lines, ..prompt.lines)
-	if cut := len(prompt.lines) - 2 - MOST; cut > 0 {
-		resize_dynamic_array(&lines, 1 + MOST)
-		lines[MOST] = {bg = prompt.lines[0].bg, spans = one(fmt.tprintf("▌ … %d more lines", cut + 1), p[.Muted])}
-		append(&lines, prompt.lines[0])
-	}
-	if next <= app.top + len(lines) + 1 {
+	if next <= app.top + PINNED {
 		return
 	}
-	for text_line, i in lines {
-		fill(s, x, y + i, width, 1, p[.Background].bg)
-		draw_line(app, text_line, x, y + i, width)
+	text := strings.trim_space(strings.to_string(prompt.row.text))
+	first, _, _ := strings.partition(text, "\n")
+	aside := prompt.row.clock
+	if rest := strings.count(text, "\n"); rest > 0 {
+		aside = fmt.tprintf("+%d line%s%s%s", rest, "" if rest == 1 else "s", " · " if aside != "" else "", aside)
 	}
+	block := p[.User_Block]
+	edge := Span{"▌ ", {fg = p[.Success].fg, bg = block.bg}}
+	spans := []Span{edge, {fitted(tabs(first), max(width - 4 - width_of(aside), 1)), block}}
+	draw_line(app, {spans = spans, bg = block.bg, aside = aside}, x, y, width)
 	// The row under it hides what is there: that line's heading may stand on it.
-	under := y + len(lines)
+	under := y + PINNED - 1
 	fill(s, x, under, width, 1, p[.Background].bg)
-	append(&app.view.regions, Region{x, y, width, len(lines) + 1, .Pinned, prompt.y, {}})
-	if path := headings_at(placed, app.top + len(lines)); len(path) > 0 {
+	append(&app.view.regions, Region{x, y, width, PINNED, .Pinned, prompt.y, {}})
+	if path := headings_at(placed, app.top + PINNED - 1); len(path) > 0 {
 		at := x + INDENT
 		end := x + width - 1
 		last := path[len(path) - 1]
@@ -321,7 +323,7 @@ draw_pinned :: proc(app: ^App, placed: []Placed, x, y, width, height: int) {
 			at = put(s, put(s, at, under, above.title, p[.Muted]), under, " › ", p[.Rule])
 		}
 		put(s, at, under, fitted(last.title, end - at), p[.Subheading])
-		append(&app.view.regions, Region{x, under, width, 1, .Pinned, max(last.y - len(lines), 0), {}})
+		append(&app.view.regions, Region{x, under, width, 1, .Pinned, max(last.y - PINNED + 1, 0), {}})
 	}
 }
 

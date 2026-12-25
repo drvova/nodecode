@@ -282,7 +282,8 @@ written or edited, with its diff, and each command, with its exit and time. The
 steps are kept beside the call's result in the log, where a diff has 80 lines at
 most. The model is not sent them. A search is a command like any other here, so it
 has no row of its own. The Standard viewport folds a turn's steps to one line and
-leaves the calls standing that changed files; it cuts what is long. Developer, which
+leaves the calls standing that changed files, and what goes on now, in the order it
+came; it cuts what is long. Developer, which
 Ctrl+O switches to, shows every step whole, the code of each call and the time of each
 answer. A click turns one step the other way. On a card the output keeps the line that
 says why the call failed, whatever else is cut. A copy leaves the edges out.

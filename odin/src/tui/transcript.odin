@@ -386,38 +386,42 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 			continue
 		}
 		end := i
-		thoughts := 0
-		work: Work
-		said: ^Row
-		// It is at something of it now.
-		busy := false
-		for ; end < len(t.rows) && of_turn(t.rows[end]) && t.rows[end].turn == first.turn; end += 1 {
-			#partial switch t.rows[end].kind {
-			case .Call:
-				count(&work, t.rows[end])
-				busy = !t.rows[end].done
-			case .Thought:
-				thoughts += 1
-				busy = t.rows[end].live && t.rows[end].took == 0
-			case .Answer:
-				said = t.rows[end]
-			}
+		for end < len(t.rows) && of_turn(t.rows[end]) && t.rows[end].turn == first.turn {
+			end += 1
 		}
 		rows := t.rows[i:end]
 		going := running && end == len(t.rows)
-		if work.calls + thoughts > 0 {
+		at_it :: proc(t: ^Transcript, row: ^Row, going: bool) -> bool {
+			return going && (row.kind == .Call && row.round == t.round || row.kind == .Thought && row.live && row.took == 0)
+		}
+		work: Work
+		said: ^Row
+		// Where every call stands below, there is nothing to unfold.
+		folds := first.unfolded && first.kind != .Answer
+		// It is at something of it now.
+		busy := false
+		for row in rows {
+			#partial switch row.kind {
+			case .Call:
+				count(&work, row)
+				folds |= !at_it(t, row, going)
+				busy = !row.done
+			case .Thought:
+				folds = true
+				busy = row.live && row.took == 0
+			case .Answer:
+				said = row
+			}
+		}
+		if folds {
 			height += 1 if len(list) > 0 else 0
 			append(&list, Placed{row = first, fold = true, lines = fold_line(t, work, first.unfolded, busy), y = height, mark = .Failure if work.failed > 0 else .None, at = height})
 			height += 1
-			for row in rows {
-				at_it := going && (row.kind == .Call && row.round == t.round || row.kind == .Thought && row.live && row.took == 0)
-				if row.kind != .Answer && (first.unfolded || at_it || changed_files(row)) {
-					put_row(t, &list, &height, row, width, true)
-				}
-			}
 		}
-		if said != nil {
-			put_row(t, &list, &height, said, width, true)
+		for row in rows {
+			if row == said || row.kind != .Answer && (first.unfolded || at_it(t, row, going) || changed_files(row)) {
+				put_row(t, &list, &height, row, width, true)
+			}
 		}
 		i = end
 	}

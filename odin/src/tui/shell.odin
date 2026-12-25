@@ -131,6 +131,10 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 	return dock[:]
 }
 
+// RUNS_CODE is what goes on during a call that does not say it itself.
+@(private)
+RUNS_CODE :: "running code"
+
 // working_row says what goes on, or how to try again, and whose session it is.
 @(private)
 working_row :: proc(app: ^App, width: int) -> (row: Docked) {
@@ -153,7 +157,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		tail := fmt.tprintf(" · %s", brief(spent))
 		if waits {
 			tail = fmt.tprintf(" · paused at %s", span_of(spent))
-		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != "evaluating" && !app.stopping {
+		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping {
 			tail = fmt.tprintf("%s · quiet %ds", tail, int(time.duration_seconds(quiet)))
 		}
 		STOPS :: " · esc stops"

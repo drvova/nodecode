@@ -466,7 +466,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 	case .Thinking:
 		keep(&app.activity, "thinking")
 	case .Text:
-		keep(&app.activity, "streaming")
+		keep(&app.activity, "answering")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
 	case .Plan:
@@ -489,7 +489,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 			notice(app, event.text)
 		}
 	case .Call:
-		keep(&app.activity, "evaluating")
+		keep(&app.activity, RUNS_CODE)
 	}
 	take(&app.transcript, event)
 	if !event.past && (event.kind == .Answer || event.kind == .Completed || event.kind == .Failed || event.kind == .Cancelled) {

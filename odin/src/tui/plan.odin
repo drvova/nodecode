@@ -78,19 +78,20 @@ todo_window :: proc(count, done, room: int) -> (first, end, more: int) {
 }
 
 // lay_todo is a change of the plan, as it stood then: how far it had come and
-// what was next, and every step only where all is asked for, as the plan itself
-// stands over the prompt.
+// the step that brought it there. Every step is only where all is asked for: the
+// plan itself, with what is next, stands over the prompt.
 @(private)
 lay_todo :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, whole: bool) {
 	p := &t.palette
 	apart(lines)
 	card := Card{lines, width, p[.Border]}
 	steps := strings.split(step.what, "\n", context.temp_allocator)
-	head := with(one("Plan", bold(p[.Foreground])), {fmt.aprintf(" · %d of %d done", step.done, len(steps)), p[.Muted]})
-	if !whole && step.done < len(steps) {
-		next := todo_item(p, steps[step.done], step.done, step.done)
+	came := fmt.aprintf(" · %d of %d done", step.done, len(steps)) if step.done > 0 else fmt.aprintf(" · %d step%s", len(steps), "" if len(steps) == 1 else "s")
+	head := with(one("Plan", bold(p[.Foreground])), {came, p[.Muted]})
+	if !whole && step.done > 0 {
+		last := todo_item(p, steps[step.done - 1], step.done - 1, step.done)
 		head = with(head, {" · ", p[.Border]})
-		head = with(with(head, next[0]), {strings.clone(fitted(next[1].text, max(width - EDGED - spans_width(head) - 4, 8))), next[1].style})
+		head = with(with(head, last[0]), {strings.clone(fitted(last[1].text, max(width - EDGED - spans_width(head) - 4, 8))), last[1].style})
 	}
 	card_head(card, head)
 	if whole {
