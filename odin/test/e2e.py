@@ -5296,7 +5296,18 @@ def profiles(run, env, root):
     program.say(type="start_turn", request={"prompt": "still for work"})
     program.until(fact("turn.completed"))
     assert program.leave() == 0
-    assert session in run("-p", "work", "sessions").stdout and session not in run("sessions").stdout
+    amiss = []
+    for n in range(40):
+        for args in (("-p", "work", "sessions"), ("sessions",)):
+            heard = run(*args)
+            if (session in heard.stdout) != (len(args) == 3) or heard.returncode:
+                amiss.append((n, args, heard.returncode, heard.stdout[-300:], heard.stderr[-600:]))
+        program = Program(env, root, "-p", "work", "rpc")
+        session = program.until(lambda m: True)[0]["session_id"]
+        program.say(type="start_turn", request={"prompt": "again for work"})
+        program.until(fact("turn.completed"))
+        program.leave()
+    assert not amiss, amiss
 
     # A home of the person's own, that no profile has the name of.
     own = posixpath.join(root, "own")
