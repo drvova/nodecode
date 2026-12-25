@@ -412,6 +412,22 @@ an_answer_knows_its_headings_and_its_code :: proc(t: ^testing.T) {
 }
 
 @(test)
+an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
+	v := new(Review)
+	defer free(v)
+	defer virtual.arena_destroy(&v.memory)
+	v.of = .Answer
+	read_answer(v, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	said := make([dynamic]string, context.temp_allocator)
+	for line in v.lines {
+		append(&said, fmt.tprintf("%s%s%s", "^" if line.apart else "", "=" if line.literal else "", line.text))
+	}
+	testing.expect_value(t, strings.join(said[:], "/", context.temp_allocator), "One/two/^| a | b |/| c | d |/^=# not a heading/=~~~/^last")
+	v.lines[1].note = "no"
+	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"two\": no")
+}
+
+@(test)
 diffs_can_be_blue_and_orange_in_every_theme :: proc(t: ^testing.T) {
 	DIFFS :: bit_set[Tone]{.Added, .Removed, .Card_Added, .Card_Removed, .Word_Added, .Word_Removed}
 	for name in theme_names({}) {

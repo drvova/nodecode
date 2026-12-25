@@ -5,8 +5,9 @@ import "core:mem/virtual"
 import "core:strings"
 
 // /review: what the session's turns changed, file by file and in the order it
-// was done, as the host saw it. /plan: the steps of the plan. A comment stands under its line, and all of
-// them go to the composer when the sheet closes, however it does.
+// was done, as the host saw it. /plan: the steps of the plan. /annotate: the last
+// answer. A comment stands under its line, and all of them go to the composer when
+// the sheet closes, however it does.
 
 @(private)
 Review_Kind :: enum {
@@ -18,6 +19,15 @@ Review_Kind :: enum {
 	Gap,
 	// One of a plan's; its text is that step's.
 	Step,
+	// A line of an answer, as it was written.
+	Said,
+}
+
+@(private)
+Review_Of :: enum {
+	Changes,
+	Plan,
+	Answer,
 }
 
 @(private)
@@ -28,6 +38,8 @@ Review_Line :: struct {
 	text:           string,
 	added, removed: int,
 	note:           string,
+	// Said: it is code; a blank line stood before it.
+	literal, apart: bool,
 }
 
 @(private)
@@ -42,8 +54,7 @@ Review :: struct {
 	chosen:      int,
 	// The look is the comment on it.
 	writing:     bool,
-	// It is of the plan.
-	plan:        bool,
+	of:          Review_Of,
 }
 
 @(private)
@@ -75,13 +86,65 @@ open_plan :: proc(app: ^App, step := 0) {
 	}
 	v := new(Review)
 	context.allocator = virtual.arena_allocator(&v.memory)
-	v.plan, v.whole = true, true
+	v.of, v.whole = .Plan, true
 	v.lines = make([]Review_Line, len(app.plan.steps))
 	for text, i in app.plan.steps {
 		v.lines[i] = {kind = .Step, text = strings.clone(text)}
 	}
 	v.chosen = clamp(step, 0, len(v.lines) - 1)
 	app.dialog.kind, app.dialog.review = .Review, v
+}
+
+@(private)
+open_annotate :: proc(app: ^App) {
+	close_dialog(app)
+	#reverse for row in app.rows {
+		if row.kind != .Answer {
+			continue
+		}
+		v := new(Review)
+		v.of, v.whole = .Answer, true
+		read_answer(v, strings.to_string(row.text))
+		if len(v.lines) > 0 {
+			app.dialog.kind, app.dialog.review = .Review, v
+			return
+		}
+		virtual.arena_destroy(&v.memory)
+		free(v)
+	}
+	notice(app, "there is no answer to comment on yet")
+}
+
+// read_answer has a line for each of the text that says something: not the
+// blank ones, a code block's fences, or the rule under a table's head.
+@(private)
+read_answer :: proc(v: ^Review, text: string) {
+	context.allocator = virtual.arena_allocator(&v.memory)
+	lines := make([dynamic]Review_Line)
+	fence := ""
+	apart := false
+	source := strings.clone(tabs(text, 4))
+	for line in strings.split_lines_iterator(&source) {
+		bare := strings.trim_space(line)
+		if fence != "" && strings.has_prefix(bare, fence) && strings.trim_left(bare, fence[:1]) == "" {
+			fence, apart = "", true
+		} else if fence == "" && fence_of(bare) != "" {
+			fence, apart = fence_of(bare), true
+		} else if bare == "" {
+			apart = true
+		} else if fence != "" || !is_table_rule(line) {
+			append(&lines, Review_Line{kind = .Said, text = line, literal = fence != "", apart = apart && len(lines) > 0})
+			apart = false
+		}
+	}
+	v.lines = lines[:]
+}
+
+// quoted_line is a line of an answer, short enough to tell which one it is.
+@(private)
+quoted_line :: proc(line: Review_Line) -> string {
+	QUOTE :: 60
+	return fmt.tprintf("\"%s\"", fitted(strings.trim_space(line.text), QUOTE))
 }
 
 @(private)
@@ -171,9 +234,17 @@ review_draft :: proc(v: ^Review) -> string {
 		if line.note == "" {
 			continue
 		}
-		strings.write_string(&b, ("My comments on your plan:\n" if v.plan else "My comments on your changes:\n") if strings.builder_len(b) == 0 else "\n")
-		if v.plan {
+		if strings.builder_len(b) == 0 {
+			ABOUT := [Review_Of]string{.Changes = "changes", .Plan = "plan", .Answer = "answer"}
+			fmt.sbprintf(&b, "My comments on your %s:", ABOUT[v.of])
+		}
+		strings.write_byte(&b, '\n')
+		#partial switch v.of {
+		case .Plan:
 			fmt.sbprintf(&b, "- step %d, `%s`: %s", i + 1, line.text, line.note)
+			continue
+		case .Answer:
+			fmt.sbprintf(&b, "- %s: %s", quoted_line(line), line.note)
 			continue
 		}
 		file := v.files[line.file]
@@ -187,6 +258,12 @@ review_draft :: proc(v: ^Review) -> string {
 	return strings.to_string(b)
 }
 
+// can_comment says whether a line is one to stand on.
+@(private)
+can_comment :: proc(kind: Review_Kind) -> bool {
+	return kind == .File || kind == .Code || kind == .Step || kind == .Said
+}
+
 @(private)
 in_review :: proc(v: ^Review, line: Review_Line) -> bool {
 	return v.whole || line.turn == v.last_turn
@@ -197,7 +274,7 @@ in_review :: proc(v: ^Review, line: Review_Line) -> bool {
 @(private)
 stand_on_line :: proc(v: ^Review, from, step: int) -> bool {
 	for at := from; at >= 0 && at < len(v.lines); at += step {
-		if line := v.lines[at]; (line.kind == .File || line.kind == .Code || line.kind == .Step) && in_review(v, line) {
+		if line := v.lines[at]; can_comment(line.kind) && in_review(v, line) {
 			v.chosen = at
 			return true
 		}
@@ -233,7 +310,7 @@ review_file :: proc(v: ^Review, step: int) {
 
 @(private)
 review_scope :: proc(v: ^Review, whole: bool) {
-	if v.plan {
+	if v.of != .Changes {
 		return
 	}
 	v.whole = whole
@@ -358,9 +435,12 @@ draw_review :: proc(app: ^App) {
 	context.allocator = context.temp_allocator
 	b: Box
 	rail: int
-	if v.plan {
+	switch v.of {
+	case .Plan:
 		b, rail = draw_sheet_ground(app, 96, max(len(v.lines) + 15, 22))
-	} else {
+	case .Answer:
+		b, rail = draw_sheet_ground(app, 100, 70)
+	case .Changes:
 		b, rail = draw_sheet_ground(app, 180, 70, proc(width: int) -> int {return 32 if width >= 100 else 0})
 	}
 	if rail > 0 {
@@ -370,12 +450,15 @@ draw_review :: proc(app: ^App) {
 	x := b.x + rail + pad
 	end := b.x + b.width - pad
 	at := x
-	if v.plan {
+	#partial switch v.of {
+	case .Answer:
+		at = put(s, at, b.title, "Last answer", p[.Title])
+	case .Plan:
 		at = put(s, at, b.title, "Plan", p[.Title])
 		put(s, at, b.title, fmt.tprintf(" · %d of %d done", app.plan.done, len(app.plan.steps)), {fg = p[.Muted].fg}, end)
 	}
 	for name, i in ([2]string{"Last turn", "Whole session"}) {
-		if v.plan {
+		if v.of != .Changes {
 			break
 		}
 		text := fmt.tprintf(" %s  %d ", name, tally(v, i == 1).files)
@@ -397,9 +480,9 @@ draw_review :: proc(app: ^App) {
 
 	if v.writing {
 		line := v.lines[v.chosen]
-		place := fmt.tprintf("step %d", v.chosen + 1) if v.plan else v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
+		place := fmt.tprintf("step %d", v.chosen + 1) if v.of == .Plan else quoted_line(line) if v.of == .Answer else v.files[line.file] if line.kind == .File else fmt.tprintf("%s:%d", v.files[line.file], line.code.number)
 		put(s, x, b.keys - 3, fitted(fmt.tprintf("Comment on %s", place), end - x), {fg = p[.Dialog_Accent].fg})
-		draw_search(app, x + 1, b.keys - 2, end - x - 2, "What should be otherwise?" if v.plan else "What should change here?")
+		draw_search(app, x + 1, b.keys - 2, end - x - 2, "What should change here?" if v.of == .Changes else "What should be otherwise?")
 		draw_keys(app, x, b.keys, end, {{"enter", "keep it"}, {"esc", "back"}})
 		return
 	}
@@ -410,8 +493,8 @@ draw_review :: proc(app: ^App) {
 	if v.lines[v.chosen].note != "" {
 		append(&keys, [2]string{"del", "drop it"})
 	}
-	if v.plan {
-		append(&keys, [2]string{"↑↓", "step"})
+	if v.of != .Changes {
+		append(&keys, [2]string{"↑↓", "step" if v.of == .Plan else "line"})
 	} else {
 		append(&keys, [2]string{"↑↓", "line"}, [2]string{"←→", "file"}, [2]string{"tab", "last turn" if v.whole else "whole session"})
 	}
@@ -483,6 +566,22 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 		mark, tone, text := plan_mark(app, n)
 		head := with(one(fmt.tprintf("  %s ", mark), {fg = p[tone].fg}), {fmt.tprintf("%2d  ", n + 1), muted})
 		append(&rows, ..wrap(one(tabs(line.text), {fg = p[text].fg, bold = here}), width - 1, head, one(strings.repeat(" ", spans_width(head)), {})))
+	case .Said:
+		if line.apart {
+			append(&rows, Line{})
+		}
+		if line.literal {
+			head := one("  ▌ ", p[.Bar])
+			append(&rows, ..wrap(one(line.text, {fg = p[.Inline_Code].fg}), width - 1, head, head))
+			break
+		}
+		for made in markdown(line.text, width, p) {
+			// The grounds are the transcript's, and stand out on a sheet.
+			for &span in made.spans {
+				span.style.bg = {}
+			}
+			append(&rows, made)
+		}
 	case .Code:
 		made := lay_diff_line(line.code, p, width)
 		if !here && len(made) > 1 {
@@ -526,9 +625,10 @@ draw_review_lines :: proc(app: ^App, x, y, width, rows: int) {
 			continue
 		}
 		made := review_rows(app, n, width)
-		// A file at the top needs no room over it.
-		if row == 0 && len(made) > 1 && v.lines[n].kind == .File && len(made[0].spans) == 0 {
+		// What stands apart needs no room over it at the top, and that room is not its.
+		if kind := v.lines[n].kind; len(made) > 1 && (kind == .File || kind == .Said) && len(made[0].spans) == 0 {
 			made = made[1:]
+			row += int(row > 0)
 		}
 		if row >= rows {
 			break
@@ -549,7 +649,7 @@ draw_review_lines :: proc(app: ^App, x, y, width, rows: int) {
 				put(s, x - 1, y + i, "▌", {fg = p[.Dialog_Accent].fg})
 			}
 		}
-		if kind := v.lines[n].kind; kind == .File || kind == .Code || kind == .Step {
+		if can_comment(v.lines[n].kind) {
 			append(&app.view.regions, Region{x - 1, y + from, width + 1, row - from, .Dialog_Row, n, {}})
 		}
 		shown = n
