@@ -58,6 +58,8 @@ Row :: struct {
 	turned:       bool,
 	// Closed: how many tokens the turn took, 0 where that is not known.
 	tokens:       int,
+	// And what it cost at API prices, 0 where some of it has no price.
+	dollars:      f64,
 	// Closed and Ended: how often a request had to be made again.
 	tries:        int,
 	// Whether the work of the turn this row begins is listed.
@@ -89,6 +91,9 @@ Transcript :: struct {
 	round:     int,
 	// What the answers of the turn that runs took.
 	taken:     int,
+	// And cost, and whether one of them has no price.
+	cost:      f64,
+	unpriced:  bool,
 	// How often one of its requests had to be made again.
 	tries:     int,
 	// The key that switches the viewport, as it is told.
@@ -148,7 +153,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		if !event.wake {
 			prompted(t)
 		}
-		t.taken, t.tries = 0, 0
+		t.taken, t.tries, t.cost, t.unpriced = 0, 0, 0, false
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
 		row.clock = clock_of(event.at)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
@@ -179,6 +184,8 @@ take :: proc(t: ^Transcript, event: client.Event) {
 	case .Answer:
 		t.round += 1
 		t.taken += event.tokens
+		t.cost += event.dollars.? or_else 0
+		t.unpriced ||= event.dollars == nil
 		settle(t, .Thought, event, event.thinking)
 		settle(t, .Answer, event, event.text)
 		for row in t.rows {
@@ -238,6 +245,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			row := add(t, .Closed, event.turn, "")
 			row.took, row.waited, row.tokens, row.changed = took, waited, t.taken, len(files_of(t, event.turn))
 			row.tries = t.tries
+			row.dollars = 0 if t.unpriced else t.cost
 		}
 	case .Plan:
 		list, _ := wire.parse(event.steps, false, context.temp_allocator)
@@ -520,6 +528,9 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		spans := with(one(" ◇ ", p[.Accent]), {span_of(row.took), p[.Muted]})
 		if row.tokens > 0 {
 			spans = with(spans, {fmt.aprintf(" · %s tokens", short_count(row.tokens)), p[.Muted]})
+		}
+		if row.dollars >= LEAST_TOLD {
+			spans = with(spans, {fmt.aprintf(" · ~%s", gateway.dollars(row.dollars)), p[.Muted]})
 		}
 		if row.waited >= time.Second {
 			spans = with(spans, {fmt.aprintf(" · waited %s for you", span_of(row.waited)), p[.Muted]})

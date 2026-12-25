@@ -343,7 +343,7 @@ a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {
 	defer delete(e.text)
 	set_text(&e, "/")
 	bare := suggest(&e, commands, &f, "")
-	testing.expect(t, len(bare.list) == 2 && bare.others == 2 && !bare.guessed)
+	testing.expect(t, len(bare.list) == 3 && bare.others == 1 && !bare.guessed)
 	for look in ([][2]string{{"/new", "/clear"}, {"/evi", "/evict"}, {"/Cost", "/usage"}}) {
 		set_text(&e, look[0])
 		found := suggest(&e, commands, &f, "")
@@ -876,6 +876,36 @@ a_diff_has_two_sides_where_there_is_room_or_as_it_is_asked_for :: proc(t: ^testi
 	arrange_review(&v, 100, 0)
 	testing.expect_value(t, said(&v), STACKED)
 	testing.expect_value(t, v.chosen, 5)
+}
+
+@(test)
+what_a_turn_and_a_session_cost_is_told_where_it_is_known :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	told :: proc(costs: ..Maybe(f64)) -> string {
+		tr: Transcript
+		take(&tr, {kind = .Asked, turn = "t", text = "go", at = "2026-01-01T10:00:00Z"})
+		for cost in costs {
+			take(&tr, {kind = .Answer, turn = "t", text = "hm", tokens = 500, dollars = cost})
+		}
+		take(&tr, {kind = .Completed, turn = "t", at = "2026-01-01T10:00:09Z"})
+		last := tr.rows[len(tr.rows) - 1]
+		lay_row(&tr, last, 80)
+		b := strings.builder_make()
+		for span in last.lines[0].spans {
+			strings.write_string(&b, span.text)
+		}
+		_, _, text := strings.partition(strings.to_string(b), "tokens")
+		return text
+	}
+	testing.expect_value(t, told(0.25, 0.17), " · ~$0.42")
+	testing.expect_value(t, told(0.004), " · ~$0.004")
+	testing.expect_value(t, told(0.25, nil), "")
+	testing.expect_value(t, told(0.0), "")
+
+	testing.expect_value(t, spend_told({dollars = 1.234, calls = 3}), "~$1.23")
+	testing.expect_value(t, spend_told({dollars = 1.234, calls = 3, unpriced = 1}), "~$1.23+")
+	testing.expect_value(t, spend_told({input = 1000, output = 500, calls = 3, unpriced = 3}), "1.5k used")
+	testing.expect_value(t, spend_told({}), "")
 }
 
 @(test)

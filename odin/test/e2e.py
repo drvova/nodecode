@@ -546,7 +546,7 @@ def screen(run, env, root):
     # one does finds the others, and Enter does not run what was only guessed.
     term.keys("/")
     shown = term.until("more: keep typing, or /help for all")
-    assert "/models" in shown and "/rollback" not in shown and "/usage" not in shown, shown
+    assert "/models" in shown and "/usage" in shown and "/rollback" not in shown and "/export" not in shown, shown
     term.keys("cost")
     term.until("tokens and the cost")
     term.keys("\r")
@@ -1002,6 +1002,16 @@ def pages(run, env, root):
     for turned in ("on", "off"):
         term.keys(f"/cells lamp {turned}\r")
         term.until(f"lamp is {turned}")
+
+    # What the session cost stands under the prompt. A click there tells more of it.
+    shown = term.until(re.compile(r"~\$0\.99 · .*tokens *$", re.M).search)
+    lines = shown.split("\n")
+    row = next(i for i, line in enumerate(lines) if re.search(r"~\$0\.99 · .*tokens *$", line))
+    term.click(lines[row].index("~$0.99"), row)
+    shown = term.until("This session, $0.99 in 1 turn.")
+    assert re.search(r"Tokens +[\d,]+ in · [\d,]+ out", shown) and "Folders" not in shown, shown
+    term.keys(ESC)
+    term.gone("This session, $")
 
     # What was spent, and the session it was spent in.
     term.keys("/usage today\r")

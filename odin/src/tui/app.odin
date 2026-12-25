@@ -101,6 +101,10 @@ Recent :: struct {
 @(private)
 Usage :: struct {
 	input, output, cache_read, cache_write: int,
+	// At API prices, with the forks that worked for the session, and how many
+	// calls that counts, and leaves out for they have no price.
+	dollars:                                f64,
+	calls, unpriced:                        int,
 }
 
 App :: struct {
@@ -1027,7 +1031,7 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	}
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
 	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
-	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write")}
+	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write"), wire.number(state, "usage", "dollars"), wire.integer(state, "usage", "calls"), wire.integer(state, "usage", "unpriced")}
 	for len(app.queue) > 0 {
 		unqueue(app, len(app.queue) - 1)
 	}
@@ -1294,7 +1298,7 @@ line :: proc(app: ^App, text: string) {
 		}
 		return
 	case "usage":
-		if range, ok := gateway.range_named(args); ok {
+		if range, ok := gateway.range_named(args if args != "" else "session"); ok {
 			open_usage(app, range)
 		} else {
 			notice(app, gateway.NO_RANGE, bad = true)

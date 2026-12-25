@@ -889,6 +889,12 @@ a note rather than guess. No home but the tests' own has been imported yet.
   itself is not in them, for its releases are an install's and not a commit of
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
+- **What a session costs is in sight.** Under the prompt stands about how much it came
+  to (`~$0.42`), with the forks that worked for it; a click opens `/usage` on *This
+  session*, where that begins. A `+` says that some calls have no price, and where none
+  has one the tokens stand there instead. The row that ends a turn has that
+  turn's own, where every answer of it has a price. It is what the API would ask: a
+  subscription's bill is another.
 - **`/usage` prices a call at what models.dev says for its model**, without the
   dearer rate some have past a length. For 7 and 30 days it ends with a row for
   each day, from midnight to midnight by the local clock. `/status` stands as it was

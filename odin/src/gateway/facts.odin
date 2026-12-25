@@ -56,6 +56,11 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 		if took > 0 {
 			wire.raw_member(&b, "tokens", fmt.tprint(took))
 		}
+		asked := history.Calls{count = 1, provider = wire.str(about, "provider"), model = wire.str(about, "model")}
+		asked.usage = {wire.integer(about, "usage", "input"), wire.integer(about, "usage", "output"), wire.integer(about, "usage", "cache-read"), wire.integer(about, "usage", "cache-write")}
+		if bill := priced({asked}); is_priced(bill) {
+			wire.raw_member(&b, "dollars", fmt.tprintf("%.6f", bill.cost))
+		}
 	case history.CALL:
 		wire.str_member(&b, "call-id", wire.str(about, "id"))
 		wire.str_member(&b, "tool-name", wire.str(about, "name"))

@@ -34,29 +34,41 @@ Told :: struct {
 	title, folder: string,
 }
 
+// OF_ONE narrows events to one session and the forks that worked for it. It
+// takes the session twice.
+@(private)
+OF_ONE :: ` in (select ? union all select session from events
+  where kind = '` + CREATED + `' and session glob '` + FORK_PREFIX + `*' and json_extract(payload, '$.parent') = ?)`
+
 // spending reads the log from a stamp in its own form on; empty is all of it.
+// With a session it is what that one did, and the forks that worked for it.
 // What was brought over from other programs names no provider and is left out:
 // nothing was asked for it here.
-spending :: proc(log: ^store.Store, since: string) -> (s: Spending, problem: string) {
-	if s.calls, problem = calls(log, since); problem != "" {
+spending :: proc(log: ^store.Store, since: string, of := "") -> (s: Spending, problem: string) {
+	if s.calls, problem = calls(log, since, of); problem != "" {
 		return
 	}
+	rows :: proc(log: ^store.Store, what, column, last, since, of: string) -> ([][]string, string) {
+		if of == "" {
+			return store.rows(log, strings.concatenate({what, last}, context.temp_allocator), since)
+		}
+		return store.rows(log, strings.concatenate({what, " and ", column, OF_ONE, last}, context.temp_allocator), since, of, of)
+	}
 	found: [][]string
-	if found, problem = store.rows(log, `
+	if found, problem = rows(log, `
 select e.session, count(*), sum(e.kind = '` + FAILED + `'), total(max((julianday(e.at) - julianday(b.at)) * 86400000, 0))
 from events e join events b on b.turn = e.turn and b.kind = '` + STARTED + `'
 where e.kind in ` + ENDS + ` and e.at >= ?
-  and not exists (select 1 from events a where a.turn = e.turn and a.kind = '` + ANSWER + `' and coalesce(json_extract(a.payload, '$.provider'), '') = '')
-group by 1`, since); problem != "" {
+  and not exists (select 1 from events a where a.turn = e.turn and a.kind = '` + ANSWER + `' and coalesce(json_extract(a.payload, '$.provider'), '') = '')`, "e.session", " group by 1", since, of); problem != "" {
 		return
 	}
 	s.turns = make([]Turns_Of, len(found))
 	for row, i in found {
 		s.turns[i] = {row[0], count(row[1]), count(row[2]), count(row[3])}
 	}
-	if found, problem = store.rows(log, `
+	if found, problem = rows(log, `
 select json_extract(payload, '$.first-ms') as ms from events
-where kind = '` + ANSWER + `' and at >= ? and ms is not null order by ms`, since); problem != "" {
+where kind = '` + ANSWER + `' and at >= ? and ms is not null`, "session", " order by ms", since, of); problem != "" {
 		return
 	}
 	s.firsts = make([]int, len(found))
@@ -89,9 +101,7 @@ select session, json_extract(payload, '$.provider'), json_extract(payload, '$.mo
 	if of == "" {
 		found, problem = store.rows(log, WHAT + BY, since)
 	} else {
-		found, problem = store.rows(log, WHAT + `
-and session in (select ? union all select session from events
-  where kind = '` + CREATED + `' and session glob '` + FORK_PREFIX + `*' and json_extract(payload, '$.parent') = ?)` + BY, since, of, of)
+		found, problem = store.rows(log, WHAT + ` and session` + OF_ONE + BY, since, of, of)
 	}
 	if problem != "" {
 		return

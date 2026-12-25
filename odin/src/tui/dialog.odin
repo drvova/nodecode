@@ -258,7 +258,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		d.beside = strings.clone("serving organism")
 		ask_facts(app)
 	case .Usage:
-		d.tab = int(gateway.Range.Week)
+		d.tab = int(gateway.Range.Session)
 		ask_facts(app)
 	case .Question:
 		if len(app.questions) == 0 {
