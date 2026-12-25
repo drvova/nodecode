@@ -284,6 +284,14 @@ each costs, and `nc.window_drop` takes some out, with a note in their place. A
 call and its result leave together. The edit is an event of its turn: a restart
 replays it, undo takes it back, and `nc.recall` still finds what left.
 
+## Turns that hold
+
+**`/evict results`** takes the text of old results out of what the model is sent, and
+leaves every prompt, answer and call. It takes those over 4,000 bytes in turns that are
+over, but for the last one unless there is no other. It is the edit that `nc.window_drop`
+makes, with a note of its own: so the log has it, `/undo` takes it back, and
+`nc.recall_entry` reads a result back.
+
 ## The full screen
 
 `src/tui` is a client like the others, and asks the gateway for all it shows. One

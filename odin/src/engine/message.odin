@@ -29,7 +29,7 @@ Tool_Call :: struct {
 	signature: string,
 }
 
-// What is left of a message the model took out of its window.
+// What is left of a message that was taken out of the window.
 Kept :: enum {
 	Whole,
 	// A result whose call stays: a line says it was here.
@@ -49,6 +49,8 @@ Message :: struct {
 	// Tool: what the call did, as a JSON list for the log. See organism.stepped.
 	steps:    string,
 	kept:     Kept,
+	// Blank: the person took it out, to make room.
+	roomed:   bool,
 	// What stands for the dropped messages that were ahead of this one.
 	ahead:    string,
 	// Assistant: who answered.

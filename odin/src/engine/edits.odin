@@ -12,9 +12,13 @@ import "core:sync"
 Edit :: struct {
 	// The messages to leave out, by their place in the log.
 	seqs: []int,
-	// What the model wants to remember of them.
+	// What the model wants to remember of them, or FOR_ROOM.
 	note: string,
 }
+
+// FOR_ROOM is the note of an edit that the person asked for: it takes out
+// results alone, and what stands for each says why.
+FOR_ROOM :: "[to make room]"
 
 // listing is the window as the model sees it from an evaluation: a line for
 // each message, with its place, its rough size and how it begins.
@@ -153,6 +157,7 @@ apply :: proc(s: ^Session, edit: Edit, seq: int) -> (count: int) {
 		}
 		inside |= m.role == .Assistant
 		m.kept = .Blank if m.role == .Tool && !inside else .Gone
+		m.roomed = edit.note == FOR_ROOM
 		if m.kept == .Gone && m.ahead != "" {
 			append(&ahead, m.ahead)
 			m.ahead = ""
@@ -166,6 +171,10 @@ apply :: proc(s: ^Session, edit: Edit, seq: int) -> (count: int) {
 	if count == 0 {
 		return
 	}
+	s.floor_seq = max(s.floor_seq, seq)
+	if edit.note == FOR_ROOM {
+		return
+	}
 	line := fmt.tprintf("[you took %d messages out of your context: seq %d–%d · nc.recall_entry(seq) reads one back]", count, first, last)
 	append(&ahead, line, edit.note)
 	for &m, i in s.messages {
@@ -175,6 +184,5 @@ apply :: proc(s: ^Session, edit: Edit, seq: int) -> (count: int) {
 			break
 		}
 	}
-	s.floor_seq = max(s.floor_seq, seq)
 	return
 }

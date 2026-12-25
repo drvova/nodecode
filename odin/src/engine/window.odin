@@ -90,9 +90,12 @@ window :: proc(s: ^Session, p: home.Provider) -> []Message {
 	return kept[:]
 }
 
-// dropped_text stands for a result that the model took out.
+// dropped_text stands for a result that the model, or the person, took out.
 @(private)
 dropped_text :: proc(m: Message) -> string {
+	if m.roomed {
+		return fmt.tprintf("[this result left your context to make room; nc.recall_entry(%d) reads it back]", m.seq)
+	}
 	return fmt.tprintf("[you took this result out of your context; nc.recall_entry(%d) reads it back]", m.seq)
 }
 
@@ -228,11 +231,14 @@ first_line :: proc(text: string) -> string {
 	return strings.cut(line, 0, 160)
 }
 
+@(private)
+BLANK_WEIGHT :: 30
+
 // weight is a message's rough size in tokens, at four bytes to the token.
 @(private)
 weight :: proc(m: Message) -> int {
 	if m.kept == .Blank {
-		return 30
+		return BLANK_WEIGHT
 	}
 	size := len(m.text) + len(m.aside) + len(m.ahead)
 	for call in m.calls {
@@ -392,6 +398,47 @@ evict_share :: proc(s: ^Session, percent: int) -> (turns: int, problem: string) 
 		return 0, ""
 	}
 	return turns, raise_floor(s, floor)
+}
+
+// A result over this many bytes is worth taking out by itself.
+@(private)
+LARGE_RESULT :: 4000
+
+// old_results is the large results of finished turns that a request still
+// carries, and about how many tokens they are. The last turn keeps its own, for
+// what comes next is about it, unless there is no other. The caller sees to it
+// that nothing changes the history meanwhile. seqs is the temp allocator's.
+old_results :: proc(s: ^Session) -> (seqs: []int, tokens: int) {
+	last := last_prompt(s)
+	only := true
+	for _, i in s.messages[:last] {
+		only &&= !carried(s, i)
+	}
+	found := make([dynamic]int, context.temp_allocator)
+	for m, i in s.messages[:len(s.messages) if only else last] {
+		if m.role == .Tool && m.kept == .Whole && len(m.text) > LARGE_RESULT && carried(s, i) {
+			append(&found, m.seq)
+			tokens += weight(m) - BLANK_WEIGHT
+		}
+	}
+	return found[:], tokens
+}
+
+// evict_results takes them out, and leaves every prompt, answer and call. The
+// session is at rest. It answers how many went.
+evict_results :: proc(s: ^Session) -> (count, tokens: int, problem: string) {
+	seqs: []int
+	if seqs, tokens = old_results(s); len(seqs) == 0 {
+		return
+	}
+	edit := Edit{seqs, FOR_ROOM}
+	seq := s.messages[len(s.messages) - 1].seq
+	if s.journal.edited != nil {
+		if seq, problem = s.journal.edited(s.journal.data, edit); problem != "" {
+			return 0, 0, fmt.aprintf("the eviction cannot be saved: %s", problem)
+		}
+	}
+	return apply(s, edit, seq), tokens, ""
 }
 
 // too_long recognizes a provider's refusal of a request that does not fit its

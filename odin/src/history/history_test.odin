@@ -459,6 +459,36 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 }
 
 @(test)
+results_that_made_room_are_still_out_after_a_restart :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	// Creation, prompt 2, call 3 and 4, result 5, answer 6; then prompt 7.
+	say(t, s, strings.repeat("long", 1100))
+	say(t, s, "two")
+	c := new(engine.Session)
+	load(s, c)
+	count, _, problem := engine.evict_results(c)
+	testing.expect(t, count == 1 && problem == "", problem)
+	engine.ready(c)
+	before, _ := engine.beside(c, "why?")
+
+	back, _ := open(log, s.id)
+	again := new(engine.Session)
+	load(back, again)
+	engine.ready(again)
+	after, _ := engine.beside(again, "why?")
+	testing.expect_value(t, fmt.tprint(after.messages), fmt.tprint(before.messages))
+	testing.expect(t, strings.contains(after.messages[2].text, "left your context to make room; nc.recall_entry(5)"), after.messages[2].text)
+	whole, _ := entry(back, 5)
+	testing.expect(t, strings.has_prefix(whole, "result of longlong"), whole)
+	// It was made in the turn that is undone.
+	undo(back)
+	load(back, again)
+	testing.expect_value(t, again.messages[2].kept, engine.Kept.Whole)
+}
+
+@(test)
 spending_sums_what_was_asked_since :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	log, s := fresh(t)

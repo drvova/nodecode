@@ -161,7 +161,7 @@ DIALOGS := [Dialog_Kind]struct {
 	.Themes   = {"Themes", "Search themes", "select", true, ""},
 	.Cells    = {"Cells", "Search cells", "on or off", true, ""},
 	.Viewport = {"Viewport", "", "select", true, "Ctrl+O switches them too"},
-	.Evict    = {"Evict context", "", "evict", false, "Drop the oldest turns from what the model is sent; the transcript keeps them"},
+	.Evict    = {"Evict context", "", "evict", false, "Drop the oldest turns, or old results, from what the model is sent; the transcript keeps them"},
 	.Gateway  = {"Gateway", "", "do it", false, "This organism kept running by the operating system: in the background, at every login"},
 	.Profiles = {"Profiles", "Search profiles", "go on in it", true, ""},
 	.New_Profile = {"New profile", "Name it, such as work", "make it", false, ""},
@@ -225,6 +225,7 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		offer(d, "25", "A quarter of it", "25% of the retained turns, oldest first")
 		offer(d, "75", "Three quarters of it", "75% of the retained turns, oldest first")
 		offer(d, "100", "All of it that can go", "100% of the retained turns, oldest first")
+		offer(d, "results", "Old results only", fmt.tprintf("about %s tokens", short_count(app.old_result_tokens)) if app.old_result_tokens > 0 else "none is large enough to be worth it")
 	case .Gateway:
 		offer(d, "status", "Where it stands", "serving or not, and whether it starts at login")
 		offer(d, "on", "Turn it on", "run it in the background from now on, and at every login")

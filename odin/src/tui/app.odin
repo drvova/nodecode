@@ -124,6 +124,8 @@ App :: struct {
 	tokens, window:  int,
 	// Of the tokens, about: the tools' and the history's.
 	tool_tokens, tool_count, past_tokens: int,
+	// What /evict results would take out.
+	old_result_tokens: int,
 	usage:           Usage,
 	// How many other sessions run, and what this home has.
 	elsewhere, cells, generations: int,
@@ -1031,6 +1033,7 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	}
 	app.tokens, app.window = wire.integer(state, "context", "tokens"), wire.integer(state, "context", "window")
 	app.tool_tokens, app.tool_count, app.past_tokens = wire.integer(state, "context", "tools"), wire.integer(state, "context", "tool_count"), wire.integer(state, "context", "history")
+	app.old_result_tokens = wire.integer(state, "context", "old_results")
 	app.usage = {wire.integer(state, "usage", "input"), wire.integer(state, "usage", "output"), wire.integer(state, "usage", "cache_read"), wire.integer(state, "usage", "cache_write"), wire.number(state, "usage", "dollars"), wire.integer(state, "usage", "calls"), wire.integer(state, "usage", "unpriced")}
 	for len(app.queue) > 0 {
 		unqueue(app, len(app.queue) - 1)

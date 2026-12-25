@@ -38,7 +38,7 @@ SLASHES := []Slash{
 	{"effort", "Set how hard the model reasons", false},
 	{"think", "Set how hard the model reasons", false},
 	{"context", "Show what fills the model's window", false},
-	{"evict", "Drop the oldest turns from what the model is sent", false},
+	{"evict", "Drop the oldest turns from what the model is sent; results drops old results alone", false},
 	{"status", "Overview what needs attention and what runs now", false},
 	{"usage", "Show the tokens and the cost of every session: this session, today, 7d, 30d, all", false},
 	{"layer", "list the definitions this home keeps", false},
@@ -212,11 +212,21 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		}
 		return answered(fmt.tprintf("~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied))
 	case "evict":
+		if args == "results" {
+			count, tokens, problem := engine.evict_results(c)
+			switch {
+			case problem != "":
+				return answered(problem)
+			case count == 0:
+				return answered("no old result is large enough to be worth it")
+			}
+			return answered(fmt.tprintf("%d result%s left the context, about %s tokens; the model can read %s back", count, "" if count == 1 else "s", short_count(tokens), "it" if count == 1 else "them"))
+		}
 		percent := 50
 		if args != "" {
 			ok: bool
 			if percent, ok = strconv.parse_int(args); !ok || percent < 1 || percent > 100 {
-				return answered("/evict takes a percentage from 1 to 100")
+				return answered("/evict takes a percentage from 1 to 100, or results")
 			}
 		}
 		turns, problem := engine.evict_share(c, percent)

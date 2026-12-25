@@ -6411,6 +6411,20 @@ def context_looked_into(run, env, root):
     term.until("standing prompt")
     term.keys(ESC)
     term.gone("standing prompt")
+
+    # Old results leave alone, and the estimate is there first.
+    term.keys(evaluate('for i in 0 ..< 900 do nc.print("filling", i)') + "\r")
+    term.until(lambda text: "filling 899" in text and "esc stops" not in text)
+    term.keys("one more\r")
+    term.until(lambda text: "heard: one more" in text and "esc stops" not in text)
+    term.keys("/evict\r")
+    term.until("about 2.7k tokens")
+    term.keys(UP, "\r")
+    term.until("1 result left the context, about 2.7k tokens; the model can read it back")
+    term.keys("and now\r")
+    term.until(lambda text: "heard: and now" in text and "esc stops" not in text)
+    results = [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"]
+    assert "a result to find" in results[0] and results[1].startswith("[this result left your context to make room; nc.recall_entry("), results
     os.kill(term.tty.pid, signal.SIGTERM)
     term.tty.wait()
 
