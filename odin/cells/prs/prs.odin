@@ -188,9 +188,13 @@ shown :: proc(repo := "", number: Maybe(int) = nil, file := "") -> cell.Answer {
 // cite: with close, and checked: "#N" that it repeats, the commit on the default branch that has it, or the commit the problem was tried at
 // wrong: p1 "Right fix." number=5 -> name the repository, owner/name
 // wrong: p7 "Right fix." -> rank must be
+// wrong: p1 " " -> review must not be empty
 @(tool = "prs rank")
 ranked :: proc(rank: Rank, review: string, repo := "", number: Maybe(int) = nil, sha := "", comments: []On_Line = nil, close := "", cite := "") -> cell.Answer {
 	context.allocator = context.temp_allocator
+	if strings.trim_space(review) == "" {
+		return cell.wrong("review must not be empty")
+	}
 	of, n, head, problem := meant(repo, number.? or_else 0, certain)
 	said: string
 	if problem == nil {
