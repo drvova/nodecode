@@ -135,6 +135,16 @@ cells mcp on` turns it on; the servers are in `config.jsonc`:
 `/mcp` tells how they stand, and `/mcp on`, `off`, `restart`, `tools`, `login` or
 `logout NAME` acts on one. `login` opens a browser. **A server's program runs as you.**
 
+`/mcp add NAME COMMAND WORDS` or `/mcp add NAME https://...` adds one without the
+config, and `/mcp remove NAME` takes it out. A secret does not go in that line, which is
+kept in the log: `/mcp add tracker --env TRACKER_KEY npx -y tracker-mcp` takes it from
+the environment that nodecode was started in, each time.
+
+A repository may bring its own in a `.mcp.json` at its top. Nothing of it is started
+before you allow it, for it runs programs. `/mcp` shows what each would run and which of
+your variables it is given; `/mcp allow NAME` holds in that folder, for the entry as it
+is written now, and `/mcp deny NAME` silences it. It serves the sessions in that folder.
+
 ## prs
 
 **prs** reviews the pull requests of GitHub repositories. Each push to somebody else's

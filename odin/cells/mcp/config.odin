@@ -26,6 +26,13 @@ Spec :: struct {
 	// Not started until it is called, once its tools are known.
 	lazy:         bool,
 	timeout:      time.Duration,
+	origin:       Origin,
+	// Its files and switch are under this name, which holds the project's too.
+	file:         string,
+	// Of a project: its folder, in which the program runs, its digest, and what
+	// it asks for.
+	project:      string,
+	digest, asks: string,
 }
 
 // Oauth is what a server's sign-in needs to be told, all of it optional.
@@ -48,12 +55,8 @@ spec_of :: proc(name: string, entry: wire.Value, lazy: bool) -> (s: Spec) {
 
 @(private = "file")
 read_spec :: proc(s: ^Spec, entry: wire.Value, lazy: bool) -> (problem: Maybe(string)) {
-	for c in s.name {
-		switch c {
-		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
-		case:
-			return fmt.aprintf("its name may have only letters, digits, - and _")
-		}
+	if s.name != "" && !is_name(s.name) {
+		return fmt.aprintf("its name may have only letters, digits, - and _")
 	}
 	if s.name == "" || !wire.is_object(entry) {
 		return fmt.aprintf("it must be an object under a name")
@@ -195,7 +198,8 @@ pairs_at :: proc(entry: wire.Value, key: string, into: ^[]nc.Header) -> (problem
 }
 
 // resolved puts in the place of each ${...} in a text what it names: a variable
-// as ${NAME} or ${env:NAME}, or a file as ${file:PATH}. Without look it only
+// as ${NAME} or ${env:NAME}, with what stands in for one that is not set as in
+// ${NAME:-other}, or a file as ${file:PATH}. Without look it only
 // says whether they are well formed. A problem never quotes a value.
 resolved :: proc(text, where_: string, one_line := true, look := true) -> (value: string, problem: Maybe(string)) {
 	b := strings.builder_make()
@@ -214,7 +218,8 @@ resolved :: proc(text, where_: string, one_line := true, look := true) -> (value
 		}
 		name := rest[:end]
 		rest = rest[end + 1:]
-		found: string
+		found, other: string
+		has_other := false
 		if strings.has_prefix(name, "file:") {
 			path := name[len("file:"):]
 			if !strings.has_prefix(path, "~/") && !os.is_absolute_path(path) {
@@ -232,7 +237,8 @@ resolved :: proc(text, where_: string, one_line := true, look := true) -> (value
 			}
 			found = string(data)
 		} else {
-			variable := strings.trim_prefix(name, "env:")
+			variable, sign, rest_of_it := strings.partition(strings.trim_prefix(name, "env:"), ":-")
+			has_other, other = sign != "", rest_of_it
 			if !is_variable(variable) {
 				return "", fmt.aprintf("%s: ${{%s}} is none of ${{NAME}}, ${{env:NAME}} and ${{file:PATH}}", where_, name)
 			}
@@ -242,8 +248,11 @@ resolved :: proc(text, where_: string, one_line := true, look := true) -> (value
 			found = os.get_env(variable, context.allocator)
 		}
 		found = strings.trim_space(found)
+		if found == "" && has_other {
+			found = other
+		}
 		switch {
-		case found == "":
+		case found == "" && !has_other:
 			return "", fmt.aprintf("%s: ${{%s}} is empty or not set where nodecode runs", where_, name)
 		case strings.contains_rune(found, 0), one_line && strings.contains_any(found, "\r\n"):
 			return "", fmt.aprintf("%s: what ${{%s}} names is not one line of text", where_, name)
@@ -257,7 +266,7 @@ resolved :: proc(text, where_: string, one_line := true, look := true) -> (value
 	return
 }
 
-@(private = "file")
+@(private)
 is_variable :: proc(name: string) -> bool {
 	for c, i in name {
 		switch c {

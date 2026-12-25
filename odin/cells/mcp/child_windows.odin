@@ -131,7 +131,7 @@ failure :: proc() -> string {
 	return fmt.tprintf("%v", win.System_Error(win.GetLastError()))
 }
 
-child_start :: proc(argv, environment: []string, log: string) -> (c: Child, problem: Maybe(string)) {
+child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: Child, problem: Maybe(string)) {
 	folders := ""
 	block := make([dynamic]u16, context.temp_allocator)
 	for each in environment {
@@ -142,7 +142,7 @@ child_start :: proc(argv, environment: []string, log: string) -> (c: Child, prob
 		append(&block, 0)
 	}
 	append(&block, 0)
-	program := program_of(argv[0], folders)
+	program := program_of(fmt.tprintf("%s/%s", dir, argv[0]) if dir != "" && strings.contains_any(argv[0], "/\\") && !os.is_absolute_path(argv[0]) else argv[0], folders)
 	if program == "" {
 		return {}, fmt.tprintf("there is no program %s", argv[0])
 	}
@@ -183,7 +183,7 @@ child_start :: proc(argv, environment: []string, log: string) -> (c: Child, prob
 
 	flags := win.DWORD(win.EXTENDED_STARTUPINFO_PRESENT | win.CREATE_UNICODE_ENVIRONMENT | win.CREATE_SUSPENDED | win.CREATE_NO_WINDOW | win.CREATE_NEW_PROCESS_GROUP)
 	made: win.PROCESS_INFORMATION
-	if !win.CreateProcessW(wide(runs), wide(line), nil, nil, true, flags, raw_data(block), nil, &info.StartupInfo, &made) {
+	if !win.CreateProcessW(wide(runs), wide(line), nil, nil, true, flags, raw_data(block), wide(native(dir)) if dir != "" else nil, &info.StartupInfo, &made) {
 		problem = fmt.tprintf("%s cannot be started: %s", argv[0], failure())
 		win.CloseHandle(c.input)
 		win.CloseHandle(c.output)

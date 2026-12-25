@@ -76,7 +76,7 @@ login :: proc(name, address: string) -> string {
 		if s, problem = find_server(name); problem != nil {
 			return problem.?
 		}
-		if s.state == .Off || s.state == .Refused {
+		if is_held(s) {
 			return line_of(s)
 		}
 	}
@@ -84,9 +84,9 @@ login :: proc(name, address: string) -> string {
 	case !s.spec.is_http:
 		return login_program(s, address)
 	case s.spec.oauth.off:
-		return fmt.tprintf("%s has oauth: false in the config, so there is no sign-in", name)
+		return fmt.tprintf("%s has oauth: false in its entry, so there is no sign-in", name)
 	case !signs_in(s.spec):
-		return fmt.tprintf("%s has an authorization header of its own in the config, so there is no sign-in", name)
+		return fmt.tprintf("%s has an authorization header in its entry, so there is no sign-in", name)
 	case address != "":
 		return paste(s, address)
 	}

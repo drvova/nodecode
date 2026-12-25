@@ -447,6 +447,18 @@ goes only to https or this machine. A program that signs in by itself, such as
 `mcp-remote`, prints an address and answers nothing: a call says so after two seconds
 rather than wait, and `/mcp login` works there as well.
 
+**An entry comes from the config, from `/mcp add` or from a project** (`sources.odin`),
+and one of an earlier place hides those of its name. What is added is in
+`odin/data/mcp/servers.json`, with the names of variables and never a value. The
+`.mcp.json` of a project is read as the session's folder asks, 20 servers and 256 KB at
+most. What a person says to one is kept by a digest of the folder and the entry, so
+another text or another folder is asked about anew; one that was changed since it was
+shown is shown first. Until then nothing in it is filled in. Its programs run in the
+folder, go on while the cell does, and are named to the sessions there alone. In such an
+entry `${VAR}` works in the command and the address too, and `${file:...}` in none.
+
+A server that asks the person something, an elicitation, is told that they declined.
+
 It was run against stand-ins only. On Windows it compiles and was not run here.
 
 ### Differences
@@ -456,8 +468,8 @@ It was run against stand-ins only. On Windows it compiles and was not run here.
 - **The settings are at `cells.mcp`**, not at `mcp`. `import` does not bring them.
 - **`/mcp on` and `off` are kept in the data folder**, since a cell cannot write the
   config. They go before `"enabled"` there.
-- **No adding, removing or trying of servers from a screen**, no log view and no catalog
-  of known ones. They are written in the config.
+- **No log view and no catalog** of known servers.
+- **A project's `.mcp.json`** is not read by the Lisp. The old SSE transport is refused.
 - **An event stream must end with its answer.** The host hands over whole answers only,
   so a server that keeps the stream open after it runs into the timeout. Neither is a
   stream for a server's own messages opened, so a change of tools is heard of over HTTP

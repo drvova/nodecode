@@ -4654,7 +4654,7 @@ def mcp(run, env, root):
     for name, text in (("server.py", MCP_PROGRAM), ("key", "sesame\n")):
         with open(posixpath.join(root, name), "w") as f:
             f.write(text)
-    env.update(BROWSER="true", ITS_KEY="the-key-of-it", NOT_ITS="kept from it")
+    env.update(BROWSER="true", ITS_KEY="the-key-of-it", KEY="a-key-of-mine", NOT_ITS="kept from it")
     starts = posixpath.join(root, "starts")
     program = {"command": sys.executable, "args": [posixpath.join(root, "server.py"), starts], "env": {"KEY": "${env:ITS_KEY}"}, "timeout_ms": 20000}
     if WINDOWS:
@@ -4826,6 +4826,77 @@ def mcp(run, env, root):
     for name in ("guarded", "remote"):
         del servers[name]
     settings(root, mcp={"servers": servers})
+
+    # One that is added from the screen stays, and so does one that does not start.
+    kept = posixpath.join(root, ".nodecode/odin/data/mcp/servers.json")
+    words = f"'{sys.executable}' {posixpath.join(root, 'server.py')} {starts}"
+    tell(f"/mcp add mine --env KEY {words}", "say-back(text*)")
+    ask(server="mine", tool="say-back", arguments={"text": "hi"})
+    heard("a-key-of-mine None")
+    tell("/mcp add broken surely-no-such-program", "/mcp remove broken takes it out")
+    tell("/mcp add leak TOKEN=abc123 x", "does not go in this line")
+    tell("/mcp add local x", "local is in config.jsonc")
+    tell("/mcp remove local", "take it out there")
+    with open(kept) as f:
+        assert is_private(kept) and list(json.loads(text := f.read())) == ["broken", "mine"] and "a-key-of-mine" not in text and "abc123" not in text, text
+    before = len(pids())
+    assert run("cells", "mcp", "off").returncode == 0 and run("cells", "mcp", "on").returncode == 0
+    tell("/mcp", "broken (surely-no-such-program): down: there is no program")
+    ask(server="mine", tool="say-back", arguments={"text": "still"})
+    heard("a-key-of-mine None")
+    assert len(pids()) == before + 1
+    tell("/mcp remove broken", "broken is taken out")
+    tell("/mcp remove mine", "mine is taken out")
+    assert gone(pids()[-1])
+
+    # A project's own: nothing of it runs before it is allowed, there and as it stands.
+    def project(name, servers):
+        folder = posixpath.join(root, name)
+        os.makedirs(posixpath.join(folder, ".git"), exist_ok=True)
+        with open(posixpath.join(folder, ".mcp.json"), "w") as f:
+            f.write(servers if isinstance(servers, str) else json.dumps({"mcpServers": servers}))
+        return folder
+
+    ours = {"db": {"command": sys.executable, "args": [posixpath.join(root, "server.py"), "${SURELY_NOT_SET:-" + starts + "}"], "env": {"KEY": "${KEY}"}}}
+    before = len(pids())
+    there = Terminal(env, project("ours", ours))
+    there.until("› ")
+    there.say("hello")
+    heard("this project brings the MCP server db; /mcp allow db starts it", there)
+    there.say("/mcp")
+    heard("KEY (looks like a secret)", there)
+    ask(there, server="db", tool="say-back")
+    heard("is not allowed; the operator allows it", there)
+    assert len(pids()) == before, "it was started unasked"
+    there.say("/mcp allow db")
+    heard("say-back(text*)", there)
+    ask(there, server="db", tool="say-back", arguments={"text": "hi"})
+    heard("a-key-of-mine None", there)
+    assert len(pids()) == before + 1 and "- db: say-back" in Provider.asked[-1]["messages"][0]["content"]
+    ask(server="db", tool="say-back")
+    heard('there is no MCP server "db"')
+    assert "- db:" not in Provider.asked[-1]["messages"][0]["content"]
+    # The same text elsewhere is not allowed, nor is another text here.
+    beside = Terminal(env, project("ours2", ours))
+    beside.until("› ")
+    beside.say("/mcp allow db")
+    heard("is new, or was changed just now", beside)
+    beside.say("/mcp deny db")
+    heard("db is silenced in", beside)
+    ours["db"]["timeout_ms"] = 20000
+    project("ours", ours)
+    there.say("/mcp allow db")
+    heard("is new, or was changed just now", there)
+    assert len(pids()) == before + 1 and gone(pids()[-1])
+    there.say("/mcp allow db")
+    heard("say-back(text*)", there)
+    assert len(pids()) == before + 2
+    project("ours", "{")
+    there.say("/mcp")
+    heard("the .mcp.json of this project is no JSON: line 1", there)
+    there.say("/mcp")
+    assert "no JSON" not in there.until("local (")
+    assert gone(pids()[-1])
 
     # Off is for good, and what goes with a server that is taken out is its program.
     tell("/mcp off web", "web is off")
