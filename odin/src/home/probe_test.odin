@@ -10,18 +10,18 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-LANES, ROUNDS :: 6, 25
-probe_since: [LANES]i64
-probe_round: [LANES]i64
-probe_slowest: [LANES]time.Duration
+PROBE_LANES, PROBE_ROUNDS :: 6, 25
+probe_since: [PROBE_LANES]i64
+probe_round: [PROBE_LANES]i64
+probe_slowest: [PROBE_LANES]time.Duration
 probe_stuck: int
 
 @(test)
 probe_a_login_shell :: proc(t: ^testing.T) {
-	lanes: [LANES]^thread.Thread
+	lanes: [PROBE_LANES]^thread.Thread
 	for &lane, i in lanes {
 		lane = thread.create_and_start_with_poly_data(i, proc(i: int) {
-			for round in 0 ..< ROUNDS {
+			for round in 0 ..< PROBE_ROUNDS {
 				sync.atomic_store(&probe_round[i], i64(round))
 				sync.atomic_store(&probe_since[i], time.now()._nsec)
 				began := time.tick_now()
@@ -42,7 +42,7 @@ probe_a_login_shell :: proc(t: ^testing.T) {
 	for {
 		time.sleep(200 * time.Millisecond)
 		going := false
-		for i in 0 ..< LANES {
+		for i in 0 ..< PROBE_LANES {
 			going |= !thread.is_done(lanes[i])
 			if since := sync.atomic_load(&probe_since[i]); since != 0 && time.now()._nsec - since > i64(9 * time.Second) && !told {
 				told = true
