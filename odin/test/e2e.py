@@ -1844,6 +1844,164 @@ def experience(run, env, root):
     checked(env, root, "experience")
 
 
+class Collector(Chat):
+    """Where the page of counts goes, on this machine."""
+
+    refused = {}
+    pages = []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        Collector.pages.append((self.path, body, self.headers))
+        status, answer = self.refused.get(self.path, (200, {}))
+        self.reply(status, **answer)
+
+
+def qa(run, env, root):
+    """Nothing is counted or sent until it is asked for, and what is shown is what goes."""
+    folder = posixpath.join(root, ".nodecode/odin/cells/qa")
+    shutil.copytree(os.path.join(HERE, "../cells/qa"), folder)
+    with open(folder + "/cell.json") as f:
+        assert json.load(f)["settings"]["share"]["default"] == "never"
+    settings(root, qa={"url": Collector.serve() + "/"})
+    data = posixpath.join(root, ".nodecode/odin/data/qa")
+
+    def begin():
+        """A shell whose organism has the cell on, and the environment as it is now."""
+        term = Terminal(env, root)
+        term.until("› ")
+        if not os.path.isdir(data):
+            term.say("/cells qa on")
+            term.until("qa is on")
+        return term
+
+    def leave(term):
+        term.say("/quit")
+        term.tty.wait()
+        ended(root)
+
+    def ask(term, line):
+        """What /qa answers, whole: a line that nothing knows ends it."""
+        term.say(line)
+        term.until("qa: ")
+        term.say("/nosuch")
+        return term.until("there is no /nosuch").replace("\r", "")
+
+    def shown(term):
+        return re.search(r'^\{"report".*\}$', ask(term, "/qa show"), re.M)[0]
+
+    def told(term, wanted, seconds=20):
+        """Asks how it stands until it says so."""
+        deadline = time.time() + seconds
+        while wanted not in (said := ask(term, "/qa")):
+            assert time.time() < deadline, said
+        return said
+
+    # As it comes: off, nothing on disk, and the page says it is empty.
+    term = begin()
+    term.say(evaluate('nc.print("private one")'))
+    term.until("heard: private one")
+    term.until("› ")
+    assert "not sharing" in ask(term, "/qa")
+    assert "nothing goes" in ask(term, "/qa show") and json.loads(shown(term))["rounds"] == []
+    assert "not sharing" in ask(term, "/qa send")
+    # A note is kept here all the same.
+    term.say('call report_issue: {"tool":"eval","symptom":"broken"}')
+    term.until("heard: ERROR, not run: symptom must be one of")
+    term.until("› ")
+    term.say('call report_issue: {"tool":"eval","symptom":"timeout","note":"' + "private note " * 30 + '"}')
+    term.until("heard: noted, thanks")
+    term.until("› ")
+    assert sorted(os.listdir(data)) == ["notes.json"], os.listdir(data)
+    assert Collector.pages == []
+
+    # Chosen, it counts from then on. What was before is not in the page, and neither is any text.
+    settings(root, qa={"share": "weekly"})
+    told(term, "sharing weekly with http://127.0.0.1")
+    term.say(evaluate('nc.print("private two")'))
+    term.until("heard: private two")
+    term.until("› ")
+    term.say('call nosuch: {}')
+    term.until("heard: ERROR")
+    term.until("› ")
+    told(term, "2 turns counted")
+    page = shown(term)
+    assert "private" not in page and root not in page, page
+    counts = json.loads(page)
+    assert counts["turns"] == {"completed": 2, "cancelled": 0, "failed": {}} and counts["issues"] == [], page
+    assert [(r["provider"], r["model"], r["requests"]) for r in counts["rounds"]] == [("fake", "m", 4)], page
+    assert [(t["tool"], t["calls"], t["errors"]) for t in counts["tools"]] == [("eval", 1, 0), ("nosuch", 1, 1)], page
+    assert counts["version"] == run("--version").stdout.strip(), page
+    # What this build cannot know is not there, not even as nothing.
+    assert "crashes" not in counts and not {"retries", "fallbacks", "ttft_ms"} & set(counts["rounds"][0]), page
+
+    # Refused, the same page stays; taken, it was byte for byte the one shown, and the next begins behind it.
+    Collector.refused["/api/qa"] = 400, {"error": "rounds.0: no"}
+    assert "did not take the page: HTTP 400: rounds.0: no" in ask(term, "/qa send")
+    assert shown(term) == page and "last refused: HTTP 400" in ask(term, "/qa")
+    Collector.refused.clear()
+    assert "sent the page" in ask(term, "/qa send")
+    assert [(path, body) for path, body, _ in Collector.pages] == [("/api/qa", page)] * 2, Collector.pages
+    assert Collector.pages[0][2]["Content-Type"] == "application/json"
+    assert "nothing is counted" in ask(term, "/qa send") and len(Collector.pages) == 2
+    after = json.loads(shown(term))
+    assert after["since"] == counts["until"] and after["nonce"] != counts["nonce"] and after["rounds"] == [], after
+
+    # The notes' text goes by hand alone, once, with nothing that says whose it is.
+    assert "private note" in ask(term, "/qa notes")
+    assert "pushed 1 notes" in ask(term, "/qa push") and "no unpushed notes" in ask(term, "/qa push")
+    path, body, _ = Collector.pages.pop()
+    sent = json.loads(body)
+    assert path == "/api/qa/notes" and list(sent["notes"][0]) == ["tool", "symptom", "note", "provider", "model"], sent
+    assert len(sent["notes"][0]["note"]) == 280, sent
+    term.say("hello")
+    term.until("heard: hello")
+    term.until("› ")
+    told(term, "1 turns counted")
+    leave(term)
+
+    # NODECODE_QA=0 goes before the setting: a page long due stays, and no hand sends it.
+    with open(data + "/window.json") as f:
+        window = json.load(f)
+    window["sent"] -= 8 * 24 * 3600
+    with open(data + "/window.json", "w") as f:
+        json.dump(window, f)
+    Collector.pages.clear()
+    env["NODECODE_QA"] = "0"
+    term = begin()
+    for verb in ("", " send", " push"):
+        assert "NODECODE_QA" in ask(term, "/qa" + verb)
+    term.say("uncounted")
+    term.until("heard: uncounted")
+    term.until("› ")
+    leave(term)
+    assert Collector.pages == []
+
+    # Without it the page goes by itself, once.
+    del env["NODECODE_QA"]
+    term = begin()
+    deadline = time.time() + 20
+    while not Collector.pages:
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert json.loads(Collector.pages[0][1])["turns"]["completed"] == 1, Collector.pages
+    told(term, "next page in 6 days 23 hours")
+    # Taken back, the choice takes the counts along.
+    term.say("one more")
+    term.until("heard: one more")
+    term.until("› ")
+    told(term, "1 turns counted")
+    settings(root, qa={"share": "never"})
+    told(term, "not sharing")
+    deadline = time.time() + 20
+    while os.path.exists(data + "/window.json") or os.path.exists(data + "/turns.jsonl"):
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert len(Collector.pages) == 1 and "cleared 1 notes" in ask(term, "/qa clear")
+    leave(term)
+    checked(env, root, "qa")
+
+
 class SlackApi(Upgraded):
     came = []
     refused = {}
@@ -3418,7 +3576,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, context, experience)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack, crew, context, experience, qa)}
 if WINDOWS:
     # systemd keeps the gateway.
     del PARTS["gateway"]

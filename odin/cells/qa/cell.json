@@ -1,0 +1,23 @@
+{
+  "name": "qa",
+  "description": "Once a week, and only if you set it so, one page of anonymous counts for nodecode's makers; and a tool for the agent to note what misbehaves",
+  "settings": {
+    "share": {"type": "string", "enum": ["weekly", "never"], "default": "never", "doc": "weekly counts from then on and sends one page of counts a week; never counts and sends nothing"},
+    "url": {"type": "string", "default": "https://nodecode.ai", "doc": "the collector's address, or a mirror of your own"}
+  },
+  "commands": {"qa": "What would leave this machine: show the next page, send it; the agent's notes, push or clear them"},
+  "tools": {
+    "report_issue": {
+      "description": "Report a tool that misbehaved: it timed out, refused something it should have done, answered the wrong shape, or lacked something you needed. The note stays on this machine for the operator (/qa notes); only a count per tool and symptom may leave, weekly, when the operator shares. Once per problem, then carry on.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tool": {"type": "string", "description": "the tool that misbehaved, as you called it"},
+          "symptom": {"type": "string", "enum": ["timeout", "wrong_output", "refused", "schema_mismatch", "missing_capability", "other"], "description": "what went wrong"},
+          "note": {"type": "string", "default": "", "description": "one sentence, at most 280 characters: what you asked and what came back"}
+        },
+        "required": ["tool", "symptom"]
+      }
+    }
+  }
+}
