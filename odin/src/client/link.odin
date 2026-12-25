@@ -41,6 +41,8 @@ Kind :: enum {
 	Completed,
 	Failed,
 	Cancelled,
+	// Files the turn before it changed by no step that says so.
+	Changed,
 	// The replay is over, and nothing runs or something does.
 	Ready,
 	Busy,
@@ -75,10 +77,12 @@ Event :: struct {
 	at:            string,
 	text:          string,
 	thinking:      string,
+	// Asked: what nodecode gathered for the prompt.
+	facts:         string,
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
 	call, name:    string,
 	failed:        bool,
-	// Result: what the call did, a JSON list or empty. Plan: that as it is made.
+	// Result, Changed: what was done, a JSON list or empty. Plan: that as it is made.
 	// See organism.stepped.
 	steps:         string,
 	// Answer: how many tokens it took, in and out, but for those a cache had;
@@ -511,6 +515,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind = .Started
 	case "turn.input_committed":
 		event.kind, event.text = .Asked, wire.str(payload, "message", "content")
+		event.facts = wire.str(payload, "facts")
 	case "turn.assistant_message_completed":
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
@@ -525,11 +530,9 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind, event.text = .Result, wire.str(payload, "result")
 		event.call = wire.str(payload, "call-id")
 		event.failed = wire.at(payload, "failed").(bool) or_else false
-		if steps := wire.at(payload, "steps"); steps != nil {
-			b := strings.builder_make(context.temp_allocator)
-			wire.encode(&b, steps)
-			event.steps = strings.to_string(b)
-		}
+		event.steps = steps_of(payload)
+	case "turn.files_changed":
+		event.kind, event.steps = .Changed, steps_of(payload)
 	case "turn.completed":
 		event.kind = .Completed
 	case "turn.failed":
@@ -545,6 +548,15 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		return
 	}
 	tell(link, event)
+}
+
+@(private)
+steps_of :: proc(payload: wire.Value) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	if steps := wire.at(payload, "steps"); steps != nil {
+		wire.encode(&b, steps)
+	}
+	return strings.to_string(b)
 }
 
 Question :: struct {

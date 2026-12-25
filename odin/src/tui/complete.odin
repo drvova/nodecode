@@ -33,7 +33,7 @@ Suggestions :: struct {
 // EVERYDAY are the commands shown before anything is typed. The others are
 // found by typing, or in /help.
 @(private)
-EVERYDAY := []string{"/help", "/clear", "/sessions", "/review", "/undo", "/models", "/context", "/usage", "/settings"}
+EVERYDAY := []string{"/help", "/clear", "/sessions", "/review", "/commit", "/undo", "/models", "/context", "/usage", "/settings"}
 
 @(private)
 MAX_FILES :: 512

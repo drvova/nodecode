@@ -41,6 +41,9 @@ RESULT :: "turn.tool_result"
 COMPLETED :: "turn.completed"
 FAILED :: "turn.failed"
 CANCELLED :: "turn.cancelled"
+// Files the turn changed by no step of its own that says so. It comes after the
+// turn's end, which waits for nothing.
+CHANGED :: "turn.files_changed"
 // The process that ran the turn stopped in good order, so taking it up again is no retry.
 RELEASED :: "turn.released"
 // A prompt that waits its turn. Its turn's id is settled when it is admitted.
@@ -83,6 +86,8 @@ Session :: struct {
 	has_copies:     bool,
 	why_not:        string,
 	before:         string,
+	// The last turn that ended, until its changes were looked for.
+	last:           Span,
 	conversation:   ^engine.Session,
 	observer:       engine.Observer,
 	// What load read, for as long as the conversation is the one it built.
@@ -321,7 +326,7 @@ close :: proc(s: ^Session) {
 // queue stores a prompt that waits, so that a restart does not lose it.
 queue :: proc(s: ^Session, w: Waiting) -> (problem: string) {
 	sync.guard(&s.lock)
-	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, target = w.origin.target, images = w.images)})
+	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, {"facts", w.facts}, target = w.origin.target, images = w.images)})
 	return
 }
 
@@ -335,6 +340,8 @@ Waiting :: struct {
 	origin: Origin,
 	text:   string,
 	images: []engine.Image,
+	// Told to the model ahead of the text.
+	facts:  string,
 }
 
 // queued is the prompts that never got their turn, in order.
@@ -344,7 +351,7 @@ queued :: proc(s: ^Session) -> (waiting: []Waiting, problem: string) {
 	waiting = make([]Waiting, len(found))
 	for event, i in found {
 		about, _ := wire.parse(event.payload)
-		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), target = target_of(about)}, event.text, images_of(about)}
+		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), target = target_of(about)}, event.text, images_of(about), wire.str(about, "facts")}
 	}
 	return
 }

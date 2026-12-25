@@ -119,7 +119,12 @@ What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
 Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
-off. `/export` writes the session to a Markdown file. `/help` lists the rest.
+off. `/review` shows what the session changed, `/review .` what is not committed yet,
+and `/review BRANCH` or `/review COMMIT` what git has of those; a comment on a line goes
+into your next message. `/annotate` does the same for the answers, and `/annotate PATH`
+for a text file. `/commit` has what the session changed committed, and says to
+the model what else to take if you add it; `/undo` does not take back a commit.
+`/export` writes the session to a Markdown file. `/help` lists the rest.
 
 `/status` says how the organism stands and `/usage` what was spent, today or
 over 7 or 30 days. `/settings limits` caps what a session or a day may spend.

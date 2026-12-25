@@ -1,5 +1,6 @@
 package organism
 
+import "../vcs"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -34,6 +35,8 @@ Step :: struct {
 	added, removed: int,
 	// Edited, Created: hunks as diff -u writes them, cut to DIFF_LINES.
 	diff:           string,
+	// Likewise: what the file held before and after, as git names contents.
+	was, left:      string,
 	exit_code:      int,
 	done:           int,
 	took:           time.Duration,
@@ -59,6 +62,8 @@ did :: proc(e: ^Eval, step: Step) {
 	if e.name == HOOK_NEWS || e.name == ON_NEWS {
 		// It runs behind the calls, so it would be told as the next one's.
 		delete(step.diff)
+		delete(step.was)
+		delete(step.left)
 		return
 	}
 	seat := e.seat
@@ -66,6 +71,9 @@ did :: proc(e: ^Eval, step: Step) {
 	if len(seat.steps) >= MOST_STEPS && step.kind != .Failed {
 		seat.unlisted += 1
 		delete(step.diff)
+		if step.left != "" {
+			append(&seat.wrote, [3]string{strings.clone(step.what), step.was, step.left})
+		}
 		return
 	}
 	kept := step
@@ -99,7 +107,17 @@ did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 			delete(after)
 		}
 	}
-	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff})
+	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else vcs.blob_id(old), left = vcs.blob_id(new)})
+}
+
+@(private)
+write_ids :: proc(b: ^strings.Builder, was, left: string) {
+	if was != "" {
+		wire.str_member(b, "was", was)
+	}
+	wire.str_member(b, "left", left)
+	delete(was)
+	delete(left)
 }
 
 @(private)
@@ -176,6 +194,7 @@ stepped :: proc(seat: ^Seat) -> string {
 			wire.raw_member(&b, "added", fmt.tprint(step.added))
 			wire.raw_member(&b, "removed", fmt.tprint(step.removed))
 			wire.str_member(&b, "diff", step.diff)
+			write_ids(&b, step.was, step.left)
 		case .Ran:
 			wire.raw_member(&b, "exit", fmt.tprint(step.exit_code))
 			fallthrough
@@ -188,10 +207,21 @@ stepped :: proc(seat: ^Seat) -> string {
 	}
 	if seat.unlisted > 0 {
 		wire.comma(&b)
-		fmt.sbprintf(&b, `{{"kind":"more","count":%d}}`, seat.unlisted)
+		// The files among them are named, for whoever asks what was edited.
+		fmt.sbprintf(&b, `{{"kind":"more","count":%d,"wrote":[`, seat.unlisted)
+		for file in seat.wrote {
+			wire.comma(&b)
+			strings.write_byte(&b, '{')
+			wire.str_member(&b, "what", file[0])
+			write_ids(&b, file[1], file[2])
+			strings.write_byte(&b, '}')
+			delete(file[0])
+		}
+		strings.write_string(&b, "]}")
 	}
 	strings.write_byte(&b, ']')
 	clear(&seat.steps)
+	clear(&seat.wrote)
 	seat.unlisted = 0
 	return strings.to_string(b)
 }

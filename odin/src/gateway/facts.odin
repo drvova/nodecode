@@ -33,6 +33,9 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 		if wake {
 			wire.raw_member(&b, "wake", "true")
 		}
+		if found := facts_in(wire.str(about, "aside")); found != "" {
+			wire.str_member(&b, "facts", found)
+		}
 		strings.write_byte(&b, '}')
 		append(out, fact(session, event, "turn.input_committed", strings.to_string(b), wire.str(about, "command-id")))
 		return
@@ -78,6 +81,9 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 			wire.member(&b, "steps")
 			wire.encode(&b, wire.at(about, "steps"))
 		}
+	case history.CHANGED:
+		wire.member(&b, "steps")
+		wire.encode(&b, wire.at(about, "steps"))
 	case history.FAILED:
 		wire.str_member(&b, "detail", event.text)
 	case history.COMPLETED, history.CANCELLED:

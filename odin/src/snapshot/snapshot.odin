@@ -5,6 +5,7 @@ package snapshot
 
 import "../proc_run"
 import "../sys"
+import "../vcs"
 import "base:runtime"
 import "core:crypto/hash"
 import "core:encoding/hex"
@@ -33,6 +34,8 @@ Folder :: struct {
 	path, dir: string,
 	// Set by another thread to give up on git.
 	cancel:    ^bool,
+	// When to give up on it at the latest, if set.
+	until:     time.Tick,
 }
 
 // open readies the copies of a folder. A folder that is no one project, such as
@@ -116,7 +119,12 @@ run_git :: proc(f: Folder, call: Call, args: ..string) -> proc_run.Result {
 	}
 	append(&argv, "git", "-c", "core.fsmonitor=", "-c", "advice.addEmbeddedRepo=false", fmt.tprintf("--git-dir=%s", f.dir), fmt.tprintf("--work-tree=%s", f.path))
 	append(&argv, ..args)
-	return proc_run.run({argv = argv[:], environment = environment, directory = f.path, timeout = GIT_TIMEOUT, cancel = f.cancel, stdout_only = call.parsed, input = call.input, limit = LISTING_LIMIT})
+	timeout := GIT_TIMEOUT
+	if f.until != {} {
+		// None at all would be without an end.
+		timeout = clamp(time.tick_diff(time.tick_now(), f.until), time.Millisecond, GIT_TIMEOUT)
+	}
+	return proc_run.run({argv = argv[:], environment = environment, directory = f.path, timeout = timeout, cancel = f.cancel, stdout_only = call.parsed, input = call.input, limit = LISTING_LIMIT})
 }
 
 // held waits for the folder's turn: its sessions share one index, so that a new
@@ -253,34 +261,41 @@ staged :: proc(f: Folder) -> (tree, problem: string) {
 	return strings.trim_space(said), ""
 }
 
-@(private)
-Change :: struct {
-	path:   string,
-	// A: only in the second tree. D: only in the first.
-	status: byte,
-}
-
-@(private)
-changes :: proc(f: Folder, from, to: string) -> (found: []Change, problem: string) {
-	said, ok := git(f, {parsed = true}, "diff-tree", "-r", "-z", "--raw", "--no-renames", from, to)
+// changes is which files two copies have otherwise. A status is A for one that
+// only the second has, D for one that only the first has.
+changes :: proc(f: Folder, from, to: string) -> (found: []vcs.Difference, problem: string) {
+	said, ok := git(f, {parsed = true}, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", from, to)
 	if !ok {
 		return nil, "git cannot compare the copies"
 	}
-	out := make([dynamic]Change)
+	out := make([dynamic]vcs.Difference)
 	rest := said
-	for {
-		// :100644 100644 SHA SHA M NUL path NUL
-		head, more := strings.split_iterator(&rest, "\x00")
-		if !more || head == "" {
-			return out[:], ""
-		}
-		path := strings.split_iterator(&rest, "\x00") or_else ""
+	for d in vcs.read_raw(&rest) {
 		// A repository inside the folder is its own keeper; only its commit is noted here.
-		if strings.has_prefix(head, ":160000") || strings.has_prefix(head[8:], "160000") {
-			continue
+		if !d.module {
+			append(&out, d)
 		}
-		append(&out, Change{path, head[strings.last_index_byte(head, ' ') + 1]})
 	}
+	return out[:], ""
+}
+
+// TOO_LARGE is the size from which git takes a file for a binary one.
+@(private)
+TOO_LARGE :: "core.bigFileThreshold=1m"
+
+// differences is what became of some files between two copies, each with so many
+// lines at most. One that is no text, or over 1 MB, has none.
+differences :: proc(f: Folder, from, to: string, paths: []string, lines, columns: int) -> (found: []vcs.Difference, problem: string) {
+	args := make([dynamic]string, context.temp_allocator)
+	append(&args, "-c", TOO_LARGE, "--literal-pathspecs", "diff-tree", "-r", "-p", "-U2", "--no-renames")
+	append(&args, ..vcs.PATCH)
+	append(&args, from, to, "--")
+	append(&args, ..paths)
+	r := run_git(f, {parsed = true}, ..args[:])
+	if r.ending != .Output_Limit && (r.ending != .Exited || r.exit_code != 0) {
+		return nil, "git cannot compare the copies"
+	}
+	return vcs.read_patches(r.output, lines, columns, cut = r.ending == .Output_Limit), ""
 }
 
 // revert turns what changed between two copies back, file by file. A file that
@@ -298,7 +313,7 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 	if now, problem = staged(f); problem != "" {
 		return
 	}
-	wanted, drift, missing: []Change
+	wanted, drift, missing: []vcs.Difference
 	if wanted, problem = changes(f, from, to); problem != "" {
 		return
 	}
@@ -318,7 +333,7 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 	}
 
 	done, theirs := make([dynamic]string), make([dynamic]string)
-	writes := make([dynamic]Change, context.temp_allocator)
+	writes := make([dynamic]vcs.Difference, context.temp_allocator)
 	for change in wanted {
 		switch {
 		case change.path not_in unlike:

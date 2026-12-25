@@ -136,6 +136,9 @@ Seat :: struct {
 	looks:    int,
 	// Those that the turn wrote.
 	written:  [dynamic]Written,
+	// Of what is only counted, the files that were written: which, and what they
+	// held before and after.
+	wrote:    [dynamic][3]string,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called

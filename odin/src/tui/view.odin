@@ -276,7 +276,7 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 @(private)
 unseen :: proc(app: ^App) -> (count: int) {
 	for row in app.rows[min(app.view.seen, len(app.rows)):] {
-		count += int(row.kind != .Closed)
+		count += int(row.kind != .Closed && row.kind != .Beside)
 	}
 	return
 }
@@ -623,7 +623,7 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 @(private)
 opens :: proc(part: Placed) -> bool {
 	row := part.row
-	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought)
+	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought || row.kind == .Beside || row.kind == .User && row.result != "")
 }
 
 // open_row shows more of what was clicked, or less.

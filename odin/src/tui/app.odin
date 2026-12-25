@@ -388,7 +388,7 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	app := (^App)(data)
 	context.allocator = runtime.heap_allocator()
 	kept := event
-	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.retry.why}) {
+	for text in ([]^string{&kept.session, &kept.turn, &kept.command, &kept.text, &kept.thinking, &kept.facts, &kept.call, &kept.name, &kept.at, &kept.steps, &kept.retry.why}) {
 		text^ = strings.clone(text^)
 	}
 	{
@@ -410,7 +410,7 @@ hear :: proc(app: ^App) {
 		if event.session == "" || event.session == app.session {
 			on_news(app, event)
 		}
-		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.call, event.name, event.at, event.steps, event.retry.why}) {
+		for text in ([]string{event.session, event.turn, event.command, event.text, event.thinking, event.facts, event.call, event.name, event.at, event.steps, event.retry.why}) {
 			delete(text)
 		}
 	}
@@ -517,7 +517,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.activity, "answering")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
-	case .Plan:
+	case .Plan, .Changed:
 	case .Rows:
 		keep(&app.status, event.text)
 		return
@@ -1068,9 +1068,9 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/login", about = "Sign in to a provider, or switch between your accounts"},
 	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
 	{text = "/update", about = "Move to the newest release; --check only says what there is"},
-	{text = "/review", about = "Read what this session changed, and comment on its lines"},
+	{text = "/review", about = "Read what this session changed, or git has: /review [. | BRANCH | COMMIT]"},
 	{text = "/plan", about = "Read the plan, and comment on its steps"},
-	{text = "/annotate", about = "Read the last answer, and comment on its lines"},
+	{text = "/annotate", about = "Comment on the lines of an answer, or of a file: /annotate [PATH]"},
 	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
 	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
 	{text = "/copy", about = "Copy the last answer, or its last code block: /copy [code]"},
@@ -1145,6 +1145,7 @@ GUIDE := []Guide_Part{
 	}},
 	{"Changes and plan", {
 		{command = "/review", action = .Review},
+		{command = "/commit"},
 		{command = "/plan"},
 		{command = "/annotate"},
 		{command = "/undo"},
@@ -1264,10 +1265,14 @@ line :: proc(app: ^App, text: string) {
 		open_plan(app)
 		return
 	case "annotate":
-		open_annotate(app)
+		if args == "" {
+			open_annotate(app)
+		} else {
+			open_file(app, args)
+		}
 		return
 	case "review":
-		open_review(app)
+		open_review(app, name = args)
 		return
 	case "btw":
 		ask_beside(app, args)

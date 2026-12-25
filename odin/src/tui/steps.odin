@@ -13,6 +13,8 @@ Step_Kind :: enum {
 	Read,
 	Edited,
 	Created,
+	// Only among what a turn changed by no step of its own.
+	Deleted,
 	Ran,
 	// The person: what took is how long they did.
 	Asked,
@@ -71,7 +73,7 @@ steps_of :: proc(work: Work) -> string {
 said_of :: proc(work: Work) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, steps_of(work))
-	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Ran = "command", .Asked = "question", .Planned = ""}) {
+	for name, kind in ([Step_Kind]string{.Read = "read", .Edited = "edit", .Created = "new file", .Deleted = "", .Ran = "command", .Asked = "question", .Planned = ""}) {
 		if n := work.did[kind]; n > 0 && name != "" {
 			fmt.sbprintf(&b, " · %d %s%s", n, name, "" if n == 1 else "s")
 		}
@@ -148,6 +150,8 @@ read_steps :: proc(t: ^Transcript, row: ^Row, text: string) {
 			step.kind = .Edited
 		case "created":
 			step.kind = .Created
+		case "deleted":
+			step.kind = .Deleted
 		case "ran":
 			step.kind = .Ran
 		case "asked":
@@ -196,6 +200,33 @@ changed_files :: proc(row: ^Row) -> bool {
 		}
 	}
 	return false
+}
+
+// CHANGED_BESIDE is what is said of files that changed by no step that tells of
+// it: a command did it, or the person or another session meanwhile.
+@(private)
+CHANGED_BESIDE :: "changed during this turn, not by an edit"
+
+// lay_beside is one line for those files, which a click opens to all of them.
+@(private)
+lay_beside :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
+	muted := t.palette[.Muted]
+	open := t.developer != row.turned
+	count := len(row.steps) + row.unlisted
+	// The end's own line tells of others, where the turn edited any.
+	said := fmt.aprintf(" %s %d %sfile%s changed during this turn", "▾" if open else "▸", count, "more " if row.changed > 0 else "", "" if count == 1 else "s")
+	append(lines, Line{spans = one(strings.clone(fitted(said, width - 1)), muted)})
+	if !open {
+		return
+	}
+	append(lines, ..wrap(one(CHANGED_BESIDE, muted), width - 1, one("   ", {}), one("   ", {})))
+	for step in row.steps {
+		lay_file(t, step, lines, width, t.developer)
+	}
+	if row.unlisted > 0 {
+		apart(lines)
+		append(lines, Line{spans = one(fmt.aprintf(" … and %d more", row.unlisted), muted)})
+	}
 }
 
 @(private)
@@ -271,7 +302,7 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 			if i == 0 || row.steps[i - 1].kind != .Read {
 				lay_reads(t, row.steps[i:], lines, width, whole)
 			}
-		case .Edited, .Created:
+		case .Edited, .Created, .Deleted:
 			lay_file(t, step, lines, width, whole)
 		case .Planned:
 			lay_todo(t, step, lines, width, whole)
@@ -353,7 +384,7 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 	if step.removed > 0 {
 		append(&tail, Span{fmt.aprintf(" −%d", step.removed), {fg = p[.Removed].fg}})
 	}
-	head := with(one("✓ ", p[.Success]), {"Created " if fresh else "Edited ", bold(p[.Foreground])})
+	head := with(one("✓ ", p[.Success]), {"Created " if fresh else "Deleted " if step.kind == .Deleted else "Edited ", bold(p[.Foreground])})
 	room := width - EDGED - spans_width(head) - spans_width(tail[:])
 	head = with(head, {strings.clone(tail_of(one_line(step.what), max(room, 8))), p[.Tool]})
 	card_head(card, slice.concatenate([][]Span{head, tail[:]}))

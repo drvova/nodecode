@@ -2,6 +2,7 @@ package tui
 
 import "../client"
 import "../organism"
+import "../proc_run"
 import "../sys"
 import "../wire"
 import "core:encoding/base64"
@@ -11,6 +12,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(private)
 reads :: proc(t: ^testing.T, text: string, wanted: Input, over := false, loc := #caller_location) {
@@ -595,6 +597,35 @@ comments_on_changes_name_their_lines :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_a_turn_changed_besides_is_one_line_until_it_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&tr, {kind = .Asked, turn = "t", text = "go", at = "2026-01-01T00:00:00Z"})
+	take(&tr, {kind = .Call, turn = "t", call = "c", name = "eval", text = "{}", at = "2026-01-01T00:00:00Z"})
+	take(&tr, {kind = .Result, turn = "t", call = "c", past = true, at = "2026-01-01T00:00:01Z", steps = `[{"kind":"edited","what":"a","added":1,"diff":"@@ -1 +1 @@\n+x\n"}]`})
+	take(&tr, {kind = .Cancelled, turn = "t", at = "2026-01-01T00:00:02Z"})
+	testing.expect(t, ended_early(&tr))
+	take(&tr, {kind = .Changed, turn = "t", steps = `[{"kind":"edited","what":"b c","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-old\n+new\n"},{"kind":"deleted","what":"d","removed":1,"diff":"@@ -1 +0 @@\n-x\n"},{"kind":"more","count":8}]`})
+	testing.expect(t, ended_early(&tr))
+	placed, _ := lay_out(&tr, 60, false)
+	last := placed[len(placed) - 1]
+	testing.expect_value(t, shown(last.lines), " ▸ 10 more files changed during this turn\n")
+	last.row.turned = true
+	placed, _ = lay_out(&tr, 60, false)
+	said := shown(placed[len(placed) - 1].lines)
+	for part in ([]string{" ▾ 10 more files", "   changed during this turn, not by an edit\n", "Edited b c +1 −1", "− old", "+ new", "Deleted d −1", "… and 8 more"}) {
+		testing.expect(t, strings.contains(said, part), said)
+	}
+	v: Review
+	defer virtual.arena_destroy(&v.memory)
+	read_review(&v, tr.rows[:])
+	testing.expect_value(t, len(v.files), 3)
+	testing.expect_value(t, v.lines[len(v.lines) - 1].text, "8 more files changed during this turn, not by an edit")
+	testing.expect(t, slice.any_of_proc(v.lines, proc(line: Review_Line) -> bool {return line.text == "deleted · changed during this turn, not by an edit"}))
+}
+
+@(test)
 words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 	app := new(App)
 	defer {
@@ -763,7 +794,9 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 	defer free(v)
 	defer virtual.arena_destroy(&v.memory)
 	v.of = .Answer
-	read_answer(v, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	lines := make([dynamic]Review_Line, context.temp_allocator)
+	read_answer(v, &lines, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	v.lines = lines[:]
 	said := make([dynamic]string, context.temp_allocator)
 	for line in v.lines {
 		append(&said, fmt.tprintf("%s%s%s", "^" if line.apart else "", "=" if line.literal else "", line.text))
@@ -771,6 +804,266 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.join(said[:], "/", context.temp_allocator), "One/two/^| a | b |/| c | d |/^=# not a heading/=~~~/^last")
 	v.lines[1].note = "no"
 	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"two\": no")
+}
+
+@(test)
+what_was_gathered_for_a_prompt_is_one_line_until_it_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&tr, {kind = .Asked, turn = "t", text = "/commit now", facts = "branch: \"main\"\nchanged:"})
+	placed, _ := lay_out(&tr, 60, false)
+	testing.expect_value(t, shown(placed[0].lines), "▌\n▌ /commit now\n▌ ▸ sent with what git has here\n▌\n")
+	testing.expect(t, opens(placed[0]))
+	placed[0].row.turned = true
+	placed, _ = lay_out(&tr, 60, false)
+	testing.expect_value(t, shown(placed[0].lines), "▌\n▌ /commit now\n▌ ▾ sent with what git has here\n▌   branch: \"main\"\n▌   changed:\n▌\n")
+	take(&tr, {kind = .Asked, turn = "u", text = "go"})
+	placed, _ = lay_out(&tr, 60, false)
+	testing.expect(t, !opens(placed[len(placed) - 1]))
+}
+
+@(test)
+what_git_has_is_read_beside_and_read_again :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-review-*", context.allocator)
+	defer os.remove_all(root)
+	folder := fmt.tprintf("%s/work", root)
+	os.make_directory(folder)
+	put :: proc(folder, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", folder, name), text) == nil)
+	}
+	git :: proc(folder: string, args: ..string) {
+		argv := make([dynamic]string)
+		append(&argv, "git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+		append(&argv, ..args)
+		r := proc_run.run({argv = argv[:]})
+		assert(r.exit_code == 0, r.output)
+	}
+	settled :: proc(t: ^testing.T, app: ^App, loc := #caller_location) -> string {
+		v := app.dialog.review
+		for since := time.tick_now(); v.reading != nil && time.tick_since(since) < 30 * time.Second; {
+			settle_reading(v)
+			time.sleep(time.Millisecond)
+		}
+		testing.expect(t, v.reading == nil, "it was not read", loc = loc)
+		return seen(app)
+	}
+	seen :: proc(app: ^App) -> string {
+		v := app.dialog.review
+		b := strings.builder_make()
+		for line, i in v.lines {
+			if in_review(v, line) {
+				strings.write_string(&b, "›" if i == v.chosen else "")
+				strings.write_string(&b, strings.trim_left(shown(line_rows(app, i, line, 90)), "\n"))
+			}
+		}
+		return strings.to_string(b)
+	}
+	stand_at :: proc(app: ^App, text: string) {
+		v := app.dialog.review
+		for line, i in v.lines {
+			if in_review(v, line) && (line.text == text || line.code.text == text) {
+				v.chosen = i
+			}
+		}
+	}
+	note :: proc(app: ^App, text: string) {
+		review_key(app, {code = .Enter})
+		insert(&app.dialog.look, text)
+		review_key(app, {code = .Enter})
+	}
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.where_ = folder
+
+	open_review(app)
+	testing.expect_value(t, app.toast, "nothing was changed in this session; /review . shows what git has")
+	open_review(app, name = ".")
+	testing.expect_value(t, seen(app), "›reading the changes ...\n")
+	testing.expect_value(t, settled(t, app), "›/review . needs a git repository\n")
+	// There is nothing to say a word on, wherever one goes.
+	review_key(app, {code = .Enter})
+	for _ in 0 ..< 3 {
+		review_key(app, {code = .Down})
+		review_key(app, {code = .Tab})
+	}
+	testing.expect(t, app.dialog.review.git && !app.dialog.review.writing)
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "")
+
+	git(folder, "init", "-q", "-b", "main")
+	put(folder, "a.txt", "one\ntwo\nthree\n")
+	put(folder, "go.sum", "1\n")
+	git(folder, "add", "-A")
+	git(folder, "commit", "-qm", "first")
+	add(&app.transcript, .User, "u1", "do it")
+	take(&app.transcript, {kind = .Call, turn = "u1", call = "1", name = "eval", text = `{}`})
+	take(&app.transcript, {kind = .Result, turn = "u1", call = "1", steps = `[{"kind":"edited","what":"s.txt","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-old\n+new\n"}]`})
+	open_review(app)
+	v := app.dialog.review
+	testing.expect(t, v.reading == nil && !v.git, "git was asked unasked")
+	stand_at(app, "new")
+	note(app, "of the session")
+	review_scope(app, UNCOMMITTED)
+	testing.expect_value(t, settled(t, app), "›nothing is changed\n")
+	testing.expect_value(t, v.read_last.title, "uncommitted · 0 files")
+
+	put(folder, "a.txt", "one\n2\nthree\n")
+	put(folder, "go.sum", "2\n")
+	put(folder, "new name", "\x1b[2Jx\n")
+	review_key(app, READ_AGAIN)
+	testing.expect_value(t, settled(t, app), "›a.txt +1 −1\n     1   one\n     2 − two\n     2 + 2\n     3   three\n▸ go.sum +1 −1  lock file\nnew name +1  new file\n     1 + ␛[2Jx\n")
+	testing.expect_value(t, v.read_last.title, "uncommitted · 3 files · +3 −2")
+	testing.expect_value(t, tally(v, false).files, 1)
+	arrange_review(v, 120, 58)
+	stand_at(app, "2")
+	note(app, "why")
+	stand_at(app, "go.sum")
+	review_key(app, {code = .Enter})
+	testing.expect(t, strings.contains(seen(app), "▾ go.sum +1 −1  lock file\n     1 − 1\n     1 + 2\n"), seen(app))
+	note(app, "a file")
+	stand_at(app, "two")
+	note(app, "gone soon")
+	// While one is written nothing moves under it.
+	stand_at(app, "three")
+	review_key(app, READ_AGAIN)
+	review_key(app, {code = .Enter})
+	put(folder, "a.txt", "zero\none\n2\ntwo\nthree\n")
+	review_key(app, {code = .Escape})
+	review_key(app, READ_AGAIN)
+	said_now := settled(t, app)
+	testing.expect(t, strings.contains(said_now, "     3 + 2\n     ✎  why\n"), said_now)
+	arrange_review(v, 40, 0)
+	testing.expect(t, strings.contains(seen(app), "     1 + zero\n     2   one\n     3 + 2\n     ✎  why\n     4   two\n›     5   three\n"), seen(app))
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "My comments on your changes:\n- s.txt:1 `new`: of the session\n\nMy comments on the changes (uncommitted):\n- a.txt:3 `2`: why\n- go.sum: a file\n- a.txt:2 (removed) `two`: gone soon")
+
+	open_review(app, name = "nope")
+	testing.expect_value(t, settled(t, app), "›there is no branch or commit nope\n")
+	close_dialog(app)
+	app.where_ = "/not/here"
+	open_review(app, name = ".")
+	testing.expect_value(t, settled(t, app), "›/review reads files on this machine only, and /not/here is not here\n")
+	close_dialog(app)
+}
+
+@(test)
+answers_before_the_last_are_commented_on_together :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer free(app)
+	defer discard_all(app)
+	for word in ([]string{"one", "two", "three"}) {
+		add(&app.transcript, .User, word, fmt.tprintf("prompt %s", word))
+		add(&app.transcript, .Answer, word, "looking")
+		add(&app.transcript, .Answer, word, fmt.tprintf("answer %s\nmore", word))
+	}
+	open_annotate(app)
+	v := app.dialog.review
+	standing :: proc(t: ^testing.T, v: ^Review, at: int, text: string, loc := #caller_location) {
+		testing.expect_value(t, v.at, at, loc)
+		testing.expect_value(t, v.lines[v.chosen].text, text, loc)
+	}
+	note :: proc(app: ^App, text: string) {
+		review_key(app, {code = .Enter})
+		insert(&app.dialog.look, text)
+		// While it is written they go through it.
+		review_key(app, {code = .Left})
+		review_key(app, {code = .Enter})
+	}
+	standing(t, v, 2, "answer three")
+	review_key(app, {code = .Right})
+	standing(t, v, 2, "answer three")
+	note(app, "good")
+	standing(t, v, 2, "answer three")
+	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"answer three\": good")
+	for _ in 0 ..< 3 {
+		review_key(app, {code = .Left})
+	}
+	standing(t, v, 0, "answer one")
+	review_key(app, {code = .End})
+	standing(t, v, 0, "more")
+	note(app, "less")
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "My comments on your answers.\n\nYour answer to \"prompt one\":\n- \"more\": less\n\nYour answer to \"prompt three\":\n- \"answer three\": good")
+	close_editor(&app.editor)
+}
+
+@(test)
+the_answers_of_a_long_session_open_at_once :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer discard_all(app)
+	TURNS, LINES :: 600, 40
+	answer := strings.repeat("a line of it\n", LINES)
+	for i in 0 ..< TURNS {
+		add(&app.transcript, .User, fmt.tprint(i), "go on")
+		add(&app.transcript, .Answer, fmt.tprint(i), answer)
+	}
+	open_annotate(app)
+	v := app.dialog.review
+	testing.expect_value(t, len(v.lines), TURNS * LINES)
+	// Not once more for each answer.
+	room := uint(len(v.lines) * size_of(Review_Line) * 4)
+	testing.expect(t, v.memory.total_used < room, fmt.tprintf("%d MB for what fits in %d", v.memory.total_used >> 20, room >> 20))
+	close_dialog(app)
+}
+
+@(test)
+a_text_file_is_commented_on_and_nothing_else_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-annotate-*", context.allocator)
+	defer os.remove_all(root)
+	put :: proc(root, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", root, name), text) == nil)
+	}
+	put(root, "a b.md", "one\r\n\x1b[31mred\x1b[0m \x07\u009b\n\tthree")
+	put(root, "a.png", "\x89PNG\x00")
+	put(root, "latin", "caf\xe9")
+	put(root, "big.log", strings.repeat("x", 2 << 20))
+	put(root, "long", strings.repeat("\n", 20_001))
+	put(root, "most", strings.repeat("\n", 20_000))
+	put(root, "empty", "")
+	for c in ([][2]string{
+		{"a.png", "a.png is not text"},
+		{"latin", "latin is not text"},
+		{"big.log", "big.log is too large to annotate (1 MB at most)"},
+		{"long", "long is too large to annotate (20,000 lines at most)"},
+		{"x.md", "there is no x.md"},
+		{"empty", "empty is empty"},
+		{".", ". is a folder"},
+		{"most", ""},
+		{fmt.tprintf("%s/a b.md", root), ""},
+	}) {
+		v: Review
+		testing.expect_value(t, read_file(&v, root, c[0]), c[1])
+		virtual.arena_destroy(&v.memory)
+	}
+	v := new(Review)
+	defer virtual.arena_destroy(&v.memory)
+	v.of, v.whole = .Text_File, true
+	testing.expect_value(t, read_file(v, root, "a b.md"), "")
+	testing.expect_value(t, len(v.lines), 3)
+	testing.expect_value(t, v.lines[0].code.text, "one")
+	app := new(App)
+	app.dialog.review = v
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	testing.expect_value(t, shown(line_rows(app, 1, v.lines[1], 60)), "     2   ␛[31mred␛[0m ␇�\n")
+	v.lines[2].note = "why"
+	testing.expect_value(t, review_draft(v), "My comments on a b.md:\n- a b.md:3 `three`: why")
+	put(root, "a b.md", "zero\none")
+	testing.expect_value(t, review_draft(v), "My comments on a b.md:\n- a b.md:3 `three`: why\na b.md has changed since I read it: find the lines by their text.")
+	os.remove(fmt.tprintf("%s/a b.md", root))
+	testing.expect(t, strings.has_suffix(review_draft(v), "\na b.md is gone since I read it."))
+}
+
+@(private)
+discard_all :: proc(app: ^App) {
+	for row in app.rows {
+		discard(row)
+	}
+	delete(app.rows)
 }
 
 @(test)

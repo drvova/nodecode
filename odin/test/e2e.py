@@ -846,7 +846,11 @@ def plan(run, env, root):
 
     # So is a line of the last answer.
     term.keys("/annotate\r")
-    term.until("Last answer")
+    term.until("Answer 2 of 2 · My comments on your plan:")
+    term.keys(LEFT)
+    term.until("Answer 1 of 2 · eval: ")
+    term.keys("\x1b[C")
+    term.until("Answer 2 of 2 · ")
     term.keys("\r")
     term.until('Comment on "heard: - step 3')
     term.keys("why half\r")
@@ -856,6 +860,70 @@ def plan(run, env, root):
     assert '- "heard: - step 3, `Sow`: only half": why half' in term.text(), term.text()
     term.keys("\x03")
     term.gone("why half")
+
+    # And one of a file here.
+    with open(posixpath.join(work, "a note.md"), "w") as f:
+        f.write("first\n\x1b[2Jsecond\n")
+    term.keys("/annotate no.md\r")
+    term.until("there is no no.md")
+    term.keys("/annotate a note.md\r")
+    term.until("␛[2Jsecond")
+    term.keys(DOWN, "\r")
+    term.until("Comment on a note.md:2")
+    term.keys("a third\r")
+    term.until("✎  a third")
+    term.keys(ESC)
+    term.until("- a note.md:2 `␛[2Jsecond`: a third")
+    term.keys("\x03")
+    term.gone("a third")
+
+    # A commit is asked for with what git has. Refused, it asks nobody.
+    asked = len(Provider.asked)
+    term.keys("/commit\r")
+    term.until("/commit needs a git repository")
+    assert len(Provider.asked) == asked
+
+    # What git has, against the last commit, a branch, or in a commit.
+    git = lambda *args: subprocess.run(["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-qm", "all of it")
+    with open(posixpath.join(work, "made.txt"), "a") as f:
+        f.write("by the person\n")
+    term.keys("/review .\r")
+    term.until("uncommitted · 1 file · +1")
+    term.until("+ by the person")
+    term.keys(DOWN * 9, "\r")
+    term.until("Comment on made.txt:2")
+    term.keys("keep it\r")
+    term.until("✎  keep it")
+    term.keys(ESC)
+    term.until("My comments on the changes (uncommitted):")
+    term.until("- made.txt:2 `by the person`: keep it")
+    term.keys("\x03")
+    term.gone("keep it")
+    term.keys("/review --output=" + posixpath.join(work, "written") + "\r")
+    term.until("there is no branch or commit")
+    assert not os.path.exists(posixpath.join(work, "written"))
+    term.keys(ESC)
+    term.gone("esc close")
+    # One that takes its time is left at once, and ends.
+    if os.name != "nt":
+        slow = posixpath.join(root, "slow.pid")
+        git("config", "filter.slow.clean", f"echo $$ > '{slow}.new'; mv '{slow}.new' '{slow}'; exec sleep 600")
+        with open(posixpath.join(work, ".git", "info", "attributes"), "w") as f:
+            f.write("made.txt filter=slow\n")
+        with open(posixpath.join(work, "made.txt"), "a") as f:
+            f.write("more\n")
+        term.keys("/review .\r")
+        term.until("reading the changes ...")
+        eventually(lambda: os.path.exists(slow))
+        term.keys(ESC)
+        term.gone("reading the changes")
+        with open(slow) as f:
+            pid = int(f.read())
+        eventually(lambda: not os.path.exists(f"/proc/{pid}"))
+        os.remove(posixpath.join(work, ".git", "info", "attributes"))
 
     # The log has the plan and the wait.
     term.keys("\x04")
@@ -908,6 +976,38 @@ def plan(run, env, root):
     assert "- sides.txt:2 (removed) `old`: keep it" in shown and "- sides.txt:3 `more`: why more" in shown, shown
     term.keys("\x03")
     term.gone("why more")
+
+    # What a command changed is a line behind the turn's end, in a session that is
+    # opened again too, and no request has it.
+    term.keys(evaluate('nc.sh("sed -i s/new/newer/ sides.txt; printf 1 > by\\\\ hand")') + "\r")
+    folded = "▸ 2 files changed during this turn"
+    term.until(folded)
+    term.keys("\x04")
+    session = term.leave().split("nodecode-odin resume ")[1].split()[0]
+    term = Screen(env, work, "resume", session, width=120)
+    term.click(*term.find(folded))
+    term.until("▾ 2 files")
+    term.keys("\x1b[6~")
+    shown = term.until(lambda text: "Created by hand +1" in text and "Edited sides.txt +1 −1" in text)
+    assert "changed during this turn, not by an edit" in shown and "+ newer" in shown, shown
+    term.keys("go on\r")
+    term.until("heard: go on")
+    assert "during this turn" not in json.dumps(Provider.asked[-1]) and "newer\\n" not in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    # An edit of the session and what its command did are both its own.
+    term.until(re.compile(r"heard: go on *\n ◇").search)
+    index = lambda: open(posixpath.join(work, ".git", "index"), "rb").read()
+    before = index()
+    term.keys("/commit the note too\r")
+    term.until("▸ sent with what git has here")
+    term.until("heard: /commit the note too")
+    sent = json.dumps(Provider.asked[-1]["messages"][-1], ensure_ascii=False).replace('\\"', '"')
+    assert '- "by hand": new, yours' in sent and '- "sides.txt": new, yours' in sent and '- "made.txt": changed, not yours' in sent, sent
+    assert '- "all of it"' in sent and "Do not push" in sent and index() == before, sent
+    term.keys("/review\r")
+    term.until("by hand")
+    term.until("new file · changed during this turn, not by an edit")
+    term.keys(ESC)
+    term.gone("esc close")
     term.keys("\x04")
     term.leave()
 
@@ -1654,6 +1754,8 @@ def rpc(run, env, root):
     gone = program.until(result("gone"))[0]["payload"]["result"]["response"]["turn_id"]
     program.say(type="withdraw_prompt", command_id="back", prompt_id=gone)
     assert program.until(result("back"))[0]["payload"]["result"]["response"]["content"] == "never"
+    program.say(type="slash", command_id="commit", line="/commit")
+    assert program.until(result("commit"))[0]["payload"]["result"]["response"]["text"].startswith("a turn is running")
     program.say(type="cancel_turn", command_id="no", turn_id="another")
     assert program.until(result("no"))[0]["payload"]["result"]["code"] == "turn_mismatch"
     program.say(type="get_state", command_id="state")
