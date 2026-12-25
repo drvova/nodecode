@@ -1,6 +1,5 @@
 package goal
 
-import own "declared:goal"
 import "core:encoding/json"
 import "core:fmt"
 import "core:mem/virtual"
@@ -9,13 +8,14 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:files"
 
 // A goal is a file of its own, ID.json in the cell's folder, written whole at
 // each step. Where it stands is read from it and from the session's log, so a
 // restart loses nothing.
 //
-// `every_step` alone takes the steps, and frees a goal. The other threads only add
+// `take_steps` alone takes the steps, and frees a goal. The other threads only add
 // one, end one, and note what they heard, all under `lock`. So it reads
 // without it what only it writes and what is set once.
 
@@ -113,7 +113,7 @@ lock: sync.Mutex
 goals: [dynamic]^Goal
 folder: string
 // How many judges are at work, and how many ends no model has heard of: the
-// on_call and on_news look here first, since they run at every call and round.
+// count_calls and tell_of_end look here first, since they run at every call and round.
 judging, untold: int
 
 // open reads what is kept.
@@ -229,7 +229,7 @@ end :: proc(g: ^Goal, how: End, detail: string) -> (ended_now: bool) {
 	}
 	g.end, g.detail = how, kept(g, detail)
 	save(g)
-	own.again(.step)
+	cell.again(take_steps)
 	return true
 }
 

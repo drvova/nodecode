@@ -1,24 +1,37 @@
-// goal keeps a session taking turns until a check passes: a shell command, or a
-// judge, which is a fork of the session at the turn that just ended. Tried
-// several ways, forks work at it in git worktrees and the best one is kept.
+// Keeps a session taking turns until a check passes, a command or a judge, or a number is better.
 //
-// on_turn only notes and wakes. Every check, fork and prompt is `every_step`'s.
+// A judge is a fork of the session at the turn that just ended. Tried several ways,
+// forks work at it in git worktrees and the best one is kept.
+//
+// turn_ended only notes and wakes. Every check, fork and prompt is `take_steps`'s.
 package goal
 
-import own "declared:goal"
 import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:git"
 import "nodecode:nc"
 
-on_start :: proc() {
+Settings :: struct {
+	turns:         int `default:"10" minimum:"1" doc:"the turns a goal may take when it is set without its own"`,
+	check_seconds: int `default:"600" minimum:"1" doc:"how long a check's command may run before it is killed and counts as not met"`,
+	judge_seconds: int `default:"600" minimum:"1" doc:"how long a judge or a picker may work; past it, it answers with what it has"`,
+	judge_calls:   int `default:"40" minimum:"1" doc:"the tool calls a judge or a picker may make"`,
+}
+
+@(tool = "goal")
+ABOUT :: "Keeps this session taking turns until a check passes. start sets its goal, in place of one it had. With check it is done when that command exits 0 in the session's folder; without, a judge decides, a fork of this session that changes nothing. The check runs as each turn ends, this one first. While it fails, the next turn starts by itself: its prompt begins with [goal] and carries what the check said, the cell's words and not the operator's. stop ends a goal that cannot be met without the operator: give the reason, and say in your answer what you need. status tells how it stands."
+
+@(on = "start")
+wake :: proc() {
 	open(nc.data())
 }
 
-every_step :: proc() {
+@(every = "30s")
+take_steps :: proc() {
 	all: []^Goal
 	{
 		sync.guard(&lock)
@@ -30,7 +43,7 @@ every_step :: proc() {
 			return
 		}
 		if g.again != {} && time.tick_diff(time.tick_now(), g.again) > 0 {
-			own.again(.step, time.Second)
+			cell.again(take_steps, time.Second)
 			continue
 		}
 		switch step(g) {
@@ -38,35 +51,64 @@ every_step :: proc() {
 		case .Went_On:
 			went_on = true
 		case .Later:
-			own.again(.step, time.Second)
+			cell.again(take_steps, time.Second)
 		}
 	}
 	if went_on {
-		own.again(.step)
+		cell.again(take_steps)
 	} else {
 		prune()
 	}
 }
 
-goal_start :: proc(call: own.Goal_Start) -> cell.Answer {
-	said, problem := begin(nc.session(), {strings.trim_space(call.condition.? or_else ""), strings.trim_space(call.check.? or_else ""), call.turns.? or_else 0, call.ways, .None})
-	return cell.answer(fmt.tprintf("%s\n%s", said, "the attempts start when this turn ends" if call.ways > 1 else "the check runs when this turn ends"), problem)
+// Sets this session's goal.
+// condition: what must hold, in words
+// check: a shell command that exits 0 once it holds
+// turns (1..): the most turns it may take
+// ways (1..8): over 1, that many forks try it at once, each in a git worktree of the folder, and the best one's changes are applied to the folder
+// wrong: condition="it holds" -> a goal belongs to a session, and there is none here
+// wrong: condition="it holds" ways=9 -> ways must be at most 8
+@(tool = "goal start")
+start :: proc(condition := "", check := "", turns: Maybe(int) = nil, ways := 1) -> cell.Answer {
+	said, problem := begin(nc.session(), {strings.trim_space(condition), strings.trim_space(check), turns.? or_else 0, ways, .None})
+	return cell.answer(fmt.tprintf("%s\n%s", said, "the attempts start when this turn ends" if ways > 1 else "the check runs when this turn ends"), problem)
 }
 
-goal_status :: proc() -> cell.Answer {
+// Tells how it stands.
+// example: -> no goal on this session
+@(tool = "goal status")
+status :: proc() -> cell.Answer {
 	session := nc.session()
 	sync.guard(&lock)
 	return standing(session)
 }
 
-goal_stop :: proc(call: own.Goal_Stop) -> cell.Answer {
-	g, problem := halt(nc.session(), strings.trim_space(call.reason))
+// Ends a goal that cannot be met without the operator.
+// reason: what the operator has to give
+// wrong: a key -> this session has no goal running
+@(tool = "goal stop")
+stop :: proc(reason: string) -> cell.Answer {
+	if strings.trim_space(reason) == "" {
+		return cell.wrong("reason must not be empty")
+	}
+	g, problem := halt(nc.session(), strings.trim_space(reason))
 	return cell.answer(fmt.tprintf("goal stopped: %s%s\nsay in your answer what you need from the operator", g.condition, "\nwhat this turn changed is put back as it ends" if g.aim != .None else ""), problem)
 }
 
-command_goal :: proc(args: string) -> cell.Answer {
+// Keeps working until a check passes, or a number is better.
+//
+// `stop` alone ends it, and is no command of its own: "stop the leak" is a goal.
+//
+// what: [turns N] [ways N] [check "COMMAND"] WHAT MUST HOLD, measure "COMMAND" lower|higher [turns N] WHAT, or stop
+// example: -> no goal on this session
+// wrong: stop -> this session has no goal running
+// wrong: stop the leak -> a goal belongs to a session
+// wrong: --check true -> options have no dashes here
+// wrong: turns 0 it holds -> turns takes a whole number from 1
+@(command = "goal")
+goal :: proc(what := "") -> cell.Answer {
 	session := nc.session()
-	switch strings.to_lower(strings.trim_space(args), context.temp_allocator) {
+	switch strings.to_lower(strings.trim_space(what), context.temp_allocator) {
 	case "":
 		sync.guard(&lock)
 		return fmt.tprintf("%s\n\n%s", standing(session), USAGE)
@@ -80,7 +122,7 @@ command_goal :: proc(args: string) -> cell.Answer {
 		}
 		return fmt.tprintf("goal stopped: %s\na turn already running finishes; stop it as you stop any turn%s", g.condition, "\nits attempts are stopped and their copies cleared away" if g.ways > 1 else "")
 	}
-	request, problem := parse_request(args)
+	request, problem := parse_request(what)
 	if problem != "" {
 		return cell.Problem{problem}
 	}
@@ -94,9 +136,10 @@ command_goal :: proc(args: string) -> cell.Answer {
 	return fmt.tprintf("%s\n%s", said, "the attempts start as soon as the session is idle" if request.ways > 1 else "its first turn starts as soon as the session is idle")
 }
 
-// on_turn notes that a turn was cancelled, and what a try left, and has
-// `every_step` look.
-on_turn :: proc(turn: cell.Turn) {
+// turn_ended notes that a turn was cancelled, and what a try left, and has
+// `take_steps` look.
+@(on = "turn")
+turn_ended :: proc(turn: cell.Turn) {
 	note_end(turn.id)
 	sync.guard(&lock)
 	for g in goals {
@@ -108,13 +151,14 @@ on_turn :: proc(turn: cell.Turn) {
 			save(g)
 		}
 		if g.session == turn.session || g.judge.session == turn.session || g.end != .None {
-			own.again(.step)
+			cell.again(take_steps)
 		}
 	}
 }
 
-// on_news tells a session's model once how its goal ended.
-on_news :: proc(at: cell.Moment) -> string {
+// tell_of_end tells a session's model once how its goal ended.
+@(on = "news")
+tell_of_end :: proc(at: cell.Moment) -> string {
 	if at != .Start || sync.atomic_load(&untold) == 0 {
 		return ""
 	}
@@ -131,12 +175,13 @@ on_news :: proc(at: cell.Moment) -> string {
 	return strings.to_string(b)
 }
 
-// on_call holds a judge to its number of calls.
-on_call :: proc(call: cell.Call) -> string {
+// count_calls holds a judge to its number of calls.
+@(on = "call")
+count_calls :: proc(call: cell.Call) -> string {
 	if sync.atomic_load(&judging) == 0 {
 		return ""
 	}
-	session, most := nc.session(), own.settings().judge_calls
+	session, most := nc.session(), cell.settings(Settings).judge_calls
 	sync.guard(&lock)
 	for g in goals {
 		if g.end == .None && g.judge.session == session {
@@ -169,7 +214,7 @@ begin :: proc(session: string, r: Request) -> (said, problem: string) {
 		return "", fmt.tprintf("a goal is at most %d bytes and this one is %d: put the detail in a file and name it", CONDITION, len(r.condition))
 	}
 	if r.turns == 0 {
-		r.turns = own.settings().turns
+		r.turns = cell.settings(Settings).turns
 	}
 	r.ways = max(r.ways, 1)
 	if r.aim != .None {
@@ -177,12 +222,14 @@ begin :: proc(session: string, r: Request) -> (said, problem: string) {
 	}
 	top, prefix: string
 	if r.ways > 1 || r.aim != .None {
-		places, code := nc.sh_status("git rev-parse --show-toplevel --show-prefix 2>/dev/null", about.folder)
-		if code != 0 {
-			return "", fmt.tprintf("%s, and %s is in no git repository", "a try without a gain is put back with git" if r.aim != .None else "each way is tried in a git worktree of the session's folder", about.folder)
+		repository, why := git.find_repository(about.folder, cell.off())
+		if why != "" {
+			if why == git.NO_REPOSITORY {
+				why = fmt.tprintf("%s is in no git repository", about.folder)
+			}
+			return "", fmt.tprintf("%s, and %s", "a try without a gain is put back with git" if r.aim != .None else "each way is tried in a git worktree of the session's folder", why)
 		}
-		top, _, prefix = strings.partition(places, "\n")
-		top, prefix = strings.trim_right(top, "\r"), strings.trim_right(prefix, "\r\n")
+		top, prefix = repository.top, repository.prefix
 	}
 	// Set in the middle of a turn, that one counts already.
 	in_turn := cell.turn(about.turn).stage == .Running
@@ -224,7 +271,7 @@ put :: proc(g: ^Goal) -> (problem: string) {
 		return
 	}
 	append(&goals, g)
-	own.again(.step)
+	cell.again(take_steps)
 	return
 }
 
@@ -238,7 +285,7 @@ halt :: proc(session, reason: string) -> (stopped: Goal, problem: string) {
 		return {}, BUSY
 	}
 	end(g, .Stopped, reason)
-	// `every_step` may forget the goal as soon as the lock is free.
+	// `take_steps` may forget the goal as soon as the lock is free.
 	stopped.ways, stopped.aim, stopped.condition = g.ways, g.aim, strings.clone(g.condition, context.temp_allocator)
 	stopped.detail = strings.clone(outcome(g), context.temp_allocator)
 	return

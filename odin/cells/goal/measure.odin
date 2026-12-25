@@ -1,6 +1,5 @@
 package goal
 
-import own "declared:goal"
 import "core:fmt"
 import "core:os"
 import "core:path/slashpath"
@@ -10,7 +9,10 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:files"
+import "nodecode:git"
 import "nodecode:nc"
+import "nodecode:programs"
 
 // A goal that is a number. Each try is one turn; then the command is measured,
 // and the try is kept when it is better by more than the noise. Otherwise the
@@ -221,6 +223,9 @@ judge_try :: proc(g: ^Goal, given: cell.Turn) -> Step {
 			try.fate = .Kept
 		}
 	}
+	if cell.ending() {
+		return .Idle
+	}
 	sync.guard(&lock)
 	if g.end != .None {
 		return .Went_On
@@ -282,6 +287,9 @@ settle :: proc(g: ^Goal) -> Step {
 			changed, _ = differences(g, g.before, g.after)
 			left, problem = put_back(g)
 		}
+		if cell.ending() {
+			return .Idle
+		}
 		if problem != "" {
 			note_stuck(g)
 			nc.notice(fmt.tprintf("[goal] %s", problem), .Warning)
@@ -328,7 +336,7 @@ measured :: proc(g: ^Goal, at: string) -> (value, noise: f64, why: string) {
 		last = cell.clip(last[strings.last_index_byte(last, '\n') + 1:], 200)
 		switch {
 		case late:
-			return 0, 0, fmt.tprintf("%s ran past %d s and was killed", check_name(g), own.settings().check_seconds)
+			return 0, 0, fmt.tprintf("%s ran past %d s and was killed", check_name(g), cell.settings(Settings).check_seconds)
 		case code != 0:
 			return 0, 0, fmt.tprintf("%s failed: it exited %d%s%s", check_name(g), code, ": " if last != "" else "", last)
 		}
@@ -446,7 +454,13 @@ export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT
 snapshot :: proc(g: ^Goal) -> (commit, problem: string) {
 	script := fmt.tprintf("%s%s", RAW, snapshot_script(g, g.before))
 	if g.before == "" {
-		script = fmt.tprintf("mkdir -p %s && git ls-files -z --others --ignored --exclude-standard --directory >%s || exit\n%s", cell.shell_word(copies(g)), cell.shell_word(ignored_file(g)), script)
+		r := git.look({top = g.top, cancel = cell.off()}, {"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"})
+		if problem = unread(r); problem == "" {
+			problem = files.write(ignored_file(g), r.output)
+		}
+		if problem != "" {
+			return "", fmt.tprintf("the folder could not be copied: %s", problem)
+		}
 	}
 	said, code, late := shell(script, g.top, true)
 	commit = strings.trim_space(said)
@@ -488,7 +502,7 @@ was_ignored :: proc(ignored: []string, path: string) -> bool {
 }
 
 // note_end keeps the folder as a try's turn left it. It runs on the session's own
-// thread, ahead of what waits there, while `every_step` may be busy for minutes:
+// thread, ahead of what waits there, while `take_steps` may be busy for minutes:
 // what somebody does meanwhile is not the try's.
 note_end :: proc(turn: string) {
 	g: ^Goal
@@ -498,7 +512,7 @@ note_end :: proc(turn: string) {
 		for each in goals {
 			if each.aim != .None && each.turn == turn && each.before != "" && each.after == "" {
 				g = each
-				script = fmt.tprintf("( %s%s ) 2>/dev/null", RAW, snapshot_script(g, g.before, "index.end"))
+				script = fmt.tprintf("%s%s", RAW, snapshot_script(g, g.before, "index.end"))
 				top, before = strings.clone(g.top, context.temp_allocator), strings.clone(g.before, context.temp_allocator)
 			}
 		}
@@ -506,9 +520,9 @@ note_end :: proc(turn: string) {
 	if g == nil {
 		return
 	}
-	said, code := nc.sh_status(script, top, END_SECONDS)
+	said, code, _ := shell(script, top, true, END_SECONDS)
 	if code != 0 {
-		// `every_step` does it then.
+		// `take_steps` does it then.
 		return
 	}
 	sync.guard(&lock)
@@ -518,7 +532,7 @@ note_end :: proc(turn: string) {
 	}
 }
 
-// nodecode gives up on an on_turn after 30 s.
+// nodecode gives up on who hears of a turn after 30 s.
 END_SECONDS :: 25
 
 // note_after keeps the folder as the turn left it, once, for a turn whose end
@@ -552,13 +566,16 @@ Change :: struct {
 }
 
 differences :: proc(g: ^Goal, from, to: string) -> (list: []Change, problem: string) {
-	at := fmt.tprintf("%s/changes", copies(g))
-	said, code, _ := shell(fmt.tprintf("git diff-tree -r -z --no-renames %s %s >%s", from, to, cell.shell_word(at)), g.top, true)
-	data, err := os.read_entire_file(at, context.temp_allocator)
-	if code != 0 || err != nil {
-		return nil, fmt.tprintf("what the try changed could not be read: %s", cell.clip(cell.one_line(said), 300))
+	r := git.look({top = g.top, cancel = cell.off()}, {"diff-tree", "-r", "-z", "--no-renames", from, to})
+	if problem = unread(r); problem != "" {
+		return nil, fmt.tprintf("what the try changed could not be read: %s", problem)
 	}
-	return read_changes(string(data)), ""
+	return read_changes(r.output), ""
+}
+
+// unread is why git did not tell what it was asked, or nothing.
+unread :: proc(r: programs.Result) -> string {
+	return fmt.tprintf("git exited %d", r.exit_code) if r.ending == .Exited && r.exit_code != 0 else programs.trouble(r)
 }
 
 // read_changes reads what git diff-tree -z says: :MODE MODE HASH HASH KIND, then
@@ -591,8 +608,8 @@ put_back :: proc(g: ^Goal) -> (left, problem: string) {
 	if since, problem = differences(g, g.before, now); problem != "" {
 		return
 	}
-	named, unread := os.read_entire_file(ignored_file(g), context.temp_allocator)
-	if unread != nil {
+	named, err := os.read_entire_file(ignored_file(g), context.temp_allocator)
+	if err != nil {
 		return "", "the try could not be put back: what git ignored ahead of it is not known"
 	}
 	script, others := back_script(made, since, read_ignored(string(named)), g.prefix)
@@ -601,8 +618,8 @@ put_back :: proc(g: ^Goal) -> (left, problem: string) {
 		return
 	}
 	at := fmt.tprintf("%s/back.sh", copies(g))
-	if err := os.write_entire_file(at, script); err != nil {
-		return "", fmt.tprintf("the try could not be put back: %v", err)
+	if problem = files.write(at, script); problem != "" {
+		return "", fmt.tprintf("the try could not be put back: %s", problem)
 	}
 	if said, code, late := shell(fmt.tprintf("%ssh %s", RAW, cell.shell_word(at)), g.top, true); code != 0 || late {
 		return "", fmt.tprintf("the try could not be put back whole: %s. In git the folder as it was before is %s", cell.clip(cell.one_line(said), 300), g.before)
