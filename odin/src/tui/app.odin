@@ -719,7 +719,7 @@ send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw 
 		}
 		if kind == .Beside {
 			beside_answered(app, request, "the organism is not there; try again in a moment", bad = true)
-		} else if kind != .State && kind != .Words {
+		} else if kind != .State && kind != .Words && kind != .Commands {
 			notice(app, "the organism is not there; try again in a moment", bad = true)
 		}
 		return
@@ -749,7 +749,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		release(app, begun = wire.str(response, "session_id") == app.session)
 	}
 	if wire.str(result, "status") == "rejected" {
-		if waited.kind == .State || waited.kind == .Words {
+		if waited.kind == .State || waited.kind == .Words || waited.kind == .Commands {
 			return
 		}
 		if waited.kind == .Prompt && wire.str(result, "code") == "turn_mismatch" {

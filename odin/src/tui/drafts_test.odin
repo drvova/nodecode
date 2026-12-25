@@ -1,5 +1,6 @@
 package tui
 
+import "../client"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -69,6 +70,23 @@ a_draft_outlasts_the_shell :: proc(t: ^testing.T) {
 	save_draft(app)
 	testing.expect(t, !os.exists(file))
 
+	// One that could not be sent is the same as before it went, and is written again.
+	long_since := time.tick_add(time.tick_now(), -time.Minute)
+	set_text(&app.editor, "a prompt")
+	pulse_draft(app, long_since)
+	pulse_draft(app, time.tick_now())
+	testing.expect(t, os.exists(file))
+	drop_draft(app)
+	testing.expect(t, !os.exists(file))
+	pulse_draft(app, long_since)
+	pulse_draft(app, time.tick_now())
+	testing.expect(t, os.exists(file))
+	empty(&app.editor)
+	save_draft(app)
+	pulse_draft(app, long_since)
+	testing.expect_value(t, pulse_draft(app, time.tick_now()), -1)
+	testing.expect_value(t, pulse_draft(app, time.tick_now()), -1)
+
 	// Too much, a session kept in memory only, and an id that is a path.
 	set_text(&app.editor, strings.repeat("x", 300 * 1024))
 	save_draft(app)
@@ -91,4 +109,16 @@ a_draft_outlasts_the_shell :: proc(t: ^testing.T) {
 	testing.expect(t, os.change_times(file, long_ago, long_ago) == nil)
 	sweep_drafts(app.home)
 	testing.expect(t, !os.exists(file))
+}
+
+@(test)
+a_slash_says_nothing_when_nobody_is_there :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.link = new(client.Link)
+	app.link.lost = true
+	send(app, .Commands, "list_commands")
+	testing.expect_value(t, app.toast, "")
+	send(app, .Sessions, "list_sessions")
+	testing.expect(t, app.toast != "")
 }

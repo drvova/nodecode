@@ -82,7 +82,8 @@ drop_draft :: proc(app: ^App) {
 	if at, err := os.modification_time_by_path(file); err == nil && at == app.draft_file.at {
 		os.remove(file)
 	}
-	app.draft_file.at = {}
+	// The same text again, as when it could not be sent, is to be written again.
+	app.draft_file.at, app.draft_file.seen = {}, 0
 }
 
 // find_draft puts back what the session that was entered has a file of.
