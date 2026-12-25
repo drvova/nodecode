@@ -3759,9 +3759,12 @@ def experience(run, env, root):
     term.until("experience: off for this session")
     before = len(Mirror.asked)
     turn(evaluate("nc.print(2)"), "2")
-    Mirror.wait, Mirror.answer = 0, "ATTENTION: the disk is full"
+    # The command's answer is first, for the notice may come before it.
+    Mirror.wait, Mirror.answer = 30, "ATTENTION: the disk is full"
+    Mirror.go.clear()
     term.say("/experience reflect")
     term.until("looks back on the last turn")
+    Mirror.go.set()
     term.until("the disk is full")
     assert len(Mirror.asked) == before + 1, Mirror.asked[before:]
 
