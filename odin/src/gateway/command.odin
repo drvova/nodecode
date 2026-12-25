@@ -416,7 +416,7 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 // enqueue admits a prompt. A steering one goes ahead of those that wait, and
 // only while the turn it names runs.
 @(private)
-enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "", turn := "", cell := "", seconds := 0) -> Answer {
+enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "", turn := "", cell := "", seconds := 0, facts := "") -> Answer {
 	problem: string
 	sync.guard(&live.admission)
 	running, waits: bool
@@ -430,7 +430,7 @@ enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target:
 		waits = live.working || len(live.queue) > 0 || cell != ""
 	}
 	origin := history.Origin{turn = strings.clone(turn) if turn != "" else history.new_turn(), command = strings.clone(command), wake = cell != "", cell = strings.clone(cell), target = target}
-	waiting := history.Waiting{origin, strings.clone(text), images}
+	waiting := history.Waiting{origin, strings.clone(text), images, strings.clone(facts)}
 	if waits {
 		if problem = history.queue(live.past, waiting); problem != "" {
 			return rejected("admission_failed", problem)

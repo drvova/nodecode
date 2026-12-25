@@ -1,9 +1,8 @@
 package organism
 
+import "../vcs"
 import "../wire"
 import "base:runtime"
-import "core:crypto/legacy/sha1"
-import "core:encoding/hex"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
@@ -84,19 +83,7 @@ did_run :: proc(e: ^Eval, command: string, exit_code: int, took: time.Duration) 
 @(private)
 did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 	diff, added, removed := line_diff(old, new)
-	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else blob_id(old), left = blob_id(new)})
-}
-
-// blob_id is the name git has for a file with these bytes.
-@(private)
-blob_id :: proc(text: string) -> string {
-	c: sha1.Context
-	sha1.init(&c)
-	sha1.update(&c, transmute([]byte)fmt.tprintf("blob %d\x00", len(text)))
-	sha1.update(&c, transmute([]byte)text)
-	digest: [sha1.DIGEST_SIZE]byte
-	sha1.final(&c, digest[:])
-	return string(hex.encode(digest[:]))
+	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else vcs.blob_id(old), left = vcs.blob_id(new)})
 }
 
 @(private)

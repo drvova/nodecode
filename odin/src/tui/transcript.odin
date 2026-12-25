@@ -37,6 +37,7 @@ Row :: struct {
 	steps:        [dynamic]Step,
 	// How many more there were.
 	unlisted:     int,
+	// Or what was gathered for a prompt.
 	result:       string,
 	// Call: why it failed, in short.
 	why:          string,
@@ -157,6 +158,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 		t.taken, t.tries, t.cost, t.unpriced = 0, 0, 0, false
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
+		row.result = strings.clone(event.facts)
 		row.clock = clock_of(event.at)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
 	case .Thinking, .Text:
@@ -488,6 +490,8 @@ fold_line :: proc(t: ^Transcript, work: Work, unfolded, busy: bool, width: int) 
 	return slice.clone([]Line{{spans = spans}})
 }
 
+GATHERED :: "sent with what git has here"
+
 @(private)
 lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	ticks := int(time.duration_seconds(time.tick_since(row.began))) if row.kind == .Call && !row.done else 0
@@ -511,6 +515,13 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		head := with(edge, {" ", block})
 		append(&lines, blank)
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), block), width - 1, head, head, short))
+		if row.result != "" {
+			quiet := Style{fg = p[.Muted].fg, bg = block.bg}
+			append(&lines, ..wrap(one(strings.concatenate({"▾ " if row.turned else "▸ ", GATHERED}), quiet), width - 1, head, head))
+			if row.turned {
+				append(&lines, ..wrap(one(tabs(row.result), quiet), width - 1, with(edge, {"   ", block}), with(edge, {"   ", block})))
+			}
+		}
 		append(&lines, blank)
 		for &line in lines {
 			line.bg, line.gutter = block.bg, 2

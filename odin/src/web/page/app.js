@@ -107,7 +107,10 @@ function fact({ turn_id: turn, event: { type, payload } }) {
       break;
     case "turn.input_committed":
       if (payload.wake) note(payload.message.content);
-      else put(el("div", { class: "asked" }, payload.message.content));
+      else {
+        put(el("div", { class: "asked" }, payload.message.content));
+        if (payload.facts) put(el("details", { class: "call" }, el("summary", {}, "sent with what git has here"), el("pre", { tabindex: "0" }, payload.facts)));
+      }
       break;
     case "turn.assistant_message_completed":
       drop();

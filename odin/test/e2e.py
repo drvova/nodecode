@@ -864,6 +864,12 @@ def plan(run, env, root):
     term.keys("\x03")
     term.gone("a third")
 
+    # A commit is asked for with what git has. Refused, it asks nobody.
+    asked = len(Provider.asked)
+    term.keys("/commit\r")
+    term.until("/commit needs a git repository")
+    assert len(Provider.asked) == asked
+
     # What git has, against the last commit, a branch, or in a commit.
     git = lambda *args: subprocess.run(["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
     git("init", "-q", "-b", "main")
@@ -974,6 +980,16 @@ def plan(run, env, root):
     term.keys("go on\r")
     term.until("heard: go on")
     assert "during this turn" not in json.dumps(Provider.asked[-1]) and "newer\\n" not in json.dumps(Provider.asked[-1]), Provider.asked[-1]
+    # An edit of the session and what its command did are both its own.
+    term.until(re.compile(r"heard: go on *\n ◇").search)
+    index = lambda: open(posixpath.join(work, ".git", "index"), "rb").read()
+    before = index()
+    term.keys("/commit the note too\r")
+    term.until("▸ sent with what git has here")
+    term.until("heard: /commit the note too")
+    sent = json.dumps(Provider.asked[-1]["messages"][-1], ensure_ascii=False).replace('\\"', '"')
+    assert '- "by hand": new, yours' in sent and '- "sides.txt": new, yours' in sent and '- "made.txt": changed, not yours' in sent, sent
+    assert '- "all of it"' in sent and "Do not push" in sent and index() == before, sent
     term.keys("/review\r")
     term.until("by hand")
     term.until("new file · changed during this turn, not by an edit")
@@ -1725,6 +1741,8 @@ def rpc(run, env, root):
     gone = program.until(result("gone"))[0]["payload"]["result"]["response"]["turn_id"]
     program.say(type="withdraw_prompt", command_id="back", prompt_id=gone)
     assert program.until(result("back"))[0]["payload"]["result"]["response"]["content"] == "never"
+    program.say(type="slash", command_id="commit", line="/commit")
+    assert program.until(result("commit"))[0]["payload"]["result"]["response"]["text"].startswith("a turn is running")
     program.say(type="cancel_turn", command_id="no", turn_id="another")
     assert program.until(result("no"))[0]["payload"]["result"]["code"] == "turn_mismatch"
     program.say(type="get_state", command_id="state")

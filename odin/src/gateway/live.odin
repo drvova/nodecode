@@ -337,6 +337,9 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		if news := engine.news(&live.conversation, "start", observer); news != "" {
 			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", news)
 		}
+		if prompt.facts != "" {
+			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", prompt.facts)
+		}
 		aside := strings.clone(strings.to_string(b))
 		if prompt.seconds > 0 {
 			live.conversation.deadline = time.tick_add(time.tick_now(), time.Duration(prompt.seconds) * time.Second)

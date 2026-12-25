@@ -33,6 +33,7 @@ SLASHES := []Slash{
 	{"rename", "Name this session, or give the made name back", false},
 	{"pin", "Have this session stand first in the list, or no longer", false},
 	{"retry", "Ask again what the last turn failed at, or was stopped in; what it did stays", false},
+	{"commit", "Have what this session changed committed: /commit [WHAT ELSE TO KNOW]", false},
 	{"btw", "Ask something beside the conversation: /btw QUESTION", false},
 	{"models", "Pick the model: PROVIDER/MODEL", false},
 	{"effort", "Set how hard the model reasons", false},
@@ -126,7 +127,13 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		if problem != "" {
 			return answered(problem)
 		}
+		if text == "/commit" || strings.has_prefix(text, "/commit ") {
+			// The repository has moved on since.
+			return commit(live, strings.trim_space(text[len("/commit"):]))
+		}
 		return enqueue(live, text, images)
+	case "commit":
+		return commit(live, args)
 	case "cell":
 		if args == "" {
 			return answered("/cell takes what the cell is to do, as you would say it: /cell remind me to stand up every hour")

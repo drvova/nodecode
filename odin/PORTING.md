@@ -439,6 +439,19 @@ textconv or fsmonitor of the repository runs (its clean filters do, as `git stat
 them), and git compares by a copy of the index, for it would write that even when asked
 for no locks.
 
+**/commit.** `/commit [words]` is a prompt with what the model would have to look up:
+the branch, what is staged, the last five subjects, the nearest `CHANGELOG.md` if the last
+20 commits touched it, and up to 60 changed paths, each marked *yours*, *not yours* or
+*both*. It is the session's if its turns took the file, one from where the other left it
+and by the steps and `turn.files_changed`, from the last commit's content to today's; any
+break in that is *both*. The rules it goes by are with it (`src/gateway/commit.odin`):
+what is staged and nothing else, or what is its own, by name; no push, amend or skipped
+hook. They stand ahead of the prompt as the notices do, are quoted as JSON where the
+repository names things, and show as one line under it that a click opens; a client has
+them as `facts` in `turn.input_committed`. Without a repository, without a change, and
+in the middle of a merge, rebase, cherry-pick, revert or bisect there is a sentence and
+no request. `/retry` of it looks again.
+
 **How an answer looks.** One row stands between two blocks, lists close together with
 their numbers counted on, ranks of headings are told by colour and by bold, italics
 and an underline, and the address follows a link's words. A table is open, with a

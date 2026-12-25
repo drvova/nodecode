@@ -444,7 +444,7 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 
 	// Prompts that waited are there to run, but for the one taken back.
 	for name in ([]string{"t-A", "t-B"}) {
-		testing.expect_value(t, queue(s, {{turn = name, command = "c", target = {model = "n"}}, name, {image}}), "")
+		testing.expect_value(t, queue(s, {{turn = name, command = "c", target = {model = "n"}}, name, {image}, "what git has"}), "")
 	}
 	testing.expect_value(t, withdraw(s, "t-A"), "")
 	waiting, _ := queued(s)
@@ -452,6 +452,7 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 	testing.expect_value(t, waiting[0].origin, Origin{turn = "t-B", command = "c", target = {model = "n"}})
 	testing.expect_value(t, waiting[0].text, "t-B")
 	testing.expect_value(t, waiting[0].images[0], image)
+	testing.expect_value(t, waiting[0].facts, "what git has")
 	left, _ := unfinished(log)
 	testing.expect_value(t, len(left), 1)
 

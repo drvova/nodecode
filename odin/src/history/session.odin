@@ -326,7 +326,7 @@ close :: proc(s: ^Session) {
 // queue stores a prompt that waits, so that a restart does not lose it.
 queue :: proc(s: ^Session, w: Waiting) -> (problem: string) {
 	sync.guard(&s.lock)
-	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, target = w.origin.target, images = w.images)})
+	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, {"wake", "yes" if w.origin.wake else ""}, {"cell", w.origin.cell}, {"facts", w.facts}, target = w.origin.target, images = w.images)})
 	return
 }
 
@@ -340,6 +340,8 @@ Waiting :: struct {
 	origin: Origin,
 	text:   string,
 	images: []engine.Image,
+	// Told to the model ahead of the text.
+	facts:  string,
 }
 
 // queued is the prompts that never got their turn, in order.
@@ -349,7 +351,7 @@ queued :: proc(s: ^Session) -> (waiting: []Waiting, problem: string) {
 	waiting = make([]Waiting, len(found))
 	for event, i in found {
 		about, _ := wire.parse(event.payload)
-		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), target = target_of(about)}, event.text, images_of(about)}
+		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), wake = wire.str(about, "wake") != "", cell = wire.str(about, "cell"), target = target_of(about)}, event.text, images_of(about), wire.str(about, "facts")}
 	}
 	return
 }

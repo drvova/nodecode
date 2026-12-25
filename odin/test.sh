@@ -18,7 +18,7 @@ export XDG_CACHE_HOME="$work/cache"
 
 status=0
 declare -A jobs
-packages="wire sys home proc_run http web link store snapshot knowledge hub channel release profiles adopt engine organism port history client tui"
+packages="wire sys home proc_run http web link store vcs snapshot knowledge hub channel release profiles adopt engine organism port history gateway client tui"
 # systemd runs the service, so on Windows there is none to test.
 [ -n "$suffix" ] || packages="$packages service"
 [ "$what" != e2e ] || packages=

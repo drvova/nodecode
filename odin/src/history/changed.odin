@@ -132,6 +132,50 @@ written :: proc(about: wire.Value) -> []Written {
 	return files[:]
 }
 
+// Trace is what the turns of a session did to a file, the oldest first: what it
+// was before each that wrote it and after, as blobs byte by byte.
+Trace :: [dynamic][2]string
+
+// traces is that of every file whose changes are in the session's files now, by
+// its path within root, which is a real path.
+traces :: proc(s: ^Session, root: string) -> (found: map[string]Trace, problem: string) {
+	args := make([dynamic]store.Arg, context.temp_allocator)
+	append(&args, s.files, s.files)
+	seen := visible(s, &args)
+	events: []store.Event
+	events, problem = store.events(s.log, fmt.tprintf("%s select %s from events e join chain on chain.turn = e.turn where %s and e.kind in ('" + RESULT + "', '" + CHANGED + "') order by depth desc, e.seq", FILES_CHAIN, store.EVENT_COLUMNS, seen), ..args[:])
+	if problem != "" {
+		return
+	}
+	folder := s.copies.path if s.has_copies else s.folder
+	turn := ""
+	written_in := make(map[string]bool, context.temp_allocator)
+	for event in events {
+		if event.turn != turn {
+			turn = event.turn
+			clear(&written_in)
+		}
+		about, _ := wire.parse(event.payload)
+		for file in written(about) {
+			path := path_within(root, folder if event.kind == CHANGED else s.folder, file.path)
+			trace := found[path]
+			if !written_in[path] {
+				append(&trace, [2]string{file.was, file.left})
+				written_in[path] = true
+			} else {
+				last := &trace[len(trace) - 1]
+				last[1] = file.left
+				if event.kind == CHANGED {
+					// From before the turn, and so from before its first step too.
+					last[0] = file.was
+				}
+			}
+			found[path] = trace
+		}
+	}
+	return
+}
+
 // path_within is where a path that code in `folder` named is in root, which is a
 // real path; one that is not in it stays as it is.
 path_within :: proc(root, folder, path: string) -> string {

@@ -805,6 +805,23 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_was_gathered_for_a_prompt_is_one_line_until_it_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&tr, {kind = .Asked, turn = "t", text = "/commit now", facts = "branch: \"main\"\nchanged:"})
+	placed, _ := lay_out(&tr, 60, false)
+	testing.expect_value(t, shown(placed[0].lines), "▌\n▌ /commit now\n▌ ▸ sent with what git has here\n▌\n")
+	testing.expect(t, opens(placed[0]))
+	placed[0].row.turned = true
+	placed, _ = lay_out(&tr, 60, false)
+	testing.expect_value(t, shown(placed[0].lines), "▌\n▌ /commit now\n▌ ▾ sent with what git has here\n▌   branch: \"main\"\n▌   changed:\n▌\n")
+	take(&tr, {kind = .Asked, turn = "u", text = "go"})
+	placed, _ = lay_out(&tr, 60, false)
+	testing.expect(t, !opens(placed[len(placed) - 1]))
+}
+
+@(test)
 what_git_has_is_read_beside_and_read_again :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	root, _ := os.make_directory_temp("", "nodecode-review-*", context.allocator)

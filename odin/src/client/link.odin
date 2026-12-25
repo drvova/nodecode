@@ -77,6 +77,8 @@ Event :: struct {
 	at:            string,
 	text:          string,
 	thinking:      string,
+	// Asked: what nodecode gathered for the prompt.
+	facts:         string,
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
 	call, name:    string,
 	failed:        bool,
@@ -511,6 +513,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		event.kind = .Started
 	case "turn.input_committed":
 		event.kind, event.text = .Asked, wire.str(payload, "message", "content")
+		event.facts = wire.str(payload, "facts")
 	case "turn.assistant_message_completed":
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
