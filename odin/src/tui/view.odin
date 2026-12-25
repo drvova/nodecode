@@ -246,7 +246,6 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 			put(s, bar, y + row, "▐", {fg = p[.Muted].fg})
 		}
 		append(&v.regions, Region{bar, y, 1, height, .Scrollbar, 0, {}})
-		draw_landmarks(app, placed, bar, y, height, total, at, size)
 	}
 	return y + height
 }
@@ -285,40 +284,6 @@ draw_below :: proc(app: ^App, x, y, width: int) {
 	fill(s, at, y, wide, 1, p[.Raised].bg)
 	put(s, put(s, at, y, said, {fg = p[.Accent].fg}, x + width), y, key, {fg = p[.Muted].fg}, x + width)
 	append(&app.view.regions, Region{at, y, wide, 1, .End, 0, {}})
-}
-
-// draw_landmarks puts on the scroll bar where the prompts, the changes and the
-// failures are. A click on one goes to it. Prompts so many that they would be
-// most of the bar are left out.
-@(private)
-draw_landmarks :: proc(app: ^App, placed: []Placed, x, y, height, total, thumb, size: int) {
-	// What is gone to stands below the prompt that is pinned.
-	s, p := &app.screen, &app.palette
-	shown := make([]Landmark, height, context.temp_allocator)
-	line := make([]int, height, context.temp_allocator)
-	below := min(6, height / 3)
-	prompts := 0
-	for part in placed {
-		prompts += int(part.mark == .Prompt)
-	}
-	for part in placed {
-		if part.mark == .Prompt && prompts * 3 > height {
-			continue
-		}
-		if row := min(part.at * height / total, height - 1); part.mark > shown[row] {
-			shown[row], line[row] = part.mark, part.at
-		}
-	}
-	SIGNS := [Landmark]string{.None = "", .Prompt = "›", .Change = "±", .Failure = "!"}
-	tones := [Landmark]Tone{.None = .Muted, .Prompt = .Chrome, .Change = .Added, .Failure = .Danger}
-	for mark, row in shown {
-		if mark == .None {
-			continue
-		}
-		inside := row >= thumb && row < thumb + size
-		put(s, x, y + row, SIGNS[mark], {fg = p[tones[mark]].fg, bg = p[.Selection].bg if inside else Color{}, bold = true})
-		append(&app.view.regions, Region{x, y + row, 1, 1, .Pinned, line[row] if mark == .Prompt else max(line[row] - below, 0), {}})
-	}
 }
 
 // PINNED is the rows that stay over what is read: the prompt, and the heading.

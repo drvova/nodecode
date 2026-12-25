@@ -288,7 +288,7 @@ generations. Other terminals were studied for ideas, none for its looks.
   and the lineage (`shell.odin`). The prompt keeps its place at the bottom, so that
   nothing that comes and goes moves it.
 - Over the prompt are what completes it, and the dock: the plan, the prompts that
-  wait, what was told, and at last what goes on now, beside the session's title.
+  wait, what was told, and at last what goes on now.
   While there is work a cell divides there.
 - Under the prompt one line says who answers, where, and how full the context is, as
   a row of cells: full (`■`), with room (`□`), and dots for those that never fill,
@@ -518,11 +518,6 @@ dock it is a list, from 24 rows on and on a third of them at most: the last step
 done, then what is to come, and how many more there are. `/plan` or a click on it opens
 the steps, and comments on them go to the composer as those of `/review` do. A finished plan goes with the
 next prompt, an unfinished one after two that said nothing of it; `/plan` still has it.
-
-**Landmarks.** The scroll bar marks where the prompts (`›`), the changed files (`±`)
-and what failed (`!`) are, and a click on a mark goes there. Where two fall on one of
-its rows, a failure is shown before a change, and a change before a prompt. The prompts are left
-out where there are more than a third as many as the bar has rows.
 
 **Diagrams.** A finished `mermaid` block is drawn with box characters if it is a
 flowchart or a sequence diagram. It is all or nothing: a statement that is not understood

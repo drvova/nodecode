@@ -265,7 +265,7 @@ left_out :: proc(t: ^Transcript, n: int, which := "more", hinted := true) -> []L
 lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 	whole := t.developer != row.turned
 	framed := whole || row.noted || row.failed || row.cut || len(row.steps) == 0
-	ran, changed := false, false
+	ran := false
 	for step, i in row.steps {
 		switch step.kind {
 		case .Read:
@@ -273,9 +273,6 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 				lay_reads(t, row.steps[i:], lines, width, whole)
 			}
 		case .Edited, .Created:
-			if !changed && !row.failed {
-				changed, row.marked = true, len(lines)
-			}
 			lay_file(t, step, lines, width, whole)
 		case .Planned:
 			lay_todo(t, step, lines, width, whole)
@@ -404,9 +401,6 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 	WINDOW :: 20
 	p := &t.palette
 	apart(lines)
-	if row.failed {
-		row.marked = len(lines)
-	}
 	tone := Tone.Accent if !row.done else .Danger if row.failed && !row.cut else .Muted
 	card := Card{lines, width, {fg = p[tone].fg}}
 	inner := width - EDGED

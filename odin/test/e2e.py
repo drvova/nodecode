@@ -798,12 +798,12 @@ def plan(run, env, root):
     term.resize(100, 14)
     term.gone("▸ Fill")
 
-    # The scroll bar tells where the change was, and a click goes there.
+    # The scroll bar has nothing on it, whatever stands beside it, and a click goes there.
     term.resize(100, 14)
-    term.until(lambda _: "±" in term.bar())
-    row = term.bar().index("±") + 1
-    term.keys(f"\x1b[<0;100;{row}M", f"\x1b[<0;100;{row}m")
-    term.until("✓ Created made.txt +1")
+    term.until(lambda _: "▐" in term.bar())
+    assert not term.bar().strip(" ▐"), term.bar()
+    term.keys("\x1b[<0;100;1M", "\x1b[<0;100;1m")
+    term.until(lambda _: term.bar().startswith("▐"))
     term.resize(100, 30)
 
     # A step is commented on, and the plan is still there for the prompt that is of it.
@@ -877,7 +877,8 @@ def pages(run, env, root):
     term.until("▌ ")
     term.keys("please light the lamp in the hall for us\r")
     term.until("heard: please light")
-    term.until("Lighting it")
+    # The terminal's own title says whose it is.
+    term.until(lambda _: "Lighting it" in term.raw + term.rest.decode(errors="replace"))
     for turned in ("on", "off"):
         term.keys(f"/cells lamp {turned}\r")
         term.until(f"lamp is {turned}")

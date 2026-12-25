@@ -80,8 +80,7 @@ Docked :: struct {
 }
 
 // dock_of is what stands between the conversation and the band: the plan, the
-// prompts that wait, what is told, and at last what goes on now and the
-// session's title.
+// prompts that wait, what is told, and at last what goes on now.
 @(private)
 dock_of :: proc(app: ^App, width: int) -> []Docked {
 	context.allocator = context.temp_allocator
@@ -143,7 +142,8 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 @(private)
 RUNS_CODE :: "running code"
 
-// working_row says what goes on, or how to try again, and whose session it is.
+// working_row says what goes on, or how to try again. The session's title is the
+// terminal's; the developer's view has its id here.
 @(private)
 working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 	p := &app.palette
@@ -187,13 +187,9 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		row.regions = make([]Region, 1)
 		row.regions[0] = {1, 0, spans_width(spans[:]), 1, .Press, 0, again[0]}
 	}
-	title := app.title
-	if app.developer {
-		title = fmt.tprintf("%s · %s", title, app.session) if title != "" else app.session
-	}
-	if room := width - 1 - spans_width(spans[:]) - 2; room >= 8 && title != "" {
-		title = fitted(title, room)
-		append(&spans, Span{strings.repeat(" ", room + 2 - width_of(title)), {}}, Span{title, muted})
+	if room := width - 1 - spans_width(spans[:]) - 2; app.developer && room >= 8 && app.session != "" {
+		id := fitted(app.session, room)
+		append(&spans, Span{strings.repeat(" ", room + 2 - width_of(id)), {}}, Span{id, muted})
 	}
 	row.line.spans = spans[:]
 	return
