@@ -10,7 +10,7 @@ import "core:strings"
 
 // Raised whenever Host_Api changes shape. The host refuses a module that was
 // built against another number instead of calling through a wrong table.
-ABI_VERSION :: 4
+ABI_VERSION :: 5
 
 // Strings a host procedure returns live until the evaluation ends; the host
 // copies every string it is given before returning.
@@ -22,7 +22,7 @@ Host_Api :: struct {
 	// Records why the evaluation failed and never returns: the host parks the thread.
 	fail:        proc "c" (call: rawptr, text: string) -> !,
 	text:        proc "c" (call: rawptr, name: string) -> string,
-	sh:          proc "c" (call: rawptr, command, directory: string, exit_code: ^i32) -> string,
+	sh:          proc "c" (call: rawptr, command, directory: string, seconds: i32, exit_code: ^i32) -> string,
 	read_file:   proc "c" (call: rawptr, path: string) -> string,
 	write_file:  proc "c" (call: rawptr, path, text: string),
 	edit:        proc "c" (call: rawptr, path, old, new: string),
@@ -149,10 +149,11 @@ text :: proc(name: string) -> string {
 }
 
 // sh runs a command through `sh -c` and returns stdout and stderr merged,
-// with a final "[exit N]" line when the status is not 0.
-sh :: proc(command: string, directory := "") -> string {
+// with a final "[exit N]" line when the status is not 0. It has no input. After
+// `seconds`, where that is not 0, it is killed, which is exit 124.
+sh :: proc(command: string, directory := "", seconds := 0) -> string {
 	code: i32
-	out := host_api().sh(host_api().call, command, directory, &code)
+	out := host_api().sh(host_api().call, command, directory, i32(seconds), &code)
 	if code != 0 {
 		return fmt.tprintf("%s%s[exit %d]", out, len(out) > 0 && out[len(out) - 1] != '\n' ? "\n" : "", code)
 	}
@@ -161,9 +162,9 @@ sh :: proc(command: string, directory := "") -> string {
 
 // sh_status is sh with the exit status as a value instead of in the text.
 @(require_results)
-sh_status :: proc(command: string, directory := "") -> (output: string, exit_code: int) {
+sh_status :: proc(command: string, directory := "", seconds := 0) -> (output: string, exit_code: int) {
 	code: i32
-	output = host_api().sh(host_api().call, command, directory, &code)
+	output = host_api().sh(host_api().call, command, directory, i32(seconds), &code)
 	return output, int(code)
 }
 

@@ -20,8 +20,8 @@ Core packages are imported by themselves when you name them (fmt, strings, os, j
 
 nc is your body:
 nc.print(..args)  nc.printf(format, ..args)
-nc.sh(command, directory = "") -> string            output, with [exit N] when not 0
-nc.sh_status(command, directory = "") -> (string, int)
+nc.sh(command, directory = "", seconds = 0) -> string   output, with [exit N] when not 0. It has no input, so give the flags that keep it from asking. Past the seconds, unless 0, it is killed: set them for what may not end by itself
+nc.sh_status(command, directory = "", seconds = 0) -> (string, int)
 nc.read_file(path) -> string   nc.write_file(path, text)   nc.edit(path, old, new)   old must occur exactly once
 nc.text(name) -> string                             an entry of this call's strings
 nc.state_get(key) -> (string, bool)   nc.state_set(key, value)
@@ -49,7 +49,7 @@ EVAL_TOOL_SCHEMA :: `{"type":"object","properties":{` +
 	`"run":{"type":"string","description":"Odin statements to run now."},` +
 	`"define":{"type":"string","description":"Top-level Odin declarations to keep."},` +
 	`"strings":{"type":"object","additionalProperties":{"type":"string"},"description":"Literal texts, read with nc.text(name). Use it for anything with quotes, backslashes or newlines."},` +
-	`"yield_time_ms":{"type":"integer","description":"How long to wait before the evaluation goes on in the background. Default 30000, at most 600000."}}}`
+	`"yield_time_ms":{"type":"integer","description":"How long to wait, compiling included, before the evaluation goes on in the background. Default 30000, at most 600000."}}}`
 
 @(private)
 EVAL :: organism.Tool{"eval", EVAL_TOOL_TEXT, EVAL_TOOL_SCHEMA}

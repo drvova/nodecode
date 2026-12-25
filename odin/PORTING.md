@@ -75,6 +75,15 @@ parked, not unwound, and nothing is kept. On Linux each thread has a 64 MB guard
 region under its stack, because a frame larger than the usual one-page guard steps
 over it into the next thread's stack. Windows touches a large frame page by page.
 
+**What it does not wait for.** `yield_time_ms` counts from the call on, the compiler
+and the wait for another evaluation's included; code that was given a second or more
+has at least one. A stop ends the compiler too. A command has no input, and with
+`seconds` it is killed after so many, which is exit 124. `nc.read_file`, `nc.write_file`,
+`nc.edit` and `nc.look` refuse a pipe, a socket and a device: a thread that reads one may
+never come back, and a file written would take its place. `/dev/null`, and `nul` on
+Windows, has nothing and takes everything. Code that opens such a thing by itself is
+not kept from it.
+
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
 reported with advice to restart for that reason. SBCL had no such hazard in
@@ -332,6 +341,12 @@ Ctrl+O switches to, shows every step whole, the code of each call and the time o
 answer. A click turns one step the other way. On a card the output keeps the line that
 says why the call failed, whatever else is cut, and a folded line of steps has it in
 short: `▸ 6 steps · 1 failed: 5 is out of range`; a narrow one leaves it out. A copy leaves the edges out.
+
+A diff keeps the code's own colours, in the conversation and in `/review`. A line that
+came or went has a faint ground from edge to edge, green or red, and the words that
+changed in it a stronger one. The sign tells it too, so nothing hangs on colour. A new file has
+no such ground, as every line of it would. Where unchanged lines are left out, their
+number stands.
 
 What a turn took is under its answer: the time, and the tokens in and out but for those
 a cache had, which `turn.assistant_message_completed` tells of each answer as `tokens`.

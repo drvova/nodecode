@@ -282,6 +282,7 @@ code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, languag
 	append(lines, Line{spans = head, gutter = RAIL})
 	comment := false
 	known := strings.to_lower(language, context.temp_allocator)
+	is_diff := known == "diff" || known == "patch"
 	for text in source {
 		// What the fence itself is moved in by is not the code's.
 		skip := 0
@@ -295,6 +296,9 @@ code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, languag
 			copy(spans[1:], line.spans)
 			line.spans = spans
 			line.gutter = RAIL
+			if code := text[skip:]; is_diff && !strings.has_prefix(code, "+++") && !strings.has_prefix(code, "---") {
+				line.bg = tint(p, .Added) if strings.has_prefix(code, "+") else tint(p, .Removed) if strings.has_prefix(code, "-") else {}
+			}
 			append(lines, line)
 		}
 	}

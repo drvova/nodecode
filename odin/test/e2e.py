@@ -6111,6 +6111,8 @@ def ways(run, env, root):
 
     def asks(provider, model, endpoint, prompt="hello", **more):
         own = dict(env, NODECODE_PROVIDER=provider, NODECODE_MODEL=model, NODECODE_ENDPOINT=at + endpoint, NODECODE_REASONING_EFFORT="high", **more)
+        # One that still ends would answer with the settings of the run before.
+        ended(root)
         return subprocess.run([BINARY], input=prompt, env=own, cwd=root, text=True, capture_output=True, timeout=60)
 
     said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_REGION="eu-west-1", AWS_ACCESS_KEY_ID="ID", AWS_SECRET_ACCESS_KEY="SECRET", AWS_SESSION_TOKEN="T/=")
@@ -6134,6 +6136,7 @@ def ways(run, env, root):
     # SAP's service key says where to sign in, and which address to ask for the one that serves.
     with open(posixpath.join(root, "key.json"), "w") as f:
         json.dump({"clientid": "sb-1!b|a", "clientsecret": "se=c/r", "url": at + "/sap", "serviceurls": {"AI_API_URL": at + "/ai"}}, f, indent=1)
+    ended(root)
     said = subprocess.run([BINARY], input="what does {{?this}} mean", cwd=root, text=True, capture_output=True, timeout=60,
                           env=dict(env, NODECODE_PROVIDER="sap-ai-core", NODECODE_MODEL="gpt-x", NODECODE_REASONING_EFFORT="high", AICORE_SERVICE_KEY=posixpath.join(root, "key.json"), AICORE_RESOURCE_GROUP="mine"))
     assert "sap heard 42" in said.stdout, said

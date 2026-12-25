@@ -195,6 +195,8 @@ read_review :: proc(v: ^Review, rows: []^Row) {
 			append(&lines, about)
 			kept := 0
 			for code in diff_lines(strings.clone(edit.step.diff)) {
+				code := code
+				code.fresh = edit.step.kind == .Created
 				append(&lines, Review_Line{kind = .Code if code.sign != 0 else .Gap, file = i, turn = edit.turn, code = code})
 				kept += int(code.sign == '+' || code.sign == '-')
 			}
@@ -576,7 +578,8 @@ review_rows :: proc(app: ^App, n, width: int) -> []Line {
 			append(&rows, Line{spans = slice.concatenate([][]Span{one(strings.repeat(" ", inset), {}), made.spans})})
 		}
 	case .Code:
-		made := lay_diff_line(line.code, p, width)
+		name := v.files[line.file]
+		made := lay_diff_line(line.code, p, width, name[strings.last_index_byte(name, '.') + 1:])
 		if !here && len(made) > 1 {
 			made[0].spans = with(made[0].spans, {"…", {fg = p[.Muted].fg, bg = made[0].bg}})
 			made = made[:1]

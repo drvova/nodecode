@@ -34,6 +34,11 @@ SDK := [?][2]string {
 
 DEFAULT_YIELD_MS :: 30_000
 MAX_YIELD_MS :: 600_000
+// How long code runs at least before its call answers, if it was asked to wait so long.
+@(private)
+LEAST_RUN :: time.Second
+@(private)
+STOPPED_EARLY :: "it was stopped before it ran"
 
 // What the model reads of one result; docs/eval.mdx's cap.
 RESULT_LIMIT :: 32_000
@@ -401,6 +406,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 	if strings.trim_space(input.define) == "" && strings.trim_space(input.run) == "" {
 		return "ERROR: send `run`, `define` or both"
 	}
+	asked := time.tick_now()
 	e := new(Eval)
 	e.seat = seat
 	e.code = strings.clone(strings.trim_space(input.run if strings.trim_space(input.run) != "" else input.define))
@@ -418,7 +424,14 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 	e.changed = definitions
 
 	{
-		sync.guard(&o.lock)
+		// Another may hold it for as long as the compiler takes.
+		for !sync.try_lock(&o.lock) {
+			if seat.stopped != nil && sync.atomic_load(seat.stopped) {
+				return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", STOPPED_EARLY)
+			}
+			time.sleep(5 * time.Millisecond)
+		}
+		defer sync.unlock(&o.lock)
 		files: []Definition
 		if files, problem = read_layer(o); problem == "" {
 			problem = clash(files, definitions)
@@ -434,7 +447,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 			}
 		}
 		if problem == "" {
-			problem = compile(o, overlay(files, definitions), input.run, imports, library)
+			problem = compile(o, overlay(files, definitions), input.run, imports, library, seat.stopped)
 		}
 		// Even with nothing defined: a variable is only initialized in a module that
 		// uses it, so a kept one can crash for the first time here.
@@ -458,6 +471,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 
 	start(e)
 	yield := clamp(input.yield_ms, 0, MAX_YIELD_MS) if input.yield_ms != 0 else DEFAULT_YIELD_MS
+	window := time.Duration(yield) * time.Millisecond
 	started := time.tick_now()
 	for wait(e, 50 * time.Millisecond) == .Running {
 		if seat.stopped != nil && sync.atomic_load(seat.stopped) {
@@ -465,9 +479,11 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 			break
 		}
 		if sync.atomic_load(&e.waiting) {
-			started = time.tick_now()
+			asked = time.tick_now()
+			started = asked
 		}
-		if time.tick_since(started) > time.Duration(yield) * time.Millisecond {
+		// The compiler's time counts, but what is over at once is still answered.
+		if time.tick_since(asked) > window && time.tick_since(started) > min(window, LEAST_RUN) {
 			break
 		}
 	}
