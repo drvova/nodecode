@@ -475,3 +475,128 @@ every_colour_of_the_default_theme_can_be_read :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+a_mermaid_block_is_drawn_or_left_as_it_is :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	p, _ := palette_named({}, DEFAULT_THEME, {})
+	laid :: proc(p: ^Palette, source: string, width := 80, end := "\n```") -> string {
+		return shown(markdown(strings.concatenate({"```mermaid\n", source, end}), width, p))
+	}
+	flow := "flowchart TD\n  %% why\n  A[Start] --> B{Valid?}\n  B -->|yes| C(Save)\n  B -- no --> A; style A fill:#f00"
+	testing.expect_value(t, laid(&p, flow), `   ▌ mermaid
+   ▌   ┌───────┐
+   ▌   │ Start │
+   ▌   └─┬─────┘
+   ▌     │   ▲
+   ▌     │   │
+   ▌     │  no
+   ▌     │   │
+   ▌     ▼   │
+   ▌ ╱───────┴╲
+   ▌ │ Valid? │
+   ▌ ╲────┬───╱
+   ▌      │
+   ▌     yes
+   ▌      │
+   ▌      ▼
+   ▌  ╭──────╮
+   ▌  │ Save │
+   ▌  ╰──────╯
+   ▌
+`)
+	chain := "graph LR\nA[One] --> B[日本] ==> C & D"
+	testing.expect_value(t, laid(&p, chain), `   ▌ mermaid
+   ▌                     ┌───┐
+   ▌          ┌──────┐┏━►│ C │
+   ▌ ┌─────┐  │ 日本 ├┛  └───┘
+   ▌ │ One ├─►│      ├━┓
+   ▌ └─────┘  └──────┘ ┃ ┌───┐
+   ▌                   ┗►│ D │
+   ▌                     └───┘
+   ▌
+`)
+	testing.expect_value(t, laid(&p, chain, 24), `   ▌ mermaid
+   ▌    ┌─────┐
+   ▌    │ One │
+   ▌    └──┬──┘
+   ▌       │
+   ▌       ▼
+   ▌   ┌──────┐
+   ▌   │ 日本 │
+   ▌   └─┬──┬─┘
+   ▌   ┏━┛  ┗━┓
+   ▌   ▼      ▼
+   ▌ ┌───┐  ┌───┐
+   ▌ │ C │  │ D │
+   ▌ └───┘  └───┘
+   ▌
+`)
+	talk := "sequenceDiagram\nparticipant U as User\nU->>+S: Ask\nalt known\nS-->>-U: Answer\nelse\nS-xU: No\nend\nNote over U,S: Done"
+	testing.expect_value(t, laid(&p, talk), `   ▌ mermaid
+   ▌   ┌──────┐   ┌───┐
+   ▌   │ User │   │ S │
+   ▌   └───┬──┘   └─┬─┘
+   ▌       │  Ask   │
+   ▌       ├───────►│
+   ▌ ┌─ alt known ──┼───┐
+   ▌ │     │ Answer ┃   │
+   ▌ │     │◄┄┄┄┄┄┄┄┤   │
+   ▌ ├┄ else ┄┄┄┄┄┄┄┼┄┄┄┤
+   ▌ │     │   No   │   │
+   ▌ │     │x───────┤   │
+   ▌ └─────┼────────┼───┘
+   ▌     ┌────────────┐
+   ▌     │    Done    │
+   ▌     └────────────┘
+   ▌       │        │
+   ▌
+`)
+
+	// What is not understood in full, has no room or goes on is the code it was.
+	for source in ([]string {
+		"pie\n\"a\": 1",
+		"graph TD",
+		"graph TD\nA --> B\nsubgraph x\nC\nend",
+		"graph TD\nA --> A",
+		"graph TD\nA --> B C",
+		"graph TD\nA --o B",
+		"graph TD\nA ---oB",
+		"graph TD\nA[a <b>c</b>] --> B",
+		"graph TD\nA[#quot;] --> B",
+		"graph TD\nA[open --> B",
+		"sequenceDiagram\nA->>B",
+		"sequenceDiagram\nloop x\nA->>B: y",
+		"sequenceDiagram\nrect rgb(0,0,0)\nA->>B: y\nend",
+		"sequenceDiagram\nA->>B: y\ndeactivate B",
+	}) {
+		first, _, _ := strings.partition(source, "\n")
+		testing.expectf(t, strings.contains(laid(&p, source), first), "%q was drawn", source)
+	}
+	testing.expect(t, strings.contains(laid(&p, flow, end = ""), "flowchart TD"))
+	testing.expect(t, strings.contains(laid(&p, flow, 14), "flowch"))
+
+	// However it is cut or spoilt, and in any room, it ends and stays within it.
+	for source in ([]string{flow, chain, talk}) {
+		for mark in ([]string{"", "\"", "[", "&", "-", "\n", "|", "日", "end\n", ":", "A --> B\n"}) {
+			for at in 0 ..= len(source) {
+				if at < len(source) && source[at] & 0xc0 == 0x80 {
+					continue
+				}
+				width := 16 + at % 60
+				spoilt := strings.concatenate({source[:at], mark, source[at + (at < len(source) && source[at] < 0x80 ? 1 : 0):]})
+				for line in markdown(strings.concatenate({"```mermaid\n", spoilt, "\n```"}), width, &p) {
+					testing.expect(t, spans_width(line.spans) <= width)
+				}
+			}
+			free_all(context.temp_allocator)
+			p, _ = palette_named({}, DEFAULT_THEME, {})
+		}
+	}
+	many := strings.builder_make()
+	strings.write_string(&many, "graph LR\n")
+	for i in 0 ..< 5000 {
+		fmt.sbprintf(&many, "n%d --> n%d\n", i, i * 7 % 60)
+	}
+	testing.expect(t, strings.contains(laid(&p, strings.to_string(many)), "graph LR"))
+}

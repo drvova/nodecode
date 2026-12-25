@@ -328,6 +328,14 @@ and what failed (`!`) are, and a click on a mark goes there. Where two fall on o
 its rows, a failure is shown before a change, and a change before a prompt. The prompts are left
 out where there are more than a third as many as the bar has rows.
 
+**Diagrams.** A finished `mermaid` block is drawn with box characters if it is a
+flowchart or a sequence diagram. It is all or nothing: a statement that is not understood
+(a subgraph, a link, a circle at an edge's end), an edge from a node to itself, or a
+drawing wider than the answer leaves the block as the code it is, and so does one with more
+than 60 nodes or 100 edges. Only styles and comments are passed over. A chart that runs
+across is drawn downwards where it has no room. An edge that closes a circle runs back up
+with its head at the upper end, and lines that meet only cross.
+
 **Leaving.** The last prompt and its answer stay in the terminal, in its own
 colours, above the line that says how to resume. A long answer is cut to its end.
 
