@@ -389,7 +389,7 @@ offer_guide :: proc(app: ^App) {
 			}
 			item: ^Item
 			for command in app.commands {
-				if row.command == command.text {
+				if is_row_of(row, command.text) {
 					item = offer(d, command.text, command.text, command.about)
 					item.aside = strings.clone(chords)
 				}

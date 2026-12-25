@@ -535,7 +535,7 @@ first_of_menu :: proc(d: ^Dialog) -> []int {
 	for item, i in d.items {
 		switch strings.trim_space(item.lead) {
 		case "command":
-			if slice.contains(EVERYDAY, item.value) {
+			if is_everyday(item.value) {
 				append(&found, i)
 			}
 		case "session":

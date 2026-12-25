@@ -1,5 +1,6 @@
 package gateway
 
+import "../commands"
 import "../engine"
 import "../history"
 import "../home"
@@ -147,10 +148,12 @@ obey :: proc(peer: ^Peer, line: string) {
 		name, _, args := strings.partition(wire.str(command, "line"), " ")
 		seat := organism.sit(peer.g.body, wire.str(command, "cwd"))
 		defer organism.leave(seat)
-		if said, done, known := kept(seat, name, strings.trim_space(args)); !known {
+		if known, there := commands.named(name); !there || SLASHES[known].keeps == nil {
 			answer = rejected("unknown_command", fmt.tprintf("the organism has no %q to do", name))
+		} else if said, done := SLASHES[known].keeps(seat, strings.trim_space(args)); done {
+			answer = answered(said)
 		} else {
-			answer = answered(said) if done else rejected("not_done", said)
+			answer = rejected("not_done", said)
 		}
 	case "usage":
 		answer = usage_page(peer.g, wire.str(command, "range"), session)

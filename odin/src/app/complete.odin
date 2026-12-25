@@ -1,5 +1,6 @@
 package main
 
+import "../commands"
 import "../history"
 import "../home"
 import "../organism"
@@ -97,57 +98,16 @@ Register-ArgumentCompleter -Native -CommandName nodecode-odin, nodecode-odin.exe
 `
 
 @(private)
-print_completions :: proc(words: []string) -> ! {
-	if len(words) == 1 {
+print_completions :: proc(l: ^Launch) {
+	if len(l.rest) == 1 {
 		for s in SHELL_SCRIPTS {
-			if s.shell == words[0] {
+			if s.shell == l.rest[0] {
 				fmt.print(s.script)
 				os.exit(0)
 			}
 		}
 	}
 	quit(2, "completions takes the name of a shell: bash, zsh, fish or powershell")
-}
-
-// What a flag takes behind it.
-@(private)
-Takes :: enum {
-	Nothing,
-	Text,
-	Profile,
-	Model,
-	Effort,
-	Session,
-}
-
-@(private)
-Flag :: struct {
-	// Empty for one that goes ahead of a command.
-	command, name, short: string,
-	takes:                Takes,
-	about:                string,
-}
-
-@(private)
-FLAGS := [?]Flag {
-	{"", "--profile", "-p", .Profile, "use this profile"},
-	{"", "--continue", "-c", .Nothing, "go on with the session last used in this folder"},
-	{"", "--ephemeral", "", .Nothing, "keep the session in memory only"},
-	{"", "--line", "", .Nothing, "the shell line by line"},
-	{"", "--version", "", .Nothing, "print the version"},
-	{"", "--help", "-h", .Nothing, "print the usage"},
-	{"run", "--model", "-m", .Model, "PROVIDER/MODEL, for its session alone"},
-	{"run", "--effort", "-e", .Effort, "how hard the model is to think"},
-	{"run", "--session", "", .Session, "go on with a session"},
-	{"run", "--seconds", "", .Text, "the longest it may take"},
-	{"run", "--json", "", .Nothing, "one object at the end, in place of the answer"},
-	{"run", "--profile", "-p", .Profile, "use this profile"},
-	{"run", "--ephemeral", "", .Nothing, "keep the session in memory only"},
-	{"rpc", "--cursor", "", .Text, "resume past a log position"},
-	{"add", "--yes", "", .Nothing, "install it without asking"},
-	{"web", "--print", "", .Nothing, "print the link and end"},
-	{"import", "--yes", "", .Nothing, "do what it said it would"},
-	{"update", "--check", "", .Nothing, "only look for a newer release"},
 }
 
 @(private)
@@ -191,9 +151,14 @@ candidates_for :: proc(words: []string) -> []Candidate {
 	if typed == `""` {
 		typed = ""
 	}
-	profile, provider, model, command: string
+	profile, provider, model: string
+	command: commands.Name
+	// What can stand where the word is: a command or the flags ahead of one, or what the
+	// command takes.
+	ahead := true
+	flags := commands.LAUNCH
 	behind := 0
-	takes := Takes.Nothing
+	takes := commands.Takes.Nothing
 	for word in words[:max(len(words) - 1, 0)] {
 		was := takes
 		takes = .Nothing
@@ -206,13 +171,15 @@ candidates_for :: proc(words: []string) -> []Candidate {
 		case word == "--":
 			return nil
 		case len(word) > 1 && word[0] == '-':
-			for f in FLAGS {
-				if f.command == command && (word == f.name || word == f.short) {
-					takes = f.takes
-				}
+			if flag, known := commands.flag_named(word); known && flag in commands.flags_in(flags) {
+				takes = commands.FLAGS[flag].takes
 			}
-		case command == "":
-			command = word
+		case ahead:
+			known: bool
+			if command, known = commands.named(word); !known || WORDS[command] == nil {
+				return nil
+			}
+			ahead, flags = false, commands.COMMANDS[command].word.flags
 		case:
 			behind += 1
 		}
@@ -225,26 +192,28 @@ candidates_for :: proc(words: []string) -> []Candidate {
 	}
 	switch {
 	case takes == .Nothing && strings.has_prefix(typed, "-"):
-		for f in FLAGS {
-			if f.command == command {
-				add(&found, typed, f.name, f.about)
-				if f.short != "" {
-					add(&found, typed, f.short, f.about)
+		for o in flags {
+			if o.about != "" {
+				add(&found, typed, commands.FLAGS[o.flag].name, in_short(o.about))
+				if short := commands.FLAGS[o.flag].short; short != "" {
+					add(&found, typed, short, in_short(o.about))
 				}
 			}
 		}
 		return found[:]
-	case takes == .Nothing && command == "":
-		for c in commands_of(USAGE) {
-			add(&found, typed, c.word, c.about)
+	case takes == .Nothing && ahead:
+		for c, name in commands.COMMANDS {
+			if c.word.about != "" {
+				add(&found, typed, commands.name_of(name), in_short(c.word.about))
+			}
 		}
 		return found[:]
-	case takes == .Nothing && command == "completions" && behind == 0:
+	case takes == .Nothing && command == .completions && behind == 0:
 		for s in SHELL_SCRIPTS {
 			add(&found, typed, s.shell, "")
 		}
 		return found[:]
-	case takes == .Nothing && behind == 0 && (command == "resume" || command == "rpc"):
+	case takes == .Nothing && behind == 0 && (command == .resume || command == .rpc):
 		takes = .Session
 	}
 
@@ -286,7 +255,7 @@ candidates_for :: proc(words: []string) -> []Candidate {
 			add(&found, typed, e.id, e.title)
 		}
 	case .Nothing:
-		if command == "cells" && behind == 0 {
+		if command == .cells && behind == 0 {
 			for c in organism.cells_in(h.root) {
 				add(&found, typed, c.name, c.about)
 			}
@@ -296,29 +265,12 @@ candidates_for :: proc(words: []string) -> []Candidate {
 	return found[:]
 }
 
-// commands_of reads the commands out of the usage, each once: two spaces, the
-// command and what it takes, then two spaces or more and what it is for.
+// in_short is the first words of what something is for, which are enough beside a candidate.
 @(private)
-commands_of :: proc(usage: string) -> []Candidate {
-	found := make([dynamic]Candidate)
-	rest := usage[:max(strings.index(usage, "In the shell:"), 0)]
-	next: for line in strings.split_lines_iterator(&rest) {
-		if len(line) < 3 || line[:2] != "  " || line[2] == ' ' || line[2] == '-' {
-			continue
-		}
-		name, _, _ := strings.partition(line[2:], " ")
-		for c in found {
-			if c.word == name {
-				continue next
-			}
-		}
-		_, _, about := strings.partition(line[2:], "  ")
-		about = strings.trim_space(about)
-		// The first words are enough beside a candidate.
-		for end in ([]string{"; ", ": "}) {
-			about, _, _ = strings.partition(about, end)
-		}
-		append(&found, Candidate{name, strings.trim_suffix(about, ";")})
+in_short :: proc(about: string) -> string {
+	short := about
+	for end in ([]string{"; ", ": ", ". "}) {
+		short, _, _ = strings.partition(short, end)
 	}
-	return found[:]
+	return short
 }

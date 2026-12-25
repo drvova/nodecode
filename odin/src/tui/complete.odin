@@ -1,6 +1,7 @@
 package tui
 
 import "../client"
+import "../commands"
 import "../gateway"
 import "../profiles"
 import "../wire"
@@ -44,54 +45,19 @@ Suggestions :: struct {
 	behind:   string,
 }
 
-// Source is where the words that a command takes come from.
-@(private)
-Source :: enum {
-	Fixed,
-	Models,
-	Efforts,
-	Cells,
-	Profiles,
-	Kept,
-	Generations,
-	Branches,
-	Paths,
-	Themes,
-}
-
 @(private)
 Argument :: struct {
 	command: string,
-	from:    Source,
+	from:    commands.Source,
 	// What it takes, or takes behind the first word.
 	words:   []Suggestion,
-}
-
-// ARGUMENTS are the commands whose words can be known. What takes free text is
-// not here, and a command that is not there offers nothing.
-@(private)
-ARGUMENTS := []Argument{
-	{"/models", .Models, {{text = "here", about = "for this session alone"}}},
-	{"/think", .Efforts, {}},
-	{"/cells", .Cells, {{text = "on", about = "turn it on"}, {text = "off", about = "turn it off"}, {text = "remove", about = "take its folder out"}}},
-	{"/profile", .Profiles, {}},
-	{"/forget", .Kept, {}},
-	{"/generations", .Generations, {}},
-	{"/rollback", .Generations, {}},
-	{"/review", .Branches, {}},
-	{"/annotate", .Paths, {}},
-	{"/export", .Paths, {}},
-	{"/themes", .Themes, {}},
-	{"/worktree", .Fixed, {{text = "list", about = "those made for this repository"}, {text = "remove", about = "take one out"}}},
-	{"/errand", .Fixed, {{text = "stop", about = "end one, by its number"}}},
-	{"/evict", .Fixed, {{text = "results", about = "old results alone"}}},
 }
 
 // Words are what the command being written takes, asked for once as its first
 // word begins.
 @(private)
 Words :: struct {
-	// Which of ARGUMENTS it is for; empty when none is being written.
+	// The command it is for; empty when none is being written.
 	command: string,
 	// Counts the openings: an answer to an earlier one comes too late.
 	opening: int,
@@ -101,37 +67,44 @@ Words :: struct {
 // written_command is the command a draft begins with, once a blank follows it,
 // and what is behind that.
 @(private)
-written_command :: proc(text: string, commands: []Suggestion) -> (command: Suggestion, args: string, ok: bool) {
+written_command :: proc(text: string, offered: []Suggestion) -> (command: Suggestion, args: string, ok: bool) {
 	blank := strings.index_byte(text, ' ')
 	if blank < 2 || text[0] != '/' || strings.contains(text, "\n") {
 		return
 	}
-	name := "/profile" if text[:blank] == "/profiles" else text[:blank]
-	for known in commands {
-		if name == known.text || name == known.alias {
-			return known, text[blank + 1:], true
+	name := text[:blank]
+	if known, there := commands.slash_named(name); there {
+		name = fmt.tprintf("/%s", commands.name_of(commands.first_of(known)))
+	}
+	for each in offered {
+		if name == each.text {
+			return each, text[blank + 1:], true
 		}
 	}
 	return
 }
 
 @(private)
-argument_of :: proc(text: string, commands: []Suggestion) -> (a: Argument, args: string, ok: bool) {
+argument_of :: proc(text: string, offered: []Suggestion) -> (a: Argument, args: string, ok: bool) {
 	command: Suggestion
-	command, args = written_command(text, commands) or_return
-	for known in ARGUMENTS {
-		if known.command == command.text && !command.written {
-			return known, args, true
+	command, args = written_command(text, offered) or_return
+	if name, known := commands.slash_named(command.text); known && !command.written {
+		if offers := commands.COMMANDS[name].offers; offers.from != .Unknown {
+			words := make([]Suggestion, len(offers.words), context.temp_allocator)
+			for word, i in offers.words {
+				words[i] = {text = word[0], about = word[1]}
+			}
+			return {command.text, offers.from, words}, args, true
 		}
 	}
-	return {command = command.text, words = command.words}, args, len(command.words) > 0
+	return {command.text, .Fixed, command.words}, args, len(command.words) > 0
 }
 
 // hint_of is what stands in quiet ink behind a command of a cell's or a file's
 // that has no words yet.
 @(private)
-hint_of :: proc(text: string, commands: []Suggestion) -> string {
-	command, args, ok := written_command(text, commands)
+hint_of :: proc(text: string, offered: []Suggestion) -> string {
+	command, args, ok := written_command(text, offered)
 	if _, known := place_of(command.text); !ok || known || args != "" {
 		return ""
 	}
@@ -139,9 +112,9 @@ hint_of :: proc(text: string, commands: []Suggestion) -> string {
 }
 
 @(private)
-suggest_words :: proc(e: ^Editor, commands: []Suggestion, words: ^Words, folder: string) -> (s: Suggestions) {
+suggest_words :: proc(e: ^Editor, offered: []Suggestion, words: ^Words, folder: string) -> (s: Suggestions) {
 	text := said(e)
-	a, args, ok := argument_of(text, commands)
+	a, args, ok := argument_of(text, offered)
 	if !ok || e.at != len(text) {
 		return
 	}
@@ -252,7 +225,7 @@ open_words :: proc(app: ^App) {
 	}
 	opening := fmt.tprint(w.opening)
 	switch a.from {
-	case .Fixed, .Paths:
+	case .Unknown, .Fixed, .Paths:
 	case .Efforts:
 		add_word(w, "default", "what the provider does")
 		for level in app.efforts {
@@ -317,35 +290,30 @@ take_words :: proc(w: ^Words, opening: string, response: wire.Value) {
 	}
 }
 
-// EVERYDAY are the commands shown before anything is typed. The others are
-// found by typing, or in /help.
-@(private)
-EVERYDAY := []string{"/help", "/clear", "/sessions", "/review", "/commit", "/undo", "/models", "/context", "/usage", "/settings"}
-
 @(private)
 MAX_FILES :: 512
 @(private)
 MAX_DEPTH :: 10
 
 // suggest is the suggestions for a draft. They are the temp allocator's.
-suggest :: proc(e: ^Editor, commands: []Suggestion, files: ^Files, words: ^Words, folder: string) -> (s: Suggestions) {
+suggest :: proc(e: ^Editor, offered: []Suggestion, files: ^Files, words: ^Words, folder: string) -> (s: Suggestions) {
 	text := said(e)
 	if strings.has_prefix(text, "/") {
 		if strings.contains_any(text[:e.at], " \n") || strings.contains(text[1:e.at], "/") {
-			return suggest_words(e, commands, words, folder)
+			return suggest_words(e, offered, words, folder)
 		}
 		look := text[1:e.at]
 		found := make([dynamic]Suggestion, context.temp_allocator)
 		if look == "" {
-			for command in commands {
-				if slice.contains(EVERYDAY, command.text) {
+			for command in offered {
+				if is_everyday(command.text) {
 					append(&found, command)
 				}
 			}
-			return {list = found[:], command = true, others = len(commands) - len(found)}
+			return {list = found[:], command = true, others = len(offered) - len(found)}
 		}
 		for within in ([]bool{false, true}) {
-			for command in commands {
+			for command in offered {
 				begins := strings.has_prefix(command.text[1:], look) || command.alias != "" && strings.has_prefix(command.alias[1:], look)
 				if !within && begins || within && !begins && (strings.contains(command.text, look) || strings.contains(command.alias, look)) {
 					append(&found, command)
@@ -356,7 +324,7 @@ suggest :: proc(e: ^Editor, commands: []Suggestion, files: ^Files, words: ^Words
 			return {list = found[:], command = true}
 		}
 		lower := strings.to_lower(look, context.temp_allocator)
-		for command in commands {
+		for command in offered {
 			if strings.contains(strings.to_lower(command.about, context.temp_allocator), lower) {
 				append(&found, command)
 			}

@@ -180,11 +180,20 @@ prints one object at the end, also when it failed: `session`, `turn`, `state`,
 `answer`, `reason`, `usage` and `seconds`. A question gets no answer, unless a
 shell open elsewhere gives one, and stderr says that it was asked.
 
+**Commands** (`src/commands`): one table over an enum has every slash command and
+every word of the command line: what it does, what it takes, its flags, its other
+name and where its words can come from. The usage, the lists, completion and the
+refusals are made from it. Who carries one out has a table of procedures over the
+same names: `SLASHES` in the gateway, which also says what an owner may type in a
+chat, `SCREEN` in the full screen, `SHELL` in the line shell and `WORDS` in the
+launcher. So a new command is a name, a row, and a procedure where it is done; a name
+that one of them misspells does not compile. What cells and files add comes at run time.
+
 **Completion** (`src/app/complete.odin`): `completions bash|zsh|fish|powershell`
 prints a script that asks `nodecode-odin __complete WORDS...` on Tab, the last
 word being the one typed. It answers with a candidate a line, a tab and a few
-words about it: commands out of the usage, flags, profiles, models, efforts, the
-20 newest sessions and cells. It starts no process and uses no network, reads the
+words about it: commands and flags out of `src/commands`, profiles, models, efforts,
+the 20 newest sessions and cells. It starts no process and uses no network, reads the
 log without a file made or a lock waited for (`store.peek`), ends within 200 ms,
 and has nothing to say on any trouble. The installers print the line to add and
 touch nobody's shell files.

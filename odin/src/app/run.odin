@@ -1,6 +1,7 @@
 package main
 
 import "../client"
+import "../commands"
 import "../gateway"
 import "../home"
 import "../sys"
@@ -68,55 +69,49 @@ Run :: struct {
 	interrupted: bool,
 }
 
-// run_flags reads the words behind `run`. problem is what is wrong with them.
+// run_flags reads the words behind `run`; before is what was given ahead of it. problem
+// is what is wrong with them.
 @(private)
-run_flags :: proc(args: []string) -> (f: Run_Flags, problem: string) {
+run_flags :: proc(args: []string, before: commands.Given = {}) -> (f: Run_Flags, problem: string) {
+	given := before
 	words := make([dynamic]string)
 	for i := 0; i < len(args); i += 1 {
 		word := args[i]
-		switch word {
-		case "--":
+		if word == "--" {
 			append(&words, ..args[i + 1:])
-			f.words = words[:]
-			return
-		case "--json":
-			f.json = true
-			continue
-		case "--ephemeral":
-			f.ephemeral = true
-			continue
-		case "-m", "--model", "-e", "--effort", "--session", "--seconds", "-p", "--profile":
-		case:
-			if len(word) > 1 && word[0] == '-' {
-				return f, fmt.tprintf("run has no %s; a -- ahead of the words has them taken as they are", word)
+			break
+		}
+		if flag, known := commands.flag_named(word); known && flag in commands.flags_in(commands.COMMANDS[.run].word.flags) {
+			if problem, _ = commands.flag_at(&given, args, &i); problem != "" {
+				return
 			}
-			append(&words, word)
 			continue
 		}
-		if i += 1; i == len(args) || args[i] == "" {
-			return f, fmt.tprintf("%s needs a value", word)
+		if len(word) > 1 && word[0] == '-' {
+			return f, fmt.tprintf("run has no %s; a -- ahead of the words has them taken as they are", word)
 		}
-		value := args[i]
-		switch word {
-		case "-m", "--model":
-			slash: string
-			if f.provider, slash, f.model = strings.partition(value, "/"); f.provider == "" || f.model == "" {
-				return f, fmt.tprintf("%s takes PROVIDER/MODEL, not %q", word, value)
-			}
-		case "-e", "--effort":
-			f.effort = value
-		case "--session":
-			f.session = value
-		case "-p", "--profile":
-			f.profile = value
-		case "--seconds":
-			read: bool
-			if f.seconds, read = strconv.parse_int(value, 10); !read || f.seconds < 1 {
-				return f, fmt.tprintf("--seconds takes a number of seconds, not %q", value)
-			}
+		append(&words, word)
+	}
+	f = {
+		words     = words[:],
+		effort    = given.value[.effort],
+		session   = given.value[.session],
+		profile   = given.value[.profile],
+		json      = .json in given.flags,
+		ephemeral = .ephemeral in given.flags,
+	}
+	if .model in given.flags {
+		f.provider, _, f.model = strings.partition(given.value[.model], "/")
+		if f.provider == "" || f.model == "" {
+			return f, fmt.tprintf("--model takes PROVIDER/MODEL, not %q", given.value[.model])
 		}
 	}
-	f.words = words[:]
+	if .seconds in given.flags {
+		read: bool
+		if f.seconds, read = strconv.parse_int(given.value[.seconds], 10); !read || f.seconds < 1 {
+			return f, fmt.tprintf("--seconds takes a number of seconds, not %q", given.value[.seconds])
+		}
+	}
 	if f.session != "" && f.ephemeral {
 		problem = "an --ephemeral organism has no session to go on with"
 	}
@@ -124,25 +119,14 @@ run_flags :: proc(args: []string) -> (f: Run_Flags, problem: string) {
 }
 
 @(private)
-run_prompt :: proc(before: Options, args: []string) -> ! {
+run_prompt :: proc(l: ^Launch) {
 	r := new(Run)
 	r.began = time.tick_now()
 	problem: string
-	if r.flags, problem = run_flags(args); problem != "" {
+	if r.flags, problem = run_flags(l.rest, l.given); problem != "" {
 		quit(2, "%s", problem)
 	}
 	f := &r.flags
-	if before.last || before.line || before.yes || before.print || before.while_used || before.has_cursor {
-		quit(2, "only -p and --ephemeral go before run")
-	}
-	if before.profile != "" && f.profile != "" {
-		quit(2, "-p names a second profile, %s; a launch runs one", f.profile)
-	}
-	f.profile = before.profile if before.profile != "" else f.profile
-	f.ephemeral ||= before.ephemeral
-	if f.ephemeral && f.session != "" {
-		quit(2, "an --ephemeral organism has no session to go on with")
-	}
 
 	prompt := strings.trim_space(strings.join(f.words, " "))
 	if !os.is_tty(os.stdin) {
@@ -158,16 +142,9 @@ run_prompt :: proc(before: Options, args: []string) -> ! {
 		quit(2, "%s", RUN_USE)
 	}
 
-	root: string
-	if root, problem = home.locate(f.profile); problem != "" {
-		quit(2, "%s", problem)
-	}
-	if f.profile == "" && os.get_env("NODECODE_HOME", context.temp_allocator) != "" {
-		// Whole, for the processes this one starts in other folders.
-		os.set_env("NODECODE_HOME", root)
-	}
+	l.given.value[.profile] = f.profile
 	h: home.Home
-	if h, problem = home.open(root); problem != "" {
+	if h, problem = home.open(root_of(l)); problem != "" {
 		finish(r, .Failed, problem)
 	}
 	folder, there := sys.working_folder(context.allocator)
