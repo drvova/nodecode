@@ -100,6 +100,8 @@ answers_are_read_whole_or_called_cut :: proc(t: ^testing.T) {
 addresses_are_read_and_refused :: proc(t: ^testing.T) {
 	u, ok := parse_url("https://user:p@h.example:8443/a?b")
 	testing.expect(t, ok && u.secure && u.port == 8443 && u.host == "h.example" && u.path == "/a?b" && u.user == "user:p")
+	u, ok = parse_url("https://h.example?a=/b#part")
+	testing.expect(t, ok && u.host == "h.example" && u.path == "/?a=/b", u.path)
 	u, ok = parse_url("http://[::1]:80")
 	testing.expect(t, ok && u.host == "::1" && u.path == "/")
 	for bad in ([]string{"h.example", "ftp://h", "http://", "http://h:99999", "http://h/a b", "http://h/\r\nX: 1"}) {

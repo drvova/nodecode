@@ -238,9 +238,10 @@ glue :: proc(files: []Definition) -> string {
 	strings.write_string(&b, `package you
 import nc_host "nodecode:nc"
 @(export) nc_abi := u32(nc_host.ABI_VERSION)
-@(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) { context = nc_host.enter(api); nc_run() }
+@(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) { context = nc_host.enter(api); defer nc_host.leave(); nc_run() }
 @(export) nc_call :: proc "c" (api: ^nc_host.Host_Api, name, arg: string) {
 	context = nc_host.enter(api)
+	defer nc_host.leave()
 	switch name {
 `)
 	for file in files {

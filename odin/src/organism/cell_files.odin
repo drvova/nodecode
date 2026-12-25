@@ -267,9 +267,10 @@ cell_glue :: proc(c: ^Cell) -> string {
 import nc_host "nodecode:nc"
 import cell "cells:%s"
 %s@(export) nc_abi := u32(nc_host.ABI_VERSION)
-@(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) {{ context = nc_host.enter(api); %s }}
+@(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) {{ context = nc_host.enter(api); defer nc_host.leave(); %s }}
 @(export) nc_call :: proc "c" (api: ^nc_host.Host_Api, name, arg: string) {{
 	context = nc_host.enter(api)
+	defer nc_host.leave()
 	switch name {{
 `, c.name, fmt.tprintf(TYPED_CALL, c.name) if has_tool else "", "cell.run()" if slice.contains(c.names, "run") else "")
 	for name in c.names {

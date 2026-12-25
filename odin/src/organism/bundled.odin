@@ -36,6 +36,7 @@ BUNDLED := [?]Bundled {
 	{name = "guard", files = #load_directory("../../cells/guard")},
 	{name = "slack", files = #load_directory("../../cells/slack"), channel = true},
 	{name = "telegram", files = #load_directory("../../cells/telegram"), channel = true},
+	{name = "websearch", files = #load_directory("../../cells/websearch")},
 }
 
 @(private)

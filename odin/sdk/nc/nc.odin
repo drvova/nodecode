@@ -112,6 +112,12 @@ enter :: proc "contextless" (host: ^Host_Api) -> runtime.Context {
 	return ctx
 }
 
+// leave is what it defers: the thread ends with the call, and what the module
+// allocated for the moment would stay for good.
+leave :: proc() {
+	runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+}
+
 @(private)
 failed :: proc(prefix, message: string, loc: runtime.Source_Code_Location) -> ! {
 	file := loc.file_path
