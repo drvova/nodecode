@@ -80,6 +80,7 @@ Stage :: enum {
 	Cancelled,
 }
 
+// Turn, and Session below, have the names of the JSON that nodecode tells them in.
 Turn :: struct {
 	id, session:    string,
 	stage:          Stage,
@@ -152,26 +153,7 @@ session :: proc(id := "") -> (s: Session, there: bool) #optional_ok {
 		return
 	}
 	v := wire.parse(nc.session_about(of)) or_return
-	written := make([]Written, len(wire.array(v, "written")))
-	for w, i in wire.array(v, "written") {
-		written[i] = {wire.str(w, "path"), wire.integer(w, "at")}
-	}
-	return {
-			id = wire.str(v, "id"),
-			folder = wire.str(v, "folder"),
-			title = wire.str(v, "title"),
-			parent = wire.str(v, "parent"),
-			cell = wire.str(v, "cell"),
-			turn = wire.str(v, "turn"),
-			provider = wire.str(v, "provider"),
-			model = wire.str(v, "model"),
-			apart = wire.yes(v, "apart"),
-			room = wire.yes(v, "room"),
-			working = wire.yes(v, "working"),
-			waiting = wire.integer(v, "waiting"),
-			written = written,
-		},
-		true
+	return wire.read(Session, v), true
 }
 
 // Trace is what the turns of a session did to a file, the oldest first.
@@ -211,40 +193,7 @@ turn :: proc(id: string) -> (t: Turn, there: bool) #optional_ok {
 turn_of :: proc(text: string) -> (t: Turn, ok: bool) {
 	context.allocator = context.temp_allocator
 	v := wire.parse(text) or_return
-	t = {
-		id      = wire.str(v, "id"),
-		session = wire.str(v, "session"),
-		cell    = wire.str(v, "cell"),
-		wake    = wire.yes(v, "wake"),
-		prompt  = wire.str(v, "prompt"),
-		answer  = wire.str(v, "answer"),
-		reason  = wire.str(v, "reason"),
-		began   = wire.str(v, "began"),
-		ended   = wire.str(v, "ended"),
-		rounds  = make([]Round, len(wire.array(v, "rounds"))),
-		calls   = make([]Made, len(wire.array(v, "calls"))),
-	}
-	switch wire.str(v, "stage") {
-	case "waiting":
-		t.stage = .Waiting
-	case "withdrawn":
-		t.stage = .Withdrawn
-	case "running":
-		t.stage = .Running
-	case "completed":
-		t.stage = .Completed
-	case "failed":
-		t.stage = .Failed
-	case "cancelled":
-		t.stage = .Cancelled
-	}
-	for r, i in wire.array(v, "rounds") {
-		t.rounds[i] = {wire.str(r, "provider"), wire.str(r, "model"), wire.integer(r, "milliseconds"), wire.integer(r, "input"), wire.integer(r, "output"), wire.integer(r, "cache_read"), wire.integer(r, "cache_write")}
-	}
-	for c, i in wire.array(v, "calls") {
-		t.calls[i] = {wire.str(c, "tool"), wire.integer(c, "milliseconds"), wire.yes(c, "failed")}
-	}
-	return t, true
+	return wire.read(Turn, v), true
 }
 
 // settings are the cell's as they are now, in its own struct: the operator may
