@@ -118,5 +118,6 @@ only_a_project_is_copied :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, is_project(fmt.tprintf("%s/.nodecode-notes", home)))
+	testing.expect(t, is_project(fmt.tprintf("%s/.nodecode/odin/worktrees/app-x", home)) && !is_project(fmt.tprintf("%s/.nodecode/odin/worktrees", home)))
 	testing.expect(t, is_project(fmt.tprintf("%s/work", real(os.get_env("TEMP", context.temp_allocator) if ODIN_OS == .Windows else "/tmp"))))
 }

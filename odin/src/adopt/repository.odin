@@ -2,7 +2,7 @@ package adopt
 
 import "../home"
 import "../sys"
-import "../vcs"
+import "../git"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -106,13 +106,13 @@ fetch :: proc(root: string, r: Repository) -> (source: Source, problem: string) 
 		return {}, fmt.aprintf("%s cannot be made: %v", kept, err)
 	}
 	defer os.remove_all(staging)
-	if said, ok := vcs.git(kept, "clone", "--quiet", "--no-checkout", "--", r.url, staging); !ok {
+	if said, ok := git.run(kept, "clone", "--quiet", "--no-checkout", "--", r.url, staging); !ok {
 		return {}, fmt.aprintf("%s cannot be cloned: %s", r.name, said)
 	}
 	commit := ""
 	for ref in ([]string{r.ref, fmt.tprintf("origin/%s", r.ref)}) {
 		wanted := ref if r.ref != "" else "HEAD"
-		if said, ok := vcs.git(staging, "rev-parse", "--verify", "--quiet", fmt.tprintf("%s^{{commit}}", wanted)); ok && commit == "" {
+		if said, ok := git.run(staging, "rev-parse", "--verify", "--quiet", fmt.tprintf("%s^{{commit}}", wanted)); ok && commit == "" {
 			commit = said
 		}
 	}
@@ -121,7 +121,7 @@ fetch :: proc(root: string, r: Repository) -> (source: Source, problem: string) 
 	}
 	folder := fmt.aprintf("%s/%s@%s", kept, r.name, commit[:12])
 	if !os.is_directory(folder) {
-		if said, ok := vcs.git(staging, "checkout", "--quiet", "--detach", commit); !ok {
+		if said, ok := git.run(staging, "checkout", "--quiet", "--detach", commit); !ok {
 			return {}, fmt.aprintf("%s cannot be checked out: %s", r.name, said)
 		}
 		os.remove_all(fmt.tprintf("%s/.git", staging))

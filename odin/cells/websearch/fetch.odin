@@ -1,6 +1,5 @@
 package websearch
 
-import own "declared:websearch"
 import "base:runtime"
 import "core:fmt"
 import "core:net"
@@ -11,13 +10,21 @@ import "core:time"
 import "core:unicode/utf8"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 import "nodecode:wire"
+
+Reader :: enum {
+	Http,
+	Firecrawl,
+	Exa,
+	Jina,
+}
 
 // The readers a page goes through until one can. jina is only ever named: it is
 // a third party that then knows what is read, as the other two are, whom a note
 // names when they were asked.
 @(private, rodata)
-CHAIN := []string{"http", "firecrawl", "exa"}
+CHAIN := []Reader{.Http, .Firecrawl, .Exa}
 
 LEAST_LIMIT :: 200
 MOST_LIMIT :: 7000
@@ -27,7 +34,8 @@ MAX_PAGES :: 64
 PAGE_AGE :: time.Hour
 
 Page :: struct {
-	url, reader, title, text: string,
+	url, title, text: string,
+	reader:           Reader,
 	// Who could not read it, one to a line.
 	notes:                    string,
 	read_at:                  time.Time,
@@ -38,15 +46,15 @@ pages: [dynamic]Page
 pages_lock: sync.Mutex
 
 // fetch answers with a part of a page's text. offset and limit count characters.
-fetch :: proc(s: own.Settings, url: string, offset, limit: int, reader: string) -> (text: string, problem: Problem) {
+fetch :: proc(s: Settings, url: string, offset, limit: int, reader: Maybe(Reader)) -> (text: string, problem: Problem) {
 	url := url
 	url = strings.trim_space(url)
 	if !is_web(url) {
 		return "", fmt.tprintf("only http and https addresses are read, not %q", url)
 	}
-	chosen := reader if reader != "" else s.reader
+	chosen := reader.? or_else s.reader
 	if chosen != CHAIN[0] && !s.share_local && is_local(url) {
-		return "", fmt.tprintf("%s is on this machine or its network, and %s is not told of such; the reader http reads it here", url, chosen)
+		return "", fmt.tprintf("%s is on this machine or its network, and %s is not told of such; the reader http reads it here", url, wire.word_of(chosen))
 	}
 	page, found := kept(url, chosen)
 	if !found {
@@ -67,8 +75,8 @@ fetch :: proc(s: own.Settings, url: string, offset, limit: int, reader: string) 
 	fmt.sbprintf(&b, "\n%s", strings.cut(page.text, offset, end - offset) if total > 0 else "(no text)")
 	if end < total {
 		fmt.sbprintf(&b, "\n\nShowing %d-%d of %d characters; to read on: web_fetch {{\"url\":%s,\"offset\":%d", offset, end, total, cell.quoted(page.url), end)
-		if reader != "" {
-			fmt.sbprintf(&b, ",\"reader\":%s", cell.quoted(reader))
+		if reader != nil {
+			fmt.sbprintf(&b, ",\"reader\":%s", cell.quoted(wire.word_of(chosen)))
 		}
 		strings.write_byte(&b, '}')
 	}
@@ -113,11 +121,11 @@ is_local :: proc(url: string) -> bool {
 }
 
 @(private)
-readers_from :: proc(reader: string) -> []string {
+readers_from :: proc(reader: Reader) -> []Reader {
 	if reader == CHAIN[0] {
 		return CHAIN
 	}
-	alone := make([]string, 1)
+	alone := make([]Reader, 1)
 	alone[0] = reader
 	return alone
 }
@@ -131,7 +139,7 @@ Reading :: struct {
 }
 
 @(private)
-read :: proc(s: own.Settings, url, reader: string) -> (page: Page, problem: Problem) {
+read :: proc(s: Settings, url: string, reader: Reader) -> (page: Page, problem: Problem) {
 	notes := make([dynamic]string)
 	little: Reading
 	page = {url = url, reader = reader}
@@ -142,13 +150,13 @@ read :: proc(s: own.Settings, url, reader: string) -> (page: Page, problem: Prob
 	for each in readers {
 		r: Reading
 		switch each {
-		case "http":
+		case .Http:
 			r = read_here(s, url)
-		case "firecrawl":
+		case .Firecrawl:
 			r = read_firecrawl(s, url)
-		case "exa":
+		case .Exa:
 			r = read_exa(s, url)
-		case "jina":
+		case .Jina:
 			r = read_jina(s, url)
 		}
 		if r.missing {
@@ -157,7 +165,7 @@ read :: proc(s: own.Settings, url, reader: string) -> (page: Page, problem: Prob
 		if r.problem == "" {
 			if len(notes) > 0 {
 				last := &notes[len(notes) - 1]
-				last^ = fmt.tprintf("%s; read by %s", last^, each)
+				last^ = fmt.tprintf("%s; read by %s", last^, wire.word_of(each))
 			}
 			page.title, page.text = r.title, r.text
 			break
@@ -165,7 +173,7 @@ read :: proc(s: own.Settings, url, reader: string) -> (page: Page, problem: Prob
 		if r.text != "" {
 			little = r
 		}
-		append(&notes, fmt.tprintf("%s: %s", each, clip(one_line(r.problem), 200)))
+		append(&notes, fmt.tprintf("%s: %s", wire.word_of(each), clip(one_line(r.problem), 200)))
 	}
 	if page.title == "" {
 		hint := "; the chrome cell, which is on, can open it as a browser does" if browser_is_on() else ""
@@ -191,7 +199,7 @@ browser_is_on :: proc() -> bool {
 }
 
 @(private)
-read_here :: proc(s: own.Settings, url: string) -> (r: Reading) {
+read_here :: proc(s: Settings, url: string) -> (r: Reading) {
 	answer := nc.http(as_sent(url), headers = browser_headers("text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf;q=0.8,text/plain;q=0.8,*/*;q=0.5"), seconds = 30)
 	switch answer.status {
 	case 200:
@@ -311,7 +319,7 @@ pdf_folder :: proc() -> string {
 
 @(private)
 pdf_text :: proc(body: string) -> (text: string, problem: Problem) {
-	os.make_directory_all(pdf_folder())
+	sys.make_folders(pdf_folder())
 	folder, err := os.make_directory_temp(pdf_folder(), "page-*", context.allocator)
 	if err != nil {
 		return "", fmt.tprintf("no folder can be made to convert it in: %v", err)
@@ -333,12 +341,12 @@ pdf_text :: proc(body: string) -> (text: string, problem: Problem) {
 }
 
 @(private)
-read_firecrawl :: proc(s: own.Settings, url: string) -> (r: Reading) {
-	object, problem := api(address(s.firecrawl_api, "/v2/scrape"), s.firecrawl_key.? or_else "", fmt.tprintf(`{{"url":%s,"formats":["markdown"]}}`, cell.quoted(url)), 40)
+read_firecrawl :: proc(s: Settings, url: string) -> (r: Reading) {
+	object, problem := api(address(s.firecrawl_api, "/v2/scrape"), s.firecrawl_key, fmt.tprintf(`{{"url":%s,"formats":["markdown"]}}`, cell.quoted(url)), 40)
 	if why, failed := problem.?; failed {
 		return {problem = why}
 	}
-	if !(wire.at(object, "success").(bool) or_else false) {
+	if !wire.yes(object, "success") {
 		said := wire.str(object, "error")
 		return {problem = said if said != "" else "it failed, and did not say why"}
 	}
@@ -349,7 +357,7 @@ read_firecrawl :: proc(s: own.Settings, url: string) -> (r: Reading) {
 }
 
 @(private)
-read_exa :: proc(s: own.Settings, url: string) -> (r: Reading) {
+read_exa :: proc(s: Settings, url: string) -> (r: Reading) {
 	text, problem := exa_tool(s, "web_fetch_exa", fmt.tprintf(`{{"urls":[%s],"maxCharacters":%d}}`, cell.quoted(url), EXA_CHARACTERS), 40)
 	if why, failed := problem.?; failed {
 		return {problem = why}
@@ -364,7 +372,7 @@ read_exa :: proc(s: own.Settings, url: string) -> (r: Reading) {
 }
 
 @(private)
-read_jina :: proc(s: own.Settings, url: string) -> (r: Reading) {
+read_jina :: proc(s: Settings, url: string) -> (r: Reading) {
 	text, problem := asked(address(s.jina_api, fmt.tprintf("/%s", as_sent(url))), "GET", {{"accept", "text/markdown"}, {"user-agent", USER_AGENT}}, "", 30)
 	if why, failed := problem.?; failed {
 		return {problem = why}
@@ -393,7 +401,7 @@ as_read :: proc(title, text: string) -> Reading {
 @(private)
 copied :: proc(page: Page, allocator: runtime.Allocator) -> Page {
 	page := page
-	for text in ([]^string{&page.url, &page.reader, &page.title, &page.text, &page.notes}) {
+	for text in ([]^string{&page.url, &page.title, &page.text, &page.notes}) {
 		text^ = strings.clone(text^, allocator)
 	}
 	return page
@@ -402,14 +410,14 @@ copied :: proc(page: Page, allocator: runtime.Allocator) -> Page {
 @(private)
 drop :: proc(at: int) {
 	page := pages[at]
-	for text in ([]string{page.url, page.reader, page.title, page.text, page.notes}) {
+	for text in ([]string{page.url, page.title, page.text, page.notes}) {
 		delete(text, runtime.heap_allocator())
 	}
 	ordered_remove(&pages, at)
 }
 
 @(private)
-kept :: proc(url, reader: string) -> (page: Page, found: bool) {
+kept :: proc(url: string, reader: Reader) -> (page: Page, found: bool) {
 	sync.guard(&pages_lock)
 	drop_old()
 	for each in pages {

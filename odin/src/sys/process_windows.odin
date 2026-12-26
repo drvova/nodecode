@@ -21,7 +21,7 @@ Start :: enum {
 }
 
 foreign import kernel32 "system:Kernel32.lib"
-@(private, default_calling_convention = "system")
+@(default_calling_convention = "system")
 foreign kernel32 {
 	CreateJobObjectW :: proc(attributes: rawptr, name: win.LPCWSTR) -> win.HANDLE ---
 	AssignProcessToJobObject :: proc(job, process: win.HANDLE) -> win.BOOL ---
@@ -33,7 +33,7 @@ foreign kernel32 {
 HANDLE_LIST :: 0x00020002
 
 // start runs a program with three descriptors as its standard ones, and none
-// else of this process's. The environment's changes are as proc_run's.
+// else of this process's. The environment's changes are as programs's.
 start :: proc(argv: []string, directory: string, standard: [3]FD, how: bit_set[Start] = {}, environment: []string = nil) -> (process: Process, problem: string) {
 	program, found := program_of(argv[0])
 	if !found {
@@ -180,7 +180,6 @@ let_go :: proc(process: Process) {
 
 // write_word quotes a word as the C library of the program that is started
 // takes a line apart: a backslash is one unless a quote follows.
-@(private)
 write_word :: proc(b: ^strings.Builder, word: string) {
 	strings.write_byte(b, '"')
 	slashes := 0
@@ -218,7 +217,8 @@ has_program :: proc(name: string) -> bool {
 	return found
 }
 
-// program_of finds a program by its name. The shell and its tools are Git's,
+// program_of finds a program by its name, and never in what the path has relative to
+// where this process stands: that may be a stranger's project. The shell and its tools are Git's,
 // and tar is the system's own: Git's takes C: for another machine.
 program_of :: proc(name: string) -> (path: string, found: bool) {
 	if strings.contains_any(name, "/\\") {
@@ -254,8 +254,9 @@ with_suffix :: proc(path: string) -> (whole: string, found: bool) {
 @(private)
 on_path :: proc(name: string) -> (path: string, found: bool) {
 	folders := os.get_env("PATH", context.temp_allocator)
-	for folder in strings.split_iterator(&folders, ";") {
-		if folder == "" {
+	for entry in strings.split_iterator(&folders, ";") {
+		folder := strings.trim(entry, `"`)
+		if !is_absolute(slashes(folder)) {
 			continue
 		}
 		whole := fmt.tprintf("%s/%s", strings.trim_right(slashes(folder), "/"), name)

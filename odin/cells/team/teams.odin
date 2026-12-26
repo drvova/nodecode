@@ -1,6 +1,5 @@
 package team
 
-import own "declared:team"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -89,7 +88,7 @@ read_team :: proc(dir: string) -> (t: ^Team, ok: bool) {
 	}
 	t = new(Team)
 	t.dir, t.origin, t.watcher = strings.clone(dir), keep(v, "origin"), keep(v, "watcher")
-	t.scored, t.watching = yes(v, "scored"), yes(v, "watching")
+	t.scored, t.watching = wire.yes(v, "scored"), wire.yes(v, "watching")
 	t.tokens, t.seconds, t.opened = wire.integer(v, "tokens"), wire.integer(v, "seconds"), i64(wire.integer(v, "opened"))
 	for each in wire.array(v, "nodes") {
 		n := new(Node)
@@ -102,10 +101,6 @@ read_team :: proc(dir: string) -> (t: ^Team, ok: bool) {
 		append(&t.nodes, n)
 	}
 	return t, true
-}
-
-yes :: proc(v: wire.Value, key: string) -> bool {
-	return wire.at(v, key).(bool) or_else false
 }
 
 // keep writes a team to its folder. The caller holds the lock.
@@ -132,7 +127,7 @@ keep :: proc(t: ^Team) -> (problem: string) {
 		strings.write_string(&b, "]}")
 	}
 	strings.write_string(&b, "]}\n")
-	return write_whole(fmt.tprintf("%s/team.json", t.dir), strings.to_string(b))
+	return files.write(fmt.tprintf("%s/team.json", t.dir), strings.to_string(b))
 }
 
 // enlist puts a team whose folder is ready among the others. Its sessions have
@@ -171,7 +166,7 @@ keep_list :: proc() -> (problem: string) {
 		wire.quote(&b, t.dir)
 	}
 	strings.write_byte(&b, ']')
-	return write_whole(fmt.tprintf("%s/teams.json", folder), strings.to_string(b))
+	return files.write(fmt.tprintf("%s/teams.json", folder), strings.to_string(b))
 }
 
 // add_nodes names new ones, counting on over all the teams of one session. The
@@ -286,7 +281,7 @@ settle :: proc(session, turn: string, spend: Spend, ours: bool) {
 		append(&n.early, strings.clone(turn))
 	}
 	keep(t)
-	own.again(.mind)
+	cell.again(mind)
 }
 
 // forget takes a turn out that never came to run.
@@ -400,13 +395,4 @@ tend :: proc(t: ^Team, solved: bool, now: i64) -> (step: Step, again: []^Node) {
 read :: proc(path: string) -> string {
 	data, _ := os.read_entire_file(path, context.temp_allocator)
 	return string(data)
-}
-
-write_whole :: proc(path, text: string) -> (problem: string) {
-	beside := fmt.tprintf("%s.new", path)
-	err := os.write_entire_file(beside, text, PRIVATE)
-	if err == nil {
-		err = files.replace(beside, path)
-	}
-	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
 }

@@ -19,9 +19,9 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | Lisp | Odin |
 | --- | --- |
 | `lib/json.lisp` | `src/wire` |
-| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home` |
+| `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home`; the last are `rules.odin` |
 | `lib/dial.lisp`, `lib/openssl.lisp`, dexador | `src/http`, over `core:crypto/tls`: no OpenSSL |
-| the command half of `engine/shell.lisp` | `src/proc_run` |
+| the command half of `engine/shell.lisp` | `src/programs` |
 | `engine/provider.lisp`, `engine/providers/*.lisp`, `engine/loop-guard.lisp`, `engine/turn.lisp` | `src/engine` |
 | the models.dev catalog, effort ladders and failover settings of `engine/provider.lisp` | `src/home/catalog.odin`, `src/home/provider.odin` |
 | the model picker's half of the gateway | `src/gateway/models.odin` |
@@ -50,7 +50,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | the web page | `src/web`: a page of its own, not the Lisp build's |
 | `rooms/nodecode-link` of the cells' repository | `src/link` |
 | the Telegram, Discord and Slack cells of the cells' repository | `cells/`, over `src/channel` and `src/gateway/channels.odin` |
-| git, for the folders nodecode commits in | `src/vcs` |
+| git, for the folders nodecode commits in | `src/git` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
 ## Eval
@@ -84,6 +84,37 @@ never come back, and a file written would take its place. `/dev/null`, and `nul`
 Windows, has nothing and takes everything. Code that opens such a thing by itself is
 not kept from it.
 
+**An edit that nearly fits** (`src/organism/near.odin`). `nc.edit` wants its old text
+exactly once. Where it is there but for the file's line endings, for one indentation that
+the whole block has more or less, or for blanks at line ends, and in one place only, the
+edit is made with the new text shifted likewise, and the output says so in a line. Another
+word, sign or inner blank never passes, and a file with mixed line endings, or one that is
+no UTF-8, is only matched exactly. An edit that misses is answered with the lines where the
+old text stands several times, or with the nearest place, twelve lines at most.
+
+**A file that changed meanwhile** (`src/organism/seen.odin`). The seat remembers, in
+memory, what the last 500 files held as `nc.read_file` read them or `nc.write_file` and
+`nc.edit` left them. `nc.write_file` does not replace one that holds something else by
+then: it fails with the difference, 40 lines at most, and a second try goes through. A file
+the session never saw is written as ever, and undo, redo and a move in the tree empty the
+memory. Over 256 KB the difference is not told, over 16 MB nothing is remembered. What a
+shell command read does not count as seen.
+
+**What is too long** (`src/organism/kept_output.odin`). The model reads 32,000 bytes of
+an output, three quarters from its head. The whole of a longer one is written to
+`~/.nodecode/odin/outputs/SESSION/EVAL-N.txt`, which only the account can read, and the
+mark at the cut names the file. A command that prints over 1 MB goes on: `nc.sh` gives
+back 256 KB from either end and the command's own exit, and the rest is in such a file.
+At 16 MB it is stopped. What `nc.print` is given past 1 MB unread is dropped, with a line
+that says so. The files go after seven days, the oldest sooner while they are more than
+200 MB. `--ephemeral` writes none.
+
+**What only a terminal understands** is left out of what the model reads, ahead of the
+measuring: escape sequences and control bytes, the earlier states of a line that was
+written over (`\r`), and the repeats of a line that comes four times or more in a row, which
+are counted. The string that `nc.sh` returns and the kept file have every byte, but for
+[secrets](#turns-that-hold) in what is over 1 MB.
+
 **What it cannot undo.** Evaluated code shares the process's memory. A write
 through a bad pointer that lands somewhere valid is not noticed. A crash is
 reported with advice to restart for that reason. SBCL had no such hazard in
@@ -91,7 +122,7 @@ ordinary code.
 
 **The boundary.** `sdk/nc` is the only thing a module shares with the host. It
 is C ABI with a version number, so a module built by another compiler release
-still fits. `sdk/files` and `src/wire` are plain code that each side compiles for
+still fits. `src/files` and `src/wire` are plain code that each side compiles for
 itself.
 
 ## Sessions
@@ -136,6 +167,49 @@ A client that finds nobody serving starts `serve --while-used`, a process of its
 own that ends with its last client. The first client does not host it, since its
 leaving would cut the others' turns off.
 
+**`run WORDS`** (`src/app/run.odin`) is a prompt from the command line, for
+scripts too. The answer alone goes to stdout as it comes, and everything else to
+stderr. What is piped in, 10 MB at most, follows the words after an empty line,
+or is the prompt when there are none. `-m` and `-e` choose for its session and
+touch no settings; `--session ID` goes on with one. It exits with 0 when the turn
+completed, 1 when it failed, 2 on wrong use, 3 when a limit of `limits` or of the
+provider was reached, 124 when `--seconds` were over and 130 on Ctrl-C; the last
+two cancel the turn and wait 3 s at most for its end. A provider says only in its
+own words that a quota is used up, so 3 goes by those (`is_limit`). `--json`
+prints one object at the end, also when it failed: `session`, `turn`, `state`,
+`answer`, `reason`, `usage` and `seconds`. A question gets no answer, unless a
+shell open elsewhere gives one, and stderr says that it was asked.
+
+**Messages** (`src/messages`): the names of what the gateway and its clients say to
+each other are enums with their names on the wire: a client's commands (`Ask`), what
+the gateway tells (`Told`), the pieces of an answer (`Piece`) and the facts of a
+session (`Fact`). The gateway has a row for each command (`OBEYS`), and the client's
+switches over the rest are exhaustive, so one that is forgotten on either side does
+not compile. A test holds the names, and another those that the web page's script has.
+
+**Commands** (`src/commands`): one table over an enum has every slash command and
+every word of the command line: what it does, what it takes, its flags, its other
+name and where its words can come from. The usage, the lists, completion and the
+refusals are made from it. Who carries one out has a table of procedures over the
+same names: `SLASHES` in the gateway, which also says what an owner may type in a
+chat, `SCREEN` in the full screen, `SHELL` in the line shell and `WORDS` in the
+launcher. So a new command is a name, a row, and a procedure where it is done; a name
+that one of them misspells does not compile. What cells and files add comes at run time.
+
+**Dialogs and settings are rows too.** What a dialog is and does stands in its row of
+`DIALOGS` (`src/tui/dialogs.odin`), and what it leaves out is done as in every other. A kind
+of setting has a row for what the arrows and Enter do to it (`SETTING_KINDS` in the shell)
+and one for how the config has it (`SETTING_TYPES` in the gateway).
+
+**Completion** (`src/app/complete.odin`): `completions bash|zsh|fish|powershell`
+prints a script that asks `nodecode-odin __complete WORDS...` on Tab, the last
+word being the one typed. It answers with a candidate a line, a tab and a few
+words about it: commands and flags out of `src/commands`, profiles, models, efforts,
+the 20 newest sessions and cells. It starts no process and uses no network, reads the
+log without a file made or a lock waited for (`store.peek`), ends within 200 ms,
+and has nothing to say on any trouble. The installers print the line to add and
+touch nobody's shell files.
+
 **A session** has a thread that runs its turns one after the other. Prompts that
 come meanwhile wait in the log, so a restart keeps them. A steering prompt goes
 ahead of them, and the turn that runs ends for it at its next round. When a
@@ -149,8 +223,8 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`preview_session`, `search_sessions`, `list_commands`, `list_models`, `select_model`,
-`select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
+`preview_session`, `search_sessions`, `list_commands`, `list_kept`, `list_models`, `select_model`,
+`previous_model`, `select_effort`, `list_cells`, `add_cell`, `organism`, `web`, `link`, `slash` and
 `stop_beside`. `organism` takes a `line` such as
 `cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
 for that turn alone, and its `content` may hold images. A client that puts
@@ -160,47 +234,73 @@ is none `nc.ask` returns at once with no answer.
 
 ## Cells
 
-A cell is a folder under `~/.nodecode/odin/cells/`: an Odin package and a
-`cell.json`. It is compiled to a library of its own, apart from the layer. `src/organism/cells.md` is the manual, which the
-agent reads with `nc.help("cells")`.
+A cell is a folder under `~/.nodecode/odin/cells/` with an Odin package. It is compiled
+to a library of its own, apart from the layer. `src/organism/cells.md` is the manual,
+which the agent reads with `nc.help("cells")`.
 
 Turning a cell on again builds its files as they are now. While they do not
 build, the one that ran goes on. The cells and definitions built on it are built
 again after it, since a library holds what it imports.
 
-**What a cell declares** in `cell.json` is written out as an Odin package of its
-own, `declared:NAME`: a struct of its settings and one for the fields of each
-action of its tools. nodecode checks both against the declaration before the cell's
-code sees them. The declarations are a part of JSON Schema; the model is shown the rest of
-it too, but nodecode does not check it. A secret is named in
-the config by a file or a variable, and no other cell or definition can read it.
+**A cell is its procedures** (`src/organism/typed.odin`). An attribute above one says what
+it is for: `command`, `tool`, `on`, `every`; its parameters are what a person types and
+what the model fills in; its comment is what both read, with a line for each parameter
+that needs one and for each example. `Settings` is a struct with tags. From that alone
+come the words of a command, its usage and what a client completes, the schema of a tool,
+the check of a call and the sentence that refuses it. The compiler reads it: `odin doc
+-doc-format -custom-attribute:...` writes all it knows of the package, type-checked, and
+`core:odin/doc-format` is read into the same description that a `cell.json` gives. What it
+wrote is kept by the digest of the cell's files, so a start runs no compiler. Everything
+that was read is checked: an unknown attribute, event, tag or parameter in a comment, a
+type that has no words, a private procedure and two with one name stop the build with the
+place in the file.
 
-**`cell.json` lists the parts, and nodecode connects them.** A tool, an action of one, a
-command, an event (`on`) and a job (`every`) each have one procedure, whose name and form
-follow from the list. A part without its procedure, a procedure of such a name that is not
-listed, and one of another form stop the build, with the name and form that is needed. So
-nothing is left out in silence. In a cell made here nodecode writes the missing procedures
-itself, each with `unimplemented()` for a body, and does not turn the cell on while one is
-left. The glue between the two is written anew at each build and
-is no part of the cell. `sdk/cell` (`nodecode:cell`) holds what the parts are given and
-answer with, and runs the jobs: they take turns on one thread, and end with the cell. A
-tool with actions is one tool to the model, with all their fields and, at each, which
-actions it is for; what a call says is checked against the fields of its action alone.
+A call's values are read by type, in one procedure for a command, a tool and the
+settings (`wire.read`). The declarations are a part of JSON Schema, checked before the
+cell's code runs. A secret is named in the config by a file or a variable, and no other
+cell or definition can read it.
+
+**The glue is written anew at each build** and is no part of the cell. `sdk/cell`
+(`nodecode:cell`) holds what the parts are given and answer with, and runs the jobs: they
+take turns on one thread, and end with the cell. A tool with actions is one tool to the
+model, with all their fields and, at each, which actions it is for; what a call says is
+checked against the fields of its action alone. A cell is not turned on while
+`unimplemented()` stands in one of its procedures.
+
+**A command may lead on.** It answers with a text, or with a turn to begin and the facts
+the model is told ahead of it, which nodecode hides secrets in and frames, or with a
+session to go to. `/retry` of such a turn asks the cell again.
+
+**Cells and the program share packages**: `nodecode:git`, `programs`, `files`, `sys` and
+`wire` are those of `src`. Each knows nothing of who calls it. `nodecode:chat` is for
+cells alone: what a chat's cell does whatever the chat, which is to try again, to wait
+and to send what is due.
+
+**`/worktree` and `/errand` are the program's**, not cells. A cell's command is given up
+on after 30 s, where git may take minutes to make a worktree, and a half-made one has to
+go again. An errand is told of its end, and goes on after a restart, with nobody asking.
+
+**A cell with a `cell.json` is of the older form and works as ever.** There the file lists
+the parts, each has one procedure whose name follows from the list, and its types are in
+a generated package, `declared:NAME`. A part without its procedure, a procedure of such a
+name that is not listed, and one of another form stop the build. In a cell made here
+nodecode writes the missing ones itself.
 
 **`examples` say what a cell is to answer**, and are tried each time it is turned on by hand or
 installed, before it takes the place of the one that runs; not when nodecode starts. They
 run against a second copy of the library, with an empty data folder and no session, and the
-parts that have none are named. A cell's code is still trusted: what an example does over
+parts that have none are named. The settings are at their defaults then, but for one that is
+required and for a cell with a `cell.json`, which has the operator's. A cell's code is still trusted: what an example does over
 the network or to a file elsewhere is done. Cells are also built with the compiler's checks
 for unused and hidden variables, and the procedures of `nc` that may say that something
 failed have `@(require_results)`.
 
 **`/cell WHAT` has a cell made that its operator agreed to.** It is a prompt to the model, and
 marks the session: from then on `nc.cell_on` refuses a cell made here that nobody agreed
-to. `nc.cell_agree` puts what `cell.json` says to the operator as a question. The words are
-made from `cell.json` alone, never by the model, so what is read is what is tried; what no
+to. `nc.cell_agree` puts what the cell declares to the operator as a question. The words are
+made from that alone, never by the model, so what is read is what is tried; what no
 example shows is listed too. The words agreed to are kept in `odin/cells.agreed`, and a
-`cell.json` that would now read otherwise is refused with the lines that differ, in every
+cell that would now read otherwise is refused with the lines that differ, in every
 session. It guards against a model that bends an example until its code passes, not against
 code that means harm: that can write the file. What a person turns on by hand is not asked
 about, and without anybody to answer nothing is agreed.
@@ -211,8 +311,10 @@ Such a prompt is recorded with the cell that gave it and is shown as that cell's
 `on_turn` hears how every turn ended, and `on_news` adds to what the model reads next.
 Definitions of the layer cannot begin or prompt sessions, only cells.
 
-**Some come with nodecode**: the channels, and the thirteen of [CELLS.md](CELLS.md). They
-are in the program and are written to the home when they are turned on. An update renews
+**Some come with nodecode**: the channels, and the sixteen of [CELLS.md](CELLS.md). They
+are in the program and are written to the home when they are turned on. One that
+`starts_on` is on without that, for its one command, and is written and built when that is
+first given: a start compiles nothing for who never does. An update renews
 a copy that nobody edited. [PORTING-CELLS.md](PORTING-CELLS.md) says how each is unlike the
 Lisp one.
 
@@ -228,7 +330,7 @@ out as the Lisp runs, so `PORT.md` asks for them.
 
 **The hub.** `add` reads the two indexes the Lisp build reads, shows what is
 listed, and installs only the commit that was shown. An index with one entry out
-of form is refused whole. What `cell.json` says must match the index. A folder
+of form is refused whole. What the cell says of itself must match the index. A folder
 edited since it was installed is not replaced or removed.
 
 **Generations.** After each change to the layer or a cell, the commit of each is
@@ -247,6 +349,41 @@ of both and of the definitions, the most used first, within
 `index.hot_budget` characters. A session's index is set when it begins, so that
 the provider's cache holds; what was forgotten since is taken out.
 
+## Rules
+
+A session runs under the home's `AGENTS.md`, then under the first of `AGENTS.md`,
+`CLAUDE.md` and `.cursorrules` of each folder down to its own (`src/home/rules.odin`).
+They are read when it begins, and stay as they were then.
+
+- **`@path` as a word of its own takes that file in, in its place**, but not in code. It
+  is relative to the file that names it. A file is taken once, 32 at most and five
+  deep. A project's file takes in only what is in the repository, its links followed;
+  what it may not take in stays the word it is, and a warning names it. Only the
+  home's own may name `~/` and any other place. A path that is not there is no path.
+- **`AGENTS.local.md` and `CLAUDE.local.md` follow the file they are named for**, and
+  `.github/copilot-instructions.md` counts where the repository's top has none of the others.
+- **`.cursor/rules/*.mdc` and `.claude/rules/*.md` are read whole if they always apply.** One
+  for certain files, or with only a description, is a line that says when to read it.
+- **64 KB is the most.** What comes after is left out, a file at a time, and named.
+
+`/context` lists each file with about how many tokens it costs.
+
+## Written commands
+
+`src/gateway/written.odin`. A file `check-api.md` is `/check-api`, and one in a folder is
+`/git:sync`. They come from the project's `.nodecode/commands`, its `.claude/commands` and
+the home's `commands`, the first that has the name. They are read when the list is asked
+for and when one is run, so nothing is watched and nothing goes stale. Every other command
+goes before a file: the gateway marks such a file `hidden` in `list_commands`, and the
+full screen, which has commands the gateway does not know, does so for those. `/help` tells
+of them.
+
+The log has the filled text as the turn's prompt, for that is what the model was sent, and
+beside it `typed`, which every list, `/undo` and Up show. A `slash` that begins a turn
+answers its `turn_id`, and the turn carries the command's id as one of `start_turn` does.
+Nothing in a file is run, and `allowed-tools` and `model` are not read. A backslash among the
+words is a letter, for it parts the folders of a path on Windows.
+
 ## Forks
 
 `nc.fork` runs one to four copies of the session at once, a task each, and
@@ -257,6 +394,70 @@ seconds its calls are refused so that it answers with what it has, and a minute
 later it is stopped. If the process dies meanwhile, the forks end with the call
 that waited for them.
 
+While they work, each has a quiet row over the prompt with what its last step does and
+for how long; a click opens it. The gateway sends a row again only when the step is
+another one (`organism.rows`, where such a row has the session it `opens` and the
+`seconds` it goes on for); the screen counts on by its own clock. The rows go with the
+call. A fork that is open has its session's title in the first line, which leads back.
+
+`fresh = true` begins them without the conversation, for a search that has no need
+of it. `role = "NAME"` puts the text of that skill ahead of the task. The skill's
+frontmatter may say `model: PROVIDER/MODEL` and `effort: LEVEL`; on another model than
+the session's a fork begins fresh, since nothing of the conversation is in that one's
+cache. A role that is not there, or a model that cannot be used, fails the call before
+any fork begins. `scout` comes with nodecode, and a skill of your own by that name
+stands in its place. The choices go behind the tasks as one JSON object with a mark no
+task begins with, so a cell built before there were any forks as it did.
+
+`apart = true` gives each a git worktree of its own, on no branch, with the files as they
+are at the call, uncommitted ones too. Once all have ended, what each changed is applied
+to the folder in the order of the tasks, whole or not at all (`git apply --check` first),
+and the answer says under each text which it was. A patch that did not fit, and what a
+fork that failed or ran out of time had changed, stays as a file under
+`odin/worktrees/forks/` for a week. The index is not touched, and the changes are the
+turn's, so `/undo` takes them back. The worktrees go when the call ends, a crash's at a
+start when they are a week old. Such a fork is recorded with the session's own folder,
+which it works in when a person goes on with it.
+
+## Errands
+
+`/errand TASK` has a task done in a session of its own while the one it was sent from
+goes on, also in the middle of a turn: it is branched off at the last finished turn, on
+the same model and in the same folder. It is a session like any other, called
+`Errand: TASK`. It outlives a stop, and a person may open it, answer it and go on with
+it. A row over the prompt leads to it. `/errand` lists those of the session,
+`/errand stop N` ends one, three run at once, and one cannot send another.
+
+What the sender knows of its errands is two events of its own, `session.errand_begun`
+and `session.errand_ended`. The second has the outcome, the first 20 lines of the last
+answer and the files whose changes the host saw; a client shows it as one line. The
+model is told in one line of its next prompt, and nothing else of it is ever sent; no
+turn begins for it. What an errand spends counts to the sender and its limit, by a
+`payer` in the event that created it, and so does what its forks spend. An end that a stop
+swallowed is told when the sender is opened again, and what was cut off goes on then.
+
+Both work on the same files. `/undo` puts back what a turn's files were at its
+beginning, so what an errand changed while a turn of the sender ran goes with that
+turn, and the other way round. The first answer to `/errand` says so.
+
+## Worktrees
+
+`/worktree [BRANCH]` forks the session into a git worktree and goes on there, at rest
+only. The folder is `~/.nodecode/odin/worktrees/REPO-BRANCH`; without a name the branch is
+`nodecode/` and the session's title. It branches off HEAD. What is not committed comes
+along by way of a tree, written through a copy of the index: the index, the stash and
+the files that are left are only read, and staged or not is all one afterwards. Ignored
+files stay behind and are named. What fails half way takes the folder and the branch away
+again. The session stands in the same subfolder as before, and the model is told of the
+move with the next prompt. The turns from before the fork worked in the other folder, so
+undoing them moves no file in either.
+
+`/worktree list` shows those made here for the repository, with what is not committed
+and how many commits are on no other branch. `/worktree remove NAME` refuses one with
+something uncommitted, commits on no branch or an open session, and deletes the branch only when no commit
+goes with it. There is no force, and nothing goes by itself. Git runs in a person's
+repository with no hooks and otherwise with that person's settings (`src/git`).
+
 ## Models
 
 **Settings.** What the config says of a provider comes first, then the
@@ -264,16 +465,21 @@ models.dev catalog: the protocol, address, window, output limit, effort ladder
 and whether a model sees images. The catalog is one download that both builds
 share, in `~/.cache/nodecode/models.dev/`. It is fetched again behind the scenes
 when it is an hour old, and is waited for only when a provider cannot be used
-without it.
+without it. Of its several hundred sellers the models of one are read when they are first
+asked for.
 
 **The choice.** A turn runs on what its prompt named, else on the session's
 model, else on the default the session started with. A session's model is an
 event that belongs to no turn, so undo leaves it alone and a fork inherits it.
-`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not.
+`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not, nor
+does the word `here` behind the name, which is Ctrl+T in the list. The choice names the
+model it follows, so Alt+M (`previous_model`) goes back to that one with its effort, in
+this session alone and after a restart too. From 20,000 tokens on it says how much the
+next request reads anew, as a provider's cache is of no use to another model.
 
 **Failover.** When a model fails for good in a way `failover.on` lists, the
 turn goes on with the next of `failover.chain`. The next turn starts from the
-session's model again.
+session's model again, unless that model's limit is known to be reached still.
 
 **Images** are kept once each under `~/.nodecode/odin/images/`, and the log
 names them. The model sees what a person attached, and what `nc.look` showed it
@@ -283,6 +489,60 @@ until that turn ends.
 each costs, and `nc.window_drop` takes some out, with a note in their place. A
 call and its result leave together. The edit is an event of its turn: a restart
 replays it, undo takes it back, and `nc.recall` still finds what left.
+
+## Turns that hold
+
+**A provider's limit is remembered** (`src/engine/held_limits.odin`), for each login and
+model, in the process alone. When it ends is read from `retry-after`, from Anthropic's
+`anthropic-ratelimit-…-reset`, or from `resets_at` or `resets_in_seconds` in the error. While
+the chosen model is out a turn starts at the first of `failover.chain` that is not, and says so
+once; picking a model with `/models` clears its mark. With `limits.wait_for_reset`, which is
+off by default, a turn for which no model is left waits, by the clock on the wall: a day at
+most, and three times at most. Forks, cells' turns, turns with a time of their own, and one
+that a restart took up again do not wait. A prompt that is to steer goes with the first
+request after the wait.
+
+**The machine stays awake while a turn works** (`src/programs/awake.odin`). Five seconds after
+the first turn began the gateway asks the system not to fall asleep by idleness, and five
+seconds after the last ended it lets go. A turn that waits for the person's answer or for a
+limit to end does not count. On Linux a child does it, `systemd-inhibit` around a `cat` that
+reads a pipe of the gateway's, so that it is gone however the gateway ends; where that is not
+there or fails, it is not tried again and nothing is said. On Windows it is a thread's
+execution state. `general.stay_awake` turns it off.
+
+**An answer that reaches the output limit goes on**, at most twice in a row. The harness
+asks for the rest, or for less thinking where nothing else was written. What it asks is kept
+with the answer it follows (`onward` in its event) and goes behind it in each request, so it
+is no prompt: `/undo`, `/retry` and the title know only the person's. A call that was cut is
+not run, and counts as one of the two. `turn.assistant_message_completed` then has
+`goes-on`, by which `run`, `mcp`, a copy and `/annotate` take the parts for one answer.
+
+**Secrets do not reach the model** (`src/organism/secrets.odin`). In every result a mark
+such as `[secret OPENAI_API_KEY]` or `[secret: a private key]` takes the place of: the value
+of a variable whose name has KEY, TOKEN, SECRET, PASSWORD, PASSWD or CREDENTIAL for a word;
+the keys and tokens nodecode holds; and what has the form of one, such as `ghp_…`, a PEM
+block or the password in an address. It is done before the text is cut to length, logged or
+shown, and nothing puts the value back. The files that keep a long output go through it too,
+as do the differences and places told with a write or an edit that did not happen, and what a
+cell tells a session by itself. `nc.write_file` and `nc.edit` refuse a text with a
+mark that was made, so that no mark replaces a real key. The person is told once in a
+session. A value that is a path, a number, shorter than 8 bytes or a word such as `postgres`,
+which stands in every other text, is left alone.
+`general.hide_secrets` turns it off. It is no wall: pictures, encoded text, a value split
+over lines, and the coding agents that do turns themselves get past it.
+
+**The same call again and again.** A round is compared with the one before: its calls and
+their results, without the number of an evaluation in the background. The third in a row
+that is the same has a line behind its result that says so, and the sixth ends the turn as
+failed, so `/retry` goes on. A round that took over five seconds, slept, asked the person or
+heard something new counts as another. The coding agents that do the turns themselves have
+loops of their own.
+
+**`/evict results`** takes the text of old results out of what the model is sent, and
+leaves every prompt, answer and call. It takes those over 4,000 bytes in turns that are
+over, but for the last one unless there is no other. It is the edit that `nc.window_drop`
+makes, with a note of its own: so the log has it, `/undo` takes it back, and
+`nc.recall_entry` reads a result back.
 
 ## The full screen
 
@@ -309,7 +569,7 @@ generations. Other terminals were studied for ideas, none for its looks.
   step. Nothing is taken out there; `/evict` does that. `/usage` sets amounts side by
   side so too. What has no room under the prompt goes, the least needed first. Each part
   does on a click what it is about.
-- `/` and the menu begin with the few commands of every day (`EVERYDAY`), so that they
+- `/` and the menu begin with the few commands of every day (`everyday` in `GUIDE`), so that they
   do not overwhelm. The others come with the first letters typed, or with a word of what
   they do; found that way, Enter puts one in the prompt and does not run it. Models and
   themes come into the menu with the words too. `/help` has everything.
@@ -341,6 +601,18 @@ Ctrl+O switches to, shows every step whole, the code of each call and the time o
 answer. A click turns one step the other way. On a card the output keeps the line that
 says why the call failed, whatever else is cut, and a folded line of steps has it in
 short: `▸ 6 steps · 1 failed: 5 is out of range`; a narrow one leaves it out. A copy leaves the edges out.
+
+**What commands changed.** A formatter, a generator or `sed -i` makes no step. Once a
+turn's end is told, the copies from before and after it are compared, and the files that
+are not as a step left them stand in one line under the end: `3 more files changed during
+this turn`. A click opens them, each with its difference as a step has it, under the words
+"changed during this turn, not by an edit": the person or another session may have done
+it. A step keeps for that what its file held before and after, as git names contents
+(`was`, `left`). The log has them as `turn.files_changed`, and a client gets that behind
+`turn.completed`, `turn.failed` or `turn.cancelled`, with `steps` like a call's; the model
+is not sent it. 32 files are listed with 80 lines each, the rest counted; one that is no
+text or over 1 MB has only its name. It may take 5 seconds, then there is no line. Without
+copies there is none either.
 
 A diff keeps the code's own colours, in the conversation and in `/review`. A line that
 came or went has a faint ground from edge to edge, green or red, and the words that
@@ -378,6 +650,11 @@ two seconds while something in it is at work. What is typed there finds a sessio
 its name, its folder or what was said in it: once the typing rests, `search_sessions`
 answers in which sessions a prompt or an answer has all the words, how many do, and the
 newest of them around the first word. What code printed is not searched.
+A session that was branched off has a `parent` in the list, one that a cell began a
+`cell`, and forks and what a cell began for one task are `apart`. Those are folded
+behind their session as `+3 forks`: Right shows them, up to 50, and Left folds them
+again. A search finds them all the same. One whose session is not in the list, or is in
+another folder, stands on its own.
 
 **Pins and second tries.** `/pin`, or Alt+K in the list, has a session stand first
 there; the log keeps it (`session.pinned`) and it does not count as use of the
@@ -401,12 +678,44 @@ input that begins with `/btw ` is answered so too, and a chat has no such comman
 
 **Review.** `/review`, Alt+R or a click on what a turn says it changed opens a
 sheet of the changes the host recorded, by file and in the order they were made:
-those of the last turn that made any, or of the whole session. It is not the
-files as they are now: what a shell command or an editor changed is not in it. A
+those of the last turn that made any, or of the whole session, and what else changed
+during those turns. It is not the files as they are now. A
 comment on a line or a file goes to the composer when the sheet closes, with the
 line's number and text. `/annotate` opens the last answer in the same sheet, a line
 for each that was written but for fences and blank ones; a comment there quotes the
-beginning of its line.
+beginning of its line. Left and Right go to the answers before and after, one for each
+prompt, and what was said of any of them is sent together, by the prompt it answered.
+`/annotate PATH` opens a text file of the machine the terminal is on, by its path in the
+session's folder: up to 1 MB and 20,000 lines of UTF-8. A character that would steer
+the terminal shows as a mark (`␛`). The file is read once, and the prompt says so if it
+changed by the time the comments are sent.
+
+**What git has.** `/review` has a third scope behind the session's two: *Uncommitted*, the
+files against the last commit, with those git does not know yet as new. `/review .`
+opens there, `/review BRANCH` compares the files with where the two part (a branch goes
+before a commit of that name, and no name is ever an option), and `/review COMMIT` a
+commit with its first parent. The title says which. git runs beside the screen and is
+stopped when the sheet closes; `r` reads again, and the comments stay on their lines, or
+are kept for the message where the line is gone. The first 200 files are listed, with
+20,000 lines or 2 MB of them, and of the rest their counts. A lock file and one that
+`.gitattributes` calls `linguist-generated` wait closed for Enter; a binary file and a
+repository in it are named. `src/git/changes.odin` has it: no hook, diff program,
+textconv or fsmonitor of the repository runs (its clean filters do, as `git status` runs
+them), and git compares by a copy of the index, for it would write that even when asked
+for no locks.
+
+**/commit.** `/commit [words]` is a prompt with what the model would have to look up:
+the branch, what is staged, the last five subjects, the nearest `CHANGELOG.md` if the last
+20 commits touched it, and up to 60 changed paths, each marked *yours*, *not yours* or
+*both*. It is the session's if its turns took the file, one from where the other left it
+and by the steps and `turn.files_changed`, from the last commit's content to today's; any
+break in that is *both*. The rules it goes by are with it, in the cell `cells/commit`, which is on without a word and built when it is first asked for:
+what is staged and nothing else, or what is its own, by name; no push, amend or skipped
+hook. They stand ahead of the prompt as the notices do, are quoted as JSON where the
+repository names things, and show as one line under it that a click opens; a client has
+them as `facts` in `turn.input_committed`. Without a repository, without a change, and
+in the middle of a merge, rebase, cherry-pick, revert or bisect there is a sentence and
+no request. `/retry` of it looks again.
 
 **How an answer looks.** One row stands between two blocks, lists close together with
 their numbers counted on, ranks of headings are told by colour and by bold, italics
@@ -575,10 +884,26 @@ question waits.
 Ctrl+P opens one menu of commands, sessions, models and themes. A name that
 begins with what is typed comes first.
 
+**Drafts.** What is in the composer is written to `odin/drafts/SESSION.md` two seconds after
+it last changed, on leaving the session, on quitting and when the organism goes; it is read
+and removed as the session is entered (`src/tui/drafts.odin`). A shell takes away only the
+file it wrote or read itself, told by its time, and leaves one alone that was there when its
+composer already had words. Images are not kept, nor more than 256 KB, nor anything with
+`--ephemeral`; after 30 days a file is removed. A new session that nothing was sent in has
+an id that no list shows, so its draft can only be found as a file.
+
+**What a command takes.** Its row of `COMMANDS` says where its words come from: what the
+shell has, a file, or a list of the gateway's, which is asked for once as the first word
+begins; an answer that comes after is dropped by the number of its opening. The words
+that begin as was typed stand first, then those that have the letters in their order.
+Enter sends the line as it is typed unless an arrow went to a row, for a list that comes
+late must not change what is sent. A command of a cell's or a file's has its hint behind
+it instead.
+
 **Help.** `/help` or `?` lists what there is to type and to press by what it is for,
-a command and its keys in one row. `GUIDE` in `src/tui/app.odin` is its one table;
+a command and its keys in one row. `GUIDE` in `src/tui/commands.odin` is its one table;
 it also orders the commands after a slash, so a new command or key goes there. A
-cell's commands come last.
+cell's commands come after them, and those of files last.
 
 Each frame is painted whole into cells, and only the cells that changed are
 written. What is slow is kept: a row of the transcript is laid out again when
@@ -671,7 +996,7 @@ libraries that are more than names, such as `uuid.lib`.
 
 ## Windows
 
-What each system does its own way is in `src/sys`, `src/proc_run`,
+What each system does its own way is in `src/sys`, `src/programs`,
 `src/organism/guard_*.odin` and `src/service`, in files named for it. Paths have
 `/` everywhere inside, and `\` only where Windows is handed one.
 
@@ -812,7 +1137,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
 - **Forks do not race.** All their answers come back; none is picked for the
   parent to go on as.
 - **Editors get no questions.** `acp` clients answer none, and neither does a pipe.
-- **Rows are text only.** Nothing on them can be clicked or offered to Tab.
+- **A cell's rows are text only.** Nothing on them can be clicked or offered to Tab.
 - **Values are not printed.** An evaluation shows what it passes to `nc.print`.
 - **Package variables start over at each evaluation**, since each is a new
   library. `nc.state_set` keeps text with the session.
@@ -863,7 +1188,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   stands behind it.
 - **The full screen has a look of its own**: see [there](#the-full-screen).
 - **The full screen shows no images.** There is no `$` lane, no `sigils.json`, no
-  hover, no folding in the lists of sessions and turns, nothing fades in, and
+  hover, no folding in the list of turns, nothing fades in, and
   Ctrl+V pastes images only.
 - **The header has no cost, and the footer no account and no link to the web
   page.** The model and its effort stand in the composer. `/web` gives the link.
@@ -891,7 +1216,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   the folder. Going back is always a change of its own, so there is no way
   forward to show and no edit it would lose.
 - **What a session costs is in sight.** Under the prompt stands about how much it came
-  to (`~$0.42`), with the forks that worked for it; a click opens `/usage` on *This
+  to (`~$0.42`), with the forks and errands that worked for it; a click opens `/usage` on *This
   session*, where that begins. A `+` says that some calls have no price, and where none
   has one the tokens stand there instead. The row that ends a turn has that
   turn's own, where every answer of it has a price. It is what the API would ask: a

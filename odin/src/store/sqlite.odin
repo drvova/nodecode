@@ -31,6 +31,8 @@ OPEN_READWRITE :: 0x2
 @(private)
 OPEN_CREATE :: 0x4
 @(private)
+OPEN_URI :: 0x40
+@(private)
 OPEN_FULLMUTEX :: 0x10000
 
 // Tells sqlite3_bind_text to copy the text before it returns.
@@ -50,7 +52,6 @@ foreign sqlite {
 	finalize :: proc(stmt: Stmt) -> c.int ---
 	bind_text :: proc(stmt: Stmt, index: c.int, text: [^]byte, bytes: c.int, free: rawptr) -> c.int ---
 	bind_int64 :: proc(stmt: Stmt, index: c.int, value: i64) -> c.int ---
-	bind_null :: proc(stmt: Stmt, index: c.int) -> c.int ---
 	column_text :: proc(stmt: Stmt, column: c.int) -> [^]byte ---
 	column_bytes :: proc(stmt: Stmt, column: c.int) -> c.int ---
 	column_int64 :: proc(stmt: Stmt, column: c.int) -> i64 ---

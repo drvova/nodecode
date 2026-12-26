@@ -176,9 +176,8 @@ write_whole :: proc(name: string, value: any) {
 }
 
 write_text :: proc(name, text: string) {
-	fresh := fmt.tprintf("%s.new", path_of(name))
-	if folder != "" && os.write_entire_file(fresh, transmute([]byte)text) == nil {
-		files.replace(fresh, path_of(name))
+	if folder != "" {
+		files.write(path_of(name), text)
 	}
 }
 

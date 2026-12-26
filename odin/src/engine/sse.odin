@@ -61,6 +61,10 @@ dispatch :: proc(events: ^Events) {
 		return
 	}
 	events.handle(events.answer, value)
+	if a := events.answer; a.error != "" && a.until == {} && (a.status == 429 || says_limit(a.error) || says_limit(text)) {
+		a.status = 429
+		a.until, _ = reset_of(nil, value)
+	}
 	mark_begun(events)
 }
 

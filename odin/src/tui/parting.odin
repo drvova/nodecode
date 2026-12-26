@@ -9,14 +9,15 @@ import "core:strings"
 parting :: proc(t: ^Transcript, width, height: int) -> string {
 	context.allocator = context.temp_allocator
 	PROMPT :: 3
-	answer, prompt: ^Row
-	#reverse for row in t.rows {
+	prompt: ^Row
+	answer := ""
+	#reverse for row, at in t.rows {
 		if row.kind == .User {
 			prompt = row
 			break
 		}
-		if row.kind == .Answer && answer == nil {
-			answer = row
+		if row.kind == .Answer && answer == "" {
+			answer = answer_at(t.rows[:], at)
 		}
 	}
 	if prompt == nil {
@@ -31,10 +32,10 @@ parting :: proc(t: ^Transcript, width, height: int) -> string {
 	if len(asked) > PROMPT {
 		strings.write_string(&b, "  …\n")
 	}
-	if answer != nil {
+	if answer != "" {
 		strings.write_byte(&b, '\n')
 		plain: Palette
-		lines := markdown(strings.to_string(answer.text), width, &plain)
+		lines := markdown(answer, width, &plain)
 		if most := max(height - 10, 5); len(lines) > most {
 			strings.write_string(&b, " …\n")
 			lines = lines[len(lines) - most:]

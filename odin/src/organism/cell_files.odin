@@ -80,7 +80,12 @@ digest_of :: proc(folder: string) -> (digest: string, links: int, problem: strin
 	if problem = walk(&b, folder, "", &links); problem != "" {
 		return
 	}
-	return string(hex.encode(hash.hash_string(.SHA256, strings.to_string(b), context.temp_allocator))), links, ""
+	return digest_text(strings.to_string(b)), links, ""
+}
+
+@(private)
+digest_text :: proc(text: string) -> string {
+	return string(hex.encode(hash.hash_string(.SHA256, text, context.temp_allocator)))
 }
 
 // read_cell reads a cell off the disk as it is now. One with a problem has its
@@ -90,62 +95,54 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 	c = new(Cell)
 	context.allocator = virtual.arena_allocator(&c.memory)
 	c.name, c.folder = strings.clone(name), fmt.aprintf("%s/%s", o.cells_folder, name)
-	c.problem = read_manifest(c)
-	if c.problem != "" {
-		return
-	}
-	sources, _ := sources_of(c.folder)
-	declares := make([dynamic]string, context.temp_allocator)
-	unwritten := make([dynamic]string)
-	imported := make([dynamic]string, context.temp_allocator)
-	declared := make([dynamic]string, context.temp_allocator)
-	for source in sources {
-		if c.problem = survey(source, &declares, &unwritten, &imported, &declared); c.problem != "" {
-			return
-		}
-	}
-	if len(sources) == 0 && c.manifest == nil {
-		c.problem = "it has neither a cell.json nor an Odin file"
-		return
-	}
-	for other in declared {
-		if other != c.name {
-			c.problem = fmt.aprintf("it imports declared:%s, which is another's; its own is declared:%s", other, c.name)
-			return
-		}
-	}
-	if c.parts, c.problem = parts_of(c.manifest); c.problem != "" {
-		return
-	}
-	left := make([dynamic]string)
-	names := make([dynamic]string)
-	for p in c.parts {
-		if slice.contains(unwritten[:], p.name) {
-			append(&left, p.name)
-		}
-		called := fmt.aprintf("%s%s", TOOL_PREFIX, p.tool) if p.tool != "" else p.name
-		if !slice.contains(names[:], called) {
-			append(&names, called)
-		}
-	}
-	c.names, c.unwritten = names[:], left[:]
-	if c.declared, c.problem = generated(c); c.problem != "" {
-		return
-	}
-	if c.examples, c.problem = examples_of(c); c.problem != "" {
-		return
-	}
-	// Last of what cell.json alone says, so that a cell without its code has the rest.
-	if c.problem = unfilled(c, declares[:]); c.problem != "" {
+	seen: Surveyed
+	if seen, c.problem = first_look(c); c.problem != "" {
 		return
 	}
 	digest: string
 	if digest, _, c.problem = digest_of(c.folder); c.problem != "" {
 		return
 	}
+	if c.typed {
+		if c.problem = read_typed(o, c, digest); c.problem != "" {
+			return
+		}
+		if slice.contains(seen.names[:], "Settings") && len(wire.object(c.manifest, "settings")) == 0 {
+			c.problem = strings.clone("Settings has nothing that nodecode can read: it is private, or has no field")
+			return
+		}
+	} else {
+		for other in seen.declared {
+			if other != c.name {
+				c.problem = fmt.aprintf("it imports declared:%s, which is another's; its own is declared:%s", other, c.name)
+				return
+			}
+		}
+		if c.parts, c.problem = parts_of(c.manifest); c.problem != "" {
+			return
+		}
+		c.names = names_of(c)
+		if c.declared, c.problem = generated(c); c.problem != "" {
+			return
+		}
+		if c.examples, c.problem = examples_of(c); c.problem != "" {
+			return
+		}
+		// Last of what cell.json alone says, so that a cell without its code has the rest.
+		if c.problem = unfilled(c, seen.names[:]); c.problem != "" {
+			return
+		}
+	}
+	left := make([dynamic]string)
+	for p in c.parts {
+		if slice.contains(seen.unwritten[:], own_name(p)) {
+			append(&left, own_name(p))
+		}
+	}
+	c.unwritten = left[:]
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%s\n%s\n%s\n%s\n", o.sdk, o.compiler_version, digest, c.declared)
-	for other in imported {
+	for other in seen.imported {
 		if !slice.contains(c.depends, other) {
 			c.problem = fmt.aprintf("it imports cells:%s, which its depends_on does not name", other)
 			return
@@ -156,7 +153,35 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 			fmt.sbprintf(&b, "%s %s\n", other, at.key)
 		}
 	}
-	c.key = string(hex.encode(hash.hash_string(.SHA256, strings.to_string(b), context.temp_allocator)))
+	c.key = digest_text(strings.to_string(b))
+	return
+}
+
+// first_look reads what a cell is for and what it is built on, without the
+// compiler: from its cell.json, or from its source.
+@(private)
+first_look :: proc(c: ^Cell) -> (seen: Surveyed, problem: string) {
+	c.typed = !os.exists(fmt.tprintf("%s/cell.json", c.folder))
+	if !c.typed {
+		if problem = read_manifest(c); problem != "" {
+			return
+		}
+	}
+	sources, _ := sources_of(c.folder)
+	if c.typed && len(sources) == 0 && is_lisp(c.folder) {
+		return {}, "it is a cell of the Lisp build, which this one cannot load"
+	}
+	seen = {names = make([dynamic]string), unwritten = make([dynamic]string), imported = make([dynamic]string), declared = make([dynamic]string)}
+	for source in sources {
+		if problem = survey(source, &seen); problem != "" {
+			return
+		}
+	}
+	if c.typed {
+		// What it is built on it says by importing it.
+		c.depends = seen.imported[:]
+		c.about, problem = sentence_in(c.folder, c.name)
+	}
 	return
 }
 
@@ -169,18 +194,7 @@ drop_cell :: proc(c: ^Cell) {
 
 @(private)
 read_manifest :: proc(c: ^Cell) -> (problem: string) {
-	path := fmt.tprintf("%s/cell.json", c.folder)
-	if !os.exists(path) {
-		if entries, _ := os.read_all_directory_by_path(c.folder, context.temp_allocator); entries != nil {
-			for entry in entries {
-				if strings.has_suffix(entry.name, ".asd") {
-					return "it is a cell of the Lisp build, which this one cannot load"
-				}
-			}
-		}
-		return "it has no cell.json"
-	}
-	data, err := os.read_entire_file(path, context.temp_allocator)
+	data, err := os.read_entire_file(fmt.tprintf("%s/cell.json", c.folder), context.temp_allocator)
 	if err != nil {
 		return fmt.aprintf("cell.json cannot be read: %v", err)
 	}
@@ -205,6 +219,17 @@ read_manifest :: proc(c: ^Cell) -> (problem: string) {
 }
 
 @(private)
+is_lisp :: proc(folder: string) -> bool {
+	entries, _ := os.read_all_directory_by_path(folder, context.temp_allocator)
+	for entry in entries {
+		if strings.has_suffix(entry.name, ".asd") {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
 sources_of :: proc(folder: string) -> (paths: []string, problem: string) {
 	found := make([dynamic]string, context.temp_allocator)
 	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
@@ -219,40 +244,80 @@ sources_of :: proc(folder: string) -> (paths: []string, problem: string) {
 	return found[:], ""
 }
 
-// survey adds the names a source file declares, those of them that are still to
-// be written, and the cells it imports.
+// Surveyed is the names that a cell's files declare, those of them that are still to
+// be written, and the cells and generated packages they import.
 @(private)
-survey :: proc(path: string, names, unwritten, imported, declared: ^[dynamic]string) -> (problem: string) {
-	data, err := os.read_entire_file(path, context.allocator)
+Surveyed :: struct {
+	names, unwritten, imported, declared: [dynamic]string,
+}
+
+@(private)
+survey :: proc(path: string, seen: ^Surveyed) -> (problem: string) {
+	// A syntax tree is many times its source, and a cell that is on would keep it.
+	arena: virtual.Arena
+	defer virtual.arena_destroy(&arena)
+	data, err := os.read_entire_file(path, virtual.arena_allocator(&arena))
 	if err != nil {
 		return fmt.aprintf("%s cannot be read: %v", path, err)
 	}
 	file: ast.File
-	if file, problem = parsed(path, string(data)); problem != "" {
-		return
+	{
+		context.allocator = virtual.arena_allocator(&arena)
+		file, problem = parsed(path, string(data))
+	}
+	if problem != "" {
+		return strings.clone(problem)
 	}
 	for d in file.imports {
 		said := strings.trim(d.relpath.text, "\"`")
 		if strings.has_prefix(said, "declared:") {
-			append(declared, strings.clone(said[len("declared:"):]))
+			append(&seen.declared, strings.clone(said[len("declared:"):]))
 		}
 		if strings.has_prefix(said, "cells:") {
 			other, _, _ := strings.partition(said[len("cells:"):], "/")
-			append(imported, other)
+			if !slice.contains(seen.imported[:], other) {
+				append(&seen.imported, strings.clone(other))
+			}
 		}
 	}
 	for decl in file.decls {
 		d := decl.derived.(^ast.Value_Decl) or_continue
+		if problem = unseen(d); problem != "" {
+			return
+		}
 		for each in d.names {
 			if ident, is_ident := each.derived.(^ast.Ident); is_ident {
-				append(names, strings.clone(ident.name))
+				append(&seen.names, strings.clone(ident.name))
 				if has_no_body(d) {
-					append(unwritten, strings.clone(ident.name))
+					append(&seen.unwritten, strings.clone(ident.name))
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// unseen says why the compiler would not tell of a declaration that has a cell's
+// attribute: what is private it leaves out.
+@(private)
+unseen :: proc(d: ^ast.Value_Decl) -> (problem: string) {
+	is_part, is_private := false, false
+	for attribute in d.attributes {
+		for each in attribute.elems {
+			name := each
+			if pair, is_pair := each.derived.(^ast.Field_Value); is_pair {
+				name = pair.field
+			}
+			if ident, is_ident := name.derived.(^ast.Ident); is_ident {
+				is_part ||= slice.contains(strings.split(ATTRIBUTES, ",", context.temp_allocator), ident.name)
+				is_private ||= ident.name == "private"
+			}
+		}
+	}
+	if is_part && is_private {
+		problem = fmt.aprintf("%s(%d): it is private, so nodecode cannot call it", d.pos.file[strings.last_index_byte(d.pos.file, '/') + 1:], d.pos.line)
+	}
+	return
 }
 
 @(private)

@@ -10,6 +10,8 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:programs"
+import "nodecode:sys"
 
 // Sign_In is one that waits for a person: for their browser to come to a
 // listener of this machine, or for the address it landed on, when the browser
@@ -76,7 +78,7 @@ login :: proc(name, address: string) -> string {
 		if s, problem = find_server(name); problem != nil {
 			return problem.?
 		}
-		if s.state == .Off || s.state == .Refused {
+		if is_held(s) {
 			return line_of(s)
 		}
 	}
@@ -84,9 +86,9 @@ login :: proc(name, address: string) -> string {
 	case !s.spec.is_http:
 		return login_program(s, address)
 	case s.spec.oauth.off:
-		return fmt.tprintf("%s has oauth: false in the config, so there is no sign-in", name)
+		return fmt.tprintf("%s has oauth: false in its entry, so there is no sign-in", name)
 	case !signs_in(s.spec):
-		return fmt.tprintf("%s has an authorization header of its own in the config, so there is no sign-in", name)
+		return fmt.tprintf("%s has an authorization header in its entry, so there is no sign-in", name)
 	case address != "":
 		return paste(s, address)
 	}
@@ -497,4 +499,13 @@ login_program :: proc(s: ^Server, address: string) -> string {
 		return fmt.tprintf("the program of %s did not take it: %s", name, r.failure if r.status == 0 else fmt.tprintf("HTTP %d", r.status))
 	}
 	return fmt.tprintf("the program of %s has it. %s", name, settled(name))
+}
+
+// show_page hands an address to a browser, where there is one to see.
+@(private)
+show_page :: proc(url: string) -> bool {
+	argv := page_opener(url)
+	nowhere := sys.nowhere()
+	defer sys.close(nowhere)
+	return len(argv) > 0 && programs.detach(argv, ".", nowhere, nowhere, nowhere)
 }

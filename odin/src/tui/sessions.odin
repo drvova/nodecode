@@ -7,7 +7,6 @@ import "core:strings"
 import "core:time"
 
 // The list of sessions, how each stands, and what the one stood on is about.
-// And the menu, which has them among the other things to go to.
 
 State :: enum {
 	// Nothing was asked in it yet.
@@ -76,12 +75,26 @@ forget_preview :: proc(v: ^Preview) {
 PINS :: "Pinned"
 
 @(private)
-fill_sessions :: proc(app: ^App, response: wire.Value) {
+open_sessions :: proc(app: ^App) -> (refused: string) {
+	app.dialog.asked = time.tick_now()
+	return
+}
+
+@(private)
+fill_sessions :: proc(app: ^App, asked: Asked, response: wire.Value, _: string) -> bool {
+	#partial switch asked {
+	case .Preview:
+		take_preview(app, response)
+		return false
+	case .Mentions:
+		take_mentions(app, response)
+		return false
+	}
 	d := &app.dialog
 	first := d.loading
 	stood := ""
-	if shown := fitting(d); d.at < len(shown) {
-		stood = strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
+	if item := stood_item(d); item != nil {
+		stood = strings.clone(item.value, context.temp_allocator)
 	}
 	clear_items(d)
 	for entry in wire.array(response, "sessions") {
@@ -94,17 +107,248 @@ fill_sessions :: proc(app: ^App, response: wire.Value) {
 		item.draft = len(written.text) > 0
 		item.state = state_of(wire.str(entry, "state"))
 		item.aside = strings.clone(age_of(wire.str(entry, "updated_at")))
-		pinned := wire.at(entry, "pinned").(bool) or_else false
+		pinned := wire.yes(entry, "pinned")
 		item.group = strings.clone(PINS if pinned else day_of(wire.str(entry, "updated_at")))
+		if wire.yes(entry, "apart") && !pinned {
+			item.behind = strings.clone(wire.str(entry, "parent"))
+		}
 	}
 	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {return a.group == PINS && b.group != PINS})
-	d.loading = false
+	fold_behind(d)
 	if first {
 		d.tab = 0
 	}
 	d.preview.stale = !first
 	for n, i in fitting(d) {
 		if first && d.items[n].here || !first && d.items[n].value == stood {
+			d.at = i
+		}
+	}
+	return true
+}
+
+// arrange_sessions leaves out those of other folders, but in the tab of all.
+@(private)
+arrange_sessions :: proc(d: ^Dialog, found: ^[dynamic]int, _: []string) {
+	for at := len(found) - 1; at >= 0 && d.tab == 0; at -= 1 {
+		if d.items[found[at]].elsewhere {
+			ordered_remove(found, at)
+		}
+	}
+}
+
+@(private)
+sessions_tabs :: proc(d: ^Dialog) -> []string {
+	here, all := 0, 0
+	for item in d.items {
+		counts := !item.still && (item.behind == "" || is_unfolded(d, item.behind) && !item.beyond)
+		all += int(counts)
+		here += int(counts && !item.elsewhere)
+	}
+	names := make([]string, 2, context.temp_allocator)
+	names[0], names[1] = fmt.tprintf("This folder %d", here), fmt.tprintf("All %d", all)
+	return names
+}
+
+@(private)
+sessions_move :: proc(app: ^App, by: int) {
+	d := &app.dialog
+	step_item(d, by)
+	if item := stood_item(d); item != nil && item.still {
+		// How many more there are is no session.
+		d.at = clamp(d.at + (1 if by > 0 else -1), 0, len(fitting(d)) - 1)
+	}
+}
+
+@(private)
+sessions_key :: proc(app: ^App, key: Key) -> bool {
+	d, k := &app.dialog, &app.keys
+	item := stood_item(d)
+	switch {
+	case d.naming != "":
+		return false
+	case key.code == .Tab:
+		dialog_tab(app, 1 - d.tab)
+	case is(k, key, .Rename):
+		if item != nil {
+			// Without the search a fork would be folded again.
+			unfold(d, item.behind)
+			keep(&d.naming, item.value)
+			set_text(&d.look, item.label)
+			for n, i in fitting(d) {
+				if d.items[n].value == item.value {
+					d.at = i
+				}
+			}
+		}
+	case is(k, key, .Pin):
+		if item != nil {
+			send(app, .Rename, .slash, {"line", "pin"}, session = item.value)
+		}
+	case len(d.look.text) == 0 && (key.code == .Left || key.code == .Right):
+		fold_forks(d, key.code == .Left)
+	case:
+		return false
+	}
+	return true
+}
+
+@(private)
+choose_session :: proc(app: ^App) {
+	if item := stood_item(&app.dialog); item != nil && !item.still {
+		id, _ := take_item(app)
+		switch_to(app, id)
+	}
+}
+
+@(private)
+sessions_hints :: proc(app: ^App, _: bool, hints: ^[dynamic]Hint) {
+	d := &app.dialog
+	append(hints, hint({code = .Enter}, "open"), hint({code = .Tab}, "all" if d.tab == 0 else "this folder"))
+	hint_action(app, .Rename, "rename", hints)
+	hint_action(app, .Pin, "pin", hints)
+	if item := stood_item(d); item != nil && len(d.look.text) == 0 {
+		if is_unfolded(d, root_of(d, item^)) {
+			append(hints, Hint{sign = "←", does = "fold"})
+		} else if item.forks > 0 {
+			append(hints, Hint{sign = "→", does = "forks"})
+		}
+	}
+}
+
+@(private)
+session_ahead :: proc(app: ^App, item: Item, _: int, spans: ^[dynamic]Span) {
+	state := STATES[item.state]
+	append(spans, Span{" " if item.still else state.mark, {fg = app.palette[state.tone].fg}}, Span{" ", {}})
+}
+
+// session_aside: one that is not done says so in place of its age, and one that
+// is looked for how often it was said.
+@(private)
+session_aside :: proc(d: ^Dialog, item: Item, _: int) -> (aside: string, tone: Tone) {
+	aside, tone = item.aside, .Muted
+	if item.state != .Done {
+		aside, tone = STATES[item.state].word, STATES[item.state].tone
+	}
+	if item.draft {
+		aside = fmt.tprintf("draft · %s", aside)
+	}
+	if m := mention_of(d, item); m != nil {
+		aside = fmt.tprintf("said %d× · %s", m.count, aside)
+	}
+	return
+}
+
+// How many forks are shown under one session.
+@(private)
+FORKS_SHOWN :: 50
+
+// fold_behind puts each fork after the session it is of. One whose session is
+// not in the list, or is another folder's, stands on its own.
+@(private)
+fold_behind :: proc(d: ^Dialog) {
+	places := make(map[string]int, context.temp_allocator)
+	for item, i in d.items {
+		places[item.value] = i
+	}
+	roots := make([]int, len(d.items), context.temp_allocator)
+	for &item, i in d.items {
+		roots[i] = i
+		// A fork that was gone on with may have some of its own.
+		for _ in 0 ..< len(d.items) {
+			at := places[d.items[roots[i]].behind] or_break
+			roots[i] = at
+		}
+		if roots[i] != i && d.items[roots[i]].elsewhere != item.elsewhere {
+			roots[i] = i
+		}
+	}
+	ordered := make([dynamic]Item)
+	behind := make([][dynamic]int, len(d.items), context.temp_allocator)
+	for root, i in roots {
+		if root != i {
+			if behind[root] == nil {
+				behind[root] = make([dynamic]int, context.temp_allocator)
+			}
+			append(&behind[root], i)
+		}
+	}
+	for root, i in roots {
+		if root != i {
+			continue
+		}
+		first := d.items[i]
+		delete(first.behind)
+		first.behind, first.forks = "", len(behind[i])
+		append(&ordered, first)
+		for n, count in behind[i] {
+			fork := d.items[n]
+			delete(fork.behind)
+			delete(fork.group)
+			fork.behind, fork.group, fork.beyond = strings.clone(first.value), strings.clone(first.group), count >= FORKS_SHOWN
+			append(&ordered, fork)
+			if fork.here {
+				unfold(d, first.value)
+			}
+		}
+		if more := len(behind[i]) - FORKS_SHOWN; more > 0 {
+			append(&ordered, Item{label = fmt.aprintf("and %d more", more), behind = strings.clone(first.value), group = strings.clone(first.group), still = true, elsewhere = first.elsewhere})
+		}
+	}
+	delete(d.items)
+	d.items = ordered
+}
+
+@(private)
+is_unfolded :: proc(d: ^Dialog, id: string) -> bool {
+	return id != "" && slice.contains(d.unfolded[:], id)
+}
+
+@(private)
+unfold :: proc(d: ^Dialog, id: string) {
+	if id != "" && !is_unfolded(d, id) {
+		append(&d.unfolded, strings.clone(id))
+	}
+}
+
+// fork_shown says whether what is folded behind a session is in the list now. A
+// search finds them all.
+@(private)
+fork_shown :: proc(d: ^Dialog, item: Item) -> bool {
+	if len(sought_words(d)) > 0 {
+		return !item.still
+	}
+	return is_unfolded(d, item.behind) && !item.beyond
+}
+
+@(private)
+root_of :: proc(d: ^Dialog, item: Item) -> string {
+	return item.behind if item.behind != "" else item.value
+}
+
+// fold_forks folds what is behind the session stood on, or shows it. From one
+// of them it goes back to the session.
+@(private)
+fold_forks :: proc(d: ^Dialog, folds: bool) {
+	item := stood_item(d)
+	if item == nil {
+		return
+	}
+	if !folds {
+		if item.forks > 0 {
+			unfold(d, item.value)
+		}
+		return
+	}
+	root := root_of(d, item^)
+	at, found := slice.linear_search(d.unfolded[:], root)
+	if !found {
+		return
+	}
+	delete(d.unfolded[at])
+	ordered_remove(&d.unfolded, at)
+	for n, i in fitting(d) {
+		if d.items[n].value == root {
 			d.at = i
 		}
 	}
@@ -131,7 +375,7 @@ pulse_sessions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 	}
 	d.asked = now
 	if !app.lost {
-		send(app, .Sessions, "list_sessions")
+		send(app, .Sessions, .list_sessions)
 	}
 	return EVERY
 }
@@ -171,7 +415,7 @@ SOUGHT :: 2
 
 @(private)
 looked_for :: proc(d: ^Dialog) -> string {
-	if d.kind != .Sessions || d.naming != "" {
+	if .Mentions not_in DIALOGS[d.kind].takes || d.naming != "" {
 		return ""
 	}
 	words := strings.trim_space(said(&d.look))
@@ -196,7 +440,7 @@ seek_mentions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 		return left
 	}
 	keep(&m.asked, words)
-	send(app, .Mentions, "search_sessions", {"words", words})
+	send(app, .Mentions, .search_sessions, {"words", words})
 	return -1
 }
 
@@ -221,7 +465,7 @@ settle_mentions :: proc(m: ^Mentions) {
 @(private)
 take_mentions :: proc(app: ^App, response: wire.Value) {
 	m := &app.dialog.mentions
-	if app.dialog.kind != .Sessions || wire.str(response, "words") != m.asked {
+	if wire.str(response, "words") != m.asked {
 		return
 	}
 	settle_mentions(m)
@@ -250,16 +494,12 @@ want_preview :: proc(app: ^App, item: Item) {
 		return
 	}
 	v.asked, v.stale = strings.clone(item.value), false
-	send(app, .Preview, "preview_session", session = item.value)
+	send(app, .Preview, .preview_session, session = item.value)
 }
 
 @(private)
 take_preview :: proc(app: ^App, response: wire.Value) {
-	d := &app.dialog
-	if d.kind != .Sessions {
-		return
-	}
-	v := &d.preview
+	v := &app.dialog.preview
 	forget_preview(v)
 	v.id, v.folder = strings.clone(wire.str(response, "id")), strings.clone(wire.str(response, "folder"))
 	v.prompt, v.answer, v.problem = strings.clone(wire.str(response, "prompt")), strings.clone(wire.str(response, "answer")), strings.clone(wire.str(response, "problem"))
@@ -281,8 +521,9 @@ refuse_preview :: proc(app: ^App, reason: string) {
 
 // draw_preview tells of a session beside the list.
 @(private)
-draw_preview :: proc(app: ^App, item: Item, x, y, inner, height: int) {
+draw_preview :: proc(app: ^App, item: Item, left, y, width, height: int) {
 	s, p := &app.screen, &app.palette
+	x, inner := left + 1, width - 2
 	want_preview(app, item)
 	muted := Style{fg = p[.Muted].fg}
 	row, last := y, y + height
@@ -356,99 +597,4 @@ draw_preview :: proc(app: ^App, item: Item, x, y, inner, height: int) {
 		put(s, at, row, removed, {fg = p[.Removed].fg})
 		row += 1
 	}
-}
-
-// fill_menu puts what the gateway lists in the menu, ahead of the themes.
-@(private)
-fill_menu :: proc(app: ^App, response: wire.Value, what: string) {
-	d := &app.dialog
-	stood := ""
-	if shown := fitting(d); d.at < len(shown) {
-		stood = strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
-	}
-	for entry in wire.array(response, what) {
-		item := Item{}
-		if what == "sessions" {
-			id, title, folder := wire.str(entry, "id"), wire.str(entry, "title"), wire.str(entry, "working_directory")
-			if id == app.session || title == "" {
-				continue
-			}
-			state := state_of(wire.str(entry, "state"))
-			item = {value = strings.clone(id), label = strings.clone(title), lead = strings.clone("session")}
-			item.about = strings.clone(STATES[state].word if folder == app.where_ else fmt.tprintf("%s · %s", STATES[state].word, short_path(folder)))
-			item.aside = strings.clone(age_of(wire.str(entry, "updated_at")))
-		} else {
-			provider, model := wire.str(entry, "provider"), wire.str(entry, "model")
-			item = {value = fmt.aprintf("%s/%s", provider, model), label = strings.clone(model), about = strings.clone(provider), lead = strings.clone("  model")}
-		}
-		append(&d.items, item)
-	}
-	slice.stable_sort_by(d.items[:], proc(a, b: Item) -> bool {
-		place :: proc(item: Item) -> int {
-			switch strings.trim_space(item.lead) {
-			case "command":
-				return 0
-			case "session":
-				return 1
-			case "model":
-				return 2
-			}
-			return 3
-		}
-		return place(a) < place(b)
-	})
-	d.loading = false
-	for n, i in fitting(d) {
-		if d.items[n].value == stood && d.at > 0 {
-			d.at = i
-		}
-	}
-}
-
-// first_of_menu is what it shows before anything is typed: the everyday commands
-// and the sessions last at work. Models and themes come with the words.
-@(private)
-first_of_menu :: proc(d: ^Dialog) -> []int {
-	FEW :: 5
-	found := make([dynamic]int, context.temp_allocator)
-	sessions := 0
-	for item, i in d.items {
-		switch strings.trim_space(item.lead) {
-		case "command":
-			if slice.contains(EVERYDAY, item.value) {
-				append(&found, i)
-			}
-		case "session":
-			if sessions < FEW {
-				append(&found, i)
-			}
-			sessions += 1
-		}
-	}
-	return found[:]
-}
-
-// rank_menu puts those first whose name begins with what is looked for, then
-// those that have it in the name.
-@(private)
-rank_menu :: proc(d: ^Dialog, found: []int, word: string) {
-	rank :: proc(item: Item, word: string) -> int {
-		name := strings.to_lower(strings.trim_prefix(item.label, "/"), context.temp_allocator)
-		switch at := strings.index(name, strings.trim_prefix(word, "/")); at {
-		case 0:
-			return 0
-		case -1:
-			return 2
-		}
-		return 1
-	}
-	ordered := make([dynamic]int, 0, len(found), context.temp_allocator)
-	for wanted in 0 ..= 2 {
-		for n in found {
-			if rank(d.items[n], word) == wanted {
-				append(&ordered, n)
-			}
-		}
-	}
-	copy(found, ordered[:])
 }

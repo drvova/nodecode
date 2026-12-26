@@ -2,7 +2,7 @@ package tui
 
 import "../client"
 import "../organism"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:encoding/base64"
 import "core:fmt"
@@ -26,17 +26,18 @@ copy_text :: proc(text: string) {
 // copy_answer copies the last answer as it was written, or the last code in one.
 @(private)
 copy_answer :: proc(app: ^App, code: bool) {
-	#reverse for row in app.rows {
+	#reverse for row, at in app.rows {
 		if row.kind != .Answer {
 			continue
 		}
-		text := strings.trim_space(strings.to_string(row.text))
+		whole := answer_at(app.rows[:], at)
+		text := strings.trim_space(whole)
 		if code {
 			text = ""
 			lines: []Line
 			{
 				context.allocator = context.temp_allocator
-				lines = markdown(strings.to_string(row.text), app.view.width, &app.palette)
+				lines = markdown(whole, app.view.width, &app.palette)
 			}
 			#reverse for line in lines {
 				if line.source != "" {
@@ -61,7 +62,7 @@ MAX_PICTURE :: 20 * 1024 * 1024
 @(private)
 clipboard_picture :: proc() -> (picture: client.Picture, problem: string) {
 	for argv in sys.PICTURE_READERS {
-		r := proc_run.run({argv = argv, timeout = 10 * time.Second, stdout_only = true, limit = MAX_PICTURE}, context.temp_allocator)
+		r := programs.run({argv = argv, timeout = 10 * time.Second, stdout_only = true, limit = MAX_PICTURE}, context.temp_allocator)
 		if r.ending != .Exited || r.exit_code != 0 {
 			continue
 		}

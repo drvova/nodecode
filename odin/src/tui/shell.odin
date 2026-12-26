@@ -1,7 +1,9 @@
 package tui
 
+import "../commands"
 import "../gateway"
 import "../home"
+import "../wire"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -15,6 +17,9 @@ import "core:time"
 // SUGGESTED is how many completions are in view.
 @(private)
 SUGGESTED :: 10
+// And how many of what a command takes.
+@(private)
+MOST_WORDS :: 8
 
 // EDGE runs along what is typed, and what opens in its place.
 @(private)
@@ -49,7 +54,7 @@ draw_shell :: proc(app: ^App, width: int) {
 	bottom -= typed + 2 * pad
 	draw_prompt(app, bottom, width, rows, typed, pad)
 	found := suggestions(app)
-	listed := clamp(len(found.list), 0, clamp(bottom - KEPT, 0, SUGGESTED))
+	listed := clamp(len(found.list), 0, clamp(bottom - KEPT, 0, MOST_WORDS if found.argument else SUGGESTED))
 	if found.others > 0 && listed == len(found.list) && bottom - listed > KEPT {
 		bottom -= 1
 		put(s, 2, bottom, fitted(fmt.tprintf("%d more: keep typing, or /help for all", found.others), width - 4), {fg = app.palette[.Muted].fg})
@@ -70,7 +75,7 @@ draw_shell :: proc(app: ^App, width: int) {
 			append(&app.view.regions, r)
 		}
 	}
-	draw_transcript(app, 0, 0, width, bottom)
+	draw_conversation(app, width, bottom)
 }
 
 // Docked is a row of the dock, and what a click in it does.
@@ -135,14 +140,76 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 			append(&dock, Docked{line, whole(width, .Toast)})
 		}
 	}
+	if app.status != "" || len(app.leads) > 0 {
+		append(&dock, Docked{})
+	}
 	if app.status != "" {
-		append(&dock, Docked{}, Docked{line = {spans = one(fitted(fmt.tprintf("  %s", app.status), width - 1), muted)}})
+		append(&dock, Docked{line = {spans = one(fitted(fmt.tprintf("  %s", app.status), width - 1), muted)}})
+	}
+	for lead, i in app.leads {
+		took := fmt.tprintf(" · %s", ticked(time.tick_since(lead.began))) if lead.timed else ""
+		regions := whole(width, .Lead)
+		regions[0].n = i
+		append(&dock, Docked{{spans = one(fmt.tprintf("  %s%s", fitted(tabs(lead.text), width - 3 - width_of(took)), took), muted)}, regions})
 	}
 	if app.screen.height >= ROOMY {
 		append(&dock, Docked{})
 	}
 	append(&dock, working_row(app, width))
 	return dock[:]
+}
+
+// draw_conversation has the transcript in the first rows, and over that of a
+// fork the way back to what it is a fork of.
+@(private)
+draw_conversation :: proc(app: ^App, width, bottom: int) {
+	top := 0
+	if app.fork_of != "" && bottom > KEPT {
+		top = 1
+		put(&app.screen, 2, 0, fitted(fmt.tprintf("a fork of %s", tabs(app.fork_of)), width - 3), {fg = app.palette[.Muted].fg})
+		append(&app.view.regions, Region{0, 0, width, 1, .Parent, 0, {}})
+	}
+	draw_transcript(app, 0, top, width, bottom - top)
+}
+
+// Lead is a row that tells of work beside this session's, in a session it opens.
+@(private)
+Lead :: struct {
+	text, session: string,
+	// Since when, where it still goes on.
+	began:         time.Tick,
+	timed:         bool,
+}
+
+@(private)
+take_leads :: proc(app: ^App, rows: string) {
+	for lead in app.leads {
+		delete(lead.text)
+		delete(lead.session)
+	}
+	clear(&app.leads)
+	listed, _ := wire.parse(rows, false, context.temp_allocator)
+	for row in wire.array(listed) {
+		began := time.tick_add(time.tick_now(), -time.Duration(wire.integer(row, "seconds")) * time.Second)
+		append(&app.leads, Lead{strings.clone(wire.str(row, "text")), strings.clone(wire.str(row, "opens")), began, wire.at(row, "seconds") != nil})
+	}
+}
+
+// timed says whether a row counts the seconds.
+@(private)
+timed :: proc(app: ^App) -> bool {
+	for lead in app.leads {
+		if lead.timed {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+ticked :: proc(d: time.Duration) -> string {
+	seconds := int(time.duration_seconds(d))
+	return fmt.tprintf("%ds", seconds) if seconds < 60 else fmt.tprintf("%dm %02ds", seconds / 60, seconds % 60)
 }
 
 // RUNS_CODE is what goes on during a call that does not say it itself.
@@ -160,6 +227,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		now := time.tick_now()
 		waits := app.waits_since != {} && !app.stopping
 		stops := !app.stopping && app.running != ""
+		rests := time.diff(time.now(), app.resting) > 0
 		verb := app.activity if app.activity != "" else "waiting on the model"
 		if app.stopping {
 			verb = "stopping…"
@@ -167,6 +235,8 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 			verb = "waiting for you"
 		} else if app.retry.of > 0 {
 			verb = retrying(app, now)
+		} else if app.resting != {} {
+			verb = gateway.rests(app.resting) if rests else "waiting on the model"
 		} else if call := last_live(&app.transcript, .Call); call != nil && call.noted {
 			verb = call.title
 		}
@@ -174,7 +244,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 		tail := fmt.tprintf(" · %s", brief(spent))
 		if waits {
 			tail = fmt.tprintf(" · paused at %s", span_of(spent))
-		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping && app.retry.of == 0 {
+		} else if quiet := time.tick_diff(app.heard, now); quiet > 5 * time.Second && app.activity != RUNS_CODE && !app.stopping && app.retry.of == 0 && !rests {
 			tail = fmt.tprintf("%s · quiet %ds", tail, int(time.duration_seconds(quiet)))
 		}
 		STOPS :: " · esc stops"
@@ -189,7 +259,7 @@ working_row :: proc(app: ^App, width: int) -> (row: Docked) {
 			row.regions = make([]Region, 1)
 			row.regions[0] = {spans_width(spans[:]) - wide, 0, wide, 1, .Press, 0, {code = .Escape}}
 		}
-	} else if again := app.keys.actions[.Retry]; len(again) > 0 && len(app.rows) > 0 && app.rows[len(app.rows) - 1].kind == .Ended {
+	} else if again := app.keys.actions[.Retry]; len(again) > 0 && ended_early(&app.transcript) {
 		append(&spans, Span{fmt.tprintf("  %s", titled(chord_of(again[0]))), {fg = p[.Accent].fg}}, Span{" to retry", muted})
 		row.regions = make([]Region, 1)
 		row.regions[0] = {1, 0, spans_width(spans[:]), 1, .Press, 0, again[0]}
@@ -469,6 +539,8 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 		if whole := found.list[clamp(app.chosen, 0, len(found.list) - 1)].text; strings.has_prefix(whole, text) {
 			last = put(s, s.cursor_x, s.cursor_y, whole[len(text):], muted, width)
 		}
+	} else if hint := hint_of(text, app.commands[:]); hint != "" && e.at == len(text) {
+		last = put(s, s.cursor_x + 1, s.cursor_y, fitted(hint, max(width - s.cursor_x - 2, 0)), muted, width)
 	}
 
 	// What does not fit beside the words stays away.
@@ -511,25 +583,26 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 // now_of is how what a command changes or shows stands now.
 @(private)
 now_of :: proc(app: ^App, command: string) -> string {
-	switch command {
-	case "/models":
+	name := commands.slash_named(command) or_else {}
+	#partial switch name {
+	case .models:
 		return fmt.tprintf("%s/%s", app.provider, app.model) if app.model != "" else "none yet"
-	case "/think":
+	case .think:
 		return "" if len(app.efforts) == 0 else app.effort if app.effort != "" else "default"
-	case "/context":
+	case .context_:
 		return fmt.tprintf("%d%% full", app.tokens * 100 / app.window) if app.window > 0 else ""
-	case "/usage":
+	case .usage:
 		return spend_told(app.usage)
-	case "/themes":
+	case .themes:
 		return app.theme
-	case "/details":
+	case .details:
 		return "developer" if app.developer else "standard"
-	case "/plan":
+	case .plan:
 		plan := &app.plan
 		return fmt.tprintf("%d of %d done", plan.done, len(plan.steps)) if len(plan.steps) > 0 else ""
-	case "/questions":
+	case .questions:
 		return fmt.tprintf("%d waiting", len(app.questions)) if len(app.questions) > 0 else ""
-	case "/sessions":
+	case .sessions:
 		return fmt.tprintf("%d more running", app.elsewhere) if app.elsewhere > 0 else ""
 	}
 	return ""
@@ -559,7 +632,7 @@ draw_suggestions :: proc(app: ^App, y, width, shown: int, found: Suggestions) {
 	names = min(names, width - 8)
 	about_end := width - 3
 	for item, i in found.list[first:][:shown] {
-		chosen := first + i == app.chosen
+		chosen := first + i == app.chosen && (app.picked || !found.argument)
 		name, muted := Style{fg = p[.Foreground].fg}, Style{fg = p[.Muted].fg}
 		if chosen {
 			name = {fg = p[.Accent].fg, bold = true}

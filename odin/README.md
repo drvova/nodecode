@@ -97,6 +97,8 @@ and give its provider's key as before:
 odin/build/nodecode-odin doctor          # checks the home, the compiler and the model's settings
 odin/build/nodecode-odin                 # the full-screen shell; --line for the one line by line
 echo "a prompt" | odin/build/nodecode-odin
+odin/build/nodecode-odin run WORDS       # one prompt, its answer on stdout; `help` tells of its flags and exit codes
+odin/build/nodecode-odin completions bash   # Tab for all this; also zsh, fish and powershell
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
@@ -119,13 +121,32 @@ What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
 Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
-off. `/export` writes the session to a Markdown file. `/help` lists the rest.
+off. `/worktree BRANCH` goes on in a folder and a branch of its own, and leaves what you
+have here alone; the work comes back as any branch does, with `git merge BRANCH`.
+`/review` shows what the session changed, `/review .` what is not committed yet,
+and `/review BRANCH` or `/review COMMIT` what git has of those; a comment on a line goes
+into your next message. `/annotate` does the same for the answers, and `/annotate PATH`
+for a text file. `/commit` has what the session changed committed, and says to
+the model what else to take if you add it; `/undo` does not take back a commit.
+`/export` writes the session to a Markdown file. What can follow a command, such as
+a model or a cell, is listed as you type: Tab takes the first, the arrows go to
+another. `/help` lists the rest.
 
 `/status` says how the organism stands and `/usage` what was spent, today or
 over 7 or 30 days. `/settings limits` caps what a session or a day may spend.
 `/settings` has every setting of nodecode, its cells and its
 channels, and writes `config.jsonc` as you change them. `/generations` shows how
 nodecode came to be as it is, and goes back to any point of it.
+
+Rules for the agent stand in `AGENTS.md` or `CLAUDE.md`, in the project and in
+`~/.nodecode/`. A line `@docs/style.md` in one takes that file in, `AGENTS.local.md` beside
+it is for yourself, and rules in `.cursor/rules` and `.claude/rules` count too. `/context`
+shows which were read.
+
+A prompt you give often can be a command of your own: `.nodecode/commands/check-api.md` in
+a project, or `~/.nodecode/commands/`, is `/check-api`. In its text `$1` to `$9` are the words
+you type behind it and `$@` all of them; a first part between `---` lines may give a
+`description` and an `argument-hint`. The files of `.claude/commands` count too.
 
 `/execs` shows what the session's code runs and what it prints as it goes, and
 Ctrl+X there stops it. Ctrl+G opens the draft in `$VISUAL` or `$EDITOR`; one with
@@ -144,9 +165,28 @@ the colours, from the shipped themes and `~/.nodecode/themes.json`. `!COMMAND` r
 command beside the session. A terminal with `TERM=dumb` gets the line shell.
 
 `/models` lists the models there is a key for, and `/models PROVIDER/MODEL`
-chooses one. `/effort` sets how hard it is to think. What is known of a provider
+chooses one, for new sessions too; `/models PROVIDER/MODEL here` is for this session
+alone, and Alt+M goes back to the one before. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
+
+What a command prints reaches the model without the keys and passwords that can be told for
+one: the values of variables named like one, nodecode's own keys, and what has the form of a
+known kind. The model reads `[secret NAME]` instead. That guards against accidents and is no
+wall: a picture, encoded text, a value split over lines and the vendors' own programs get past
+it. `/settings` turns it off.
+
+A long session fills the model's window. `/evict 40` drops the oldest 40% of the turns from what
+the model is sent, and `/evict results` only the large output of old commands. The transcript
+keeps both, and the model can read them back. The provider's cache is lost once by either, so
+the next request costs more.
+
+When a provider's usage limit is reached, the failure says until when, and with a
+`failover.chain` the next model answers until then. `limits.wait_for_reset` in `/settings` has
+a turn wait instead when no model is left, up to a day; Escape ends that.
+
+While a turn runs, a machine that is left alone does not fall asleep, though its screen may,
+and closing the lid still ends it. `general.stay_awake` in `/settings` turns that off.
 
 The plans of GitHub Copilot, Codex, Cursor, Gemini CLI and fifteen others work through the
 vendor's own program: install it, pick it in `/login`, and it does the turns on the
@@ -172,14 +212,22 @@ answers so, and is held to what you agreed to from then on. `/index` lists what 
 one out, and `/cells` turns cells on and off. `/cells port FOLDER` begins a cell
 from one of the Lisp build: its settings, tools and commands are written, and a
 `PORT.md` in it lists the functions left to translate, which you can ask the
-agent to do. Sixteen cells come with nodecode, among them web search, MCP servers,
+agent to do. Nineteen cells come with nodecode, among them web search, MCP servers,
 schedules and goals: [CELLS.md](CELLS.md) says what each does. `/generations` lists how the
 definitions and cells were before, and `/rollback N` goes back. All of these but
 `/index` are commands of `nodecode-odin` as well, for when no session starts.
 
 Code that needs a yes asks you: the question comes up over the composer, with a
 number for each choice. For a job in parts the agent works as up to four copies
-of the session, which `/sessions` lists.
+of the session. Each has a row that says what it does and opens it, and `/sessions` keeps
+them folded behind the session: Right shows them. A copy can go by a skill, and the skill can name
+a cheaper model for it: `model: PROVIDER/MODEL` and `effort: LEVEL` in the head of its
+file. One that finds things out, `scout`, is there already. Copies that would get in each
+other's way can work apart, each in a git worktree, and their changes are brought back.
+
+`/errand fix the typo in the README` has something done beside your work: a session of its
+own that knows this conversation does it while this one goes on. Its row opens it, and at
+the end one line says what came of it.
 
 A profile is a home of its own, with its settings and sessions. `profile create`
 makes one that shares your keys and memories, `profile use NAME` runs it by
@@ -223,7 +271,9 @@ keep on this machine: keys and endpoints, the model in use, rules, memories,
 skills and conversations. `import OWNER/REPO` links a repository's skills. It
 changes nothing of theirs, and nothing of yours without `--overwrite`.
 
-What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. The verbs of `profile` also
+What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. What you typed and did
+not send is in `~/.nodecode/odin/drafts/`, a file for each session that only you can read,
+until you send it, clear it or 30 days have gone. The verbs of `profile` also
 write `~/.nodecode/profiles/`, `~/.nodecode/active-profile` and a command of the
 profile's name in `~/.local/bin/`, and `gateway on` a unit in
 `~/.config/systemd/user/`. An install is `~/.local/share/nodecode-odin/` and a link in

@@ -1,7 +1,9 @@
 package home
 
+import "../sys"
 import "../wire"
 import "base:runtime"
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -84,9 +86,148 @@ the_nearest_instructions_come_last :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(strings.concatenate({root, "/CLAUDE.md"}), "far")
 	_ = os.write_entire_file(strings.concatenate({inner, "/AGENTS.md"}), "near")
 	_ = os.write_entire_file(strings.concatenate({inner, "/CLAUDE.md"}), "unread")
-	text := instructions(Home{root = "/nowhere"}, inner)
+	text, _ := instructions(Home{root = "/nowhere"}, inner)
 	testing.expect(t, strings.index(text, "far") < strings.index(text, "near"), text)
 	testing.expect(t, !strings.contains(text, "unread"), text)
+}
+
+// lay writes files under a folder, given as pairs of a path and a text.
+@(private = "file")
+lay :: proc(root: string, files: ..[2]string) {
+	for file in files {
+		path := strings.concatenate({root, "/", file[0]})
+		_ = sys.make_folders(path[:strings.last_index_byte(path, '/')])
+		_ = os.write_entire_file(path, file[1])
+	}
+}
+
+@(private = "file")
+folder_for_rules :: proc() -> string {
+	made, _ := os.make_directory_temp("", "nc-rules-*", context.temp_allocator)
+	root, _ := sys.real_path(made)
+	return root
+}
+
+// Without anything new the text is what it always was, whatever the file has in it.
+@(test)
+rules_alone_are_unchanged :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root := folder_for_rules()
+	defer os.remove_all(root)
+	RULES :: "# Rules\r\n\n- ask @anna, not a@b.c\n```\n@lib.md\n```\nuse `@lib.md` and ``x ` @lib.md`` \n\n  end"
+	lay(root, {"p/.git/HEAD", "x"}, {"p/lib.md", "LIB"}, {"p/AGENTS.md", strings.concatenate({"\n", RULES, "\n\n"})}, {"home/AGENTS.md", "mine"})
+	text, warning := instructions(Home{root = strings.concatenate({root, "/home"})}, strings.concatenate({root, "/p"}))
+	testing.expect_value(t, text, fmt.tprintf("<harness kind=\"operator-rules\">\nFrom %s/home/AGENTS.md:\nmine\n</harness>\n<harness kind=\"instructions\">\nFrom %s/p/AGENTS.md:\n%s\n</harness>\n", root, root, RULES))
+	testing.expect_value(t, warning, "")
+	lay(root, {"p/AGENTS.md", "\ufeffplain"})
+	text, _ = instructions(Home{root = "/nowhere"}, strings.concatenate({root, "/p"}))
+	testing.expect(t, strings.contains(text, ":\nplain\n"), text)
+}
+
+@(test)
+rules_take_in_what_they_name :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root := folder_for_rules()
+	defer os.remove_all(root)
+	p := strings.concatenate({root, "/p"})
+	h := Home{root = "/nowhere"}
+	lay(root, {"secret.md", "SECRET"}, {"p/.git/HEAD", "x"}, {"p/AGENTS.md", "top\r\n@docs/a.md\r\nSee @docs/b.md, too.\n@docs/a.md again"},
+		{"p/docs/a.md", "A\n@../AGENTS.md\n@b.md"}, {"p/docs/b.md", "B"}, {"p/AGENTS.local.md", "LOCAL"}, {"p/.github/copilot-instructions.md", "PILOT"})
+	text, warning := instructions(h, p)
+	testing.expect_value(t, text, fmt.tprintf("<harness kind=\"instructions\">\nFrom %s/AGENTS.md:\ntop\r\n<file path=\"%s/docs/a.md\">\nA\n@../AGENTS.md\n<file path=\"%s/docs/b.md\">\nB\n</file>\n</file>\nSee @docs/b.md, too.\n@docs/a.md again\nFrom %s/AGENTS.local.md:\nLOCAL\n</harness>\n", p, p, p, p))
+	testing.expect_value(t, warning, "")
+	files := rule_files(text)
+	testing.expect_value(t, len(files), 4)
+	testing.expect(t, files[1].path == fmt.tprintf("%s/docs/a.md", p) && files[1].text == "A\n@../AGENTS.md", files[1].text)
+
+	// In the middle of a line.
+	lay(root, {"p/AGENTS.md", "See @docs/b.md, too."})
+	text, _ = instructions(h, p)
+	testing.expect(t, strings.contains(text, fmt.tprintf("See \n<file path=\"%s/docs/b.md\">\nB\n</file>\n, too.\n", p)), text)
+
+	// Five deep, and no further.
+	for i in 1 ..= 6 {
+		lay(root, {fmt.tprintf("p/%d.md", i), fmt.tprintf("level %d\n@%d.md", i, i + 1)})
+	}
+	lay(root, {"p/AGENTS.md", "@1.md"})
+	text, warning = instructions(h, p)
+	testing.expect(t, strings.contains(text, "level 5\n@6.md\n") && !strings.contains(text, "level 6"), text)
+	testing.expect(t, strings.contains(warning, "@6.md, as it is more than 5 files deep"), warning)
+
+	// Nothing from outside, by a path or by a link.
+	lay(root, {"p/AGENTS.md", fmt.tprintf("@../secret.md\n@%s/secret.md\n@out.md\n@~/x", root)})
+	_ = os.symlink(fmt.tprintf("%s/secret.md", root), fmt.tprintf("%s/out.md", p))
+	text, warning = instructions(h, p)
+	testing.expect(t, !strings.contains(text, "SECRET") && strings.contains(text, "\n@../secret.md\n"), text)
+	testing.expect(t, strings.count(warning, "the rules name") == 1 && strings.contains(warning, "@../secret.md, as it is outside of the project"), warning)
+	when ODIN_OS != .Windows {
+		testing.expect(t, strings.contains(warning, "@out.md, as"), warning)
+	}
+
+	// At most 32.
+	b := strings.builder_make()
+	for i in 0 ..< 33 {
+		lay(root, {fmt.tprintf("p/n/%d.md", i), fmt.tprintf("n%d.", i)})
+		fmt.sbprintfln(&b, "@n/%d.md", i)
+	}
+	lay(root, {"p/AGENTS.md", strings.to_string(b)})
+	text, warning = instructions(h, p)
+	testing.expect(t, strings.contains(text, "n31.") && !strings.contains(text, "n32.") && strings.contains(warning, "@n/32.md, as 32 are taken in already"), warning)
+}
+
+@(test)
+the_homes_own_rules_may_name_any_file :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root := folder_for_rules()
+	defer os.remove_all(root)
+	mine, err := os.make_directory_temp(sys.own_home(), ".nc-rules-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) {
+		return
+	}
+	defer os.remove_all(mine)
+	lay(mine, {"house.md", "HOUSE"})
+	lay(root, {"home/AGENTS.md", fmt.tprintf("@~/%s/house.md\n@../beside.md", mine[strings.last_index_byte(mine, '/') + 1:])}, {"beside.md", "BESIDE"}, {"p/x", ""})
+	text, warning := instructions(Home{root = strings.concatenate({root, "/home"})}, strings.concatenate({root, "/p"}))
+	testing.expect(t, strings.contains(text, "\nHOUSE\n") && strings.contains(text, "\nBESIDE\n") && warning == "", text)
+}
+
+@(test)
+rules_with_patterns_are_a_line :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root := folder_for_rules()
+	defer os.remove_all(root)
+	lay(root, {".git/HEAD", "x"}, {".github/copilot-instructions.md", "PILOT"}, {"a/x", ""},
+		{".cursor/rules/always.mdc", "---\ndescription: d\nalwaysApply: true\n---\nALWAYS"},
+		{".cursor/rules/react.mdc", "---\r\ndescription: how components are written\r\nglobs: *.tsx\r\nalwaysApply: false\r\n---\r\nREACT"},
+		{".cursor/rules/told.mdc", "---\ndescription: releases, @x\n---\nTOLD"}, {".cursor/rules/read.md", "OTHER"}, {".claude/rules/plain.md", "PLAIN"},
+		{".claude/rules/api.md", "---\npaths:\n  - \"src/api/**/*.ts\"\n  - lib/**\n---\nAPI"})
+	text, warning := instructions(Home{root = "/nowhere"}, root)
+	testing.expect(t, strings.contains(text, "for *.tsx: read .cursor/rules/react.mdc first (how components are written)\nread .cursor/rules/told.mdc where it fits (releases, @x)\n"), text)
+	testing.expect(t, strings.contains(text, "for src/api/**/*.ts, lib/**: read .claude/rules/api.md first\n"), text)
+	for whole in ([]string{"\nPILOT\n", "\nALWAYS\n", "\nPLAIN\n"}) {
+		testing.expect(t, strings.contains(text, whole), text)
+	}
+	for line in ([]string{"REACT", "TOLD", "OTHER", "API", "alwaysApply"}) {
+		testing.expect(t, !strings.contains(text, line), text)
+	}
+	testing.expect_value(t, warning, "")
+	// From a folder below, the whole path.
+	text, _ = instructions(Home{root = "/nowhere"}, strings.concatenate({root, "/a"}))
+	testing.expect(t, strings.contains(text, fmt.tprintf("read %s/.cursor/rules/react.mdc first", root)), text)
+	lay(root, {"CLAUDE.md", "MINE"})
+	text, _ = instructions(Home{root = "/nowhere"}, root)
+	testing.expect(t, strings.contains(text, "MINE") && !strings.contains(text, "PILOT"), text)
+}
+
+@(test)
+rules_past_the_limit_are_left_out_and_named :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root := folder_for_rules()
+	defer os.remove_all(root)
+	lay(root, {".git/HEAD", "x"}, {"AGENTS.md", strings.repeat("a", 40 * 1024)}, {"in/AGENTS.md", strings.repeat("b", 30 * 1024)}, {"in/AGENTS.local.md", "small"})
+	text, warning := instructions(Home{root = "/nowhere"}, strings.concatenate({root, "/in"}))
+	testing.expect(t, strings.contains(text, "aaaa") && !strings.contains(text, "bbbb") && !strings.contains(text, "small"))
+	testing.expect_value(t, warning, fmt.tprintf("the rules are over 64 KB, so these are left out: %s/in/AGENTS.md, %s/in/AGENTS.local.md", root, root))
 }
 
 @(private = "file")
@@ -102,17 +243,32 @@ CATALOG :: `{
   "cloud": {"npm": "@ai-sdk/strange", "models": {"huge": {}}}
 }`
 
+// A file that is cut off or no catalog is none, so the reading before stands.
+@(test)
+a_broken_catalog_is_none :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	whole := CATALOG
+	_, ok := read_vendors(whole)
+	testing.expect(t, ok)
+	for cut in 1 ..< len(whole) {
+		_, ok = read_vendors(whole[:cut])
+		testing.expectf(t, !ok, "%q is taken", whole[:cut])
+	}
+	for wrong in ([]string{"", "[]", "nope", CATALOG + "}", `{"a": {"models": ]}}`}) {
+		_, ok = read_vendors(wrong)
+		testing.expectf(t, !ok, "%q is taken", wrong)
+	}
+}
+
 @(test)
 the_catalog_fills_what_the_config_leaves_out :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	sync.guard(&catalog_borrowed)
 	{
 		sync.guard(&catalog_lock)
-		root, _ := wire.parse(CATALOG)
-		vendors := make([dynamic]Vendor)
-		for id in ([]string{"cloud", "maker", "relay"}) {
-			append(&vendors, vendor_of(id, wire.at(root, id)))
-		}
+		vendors, ok := read_vendors(CATALOG)
+		assert(ok)
+		in_order(vendors[:])
 		catalog_read.vendors = vendors[:]
 	}
 	defer {

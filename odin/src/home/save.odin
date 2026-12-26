@@ -1,7 +1,6 @@
 package home
 
-import "../../sdk/files"
-import "../sys"
+import "../files"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -54,37 +53,7 @@ save :: proc(home: Home, name: string, changes: ..Change) -> (problem: string) {
 
 // choose_default makes a model the one new sessions run on.
 choose_default :: proc(home: Home, provider, model: string) -> (problem: string) {
-	return save(home, CONFIG, {{"general", "default_model", "provider"}, quoted(provider)}, {{"general", "default_model", "model"}, quoted(model)})
+	return save(home, CONFIG, {{"general", "default_model", "provider"}, wire.quoted(provider)}, {{"general", "default_model", "model"}, wire.quoted(model)})
 }
 
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
-	return strings.to_string(b)
-}
-
-// write_private replaces a file whole, for its owner's eyes only. Where a link
-// stands, it is the file it leads to.
-write_private :: proc(file, text: string) -> (problem: string) {
-	target := file
-	if whole, there := sys.real_path(file); there {
-		target = whole
-	}
-	if folder := target[:max(0, strings.last_index_byte(target, '/'))]; !os.is_directory(folder) {
-		if err := sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User}); err != nil {
-			return fmt.aprintf("%s cannot be made: %v", folder, err)
-		}
-	}
-	@(static)
-	count: int
-	beside := fmt.tprintf("%s.%d-%d.tmp", target, os.get_pid(), sync.atomic_add(&count, 1))
-	err := os.write_entire_file(beside, text, {.Read_User, .Write_User})
-	if err == nil {
-		err = files.replace(beside, target)
-	}
-	if err != nil {
-		os.remove(beside)
-		return fmt.aprintf("%s cannot be written: %v", file, err)
-	}
-	return ""
-}
+write_private :: files.write

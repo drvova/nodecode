@@ -37,6 +37,7 @@ want_cell :: proc(seat: ^Seat, what: string) -> (prompt: string) {
 agree :: proc(e: ^Eval, name: string) -> (said, problem: string) {
 	o := e.seat.organism
 	words, before: string
+	typed: bool
 	{
 		sync.guard(&o.lock)
 		if !slice.contains(cell_names(o), name) {
@@ -48,7 +49,7 @@ agree :: proc(e: ^Eval, name: string) -> (said, problem: string) {
 		if c.problem != "" && len(c.missing) == 0 {
 			return "", fmt.aprintf("%s: %s", name, c.problem)
 		}
-		words, before = in_words(c), agreement(o, name)
+		words, before, typed = in_words(c), agreement(o, name), c.typed
 	}
 	if words == before {
 		return fmt.aprintf("they agreed to %s as it is", name), ""
@@ -65,9 +66,9 @@ agree :: proc(e: ^Eval, name: string) -> (said, problem: string) {
 		if problem = keep_agreement(o, name, words); problem != "" {
 			return
 		}
-		return fmt.aprintf("they agreed. nc.cell_on(\"%s\") writes the form of each part that is missing, for you to fill in, and holds the cell to its examples", name), ""
+		return fmt.aprintf("they agreed. Write %s; nc.cell_on(\"%s\") holds the cell to its examples", "the bodies now" if typed else "each part, whose form nc.cell_on puts into the file where it is missing", name), ""
 	case OTHERWISE:
-		return strings.clone("they want it otherwise. Write no code: end your turn by asking what is to be different, then change cell.json and ask again"), ""
+		return fmt.aprintf("they want it otherwise. Write no code: end your turn by asking what is to be different, then change %s and ask again", "its declarations" if typed else "cell.json"), ""
 	}
 	return strings.clone("nobody answered. Write no code: end your turn with what the cell would do, and ask again once they are back"), ""
 }
@@ -95,7 +96,7 @@ disagreement :: proc(seat: ^Seat, name: string) -> (problem: string) {
 		return ""
 	}
 	if words := in_words(c); words != before {
-		return fmt.aprintf("%s: its cell.json is not what the operator agreed to. Put it back, or ask them with nc.cell_agree(\"%s\"). What differs has a + or a -:\n%s", name, name, compared(before, words))
+		return fmt.aprintf("%s: it is not what the operator agreed to. Put it back, or ask them with nc.cell_agree(\"%s\"). What differs has a + or a -:\n%s", name, name, compared(before, words))
 	}
 	return ""
 }
@@ -124,7 +125,16 @@ in_words :: proc(c: ^Cell) -> string {
 		}
 	}
 	headed := false
+	for &a in c.acts {
+		if a.command != "" {
+			section(&b, "You can type", &headed)
+			fmt.sbprintf(&b, "  %s\n", usage_of(&a))
+		}
+	}
 	for name in sorted_keys(wire.at(m, "commands")) {
+		if c.typed {
+			break
+		}
 		section(&b, "You can type", &headed)
 		fmt.sbprintf(&b, "  /%s: %s\n", name, plain_line(wire.str(m, "commands", name)))
 	}
@@ -157,28 +167,22 @@ in_words :: proc(c: ^Cell) -> string {
 	for key in sorted_keys(wire.at(m, "settings")) {
 		section(&b, "You can set", &headed)
 		secret := type_of(wire.at(m, "settings", key)) == "secret"
-		must := wire.at(m, "settings", key, "required").(bool) or_else false
+		must := wire.yes(m, "settings", key, "required")
 		fmt.sbprintf(&b, "  %s%s%s\n", key, ", a secret" if secret else "", ", which it needs" if must else "")
 	}
 	headed = false
-	for each, i in wire.array(m, "examples") {
+	for x in c.examples {
 		section(&b, "It is turned on only when", &headed)
-		x := c.examples[i]
-		call := wire.at(each, "call")
-		switch {
-		case x.name == ON_CALL:
-			fmt.sbprintf(&b, "  before %s: ", call_in_words(wire.str(call, "tool"), wire.at(call, "arguments")))
+		if x.name == ON_CALL {
+			fmt.sbprintf(&b, "  before %s: ", x.told)
 			if x.want == "" {
 				strings.write_string(&b, "lets it run\n")
 			} else {
 				fmt.sbprintf(&b, "stops it with %q\n", x.want)
 			}
 			continue
-		case strings.has_prefix(x.name, COMMAND_PREFIX):
-			fmt.sbprintf(&b, "  %s", plain_line(x.shown))
-		case:
-			fmt.sbprintf(&b, "  %s", call_in_words(wire.str(each, "tool"), call))
 		}
+		fmt.sbprintf(&b, "  %s", x.told)
 		switch {
 		case x.wrong:
 			fmt.sbprintf(&b, ": refuses with %q\n", x.want)
@@ -206,6 +210,10 @@ unproven :: proc(c: ^Cell) -> []string {
 		}
 		what := p.name
 		switch {
+		case p.act != nil && p.act.command != "":
+			what = fmt.tprintf("/%s", p.act.command)
+		case p.act != nil:
+			what = strings.trim_space(fmt.tprintf("%s %s", p.tool, p.action))
 		case p.tool != "":
 			what = fmt.tprintf("%s %s", p.tool, p.action)
 		case strings.has_prefix(p.name, TOOL_PREFIX):

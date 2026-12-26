@@ -32,6 +32,20 @@ Entry :: struct {
 	// The folder it is kept in, as the index names it.
 	label:       string,
 	written:     time.Time,
+	// Of a skill that a fork goes by: the model it is for, PROVIDER/MODEL, and
+	// how hard that is to think. Empty is as the session has it.
+	model:       string,
+	effort:      string,
+}
+
+SCOUT :: "scout"
+
+// scout is the skill that comes with nodecode. One of that name in the memory
+// stands in its place.
+scout :: proc() -> Entry {
+	entry, _ := parse(#load("scout.md", string), SCOUT)
+	entry.path = "nodecode itself"
+	return entry
 }
 
 DEFAULT_TOPIC :: "memory"
@@ -141,17 +155,42 @@ add :: proc(found: ^[dynamic]Entry, path, name, label: string) {
 // parse reads a file's text. false when it has no frontmatter that names it.
 // fallback is the name when the one it declares cannot be one.
 parse :: proc(text, fallback: string) -> (entry: Entry, ok: bool) {
-	rest := strings.trim_prefix(text, "\ufeff")
-	first, _ := strings.split_lines_iterator(&rest)
-	if strings.trim_space(first) != "---" {
+	members, rest, closed := frontmatter(text)
+	if !closed || members["name"] == "" {
 		return
 	}
-	members := make(map[string]string, context.temp_allocator)
-	key, closed := "", false
+	slug, _ := strings.replace_all(strings.to_lower(members["name"], context.temp_allocator), " ", "-", context.temp_allocator)
+	entry.name = strings.clone(slug if is_name(slug) else fallback)
+	entry.about = strings.clone(members["description"])
+	entry.kind = .Memory if members["kind"] == "memory" else .Skill
+	entry.type, entry.project = strings.clone(members["type"]), strings.clone(members["project"])
+	entry.model, entry.effort = strings.clone(members["model"]), strings.clone(members["effort"])
+	entry.body = strings.clone(strings.trim_space(rest))
+	return entry, true
+}
+
+// frontmatter reads the members a file begins with, and gives what follows
+// them. A list is its items with a comma between. false when there is none, and
+// rest is then the whole text. The members are the temp allocator's.
+frontmatter :: proc(text: string) -> (members: map[string]string, rest: string, ok: bool) {
+	whole := strings.trim_prefix(text, "\ufeff")
+	rest = whole
+	members = make(map[string]string, context.temp_allocator)
+	first, _ := strings.split_lines_iterator(&rest)
+	if strings.trim_space(first) != "---" {
+		return members, whole, false
+	}
+	// A value that began as text goes on as text, whatever its lines begin with.
+	key, prose := "", false
 	for line in strings.split_lines_iterator(&rest) {
 		if strings.trim_space(line) == "---" {
-			closed = true
-			break
+			return members, rest, true
+		}
+		item := strings.trim_prefix(strings.trim_space(line), "- ")
+		if key != "" && !prose && len(item) < len(strings.trim_space(line)) {
+			before := members[key]
+			members[key] = fmt.tprintf("%s, %s", before, unquoted(item)) if before != "" else unquoted(item)
+			continue
 		}
 		if key != "" && len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
 			// A long value goes on, indented.
@@ -164,30 +203,27 @@ parse :: proc(text, fallback: string) -> (entry: Entry, ok: bool) {
 		}
 		key = strings.clone(strings.trim_space(name), context.temp_allocator)
 		value = strings.trim_space(value)
+		prose = value != ""
 		switch value {
 		case "|", "|-", ">", ">-":
 			value = ""
 		}
-		if len(value) > 1 && (value[0] == '"' || value[0] == '\'') && value[len(value) - 1] == value[0] {
-			if value[0] == '"' {
-				said, _ := wire.parse(value, false, context.temp_allocator)
-				value = said.(string) or_else value[1:len(value) - 1]
-			} else {
-				value, _ = strings.replace_all(value[1:len(value) - 1], "''", "'", context.temp_allocator)
-			}
+		members[key] = unquoted(value)
+	}
+	return members, whole, false
+}
+
+@(private)
+unquoted :: proc(text: string) -> string {
+	value := strings.trim_space(text)
+	if len(value) > 1 && (value[0] == '"' || value[0] == '\'') && value[len(value) - 1] == value[0] {
+		if value[0] == '"' {
+			said, _ := wire.parse(value, false, context.temp_allocator)
+			return said.(string) or_else value[1:len(value) - 1]
 		}
-		members[key] = value
+		value, _ = strings.replace_all(value[1:len(value) - 1], "''", "'", context.temp_allocator)
 	}
-	if !closed || members["name"] == "" {
-		return
-	}
-	slug, _ := strings.replace_all(strings.to_lower(members["name"], context.temp_allocator), " ", "-", context.temp_allocator)
-	entry.name = strings.clone(slug if is_name(slug) else fallback)
-	entry.about = strings.clone(members["description"])
-	entry.kind = .Memory if members["kind"] == "memory" else .Skill
-	entry.type, entry.project = strings.clone(members["type"]), strings.clone(members["project"])
-	entry.body = strings.clone(strings.trim_space(rest))
-	return entry, true
+	return value
 }
 
 // text is an entry as its file has it.
@@ -206,6 +242,13 @@ text :: proc(entry: Entry) -> string {
 		wire.quote(&b, entry.project)
 		strings.write_byte(&b, '\n')
 	}
+	for member in ([][2]string{{"model", entry.model}, {"effort", entry.effort}}) {
+		if member[1] != "" {
+			fmt.sbprintf(&b, "%s: ", member[0])
+			wire.quote(&b, member[1])
+			strings.write_byte(&b, '\n')
+		}
+	}
 	strings.write_string(&b, "---\n")
 	if body := strings.trim_space(entry.body); body != "" {
 		fmt.sbprintf(&b, "\n%s\n", body)
@@ -222,6 +265,9 @@ whole :: proc(entry: Entry) -> string {
 	}
 	if entry.project != "" {
 		fmt.sbprintf(&b, ", for %s", entry.project)
+	}
+	if entry.model != "" {
+		fmt.sbprintf(&b, ", on %s", entry.model)
 	}
 	fmt.sbprintf(&b, ", in %s\n%s", entry.path, entry.about)
 	if entry.body != "" {

@@ -8,11 +8,11 @@ package profiles
 
 import "../home"
 import "../release"
-import "../proc_run"
+import "../programs"
 import "../service"
 import "../store"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -251,7 +251,7 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 		}
 	}
 	origin := "" if kind == .Blank else from if from != "" else home.name_of(own) if home.name_of(own) != "" else own
-	if problem = home.save({root = work}, MANIFEST, {{"name"}, home.quoted(name)}, {{"description"}, home.quoted(about)}, {{"created_at"}, home.quoted(now())}, {{"source"}, home.quoted(origin)}); problem != "" {
+	if problem = home.save({root = work}, MANIFEST, {{"name"}, wire.quoted(name)}, {{"description"}, wire.quoted(about)}, {{"created_at"}, wire.quoted(now())}, {{"source"}, wire.quoted(origin)}); problem != "" {
 		return
 	}
 	if err := os.rename(work, root); err != nil {
@@ -283,7 +283,16 @@ channels_off :: proc(root: string) -> (problem: string) {
 	for cell in cells {
 		data, _ := os.read_entire_file(fmt.tprintf("%s/cell.json", cell.fullpath), context.temp_allocator)
 		manifest, _ := wire.parse(string(data), false, context.temp_allocator)
-		if wire.at(manifest, "channel").(bool) or_else false {
+		is_channel := wire.yes(manifest, "channel")
+		// One without a cell.json says so in its source.
+		sources, _ := os.read_all_directory_by_path(cell.fullpath, context.temp_allocator)
+		for source in sources {
+			if strings.has_suffix(source.name, ".odin") {
+				text, _ := os.read_entire_file(source.fullpath, context.temp_allocator)
+				is_channel ||= strings.contains(string(text), "@(channel")
+			}
+		}
+		if is_channel {
 			off = fmt.tprintf("%s%s\n", off, cell.name)
 		}
 	}
@@ -495,10 +504,10 @@ install :: proc(url, as: string) -> (said, problem: string) {
 	}
 	defer os.remove_all(work)
 	folder := fmt.tprintf("%s/home", work)
-	if text, ok := vcs.git(work, "clone", "--quiet", "--depth", "1", "--", url, folder); !ok {
+	if text, ok := git.run(work, "clone", "--quiet", "--depth", "1", "--", url, folder); !ok {
 		return "", fmt.aprintf("%s cannot be cloned: %s", url, text)
 	}
-	links, listed := vcs.git(folder, "ls-files", "--stage")
+	links, listed := git.run(folder, "ls-files", "--stage")
 	if !listed {
 		return "", fmt.aprintf("%s cannot be read: %s", url, links)
 	}
@@ -515,7 +524,7 @@ install :: proc(url, as: string) -> (said, problem: string) {
 	if err := os.write_entire_file(fmt.tprintf("%s/.git/info/exclude", folder), kept); err != nil {
 		return "", fmt.aprintf("%s cannot be written: %v", folder, err)
 	}
-	if problem = home.save({root = folder}, ORIGIN, {{"source"}, home.quoted(url)}, {{"installed_at"}, home.quoted(now())}); problem != "" {
+	if problem = home.save({root = folder}, ORIGIN, {{"source"}, wire.quoted(url)}, {{"installed_at"}, wire.quoted(now())}); problem != "" {
 		return
 	}
 	name: string
@@ -531,14 +540,14 @@ update :: proc(name: string) -> (said, problem: string) {
 	if root, problem = known(name); problem != "" {
 		return
 	}
-	if !os.exists(fmt.tprintf("%s/%s", root, ORIGIN)) || !vcs.has_history(root) {
+	if !os.exists(fmt.tprintf("%s/%s", root, ORIGIN)) || !git.has_history(root) {
 		return "", fmt.aprintf("%s was not installed from a repository, so there is nothing to pull", name)
 	}
-	before := vcs.head(root)
-	if text, ok := vcs.git(root, "pull", "--ff-only", "--autostash", "--quiet"); !ok {
+	before := git.head(root)
+	if text, ok := git.run(root, "pull", "--ff-only", "--autostash", "--quiet"); !ok {
 		return "", fmt.aprintf("%s is not updated: %s", name, text)
 	}
-	after := vcs.head(root)
+	after := git.head(root)
 	return fmt.aprintf("%s is up to date", name) if before == after else fmt.aprintf("%s went from %s to %s", name, before[:10], after[:10]), ""
 }
 
@@ -600,7 +609,7 @@ copy_hub_cells :: proc(at, to: string) -> (problem: string) {
 
 @(private)
 checked :: proc(argv: ..string) -> (problem: string) {
-	r := proc_run.run({argv = argv, timeout = 10 * time.Minute})
+	r := programs.run({argv = argv, timeout = 10 * time.Minute})
 	if r.ending != .Exited || r.exit_code != 0 {
 		return fmt.aprintf("%s failed: %s", argv[0], strings.trim_space(r.output))
 	}

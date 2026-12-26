@@ -99,7 +99,7 @@ logins :: proc(home: Home, only := "") -> []Login {
 				l.name = strings.clone(sold_by.name)
 			}
 			l.page = strings.clone(sold_by.doc)
-			for m in sold_by.models {
+			for m in models_of(sold_by) {
 				l.models += int(m.works)
 			}
 			if wire.str(entry, "base_url") == "" {
@@ -316,7 +316,7 @@ refused_key :: proc(h: Home, id, key: string, blanks: []Blank) -> (why: string) 
 	write_blanks(&b, blanks)
 	strings.write_byte(&b, '}')
 	trial := h
-	entry, _ := wire.parse(fmt.tprintf("%s%s:%s%s", `{"api_keys":{`, quoted(id), strings.to_string(b), "}}"), false, context.temp_allocator)
+	entry, _ := wire.parse(fmt.tprintf("%s%s:%s%s", `{"api_keys":{`, wire.quoted(id), strings.to_string(b), "}}"), false, context.temp_allocator)
 	trial.auth = entry
 	// The model says nothing of the address.
 	p, problem := described(trial, id, "any", true)

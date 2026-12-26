@@ -1,8 +1,8 @@
 package sys
 
 import "base:runtime"
-import "core:sync"
-import "core:thread"
+@(require) import "core:sync"
+@(require) import "core:thread"
 
 // apart runs body on a thread of its own that nobody joins, in the context given
 // or a fresh one. false when the system has no thread to give; body is not run.
@@ -12,8 +12,6 @@ import "core:thread"
 // that frees itself may be gone: here body starts only once that is over. And
 // the record is made with the caller's allocator, which is often one that is
 // emptied long before the thread ends: here it is the heap.
-//
-// The cells have this file as nodecode:sys, so it needs none of the others.
 apart :: proc(data: $T, body: proc(data: T), within: Maybe(runtime.Context) = nil) -> bool {
 	Start :: struct {
 		data:  T,

@@ -3,6 +3,9 @@ package history
 import "../engine"
 import "../snapshot"
 import "../store"
+import "../wire"
+import "core:crypto/legacy/sha1"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -128,7 +131,7 @@ undo_redo_and_forks_follow_the_head :: proc(t: ^testing.T) {
 	testing.expect(t, entries[0].title == "a name" && !entries[0].pinned && entries[1].pinned)
 	pinned, _ = pin(child)
 	testing.expect(t, !pinned)
-	_, _, problem = missed(s)
+	_, _, _, problem = missed(s)
 	testing.expect(t, problem != "", "it went well")
 	rename(s, "")
 	entries, _ = list(log, "/w", 9)
@@ -251,6 +254,103 @@ files_stay_where_the_conversation_left_them :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_no_step_tells_of_is_found_after_the_turn :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-history-*", context.allocator)
+	defer os.remove_all(root)
+	put :: proc(s: ^Session, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", s.folder, name), text) == nil)
+	}
+	id :: proc(text: string) -> string {
+		digest: [20]byte
+		c: sha1.Context
+		sha1.init(&c)
+		sha1.update(&c, transmute([]byte)fmt.tprintf("blob %d\x00%s", len(text), text))
+		sha1.final(&c, digest[:])
+		return string(hex.encode(digest[:]))
+	}
+	log, s := fresh(t)
+	defer store.close(log)
+	s.folder = fmt.tprintf("%s/work", root)
+	os.make_directory(s.folder)
+	use_copies(s, root, nil)
+	put(s, ".gitignore", "*.log\n")
+	put(s, "a name.txt", "one\r\ntwo\r\nthree\r\n")
+	put(s, "gone", "it was\n")
+	put(s, "formatted", "x\n")
+	turn :: proc(t: ^testing.T, s: ^Session, steps: string, change: proc(s: ^Session), ending := engine.Ending.Completed) -> (told: []wire.Value) {
+		record_all(t, s, {role = .User, text = "go"})
+		change(s)
+		call := engine.Message{role = .Assistant}
+		append(&call.calls, engine.Tool_Call{id = "c", name = "eval", arguments = "{}"})
+		record_all(t, s, call, {role = .Tool, call_id = "c", text = "done", steps = steps})
+		finish(s, ending, "")
+		before, _ := shown(s, 0)
+		find_changes(s, nil)
+		after, _ := shown(s, 0)
+		if len(after) == len(before) {
+			return nil
+		}
+		// It comes behind the end.
+		testing.expect(t, before[len(before) - 1].kind == COMPLETED || before[len(before) - 1].kind == CANCELLED)
+		last := after[len(after) - 1]
+		testing.expect_value(t, last.kind, CHANGED)
+		about, _ := wire.parse(last.payload)
+		return wire.array(about, "steps")
+	}
+
+	steps := fmt.tprintf(`[{{"kind":"edited","what":"./edited","left":"%s"}},{{"kind":"edited","what":"%s/formatted","left":"%s"}},{{"kind":"more","count":1,"wrote":[{{"what":"beyond","left":"%s"}}]}}]`, id("mine\n"), s.folder, id("y\n"), id("far\n"))
+	told := turn(t, s, steps, proc(s: ^Session) {
+		put(s, "edited", "mine\n")
+		put(s, "beyond", "far\n")
+		put(s, "formatted", "  y\n")
+		put(s, "a name.txt", "one\r\n2\r\nthree\r\n")
+		put(s, "made", "\x00\x01")
+		put(s, "seen.log", "ignored")
+		put(s, "large", strings.repeat("0123456789abcde\n", 1 << 16 + 1))
+		os.remove(fmt.tprintf("%s/gone", s.folder))
+	}, .Cancelled)
+	said := strings.builder_make()
+	for step in told {
+		fmt.sbprintf(&said, "%s %s +%d -%d %s|", wire.str(step, "kind"), wire.str(step, "what"), wire.integer(step, "added"), wire.integer(step, "removed"), wire.str(step, "diff"))
+	}
+	testing.expect_value(t, strings.to_string(said), "edited a name.txt +1 -1 @@ -1 +1 @@\n one\n-two\n+2\n three\n|edited formatted +1 -1 @@ -1 +1 @@\n-x\n+  y\n|deleted gone +0 -1 @@ -1 +0 @@\n-it was\n|created large +0 -0 |created made +0 -0 |")
+	testing.expect_value(t, line(t, s), "go k=")
+	p, _ := preview(log, s.id)
+	testing.expect_value(t, len(p.files), 7)
+
+	// What only the steps did has no event.
+	none := turn(t, s, fmt.tprintf(`[{{"kind":"edited","what":"edited","left":"%s"}}]`, id("more\n")), proc(s: ^Session) {
+		put(s, "edited", "more\n")
+	})
+	testing.expect_value(t, len(none), 0)
+
+	// Many are counted, and named for who asks which were written.
+	told = turn(t, s, "", proc(s: ^Session) {
+		for i in 0 ..< 40 {
+			put(s, fmt.tprintf("n%02d", i), strings.repeat("line\n", 90))
+		}
+	})
+	testing.expect_value(t, len(told), LISTED_FILES + 1)
+	testing.expect_value(t, wire.integer(told[0], "added"), 90)
+	testing.expect_value(t, strings.count(wire.str(told[0], "diff"), "\n"), LISTED_LINES + 1)
+	testing.expect_value(t, wire.integer(told[LISTED_FILES], "count"), 8)
+	testing.expect_value(t, len(written(wire.parse(fmt.tprintf(`{{"steps":%s}}`, `[{"kind":"more","wrote":[{"what":"a"}]}]`)) or_else nil)), 1)
+
+	// No copies, and no event. Nor is one waited for longer than it may take.
+	s.has_copies = false
+	testing.expect_value(t, len(turn(t, s, "", proc(s: ^Session) {put(s, "edited", "anew")})), 0)
+	stop := true
+	s.has_copies = true
+	record_all(t, s, {role = .User, text = "go"})
+	put(s, "edited", "again")
+	finish(s, .Completed, "")
+	last := last_seq(s)
+	find_changes(s, &stop)
+	testing.expect_value(t, last_seq(s), last)
+}
+
+@(test)
 a_preview_tells_where_a_session_stands :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	log, s := fresh(t)
@@ -271,7 +371,7 @@ a_preview_tells_where_a_session_stands :: proc(t: ^testing.T) {
 	finish(s, .Failed, "the line was cut")
 	entries, _ = list(log, "", 9)
 	testing.expect_value(t, entries[0].ended, FAILED)
-	again, _, wrong := missed(s)
+	again, _, _, wrong := missed(s)
 	testing.expect(t, again == "two" && wrong == "", wrong)
 	p, problem := preview(log, s.id)
 	testing.expect_value(t, problem, "")
@@ -344,7 +444,7 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 
 	// Prompts that waited are there to run, but for the one taken back.
 	for name in ([]string{"t-A", "t-B"}) {
-		testing.expect_value(t, queue(s, {{turn = name, command = "c", target = {model = "n"}}, name, {image}}), "")
+		testing.expect_value(t, queue(s, {{turn = name, command = "c", target = {model = "n"}}, name, {image}, "what git has"}), "")
 	}
 	testing.expect_value(t, withdraw(s, "t-A"), "")
 	waiting, _ := queued(s)
@@ -352,6 +452,7 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 	testing.expect_value(t, waiting[0].origin, Origin{turn = "t-B", command = "c", target = {model = "n"}})
 	testing.expect_value(t, waiting[0].text, "t-B")
 	testing.expect_value(t, waiting[0].images[0], image)
+	testing.expect_value(t, waiting[0].facts, "what git has")
 	left, _ := unfinished(log)
 	testing.expect_value(t, len(left), 1)
 
@@ -424,8 +525,11 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	log, s := fresh(t)
 	defer store.close(log)
-	pick := Target{"p", "m", "low"}
-	testing.expect_value(t, select(s, pick), "")
+	pick, before := Target{"p", "m", "low"}, Target{"p", "first", "high"}
+	testing.expect_value(t, select(s, {"p", "m", ""}, before), "")
+	// An effort alone is no other model.
+	testing.expect_value(t, select(s, pick, {"p", "m", ""}), "")
+	testing.expect_value(t, earlier_model(s), before)
 	entries, _ := list(log, "", 9)
 	testing.expect_value(t, len(entries), 0)
 	// creation, choice, then prompt 3, call 4 and 5, result 6, answer 7.
@@ -442,6 +546,7 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 		_, problem = load(back, c)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, picked(back), pick)
+		testing.expect_value(t, earlier_model(back), before)
 		kept := make([dynamic]engine.Kept)
 		for m in c.messages {
 			append(&kept, m.kept)
@@ -456,6 +561,67 @@ a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
 	load(s, c)
 	testing.expect_value(t, c.messages[1].kept, engine.Kept.Whole)
 	testing.expect_value(t, picked(s), pick)
+}
+
+@(test)
+results_that_made_room_are_still_out_after_a_restart :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	// Creation, prompt 2, call 3 and 4, result 5, answer 6; then prompt 7.
+	say(t, s, strings.repeat("long", 1100))
+	say(t, s, "two")
+	c := new(engine.Session)
+	load(s, c)
+	count, _, problem := engine.evict_results(c)
+	testing.expect(t, count == 1 && problem == "", problem)
+	engine.ready(c)
+	before, _ := engine.beside(c, "why?")
+
+	back, _ := open(log, s.id)
+	again := new(engine.Session)
+	load(back, again)
+	engine.ready(again)
+	after, _ := engine.beside(again, "why?")
+	testing.expect_value(t, fmt.tprint(after.messages), fmt.tprint(before.messages))
+	testing.expect(t, strings.contains(after.messages[2].text, "left your context to make room; nc.recall_entry(5)"), after.messages[2].text)
+	whole, _ := entry(back, 5)
+	testing.expect(t, strings.has_prefix(whole, "result of longlong"), whole)
+	// It was made in the turn that is undone.
+	undo(back)
+	load(back, again)
+	testing.expect_value(t, again.messages[2].kept, engine.Kept.Whole)
+}
+
+@(test)
+an_answer_in_parts_comes_back_whole :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	record_all(t, s, {role = .User, text = "two"}, {role = .Assistant, text = "half ", onward = "Go on."})
+	turn := s.turn
+
+	// Cut off there, the turn is not over.
+	back, _ := open(log, s.id)
+	c := new(engine.Session)
+	_, problem := load(back, c)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, back.turn, turn)
+	testing.expect_value(t, c.messages[len(c.messages) - 1].onward, "Go on.")
+
+	record_all(t, s, {role = .Assistant, text = "done"})
+	finish(s, .Completed, "")
+	o, _ := outcome(log, turn)
+	testing.expect_value(t, o.answer, "half done")
+	p, _ := preview(log, s.id)
+	testing.expect_value(t, p.answer, "half done")
+	testing.expect_value(t, p.turns, 2)
+	all, _ := turns(s)
+	testing.expect_value(t, len(all), 2)
+	_, prompt, _ := undo(s)
+	testing.expect_value(t, prompt, "two")
+	testing.expect_value(t, line(t, s), "one k=")
 }
 
 @(test)
@@ -565,4 +731,101 @@ a_day_ends_where_the_next_begins :: proc(t: ^testing.T) {
 	if testing.expect_value(t, len(models), 2) {
 		testing.expect_value(t, models[1], Used{"p", "m", "2026-03-29T22:00:00.001Z"})
 	}
+}
+
+@(test)
+a_blank_branch_has_none_of_the_conversation :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	child, problem := branch(s, blank = true)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "k=")
+	child.conversation = new(engine.Session)
+	say(t, child, "alone")
+	child, _ = open(log, child.id)
+	testing.expect(t, child.parent == s.id && is_fork(child.id))
+	testing.expect_value(t, line(t, child), "alone k=")
+}
+
+@(test)
+a_word_left_is_told_once_and_again_after_an_undo :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	say(t, s, "one")
+	testing.expect_value(t, leave_word(s, `it "moved"`), "")
+	words, problem := unheard(s)
+	testing.expect(t, problem == "" && len(words) == 1 && words[0] == `it "moved"`, problem)
+	record_all(t, s, {role = .User, text = "two", aside = "<harness>\nit \"moved\"\n</harness>"})
+	finish(s, .Completed, "")
+	words, _ = unheard(s)
+	testing.expect_value(t, len(words), 0)
+	_, _, problem = undo(s)
+	testing.expect_value(t, problem, "")
+	words, _ = unheard(s)
+	testing.expect_value(t, len(words), 1)
+	// Nor does a fork hear what was left to its parent.
+	child, _ := fork(s)
+	words, _ = unheard(child)
+	testing.expect_value(t, len(words), 0)
+}
+
+@(test)
+an_errand_goes_on_from_the_last_finished_turn :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	// Of a session that nothing was said in, it is blank.
+	child, problem := send_off(s)
+	testing.expect_value(t, problem, "")
+	testing.expect(t, child.parent == "" && child.errand == s.id && !is_fork(child.id))
+	child.conversation = new(engine.Session)
+	say(t, child, "alone")
+	say(t, s, "one")
+	record_all(t, s, {role = .User, text = "still at it"})
+	child, problem = send_off(s)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, line(t, child), "one k=")
+	child.conversation = new(engine.Session)
+	say(t, child, "fix it")
+	child, _ = open(log, child.id)
+	testing.expect(t, child.errand == s.id && child.parent == s.id && payer(child) == s.id && payer(s) == s.id)
+	// What works for it spends for its sender too.
+	helper: ^Session
+	helper, problem = branch(child)
+	testing.expect_value(t, payer(helper), s.id)
+
+	testing.expect_value(t, errand_begun(s, child.id, "fix it"), "")
+	testing.expect_value(t, errand_over(s, child.id, {task = "fix it", outcome = .Failed, reason = "no key"}, "", {{path = "a"}, {path = "b"}}), "")
+	listed, _ := errands(s)
+	testing.expect(t, len(listed) == 1 && listed[0].outcome == .Failed && listed[0].id == child.id && listed[0].ended != {})
+	words, _ := unheard(s)
+	testing.expect(t, len(words) == 1 && words[0] == `The errand "fix it" failed (no key); it changed a, b.`, fmt.tprint(words))
+	e, known := errand_of(child)
+	testing.expect(t, known && e.task == "fix it")
+}
+
+@(test)
+what_turns_did_to_a_file_is_found_by_its_path :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	turned :: proc(t: ^testing.T, s: ^Session, steps, beside: string) {
+		turn := new_turn()
+		about := fmt.tprintf(`{{"parent-turn-id":"%s"}}`, s.head) if s.head != "" else "{}"
+		_, problem := store.append_events(s.log, []store.Event{{session = s.id, turn = turn, kind = STARTED, text = "go", payload = about}, {session = s.id, turn = turn, kind = RESULT, payload = fmt.tprintf(`{{"steps":[%s]}}`, steps)}, {session = s.id, turn = turn, kind = CHANGED, payload = fmt.tprintf(`{{"steps":[%s]}}`, beside)}})
+		testing.expect_value(t, problem, "")
+		s.head, s.files = turn, turn
+	}
+	turned(t, s, `{"kind":"edited","what":"a","was":"1","left":"2"},{"kind":"edited","what":"a","was":"2","left":"3"},{"kind":"edited","what":"f","was":"2","left":"3"}`, `{"kind":"edited","what":"f","was":"1","left":"4"}`)
+	turned(t, s, `{"kind":"edited","what":"/w/a","was":"3","left":"5"}`, `{"kind":"deleted","what":"gone","was":"1","left":""}`)
+	found, problem := traces(s, "/w")
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, fmt.tprint(found["a"][:]), `[["1", "3"], ["3", "5"]]`)
+	// What a command did after a step wrote it is one with that.
+	testing.expect_value(t, fmt.tprint(found["f"][:]), `[["1", "4"]]`)
+	testing.expect_value(t, fmt.tprint(found["gone"][:]), `[["1", ""]]`)
+	testing.expect_value(t, len(found), 3)
 }

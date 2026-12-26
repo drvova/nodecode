@@ -1,6 +1,7 @@
 package organism
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:sync"
 
@@ -61,7 +62,7 @@ exec_of :: proc(e: ^Eval, with_output: bool) -> (x: Exec) {
 	sync.guard(&e.lock)
 	#partial switch state {
 	case .Failed:
-		x.failure = strings.clone(e.failure)
+		x.failure = strings.clone(hidden(e.failure))
 	case .Faulted:
 		x.failure = strings.clone(describe(e))
 	}
@@ -75,7 +76,7 @@ exec_of :: proc(e: ^Eval, with_output: bool) -> (x: Exec) {
 	}
 	strings.write_string(&b, strings.to_string(e.under_way))
 	defer strings.builder_destroy(&b)
-	whole := strings.trim_right(strings.to_string(b), "\r\n")
+	whole := strings.trim_right(hidden(strings.to_string(b)), "\r\n")
 	if whole == "" {
 		return
 	}
@@ -107,9 +108,24 @@ show_command :: proc(e: ^Eval, command: string) {
 	fmt.sbprintf(&e.under_way, "$ %s\n", command)
 }
 
+// Command_Output is what one command of nc.sh prints.
+@(private)
+Command_Output :: struct {
+	eval: ^Eval,
+	// The file that has all of it, once it is too much to give back.
+	path: string,
+}
+
+@(private)
+spill :: proc(data: rawptr) -> (file: ^os.File) {
+	c := (^Command_Output)(data)
+	file, c.path = output_file(c.eval)
+	return
+}
+
 @(private)
 show_output :: proc(data: rawptr, piece: []byte) {
-	e := (^Eval)(data)
+	e := (^Command_Output)(data).eval
 	sync.guard(&e.lock)
 	strings.write_bytes(&e.under_way, piece)
 	// Twice what is shown, so that not every piece moves all of it.

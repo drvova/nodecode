@@ -2,7 +2,7 @@ package gateway
 
 import "../history"
 import "../home"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "core:encoding/base64"
@@ -85,7 +85,7 @@ pop :: proc(g: ^Gateway, body: string, attached: bool) -> (warning: string) {
 	argv := notice_command(wire.array(section, "command"), body, toast)
 	nowhere := sys.nowhere()
 	defer sys.close(nowhere)
-	if proc_run.detach(argv, g.root, nowhere, nowhere, nowhere) || notice_failed {
+	if programs.detach(argv, g.root, nowhere, nowhere, nowhere) || notice_failed {
 		return ""
 	}
 	notice_failed = true
@@ -105,7 +105,7 @@ pop_end :: proc(live: ^Live, kind, detail: string) {
 		body = fmt.tprintf("Turn failed — %s: %s", labelled(live), strings.cut(first, 0, 120))
 	}
 	if warning := pop(live.g, body, len(live.followers) > 0); warning != "" {
-		broadcast(live, typed("organism.notice", "", {"text", warning}, {"level", LEVELS[.Warning]}))
+		broadcast(live, typed(.Notice, "", {"text", warning}, {"level", LEVELS[.Warning]}))
 	}
 }
 

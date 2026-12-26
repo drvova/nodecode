@@ -17,10 +17,14 @@ Row_Kind :: enum {
 	Call,
 	Note,
 	Problem,
+	// What came of an errand: one line, or its answer and files too.
+	Errand,
 	// How a turn ended that did not get to its end.
 	Ended,
 	// What a turn that got there took.
 	Closed,
+	// The files a turn changed by no step that tells of it.
+	Beside,
 }
 
 Row :: struct {
@@ -35,7 +39,12 @@ Row :: struct {
 	steps:        [dynamic]Step,
 	// How many more there were.
 	unlisted:     int,
+	// Of a call, what it gave; of a prompt, what was made of a written command, or
+	// what was gathered for it.
 	result:       string,
+	gathered:     bool,
+	// Answer: the output limit cut it, and the next one is the rest of it.
+	goes_on:      bool,
 	// Call: why it failed, in short.
 	why:          string,
 	done, failed: bool,
@@ -50,7 +59,7 @@ Row :: struct {
 	// When the log has it begun.
 	at:           time.Time,
 	took:         time.Duration,
-	// Closed: how many files the turn changed. Closed and Ended: how long it had
+	// Closed, Beside: how many files the turn's edits changed. Closed and Ended: how long it had
 	// the person think, which took leaves out.
 	changed:      int,
 	waited:       time.Duration,
@@ -155,6 +164,8 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		}
 		t.taken, t.tries, t.cost, t.unpriced = 0, 0, 0, false
 		row := add(t, .Note if event.wake else .User, event.turn, event.text)
+		row.gathered = event.facts != ""
+		row.result = strings.clone(event.facts if row.gathered else event.sent)
 		row.clock = clock_of(event.at)
 		row.at, _ = time.rfc3339_to_time_utc(event.at)
 	case .Thinking, .Text:
@@ -187,7 +198,17 @@ take :: proc(t: ^Transcript, event: client.Event) {
 		t.cost += event.dollars.? or_else 0
 		t.unpriced ||= event.dollars == nil
 		settle(t, .Thought, event, event.thinking)
+		cut := last_answer(t)
 		settle(t, .Answer, event, event.text)
+		// A row is without the blanks around it; between two parts of one answer they
+		// count.
+		if whole := event.text; cut != nil && cut.goes_on && cut.turn == event.turn {
+			strings.write_string(&cut.text, whole[:len(whole) - len(strings.trim_left_space(whole))])
+		}
+		if row := last_answer(t); event.goes_on && row != cut {
+			row.goes_on = true
+			strings.write_string(&row.text, event.text[len(strings.trim_right_space(event.text)):])
+		}
 		for row in t.rows {
 			row.live = false
 		}
@@ -247,6 +268,10 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			row.tries = t.tries
 			row.dollars = 0 if t.unpriced else t.cost
 		}
+	case .Changed:
+		row := add(t, .Beside, event.turn, "")
+		read_steps(t, row, event.steps)
+		row.changed = len(files_of(t, event.turn))
 	case .Plan:
 		list, _ := wire.parse(event.steps, false, context.temp_allocator)
 		for entry in wire.array(list) {
@@ -259,7 +284,58 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			return
 		}
 		add(t, .Note, event.turn, event.text)
+	case .Errand:
+		row := add(t, .Errand, event.turn, event.text)
+		row.title, row.failed = strings.clone(event.name), event.failed
+		files, _ := wire.parse(event.steps, false, context.temp_allocator)
+		paths := make([dynamic]string, context.temp_allocator)
+		for path in wire.array(files) {
+			append(&paths, path.(string) or_else "")
+		}
+		row.result = strings.join(paths[:], "\n")
+		// Ahead of what is being written, which has to stay the last.
+		for at := len(t.rows) - 1; at > 0 && t.rows[at - 1].live; at -= 1 {
+			slice.swap(t.rows[:], at, at - 1)
+		}
 	}
+}
+
+@(private = "file")
+last_answer :: proc(t: ^Transcript) -> ^Row {
+	#reverse for row in t.rows {
+		if row.kind == .Answer {
+			return row
+		}
+	}
+	return nil
+}
+
+// answer_at is the whole of an answer whose last part stands there: with what the
+// output limit cut it into. It is the temp allocator's where that is more than one.
+@(private)
+answer_at :: proc(rows: []^Row, at: int) -> string {
+	parts := make([dynamic]string, context.temp_allocator)
+	inject_at(&parts, 0, strings.to_string(rows[at].text))
+	#reverse for row in rows[:at] {
+		if row.kind == .User || row.kind == .Answer && !row.goes_on {
+			break
+		}
+		if row.kind == .Answer {
+			inject_at(&parts, 0, strings.to_string(row.text))
+		}
+	}
+	return parts[0] if len(parts) == 1 else strings.concatenate(parts[:], context.temp_allocator)
+}
+
+// ended_early is whether the last turn did not get to its end, and nothing was
+// asked since.
+@(private)
+ended_early :: proc(t: ^Transcript) -> bool {
+	last := len(t.rows) - 1
+	for last >= 0 && (t.rows[last].kind == .Beside || t.rows[last].kind == .Errand) {
+		last -= 1
+	}
+	return last >= 0 && t.rows[last].kind == .Ended
 }
 
 // tried is what a turn's end says of the requests that were made again.
@@ -388,8 +464,13 @@ lay_out :: proc(t: ^Transcript, width: int, running: bool) -> (placed: []Placed,
 	for i := 0; i < len(t.rows); {
 		first := t.rows[i]
 		if t.developer || !of_turn(first) {
-			// What a turn took stands right under what it said.
-			under := first.kind == .Closed && len(list) > 0 && list[len(list) - 1].row != nil && list[len(list) - 1].row.kind == .Answer
+			// What a turn took stands right under what it said, and what else it changed
+			// under that.
+			under := false
+			if len(list) > 0 && list[len(list) - 1].row != nil {
+				over := list[len(list) - 1].row.kind
+				under = first.kind == .Closed && over == .Answer || first.kind == .Beside && (over == .Closed || over == .Ended)
+			}
 			put_row(t, &list, &height, first, width, !under)
 			i += 1
 			continue
@@ -467,6 +548,8 @@ fold_line :: proc(t: ^Transcript, work: Work, unfolded, busy: bool, width: int) 
 	return slice.clone([]Line{{spans = spans}})
 }
 
+GATHERED :: "sent with what git has here"
+
 @(private)
 lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 	ticks := int(time.duration_seconds(time.tick_since(row.began))) if row.kind == .Call && !row.done else 0
@@ -490,6 +573,24 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		head := with(edge, {" ", block})
 		append(&lines, blank)
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), block), width - 1, head, head, short))
+		if row.result != "" {
+			quiet := Style{fg = p[.Muted].fg, bg = block.bg}
+			if row.gathered {
+				append(&lines, ..wrap(one(strings.concatenate({"▾ " if row.turned else "▸ ", GATHERED}), quiet), width - 1, head, head))
+				if row.turned {
+					append(&lines, ..wrap(one(tabs(row.result), quiet), width - 1, with(edge, {"   ", block}), with(edge, {"   ", block})))
+				}
+			} else {
+				made := wrap(one(tabs(strings.trim_space(row.result)), quiet), width - 1, head, head)
+				if t.developer != row.turned {
+					append(&lines, ..made)
+				} else {
+					for line in left_out(t, len(made)) {
+						append(&lines, Line{spans = with(head, {line.spans[0].text, quiet})})
+					}
+				}
+			}
+		}
 		append(&lines, blank)
 		for &line in lines {
 			line.bg, line.gutter = block.bg, 2
@@ -510,10 +611,26 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		lay_thought(t, row, &lines, width)
 	case .Call:
 		lay_call(t, row, &lines, width)
+	case .Beside:
+		lay_beside(t, row, &lines, width)
 	case .Note:
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Muted]), width - 1, one(" ■ ", p[.Muted]), one("   ", {})))
 	case .Problem:
 		append(&lines, ..wrap(one(tabs(strings.trim_space(text)), p[.Danger]), width - 1, one(" ✕ ", p[.Danger]), one("   ", {})))
+	case .Errand:
+		style := p[.Danger if row.failed else .Muted]
+		title := tabs(row.title)
+		if !row.turned {
+			append(&lines, Line{spans = one(fmt.aprintf(" ▸ %s", fitted(title, width - 4)), style)})
+			break
+		}
+		append(&lines, ..wrap(one(title, style), width - 1, one(" ▾ ", style), one("   ", {})))
+		append(&lines, ..markdown(text, width, p, 0))
+		for path in strings.split_lines(row.result) {
+			if path != "" {
+				append(&lines, ..wrap(one(tabs(path), p[.Muted]), width - 1, one(" ◇ ", p[.Muted]), one("   ", {})))
+			}
+		}
 	case .Ended:
 		b := strings.builder_make()
 		if row.took > 0 {

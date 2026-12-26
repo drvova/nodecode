@@ -1,6 +1,7 @@
 package gateway
 
 import "../home"
+import "../messages"
 import "../sys"
 import "../wire"
 import "core:fmt"
@@ -69,7 +70,7 @@ logins_answer :: proc(h: home.Home, only, text: string) -> Answer {
 // change_login saves a key, puts another account to use, or forgets one, and
 // answers with how all of them stand then.
 @(private)
-change_login :: proc(g: ^Gateway, kind: string, command: wire.Value) -> Answer {
+change_login :: proc(g: ^Gateway, kind: messages.Ask, command: wire.Value) -> Answer {
 	h, problem := home.open(g.root)
 	if problem != "" {
 		return rejected("not_done", problem)
@@ -84,8 +85,8 @@ change_login :: proc(g: ^Gateway, kind: string, command: wire.Value) -> Answer {
 		return rejected("not_done", fmt.tprintf("%s signs in through its own program, %s: nodecode-odin login %s", it.name, it.program, id))
 	}
 	said: string
-	switch kind {
-	case "save_login":
+	#partial switch kind {
+	case .save_login:
 		key := strings.trim_space(wire.str(command, "key"))
 		if key == "" || (strings.contains_any(key, " \t\r\n") && !os.is_file(sys.from_home(key))) {
 			return rejected("invalid_request", "a key is one word")
@@ -106,10 +107,10 @@ change_login :: proc(g: ^Gateway, kind: string, command: wire.Value) -> Answer {
 		if it.from != "" && (!strings.has_prefix(it.from, "$") || it.from == "$NODECODE_API_KEY") {
 			said = fmt.tprintf("saved, but the key of %s comes first; take that out to use this one", it.from)
 		}
-	case "use_login":
+	case .use_login:
 		problem = home.use_account(h, id, account)
 		said = fmt.tprintf("%s: %s from the next turn on", it.name, account)
-	case "drop_login":
+	case .drop_login:
 		problem = home.drop_account(h, id, account)
 		said = fmt.tprintf("%s: %s is forgotten here; the key itself is still good", it.name, account)
 		if problem == "" && len(it.accounts) > 1 && it.accounts[0] == account && it.in_use {

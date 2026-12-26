@@ -2,8 +2,9 @@
 // the Lisp build's; its units have other names, and are left alone.
 package service
 
+import "../files"
 import "../home"
-import "../proc_run"
+import "../programs"
 import "../release"
 import "../store"
 import "core:crypto/hash"
@@ -15,7 +16,6 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
-import "../sys"
 
 // The first line of a unit nodecode wrote. One without it is somebody else's.
 @(private)
@@ -148,7 +148,7 @@ manager :: proc(args: ..string) -> (said: string, status: int) {
 
 @(private)
 ran :: proc(argv: []string) -> (said: string, status: int) {
-	r := proc_run.run({argv = argv, timeout = MANAGER_LIMIT}, context.temp_allocator)
+	r := programs.run({argv = argv, timeout = MANAGER_LIMIT}, context.temp_allocator)
 	if r.ending != .Exited || r.exit_code == 127 {
 		return "", -1
 	}
@@ -273,15 +273,8 @@ write_unit :: proc(s: State, root: string) -> (changed: bool, problem: string) {
 	if was, _ := os.read_entire_file(s.file, context.temp_allocator); string(was) == text {
 		return
 	}
-	sys.make_folders(folder())
-	beside := fmt.tprintf("%s.%d.tmp", s.file, os.get_pid())
-	err := os.write_entire_file(beside, text, {.Read_User, .Write_User})
-	if err == nil {
-		err = os.rename(beside, s.file)
-	}
-	if err != nil {
-		os.remove(beside)
-		return false, fmt.aprintf("%s cannot be written: %v", s.file, err)
+	if problem = files.write(s.file, text); problem != "" {
+		return
 	}
 	return true, must("daemon-reload")
 }

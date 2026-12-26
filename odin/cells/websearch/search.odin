@@ -1,6 +1,5 @@
 package websearch
 
-import own "declared:websearch"
 import "core:fmt"
 import "core:net"
 import "core:slice"
@@ -9,17 +8,24 @@ import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
-@(private, rodata)
-PROVIDERS := []string{"brave", "exa", "tavily", "deepseek", "duckduckgo", "firecrawl", "arxiv"}
+Provider :: enum {
+	Brave,
+	Exa,
+	Tavily,
+	Deepseek,
+	Duckduckgo,
+	Firecrawl,
+	Arxiv,
+}
 
 // These answer alone, with a key. Exa is also one of the floor, without.
 @(private, rodata)
-KEYED := []string{"brave", "exa", "tavily", "deepseek"}
+KEYED := []Provider{.Brave, .Exa, .Tavily, .Deepseek}
 
 // These need no key and are all asked. A page that more of them name goes first,
 // and between equals the order here decides.
 @(private, rodata)
-FLOOR := []string{"duckduckgo", "firecrawl", "exa"}
+FLOOR := []Provider{.Duckduckgo, .Firecrawl, .Exa}
 
 // What each of the floor is asked for, however few are wanted: agreement shows
 // only in breadth.
@@ -35,11 +41,11 @@ Hit :: struct {
 
 // search answers with the notes on who failed, the provider's own answer when it
 // gives one, and the hits. It is a problem only when nobody answered.
-search :: proc(s: own.Settings, query: string, count: int, provider: string) -> (text: string, problem: Problem) {
+search :: proc(s: Settings, query: string, count: int, provider: Maybe(Provider)) -> (text: string, problem: Problem) {
 	n := clamp(count, 1, MAX_COUNT)
 	first := first_provider(s, provider)
 	notes := make([dynamic]string)
-	if first == "arxiv" {
+	if first == .Arxiv {
 		// Papers. Among pages they would only stand in the way, so it is never merged.
 		hits, failure := arxiv(s, query, n)
 		if failure == nil {
@@ -49,17 +55,17 @@ search :: proc(s: own.Settings, query: string, count: int, provider: string) -> 
 	}
 	for each in keyed_in_turn(s, first) {
 		if key_of(s, each) == "" {
-			append(&notes, fmt.tprintf("%s has no key, and this is answered without it; the operator can %s", each, how_to_key(each)))
+			append(&notes, fmt.tprintf("%s has no key, and this is answered without it; the operator can %s", wire.word_of(each), how_to_key(each)))
 			continue
 		}
 		answer, hits, failure := ask(s, each, query, n)
 		if failure == nil && (len(hits) > 0 || answer != "") {
 			return rendered(query, answer, hits, notes[:]), nil
 		}
-		append(&notes, fmt.tprintf("%s: %s", each, failure.? or_else "no results"))
+		append(&notes, fmt.tprintf("%s: %s", wire.word_of(each), failure.? or_else "no results"))
 	}
 
-	floor := make([dynamic]string)
+	floor := make([dynamic]Provider)
 	if slice.contains(FLOOR, first) {
 		append(&floor, first)
 	}
@@ -72,7 +78,7 @@ search :: proc(s: own.Settings, query: string, count: int, provider: string) -> 
 	for each in floor {
 		_, hits, failure := ask(s, each, query, FLOOR_COUNT)
 		if why, failed := failure.?; failed {
-			append(&notes, fmt.tprintf("%s: %s", each, why))
+			append(&notes, fmt.tprintf("%s: %s", wire.word_of(each), why))
 		} else {
 			append(&found, hits)
 		}
@@ -84,12 +90,9 @@ search :: proc(s: own.Settings, query: string, count: int, provider: string) -> 
 }
 
 @(private)
-first_provider :: proc(s: own.Settings, named: string) -> string {
-	if named != "" {
-		return named
-	}
-	if configured, is_set := s.provider.?; is_set {
-		return configured
+first_provider :: proc(s: Settings, named: Maybe(Provider)) -> Provider {
+	if asked_for, given := (named if named != nil else s.provider).?; given {
+		return asked_for
 	}
 	for each in KEYED {
 		if key_of(s, each) != "" {
@@ -102,9 +105,9 @@ first_provider :: proc(s: own.Settings, named: string) -> string {
 // keyed_in_turn is who is asked ahead of the floor: the first, which may lack its
 // key, and then those that have one. Whoever names one of the floor wants that.
 @(private)
-keyed_in_turn :: proc(s: own.Settings, first: string) -> []string {
-	turn := make([dynamic]string)
-	if slice.contains(FLOOR, first) && !(first == "exa" && key_of(s, first) != "") {
+keyed_in_turn :: proc(s: Settings, first: Provider) -> []Provider {
+	turn := make([dynamic]Provider)
+	if slice.contains(FLOOR, first) && !(first == .Exa && key_of(s, first) != "") {
 		return nil
 	}
 	if slice.contains(KEYED, first) {
@@ -119,30 +122,30 @@ keyed_in_turn :: proc(s: own.Settings, first: string) -> []string {
 }
 
 @(private)
-ask :: proc(s: own.Settings, provider, query: string, n: int) -> (answer: string, hits: []Hit, problem: Problem) {
+ask :: proc(s: Settings, provider: Provider, query: string, n: int) -> (answer: string, hits: []Hit, problem: Problem) {
 	key := key_of(s, provider)
 	object: wire.Value
-	switch provider {
-	case "duckduckgo":
+	#partial switch provider {
+	case .Duckduckgo:
 		hits, problem = duckduckgo(s, query, n)
 		return
-	case "deepseek":
+	case .Deepseek:
 		return deepseek(s, query, n)
-	case "brave":
+	case .Brave:
 		url := address(s.brave_api, fmt.tprintf("/res/v1/web/search?q=%s&count=%d", net.percent_encode(query), n))
 		said := asked(url, "GET", {{"accept", "application/json"}, {"x-subscription-token", key}}, "", 30) or_return
 		object = as_json(said) or_return
 		return "", hits_of(wire.array(object, "web", "results"), "description", "page_age", n), nil
-	case "tavily":
+	case .Tavily:
 		object = api(address(s.tavily_api, "/search"), key, fmt.tprintf(`{{"query":%s,"max_results":%d,"include_answer":"basic"}}`, cell.quoted(query), n), 30) or_return
 		return wire.str(object, "answer"), hits_of(wire.array(object, "results"), "content", "published_date", n), nil
-	case "firecrawl":
+	case .Firecrawl:
 		object = api(address(s.firecrawl_api, "/v2/search"), key, fmt.tprintf(`{{"query":%s,"limit":%d,"sources":[{{"type":"web"}}]}}`, cell.quoted(query), n), 30) or_return
-		if why := wire.str(object, "error"); why != "" && !(wire.at(object, "success").(bool) or_else false) {
+		if why := wire.str(object, "error"); why != "" && !wire.yes(object, "success") {
 			return "", nil, why
 		}
 		return "", hits_of(wire.array(object, "data", "web"), "description", "date", n), nil
-	case "exa":
+	case .Exa:
 		if key == "" {
 			arguments := fmt.tprintf(`{{"query":%s,"objective":%s,"numResults":%d}}`, cell.quoted(query), cell.quoted(query), n)
 			said := exa_tool(s, "web_search_exa", arguments, 30) or_return
@@ -201,11 +204,11 @@ then one line per result that bears on the search, most relevant first, each lin
 // deepseek has a model of DeepSeek's search with the tool its service runs. Only
 // what that tool found is a hit, never an address the model wrote by itself.
 @(private)
-deepseek :: proc(s: own.Settings, query: string, n: int) -> (answer: string, hits: []Hit, problem: Problem) {
+deepseek :: proc(s: Settings, query: string, n: int) -> (answer: string, hits: []Hit, problem: Problem) {
 	body := fmt.tprintf(
 		`{{"model":"%s","max_tokens":2048,"thinking":{{"type":"disabled"}},"tools":[{{"type":"web_search_20250305","name":"web_search","max_uses":2}}],"messages":[{{"role":"user","content":%s}}]}}`,
 		DEEPSEEK_MODEL, cell.quoted(fmt.tprintf(DEEPSEEK_PROMPT, query)))
-	object := api(address(s.deepseek_api, "/anthropic/v1/messages"), "", body, 90, nc.Header{"x-api-key", s.deepseek_key.? or_else ""}, nc.Header{"anthropic-version", "2023-06-01"}) or_return
+	object := api(address(s.deepseek_api, "/anthropic/v1/messages"), "", body, 90, nc.Header{"x-api-key", s.deepseek_key}, nc.Header{"anthropic-version", "2023-06-01"}) or_return
 
 	rows := make([dynamic]wire.Value)
 	errors := make([dynamic]string)
@@ -276,7 +279,7 @@ deepseek :: proc(s: own.Settings, query: string, n: int) -> (answer: string, hit
 // exa_tool calls a tool of Exa's MCP server, which asks for no key, and answers
 // with its text. arguments is JSON.
 @(private)
-exa_tool :: proc(s: own.Settings, tool, arguments: string, seconds: int) -> (text: string, problem: Problem) {
+exa_tool :: proc(s: Settings, tool, arguments: string, seconds: int) -> (text: string, problem: Problem) {
 	body := fmt.tprintf(`{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"%s","arguments":%s}}}}`, tool, arguments)
 	headers := []nc.Header{{"accept", "application/json, text/event-stream"}, {"content-type", "application/json"}}
 	said := asked(address(s.exa_mcp, fmt.tprintf("/mcp?tools=%s", tool)), "POST", headers, body, seconds) or_return
@@ -287,7 +290,7 @@ exa_tool :: proc(s: own.Settings, tool, arguments: string, seconds: int) -> (tex
 	if why := wire.str(object, "error", "message"); why != "" {
 		return "", why
 	}
-	if wire.at(object, "result", "isError").(bool) or_else false {
+	if wire.yes(object, "result", "isError") {
 		return "", text if text != "" else "its tool failed"
 	}
 	return
@@ -355,7 +358,7 @@ exa_hits :: proc(text: string, n: int) -> []Hit {
 }
 
 @(private)
-arxiv :: proc(s: own.Settings, query: string, n: int) -> (hits: []Hit, problem: Problem) {
+arxiv :: proc(s: Settings, query: string, n: int) -> (hits: []Hit, problem: Problem) {
 	url := address(s.arxiv_api, fmt.tprintf("/api/query?search_query=%s&start=0&max_results=%d", net.percent_encode(arxiv_query(query)), n))
 	feed := asked(url, "GET", {{"user-agent", USER_AGENT}, {"accept", "application/atom+xml,application/xml;q=0.9,*/*;q=0.8"}}, "", 30) or_return
 	return arxiv_hits(feed, n), nil
@@ -405,7 +408,7 @@ arxiv_hits :: proc(feed: string, n: int) -> []Hit {
 }
 
 @(private)
-duckduckgo :: proc(s: own.Settings, query: string, n: int) -> (hits: []Hit, problem: Problem) {
+duckduckgo :: proc(s: Settings, query: string, n: int) -> (hits: []Hit, problem: Problem) {
 	headers := browser_headers("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", {"content-type", "application/x-www-form-urlencoded"}, {"referer", "https://html.duckduckgo.com/"})
 	r := nc.http(address(s.duckduckgo_api, "/html/"), "POST", headers, fmt.tprintf("q=%s&kl=us-en", net.percent_encode(query)), 20)
 	switch r.status {

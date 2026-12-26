@@ -1,5 +1,6 @@
 package organism
 
+import "../home"
 import "../http"
 import "../sys"
 import "core:fmt"
@@ -316,12 +317,14 @@ secret_of :: proc(file, variable, usual: string) -> (secret, problem: string) {
 		if secret = strings.trim_space(string(data)); secret == "" {
 			problem = fmt.aprintf("is in %s, which is empty", path)
 		}
+		home.note_secret(fmt.tprintf("the key in %s", path), secret)
 		return
 	case variable == "":
 		named = usual
 	}
 	if named != "" {
 		secret = strings.trim_space(os.get_env(named, context.allocator))
+		home.note_secret(named, secret)
 	}
 	if secret == "" && variable != "" {
 		problem = fmt.aprintf("is in the variable %s, which is not set where nodecode runs", variable)

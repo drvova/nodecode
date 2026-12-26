@@ -268,7 +268,7 @@ send :: proc(b: ^Bridge, action, params: string, seconds: f64 = DEFAULT_SECONDS)
 		return nil, Trouble{.Offline, strings.clone(p.failure, context.temp_allocator)}
 	}
 	body, _ := wire.parse(p.outcome, allocator = context.temp_allocator)
-	if wire.at(body, "ok").(bool) or_else false {
+	if wire.yes(body, "ok") {
 		return wire.at(body, "result"), nil
 	}
 	why := wire.str(body, "error")

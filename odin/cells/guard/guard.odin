@@ -1,11 +1,11 @@
-// guard refuses a short list of risky shell commands before they run.
+// Refuses risky shell commands before they run, or asks you before each.
 //
+// In its stricter modes it asks before every command, or every command and change.
 // It is a speed bump, not a security boundary: evaluated code has the whole
 // authority of the account it runs in, and can be written in a way that no
 // pattern sees. It catches the common slips.
 package guard
 
-import own "declared:guard"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
@@ -18,18 +18,39 @@ import "nodecode:wire"
 ALLOW :: "Allow once"
 DENY :: "Deny"
 
+Settings :: struct {
+	deny:        []Deny   `doc:"rules of your own. A gated one reads the commands a call runs, any other the whole call"`,
+	allow:       []string `doc:"patterns whose matching text no rule refuses"`,
+	mode:        Mode     `default:"risky" doc:"what is stopped: the risky list alone, or you are asked before every command too, or before every command and every file written"`,
+	folders:     []string `doc:"folders of your own, in which the mode is risky"`,
+	ask:         bool     `doc:"ask Allow once or Deny before refusing; refuse at once when nobody is there to answer"`,
+	ask_seconds: int      `default:"120" doc:"how long a question waits for an answer"`,
+}
+
+Deny :: struct {
+	id:      string `doc:"its name in a refusal"`,
+	pattern: string `doc:"a regular expression, matched a line at a time, case ignored"`,
+	reason:  string `doc:"what a refusal says of it"`,
+	gated:   bool,
+}
+
 // The rules as the settings last made them. Sets are never freed: a call that
 // is being judged may still read an old one, and the settings seldom change.
 lock: sync.Mutex
 kept: ^Rules
 
-on_start :: proc() {
+@(on = "start")
+begin :: proc() {
 	current()
 }
 
-command_guard :: proc(args: string) -> cell.Answer {
+// Shows the mode, the rules and what you allowed.
+@(command = "guard")
+show :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
 	rules := current()
 	b := strings.builder_make(context.temp_allocator)
+	write_mode(&b, rules)
 	fmt.sbprintf(&b, "%d rules stop a command, %d of them yours; %d patterns let one pass.\n", len(rules.commands) + len(rules.anywhere), rules.own, len(rules.allow))
 	for set in ([][]Rule{rules.commands, rules.anywhere}) {
 		for rule in set {
@@ -39,7 +60,7 @@ command_guard :: proc(args: string) -> cell.Answer {
 	for problem in rules.skipped {
 		fmt.sbprintf(&b, "  skipped: %s\n", problem)
 	}
-	if rules.ask {
+	if _, strict := strictly(rules); rules.ask || strict {
 		fmt.sbprintf(&b, "You are asked first, and have %d s to answer.", rules.ask_seconds)
 	} else {
 		strings.write_string(&b, "A command that matches is refused without asking you; cells.guard.ask changes that.")
@@ -47,11 +68,15 @@ command_guard :: proc(args: string) -> cell.Answer {
 	return strings.to_string(b)
 }
 
-on_call :: proc(call: cell.Call) -> string {
+@(on = "call")
+judged :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
 	rules := current()
 	read := read_call(call)
 	hit, found := judge(rules, read)
+	if here, strict := strictly(rules); strict {
+		return ask_strictly(rules, read, here, hit, found)
+	}
 	if !found {
 		return ""
 	}
@@ -94,7 +119,7 @@ current :: proc() -> ^Rules {
 	made: ^Rules
 	{
 		context.allocator = runtime.heap_allocator()
-		made = new_clone(compile(own.read_Settings(value)))
+		made = new_clone(compile(wire.read(Settings, value)))
 		made.source = strings.clone(source)
 	}
 	nc.notice(strings.join(made.skipped, "\n"), .Warning, key = "patterns")

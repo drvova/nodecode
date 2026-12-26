@@ -3,10 +3,11 @@ package chrome
 import "core:crypto/hash"
 import "core:fmt"
 import "core:net"
-import "core:strings"
+import "core:os"
 import "core:sys/posix"
 import "core:time"
-import "nodecode:nc"
+import "nodecode:programs"
+import "nodecode:sys"
 
 // readable waits for something to read, or a connection's end.
 readable :: proc(socket: net.TCP_Socket, limit: time.Duration) -> bool {
@@ -21,12 +22,8 @@ keep_private :: proc(socket: net.TCP_Socket) {
 
 // extension_origin is where the extension that Chrome loads from a folder says it is from.
 extension_origin :: proc(folder: string) -> string {
-	real := posix.realpath(strings.clone_to_cstring(folder, context.temp_allocator))
-	if real == nil {
-		return ""
-	}
-	defer posix.free(rawptr(real))
-	return fmt.tprintf("chrome-extension://%s", extension_id(string(real)))
+	real, there := sys.real_path(folder)
+	return fmt.tprintf("chrome-extension://%s", extension_id(real)) if there else ""
 }
 
 // extension_id is Chrome's for an extension without a key: the first 32 digits of
@@ -41,7 +38,16 @@ extension_id :: proc(path: string) -> string {
 
 // show_extensions_page opens it in the first Chrome there is.
 show_extensions_page :: proc() {
-	nc.sh("for chrome in google-chrome-stable google-chrome chromium chromium-browser; do\n" +
-		"command -v $chrome >/dev/null || continue\n" +
-		"setsid $chrome chrome://extensions </dev/null >/dev/null 2>&1 & break\ndone")
+	null, err := os.open("/dev/null", {.Read, .Write})
+	if err != nil {
+		return
+	}
+	defer os.close(null)
+	for name in ([]string{"google-chrome-stable", "google-chrome", "chromium", "chromium-browser"}) {
+		if sys.has_program(name) {
+			fd := sys.FD(os.fd(null))
+			programs.detach({name, "chrome://extensions"}, "/", fd, fd, fd)
+			return
+		}
+	}
 }

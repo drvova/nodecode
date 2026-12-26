@@ -1,10 +1,10 @@
-// cron prompts sessions on a schedule. A job is a prompt, a schedule and a session
-// of its own; every_tick fires what is due, hears how it ended and sends the answer
-// to the session that made the job. A check, which may be slow, has a thread for
-// itself.
+// Prompts sessions on a schedule, and brings each answer back to the session that made the job.
+//
+// A job is a prompt, a schedule and a session of its own; tick fires what is due,
+// hears how it ended and sends the answer to the session that made the job. A check,
+// which may be slow, has a thread for itself.
 package cron
 
-import own "declared:cron"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -16,9 +16,17 @@ import "nodecode:nc"
 
 // How long a turn whose calls are refused has to answer, before it is stopped.
 GRACE :: 60
-// The clock is looked at again after this, as cell.json has it: it may be set, or
-// the machine sleep.
+// The clock is looked at again after this: it may be set, or the machine sleep.
 LOOK_AGAIN :: 20 * time.Second
+
+Settings :: struct {
+	timeout_minutes:       int      `default:"10" minimum:"1" maximum:"1440" doc:"how long a fire's turn may work before its calls are refused; a job may have a limit of its own"`,
+	pause_after_failures:  int      `default:"3" minimum:"0" doc:"failed fires in a row that pause a job and tell the session that made it; 0 never pauses"`,
+	check_timeout_seconds: int      `default:"60" minimum:"1" maximum:"3600" doc:"how long a job's check may run before it is killed and counts as failed"`,
+	timezone:              string   `doc:"the zone of every clock time, such as Europe/Berlin; empty is the system's"`,
+	wake_tools:            []string `default:"['web_search', 'web_fetch']" doc:"the tools of other cells that a wake may call: only what reads"`,
+	wake_folders:          []string `doc:"folders whose changed files are news to a wake, each without what is under it"`,
+}
 
 // The turns that nodecode's end cut off go on.
 resumed: bool
@@ -30,14 +38,16 @@ Say :: struct {
 	level:     nc.Level,
 }
 
-on_start :: proc() {
+@(on = "start")
+begin :: proc() {
 	context.allocator = context.temp_allocator
 	sync.guard(&lock)
 	// The first round tells what is wrong with it.
 	open_book()
 }
 
-on_stop :: proc() {
+@(on = "stop")
+end :: proc() {
 	for _ in 0 ..< 300 {
 		{
 			sync.guard(&lock)
@@ -57,11 +67,12 @@ on_stop :: proc() {
 	}
 }
 
-on_turn :: proc(turn: cell.Turn) {
+@(on = "turn")
+turn_ended :: proc(turn: cell.Turn) {
 	sync.guard(&lock)
 	for job in book.jobs {
 		if job.session == turn.session && job.fire.began != 0 {
-			own.again(.tick)
+			cell.again(tick)
 			break
 		}
 	}
@@ -72,7 +83,7 @@ now_of :: proc() -> i64 {
 }
 
 zone_now :: proc() -> ^datetime.TZ_Region {
-	zone, _ := zone_named(own.settings().timezone)
+	zone, _ := zone_named(cell.settings(Settings).timezone)
 	return zone
 }
 
@@ -82,8 +93,9 @@ tell :: proc(s: Say) {
 	}
 }
 
-// every_tick does all that the clock owes, and says when there is more to do.
-every_tick :: proc() {
+// tick does all that the clock owes, and says when there is more to do.
+@(every = "20s")
+tick :: proc() {
 	context.allocator = context.temp_allocator
 	now, zone := now_of(), zone_now()
 	problem: string
@@ -112,7 +124,7 @@ every_tick :: proc() {
 	}
 	sync.guard(&lock)
 	if len(book.jobs) == 0 {
-		own.again(.tick, time.Hour)
+		cell.again(tick, time.Hour)
 		return
 	}
 	wait := LOOK_AGAIN
@@ -121,7 +133,7 @@ every_tick :: proc() {
 			wait = min(wait, time.diff(time.now(), time.unix(job.next, 0)))
 		}
 	}
-	own.again(.tick, max(wait, 10 * time.Millisecond))
+	cell.again(tick, max(wait, 10 * time.Millisecond))
 }
 
 // resume opens the sessions of the fires under way, which has a turn that was cut
@@ -342,7 +354,7 @@ begin_fire :: proc(id: string, now: i64, zone: ^datetime.TZ_Region, extra: strin
 		store()
 	}
 	tell(say)
-	own.again(.tick)
+	cell.again(tick)
 	return
 }
 
@@ -471,7 +483,7 @@ failed :: proc(job: ^Job, now: i64, zone: ^datetime.TZ_Region, reason, what: str
 	job.failures += 1
 	// Its own text ends as the book is stored.
 	id := strings.clone(job.id)
-	most := own.settings().pause_after_failures
+	most := cell.settings(Settings).pause_after_failures
 	switch {
 	case is_wake(job) || job.origin == job.session && job.origin != "":
 	case job.state == .Done:

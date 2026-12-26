@@ -49,7 +49,7 @@ resume :: proc(s: ^Session, observer: engine.Observer) -> (ending: engine.Ending
 	}
 	s.before = trees["start"]
 	messages := s.conversation.messages
-	if last := messages[len(messages) - 1]; last.role == .Assistant && len(last.calls) == 0 {
+	if last := messages[len(messages) - 1]; last.role == .Assistant && len(last.calls) == 0 && last.onward == "" {
 		// Only its ending was lost.
 		return finish(s, .Completed, "")
 	}
@@ -89,7 +89,7 @@ finish :: proc(s: ^Session, ending: engine.Ending, reason: string) -> (engine.En
 		// are the ones most wanted back. The start's copy left little to do.
 		copies := s.copies
 		copies.cancel = nil
-		capture(s, copies, "end")
+		s.last = {s.turn, s.before, capture(s, copies, "end")}
 		s.before = ""
 	}
 	{
@@ -137,7 +137,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 		{
 			sync.guard(&s.lock)
 			turn := s.next.turn if s.next.turn != "" else new_turn()
-			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, {"cell", s.next.cell}, target = s.next.target, images = m.images)
+			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, {"cell", s.next.cell}, {"typed", s.next.typed}, target = s.next.target, images = m.images)
 			if s.files != s.head {
 				b := strings.builder_make(context.temp_allocator)
 				strings.write_string(&b, payload[:len(payload) - 1])
@@ -148,7 +148,7 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 			s.next = {}
 			started := store.Event{turn = turn, kind = STARTED, text = m.text, payload = payload}
 			if s.unwritten {
-				seq, problem = record(s, selected(s.pick), started)
+				seq, problem = record(s, selected(s.pick, s.earlier), started)
 				seq += 1
 			} else {
 				seq, problem = record(s, started)
@@ -189,6 +189,9 @@ answer_payload :: proc(m: engine.Message) -> string {
 	wire.str_member(&b, "provider", m.provider)
 	wire.str_member(&b, "model", m.model)
 	wire.str_member(&b, "prefix", m.prefix)
+	if m.onward != "" {
+		wire.str_member(&b, "onward", m.onward)
+	}
 	usage_member(&b, m.usage)
 	if m.first > 0 {
 		wire.member(&b, "first-ms")

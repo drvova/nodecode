@@ -28,6 +28,12 @@ Session :: struct {
 	asked:        [dynamic]Edit,
 	// Why the running turn's images are not sent; "" when they are.
 	withheld:     string,
+	// The person knows that a secret was hidden from the model.
+	told_hidden:  bool,
+	// Whether a turn waits for a limit to end when no model is left.
+	waits:        bool,
+	// What was last told of a model that is out.
+	out_said:     string,
 	journal:      Journal,
 	// What the prompt says of what is kept. It stands while the conversation goes
 	// on, or no request could be read from the cache, and is taken anew when the
@@ -58,6 +64,14 @@ Ending :: enum {
 }
 
 MAX_TOO_LONG :: 3
+// How often in a row an answer that reached the output limit is gone on with.
+MAX_ONWARD :: 2
+@(private)
+GO_ON :: "Your answer reached the output limit. Go on exactly where it stopped, without repeating anything."
+@(private)
+THINK_LESS :: "Your thinking used up the output limit. Think less now, and take only the next step."
+@(private)
+CUT_THERE :: "the answer reached the output limit and was cut there"
 
 // run_turn gives the model a prompt and works until it stops calling the tool.
 // `aside` is told to the model ahead of the prompt.
@@ -134,6 +148,17 @@ move_on :: proc(s: ^Session, r: ^Route, trouble: home.Trouble, detail: string, o
 	}
 	r.borrowed |= r.at == 0 && trouble == .Refusal
 	r.at += 1
+	// One that is out is passed over, unless all behind it are too.
+	for at := r.at; at <= len(s.failover.chain); at += 1 {
+		if _, out := out_until(candidate(s, {at = at})^); !out {
+			for r.at < at {
+				passed := candidate(s, r^)
+				append(&r.failures, fmt.aprintf("%d. %s/%s · its limit is reached", len(r.failures) + 1, passed.id, passed.model))
+				r.at += 1
+			}
+			break
+		}
+	}
 	next := candidate(s, r^)
 	if observer.notice != nil {
 		observer.notice(observer.data, fmt.tprintf("%s/%s: %s; going on with %s/%s", p.id, p.model, detail, next.id, next.model))
@@ -177,11 +202,16 @@ may_be_images :: proc(s: ^Session, p: home.Provider, status: int) -> bool {
 continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, problem: string) {
 	system := system_prompt(s, observer)
 	refusals := 0
-	route: Route
+	route := begin_route(s, observer)
+	// How often this turn waited for a limit to end.
+	waited := 0
 	withhold(s, "")
 	// The model was told that its window is nearly full, and has this round to
 	// make room itself.
 	warned := false
+	rounds: Rounds
+	// Answers in a row that reached the output limit.
+	cuts := 0
 	for {
 		free_all(context.temp_allocator)
 		if observer.barred != nil {
@@ -212,7 +242,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			request := window(s, p^)
 			defer delete(request)
 			waits := route.at < len(s.failover.chain) && (route.at > 0 || .Slow_Start in s.failover.on)
-			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers(s))
+			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers(s), route.at < len(s.failover.chain) && .Rate_Limit in s.failover.on || s.waits && waited < MOST_WAITS)
 		}
 		if answer.outcome == .Cancelled {
 			return .Cancelled, ""
@@ -243,6 +273,17 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			if move_on(s, &route, answer.trouble, answer.detail, observer) {
 				continue
 			}
+			if until, near := earliest(s, route); near && s.waits && waited < MOST_WAITS && (route.at > 0 || answer.trouble == .Rate_Limit) {
+				waited += 1
+				if !wait_out(s, until, observer) {
+					return .Cancelled, ""
+				}
+				if s.steered != nil && sync.atomic_load(s.steered) {
+					return .Completed, ""
+				}
+				route = begin_route(s, observer)
+				continue
+			}
 			return .Failed, all_failed(route, problem)
 		}
 		if answer.finish == .Refused && (route.at > 0 || len(s.failover.chain) > 0) {
@@ -258,6 +299,12 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		}
 		answer.message.usage = answer.usage
 		answer.message.provider, answer.message.model = p.id, p.model
+		cuts = cuts + 1 if answer.finish == .Length else 0
+		goes_on := cuts > 0 && cuts <= MAX_ONWARD && p.dialect != .Acp
+		steered := s.steered != nil && sync.atomic_load(s.steered)
+		if goes_on && !steered && len(answer.message.calls) == 0 {
+			answer.message.onward = GO_ON if strings.trim_space(answer.message.text) != "" else THINK_LESS
+		}
 		if problem = add(s, answer.message); problem != "" {
 			return .Failed, problem
 		}
@@ -268,18 +315,24 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			return .Cancelled, ""
 		}
 		if len(answer.message.calls) == 0 {
-			if answer.finish == .Length {
-				return .Failed, "the answer reached the output limit and was cut there"
+			switch {
+			case answer.message.onward != "":
+				tell_cut(observer)
+				continue
+			case cuts > 0 && !steered:
+				return .Failed, CUT_THERE
 			}
 			return .Completed, ""
 		}
 		told := warned
 		warned = false
+		same := 0
 		for call, i in answer.message.calls {
 			last := i == len(answer.message.calls) - 1
 			text: string
 			images: []Image
 			steps: string
+			began := time.tick_now()
 			switch {
 			case http.is_stopped(s.cancel):
 				text = "[not run: the operator stopped the turn]"
@@ -292,20 +345,33 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			if s.seat != nil {
 				images = organism.looked(s.seat)
 				steps = organism.stepped(s.seat)
+			}
+			round_call(&rounds, call, text, images, steps, time.tick_since(began))
+			if s.seat != nil {
 				if ended := organism.finished(s.seat) if last else ""; ended != "" {
 					text = fmt.aprintf("%s\n\n%s", text, ended)
+					rounds.exempt = true
 				}
 				if last && !http.is_stopped(s.cancel) {
 					if news := news(s, "round", observer); news != "" {
 						text = fmt.aprintf("%s\n\n%s", text, news)
+						rounds.exempt = true
 					}
 				}
 			}
 			result := Message{role = .Tool, call_id = call.id, text = text, images = images, steps = steps}
+			result.text = organism.hidden(result.text)
+			text = result.text
+			tell_hidden(s, text, observer)
+			if last {
+				if same = round_over(&rounds); same == SAME_TOLD {
+					result.text = fmt.aprintf("%s\n\n%s", text, SAME_TEXT)
+				}
+			}
 			if last && p.window > 0 && !told {
 				if occupied := occupancy(s, system) + weight(result); f64(occupied) > EVICT_AT * f64(p.window) {
 					warned = true
-					result.text = fmt.aprintf("%s\n\n[context: ~%d of %d tokens are in use. Take out what you no longer need: nc.window() lists it, nc.window_drop(first, last, note = \"what to remember\") drops it. If you do not, the oldest history leaves after your next round.]", text, occupied, p.window)
+					result.text = fmt.aprintf("%s\n\n[context: ~%d of %d tokens are in use. Take out what you no longer need: nc.window() lists it, nc.window_drop(first, last, note = \"what to remember\") drops it. If you do not, the oldest history leaves after your next round.]", result.text, occupied, p.window)
 				}
 			}
 			if observer.result != nil {
@@ -321,7 +387,43 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		if s.steered != nil && sync.atomic_load(s.steered) {
 			return .Completed, ""
 		}
+		if goes_on {
+			tell_cut(observer)
+		} else if cuts > 0 {
+			return .Failed, CUT_THERE
+		}
+		if same >= SAME_ENDS {
+			return .Failed, fmt.aprintf("stopped: the same call was made %d times with the same result", same)
+		}
 	}
+}
+
+@(private)
+tell_cut :: proc(observer: Observer) {
+	if observer.notice != nil {
+		observer.notice(observer.data, "cut at the output limit; going on")
+	}
+}
+
+// tell_hidden says once in a session that the model was not given a secret.
+@(private)
+tell_hidden :: proc(s: ^Session, result: string, observer: Observer) {
+	if s.told_hidden || observer.notice == nil {
+		return
+	}
+	names := organism.marks_in(result)
+	if len(names) == 0 {
+		return
+	}
+	s.told_hidden = true
+	// The session may have been told before nodecode was started anew.
+	for m in s.messages {
+		if m.role == .Tool && strings.contains(m.text, "[secret") {
+			return
+		}
+	}
+	more := fmt.tprintf(" and %d more", len(names) - 3) if len(names) > 3 else ""
+	observer.notice(observer.data, fmt.tprintf("%s hidden from the model (%s%s)", "a secret was" if len(names) == 1 else "secrets were", strings.join(names[:min(len(names), 3)], ", ", context.temp_allocator), more))
 }
 
 // withhold keeps the running turn's images out of its requests, for that reason.

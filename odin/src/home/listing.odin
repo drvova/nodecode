@@ -54,6 +54,7 @@ listed_vendor :: proc(k: Known_Vendor) -> (v: Vendor) {
 	slice.sort_by(rows[:], proc(a, b: Model) -> bool {return a.id < b.id})
 	v.models = rows[:]
 	complete(&v)
+	complete_models(&v)
 	return
 }
 

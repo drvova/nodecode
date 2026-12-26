@@ -91,6 +91,15 @@ function call({ "call-id": id, "tool-name": name, arguments: said }) {
   calls.set(id, put(node));
 }
 
+// The files a turn changed by no edit that would tell of it.
+function beside(steps) {
+  const listed = steps.filter((step) => step.what);
+  const more = steps.find((step) => step.kind === "more")?.count ?? 0;
+  const count = listed.length + more;
+  return el("details", { class: "call" }, el("summary", {}, `${count} file${count === 1 ? "" : "s"} changed during this turn, not by an edit`),
+    ...listed.map((step) => el("pre", { tabindex: "0" }, `${step.kind} ${step.what}\n${step.diff}`)), ...(more ? [el("div", {}, `and ${more} more`)] : []));
+}
+
 function fact({ turn_id: turn, event: { type, payload } }) {
   switch (type) {
     case "turn.started":
@@ -98,7 +107,11 @@ function fact({ turn_id: turn, event: { type, payload } }) {
       break;
     case "turn.input_committed":
       if (payload.wake) note(payload.message.content);
-      else put(el("div", { class: "asked" }, payload.message.content));
+      else {
+        if (payload.typed) put(el("details", { class: "asked" }, el("summary", {}, payload.typed), payload.message.content));
+        else put(el("div", { class: "asked" }, payload.message.content));
+        if (payload.facts) put(el("details", { class: "call" }, el("summary", {}, "sent with what git has here"), el("pre", { tabindex: "0" }, payload.facts)));
+      }
       break;
     case "turn.assistant_message_completed":
       drop();
@@ -112,6 +125,15 @@ function fact({ turn_id: turn, event: { type, payload } }) {
       const node = calls.get(payload["call-id"]);
       node?.append(el("pre", { tabindex: "0" }, payload.result));
       if (payload.failed) node?.classList.add("failed");
+      break;
+    }
+    case "turn.files_changed":
+      put(beside(payload.steps));
+      break;
+    case "session.errand_ended": {
+      const end = [`Errand ${payload.outcome} · ${payload.task}`, payload.reason].filter(Boolean).join(" · ");
+      if (payload.answer) put(el("details", { class: "call", open: "" }, el("summary", {}, end), ...markdown(payload.answer)));
+      else note(end, payload.outcome === "failed");
       break;
     }
     case "turn.completed":
@@ -234,6 +256,7 @@ function show(id) {
   list();
   paint();
   state().catch(complain);
+  learn().catch(complain);
   if (id) $("prompt").focus();
 }
 
@@ -326,7 +349,7 @@ function questions({ questions: all }) {
 }
 
 async function learn() {
-  commands = [...LOCAL, ...(await link.ask("list_commands")).commands].sort((a, b) => a.name.localeCompare(b.name));
+  commands = [...LOCAL, ...(await link.ask("list_commands", session ? { session_id: session } : {})).commands.filter((c) => !c.hidden)].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- the composer
@@ -402,7 +425,7 @@ let offered = [];
 let chosen = 0;
 
 function offer() {
-  const typed = prompt.value.match(/^\/([\w-]*)$/);
+  const typed = prompt.value.match(/^\/([\w:-]*)$/);
   offered = typed ? commands.filter((c) => c.name.startsWith(typed[1])) : [];
   if (offered.length === 1 && offered[0].name === typed[1]) offered = [];
   chosen = 0;

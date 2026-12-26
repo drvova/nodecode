@@ -93,6 +93,11 @@ captures :: proc(home: Home) -> bool {
 	return wanted || !said
 }
 
+// is_on says whether a setting that is a yes or a no is on.
+is_on :: proc(home: Home, usual: bool, path: ..string) -> bool {
+	return wire.at(home.config, ..path).(bool) or_else usual
+}
+
 path :: proc(home: Home, relative: string, allocator := context.allocator) -> string {
 	return fmt.aprintf("%s/%s", home.root, relative, allocator = allocator)
 }
@@ -120,56 +125,6 @@ read_settings :: proc(home: Home, name: string, relaxed: bool) -> (value: wire.V
 		return nil, fmt.aprintf("%s is not a JSON object", file)
 	}
 	return value, ""
-}
-
-// instructions is the text of AGENTS.md files a session in `folder` runs
-// under: the home's own first, then every project file from the farthest
-// folder to the nearest, so the nearest has the last word.
-instructions :: proc(home: Home, folder: string) -> string {
-	b := strings.builder_make()
-	own := path(home, "AGENTS.md", context.temp_allocator)
-	add_file(&b, "operator-rules", {own})
-
-	files := make([dynamic]string, context.temp_allocator)
-	here := folder
-	for _ in 0 ..< 64 {
-		for name in ([]string{"AGENTS.md", "CLAUDE.md", ".cursorrules"}) {
-			file := fmt.tprintf("%s/%s", "" if here == "/" else here, name)
-			if os.is_file(file) {
-				if file != own {
-					inject_at(&files, 0, file)
-				}
-				break
-			}
-		}
-		slash := strings.last_index_byte(here, '/')
-		if here == "/" || slash < 0 {
-			break
-		}
-		here = "/" if slash == 0 else here[:slash]
-	}
-	add_file(&b, "instructions", files[:])
-	return strings.to_string(b)
-}
-
-@(private)
-add_file :: proc(b: ^strings.Builder, block: string, files: []string) {
-	opened := false
-	for file in files {
-		data, err := os.read_entire_file(file, context.temp_allocator)
-		text := strings.trim_space(string(data))
-		if err != nil || text == "" {
-			continue
-		}
-		if !opened {
-			fmt.sbprintfln(b, "<harness kind=\"%s\">", block)
-			opened = true
-		}
-		fmt.sbprintfln(b, "From %s:\n%s", file, text)
-	}
-	if opened {
-		strings.write_string(b, "</harness>\n")
-	}
 }
 
 @(private)

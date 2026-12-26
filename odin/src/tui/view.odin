@@ -1,5 +1,6 @@
 package tui
 
+import "../gateway"
 import "core:fmt"
 import "core:strings"
 import "core:time"
@@ -35,6 +36,9 @@ Target :: enum {
 	Fact,
 	// A way to a model.
 	Way,
+	// Work beside this session's, and the session that a fork is of.
+	Lead,
+	Parent,
 	Plan,
 	Tab,
 	// One of a setting's.
@@ -107,6 +111,9 @@ WIDE :: 100
 // And from this many, room for the ticks.
 @(private)
 TICKED :: 60
+// How far the wheel goes at a time.
+@(private)
+WHEEL :: 3
 // How many rows a list has at least that has one of it beside it.
 @(private)
 PREVIEWED :: 20
@@ -125,18 +132,22 @@ draw :: proc(app: ^App) {
 	}
 	// The last column is the scroll bar's, and with room the one before the ticks'.
 	width, roomy := max(s.width - (2 if s.width >= TICKED else 1), 1), s.height >= ROOMY
+	own := &DIALOGS[app.dialog.kind]
 	switch {
-	case is_sheet(app.dialog.kind):
+	case own.sheet:
 		draw_transcript(app, 0, 0, width, s.height)
 		// None of it is to be seen.
 		clear(&v.regions)
 		clear(&v.bars)
-		draw_sheet(app)
-	case app.dialog.kind == .Find:
-		seek(app, width)
-		draw_transcript(app, 0, 0, width, draw_find(app, s.height, roomy))
+		if own.draw != nil {
+			own.draw(app)
+		} else {
+			draw_dialog(app, 0, s.height, roomy)
+		}
+	case own.stand != nil:
+		draw_conversation(app, width, own.stand(app, width, s.height, roomy))
 	case app.dialog.kind != .None:
-		draw_transcript(app, 0, 0, width, draw_dialog(app, 0, s.height, roomy))
+		draw_conversation(app, width, draw_dialog(app, 0, s.height, roomy))
 	case:
 		draw_shell(app, width)
 	}
@@ -155,17 +166,7 @@ hit_rate :: proc(u: Usage) -> string {
 	return fmt.tprintf("%d.%d%%", tenths / 10, tenths % 10)
 }
 
-@(private)
-short_count :: proc(n: int) -> string {
-	unit, sign := 1000, "k"
-	if n < 1000 {
-		return fmt.tprint(n)
-	} else if n >= 999_950 {
-		unit, sign = 1_000_000, "M"
-	}
-	tenths := (n * 10 + unit / 2) / unit
-	return fmt.tprintf("%d.%d%s", tenths / 10, tenths % 10, sign) if tenths % 10 > 0 else fmt.tprintf("%d%s", tenths / 10, sign)
-}
+short_count :: gateway.short_count
 
 // placed_all is what scrolls: the welcome, and under it what was said.
 @(private)
@@ -218,7 +219,7 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 		app.top = last
 	}
 	v.first = app.top
-	if app.top == last && !is_sheet(app.dialog.kind) {
+	if app.top == last && !DIALOGS[app.dialog.kind].sheet {
 		v.seen = len(app.rows)
 	}
 	if app.dialog.kind == .None {
@@ -285,7 +286,7 @@ draw_transcript :: proc(app: ^App, x, y, width, most: int) -> int {
 @(private)
 unseen :: proc(app: ^App) -> (count: int) {
 	for row in app.rows[min(app.view.seen, len(app.rows)):] {
-		count += int(row.kind != .Closed)
+		count += int(row.kind != .Closed && row.kind != .Beside)
 	}
 	return
 }
@@ -463,7 +464,6 @@ copy_selection :: proc(app: ^App) {
 
 @(private)
 on_mouse :: proc(app: ^App, m: Mouse) {
-	WHEEL :: 3
 	v := &app.view
 	if len(app.tags) > 0 {
 		close_tags(app)
@@ -480,24 +480,17 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 				return
 			}
 		}
-		if is_sheet(app.dialog.kind) {
-			sheet_wheel(app, by)
-			return
-		}
-		if app.dialog.kind == .Question && app.dialog.fits > 0 {
-			app.dialog.read += by * WHEEL
+		if DIALOGS[app.dialog.kind].sheet || app.dialog.fits > 0 {
+			dialog_wheel(app, by)
 			return
 		}
 		if n := region_at(v, m.x, m.y); n >= 0 && v.regions[n].target == .Suggestion {
 			app.chosen += by
+			app.picked = true
 			return
 		}
 		if app.dialog.kind != .None && !inside {
-			if app.dialog.kind == .Local || app.dialog.kind == .Exec || app.dialog.kind == .Beside {
-				dialog_move(app, by * WHEEL)
-			} else if app.dialog.at + by >= 0 && app.dialog.at + by < len(fitting(&app.dialog)) {
-				dialog_move(app, by)
-			}
+			dialog_wheel(app, by)
 			return
 		}
 		scroll(app, by * WHEEL)
@@ -513,7 +506,7 @@ on_mouse :: proc(app: ^App, m: Mouse) {
 			on_click(app, v.regions[n], m)
 			return
 		}
-		if inside && !is_sheet(app.dialog.kind) {
+		if inside && !DIALOGS[app.dialog.kind].sheet {
 			v.pressed, v.from, v.to = true, spot, spot
 		}
 	case .Drag:
@@ -556,14 +549,8 @@ link_at :: proc(app: ^App, x, y: int) -> int {
 
 @(private)
 on_click :: proc(app: ^App, r: Region, m: Mouse) {
-	if app.dialog.kind == .Settings {
-		settings_click(app, r)
-		return
-	} else if app.dialog.kind == .Generations {
-		selves_click(app, r)
-		return
-	} else if app.dialog.kind == .Review {
-		review_click(app, r)
+	if click := DIALOGS[app.dialog.kind].click; click != nil {
+		click(app, r)
 		return
 	}
 	switch r.target {
@@ -611,6 +598,12 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 		if r.n < len(app.recent) {
 			switch_to(app, app.recent[r.n].id)
 		}
+	case .Lead:
+		if r.n < len(app.leads) {
+			switch_to(app, app.leads[r.n].session)
+		}
+	case .Parent:
+		switch_to(app, app.parent)
 	case .Glint:
 		app.home_since = time.tick_now()
 	case .Way:
@@ -632,7 +625,7 @@ on_click :: proc(app: ^App, r: Region, m: Mouse) {
 @(private)
 opens :: proc(part: Placed) -> bool {
 	row := part.row
-	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought)
+	return part.fold || row != nil && (row.kind == .Closed && row.changed > 0 || row.kind == .Call || row.kind == .Thought || row.kind == .Beside || row.kind == .Errand || row.kind == .User && row.result != "")
 }
 
 // open_row shows more of what was clicked, or less.

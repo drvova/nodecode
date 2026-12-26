@@ -9,9 +9,9 @@ package organism
 import "../../sdk/nc"
 import "../http"
 import "../knowledge"
-import "../proc_run"
+import "../programs"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:crypto/hash"
@@ -23,14 +23,18 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 
-// The packages evaluated code imports from "nodecode:".
+// The packages evaluated code and cells import from "nodecode:". Those of src are
+// the program's own as well.
 @(private)
-SDK := [?][2]string {
-	{"nc", #load("../../sdk/nc/nc.odin", string)},
-	{"files", #load("../../sdk/files/files.odin", string)},
-	{"cell", #load("../../sdk/cell/cell.odin", string)},
-	{"wire", #load("../wire/wire.odin", string)},
-	{"sys", #load("../sys/thread.odin", string)},
+SDK := [?]Inside {
+	{"nc", #load_directory("../../sdk/nc")},
+	{"cell", #load_directory("../../sdk/cell")},
+	{"chat", #load_directory("../../sdk/chat")},
+	{"files", #load_directory("../files")},
+	{"git", #load_directory("../git")},
+	{"programs", #load_directory("../programs")},
+	{"sys", #load_directory("../sys")},
+	{"wire", #load_directory("../wire")},
 }
 
 DEFAULT_YIELD_MS :: 30_000
@@ -60,6 +64,8 @@ Organism :: struct {
 	declared:                   string,
 	compiler, compiler_version: string,
 	root, cells_folder, memory: string,
+	// Where long outputs are kept; empty when nothing is to be.
+	outputs:                    string,
 	// The config as it last read, for the cells that run.
 	settings_lock:              sync.Mutex,
 	settings:                   string,
@@ -129,6 +135,14 @@ Seat :: struct {
 	// What they did, likewise, and how much of it is only counted.
 	steps:    [dynamic]Step,
 	unlisted: int,
+	// The files its code saw, by their key, and how often it looked at any.
+	seen:     map[string]Seen,
+	looks:    int,
+	// Those that the turn wrote.
+	written:  [dynamic]Written,
+	// Of what is only counted, the files that were written: which, and what they
+	// held before and after.
+	wrote:    [dynamic][3]string,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -179,6 +193,8 @@ Eval :: struct {
 	lock:          sync.Mutex,
 	output:        strings.Builder,
 	seen:          int,
+	// More was printed since the last look than is kept.
+	overran:       bool,
 	// What the commands that run now have printed. The code gets it once they
 	// end; until then only the person sees it.
 	under_way:     strings.Builder,
@@ -195,8 +211,8 @@ Eval :: struct {
 
 // create readies an organism whose layer lives under the home's root.
 // Problems with the layer do not stop it: it then runs without one, and says so.
-// A pristine one does not load it.
-create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, problem: string) {
+// A pristine one does not load it. An ephemeral one keeps no output.
+create :: proc(root: string, pristine := false, ephemeral := false) -> (o: ^Organism, warning, problem: string) {
 	o = new(Organism)
 	o.root, o.pristine = strings.clone(root), pristine
 	o.layer = fmt.aprintf("%s/odin/layer", root)
@@ -205,6 +221,10 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.memory = fmt.aprintf("%s/odin/memory", root)
 	o.ledger = fmt.aprintf("%s/odin/usage.jsonl", root)
 	o.images = fmt.aprintf("%s/odin/images", root)
+	if !ephemeral {
+		o.outputs = fmt.aprintf("%s/odin/outputs", root)
+		sweep_outputs(o.outputs)
+	}
 	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
 	if cache_home == "" {
 		cache_home = fmt.tprintf("%s/.cache", sys.own_home())
@@ -229,7 +249,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 			o.compiler = "odin"
 		}
 	}
-	version := proc_run.run({argv = {o.compiler, "version"}, timeout = 10 * time.Second})
+	version := programs.run({argv = {o.compiler, "version"}, timeout = 10 * time.Second})
 	if version.ending != .Exited || version.exit_code != 0 {
 		return nil, "", fmt.aprintf("nodecode evaluates Odin and needs its compiler: %q does not run. Install Odin (https://odin-lang.org/docs/install/) or set NODECODE_ODIN to it", o.compiler)
 	}
@@ -238,16 +258,22 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	digest: [32]byte
 	whole := strings.builder_make(context.temp_allocator)
 	for each in SDK {
-		strings.write_string(&whole, each[1])
+		for file in sources_among(each.files) {
+			fmt.sbprintf(&whole, "%s/%s\x00%s", each.folder, file.name, string(file.data))
+		}
 	}
 	hash.hash_string_to_buffer(.SHA256, strings.to_string(whole), digest[:])
 	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
 	for each in SDK {
-		folder := fmt.tprintf("%s/%s", o.sdk, each[0])
-		if file := fmt.tprintf("%s/%s.odin", folder, each[0]); !os.exists(file) {
+		folder := fmt.tprintf("%s/%s", o.sdk, each.folder)
+		for source in sources_among(each.files) {
+			file := fmt.tprintf("%s/%s", folder, source.name)
+			if os.exists(file) {
+				continue
+			}
 			sys.make_folders(folder)
 			// Another process may just have put the same one there, and read it (place).
-			if problem = write_atomically(file, each[1]); problem != "" && !os.exists(file) {
+			if problem = write_atomically(file, string(source.data)); problem != "" && !os.exists(file) {
 				return nil, "", problem
 			}
 			problem = ""
@@ -272,9 +298,12 @@ sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = 
 	return seat
 }
 
-// restore replaces the state evaluated code reads. It copies what it is given.
+// restore replaces the state evaluated code reads, as the session is read anew
+// after a move in its tree. That may have changed files too, so none counts as
+// seen. It copies what it is given.
 restore :: proc(seat: ^Seat, state: map[string]string) {
 	sync.guard(&seat.lock)
+	forget_all_seen(seat)
 	for key, value in seat.state {
 		delete(key)
 		delete(value)
@@ -302,6 +331,10 @@ leave :: proc(seat: ^Seat) -> bool {
 	}
 	delete(seat.past)
 	seat.past = nil
+	forget_written(seat)
+	delete(seat.written)
+	delete(seat.seen)
+	seat.seen, seat.written = nil, nil
 	return true
 }
 
@@ -312,10 +345,14 @@ fork :: proc(seat: ^Seat) {
 }
 
 // join makes a fork's seat an ordinary one. What it defined goes, and so do
-// the evaluations it left running, without a word.
-join :: proc(seat: ^Seat) {
+// the evaluations it left running, without a word. One that worked in another
+// folder than its session's goes to that.
+join :: proc(seat: ^Seat, folder: string) {
 	sync.guard(&seat.lock)
 	seat.forked, seat.own = false, nil
+	if seat.folder != folder {
+		seat.folder = strings.clone(folder)
+	}
 	for e in seat.evals {
 		cancel(e)
 		sync.guard(&e.lock)
@@ -459,7 +496,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 			e.module, problem = load(library)
 		}
 		if problem != "" {
-			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(problem))
+			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(hidden(problem)))
 		}
 		note_calls(o, input.run)
 	}
@@ -502,7 +539,11 @@ start :: proc(e: ^Eval) {
 	e.output = strings.builder_make()
 	started := thread_start(e, proc "c" (data: rawptr) -> rawptr {
 		context = runtime.default_context()
-		defer runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+		defer {
+			runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+			// core:os has 4 MB of its own on each thread that opened a file.
+			runtime.run_thread_local_cleaners()
+		}
 		e := (^Eval)(data)
 		guard_thread(e)
 		if e.name == "" {
@@ -551,7 +592,7 @@ keep :: proc(e: ^Eval) -> string {
 	}
 	list := strings.join(names[:], ", ")
 	knowledge.note_use(o.ledger, "keep", "", ..names[:])
-	warning := vcs.commit(o.layer, fmt.tprintf("keep %s", list))
+	warning := git.commit(o.layer, fmt.tprintf("keep %s", list))
 	if e.generation == o.generation {
 		files, problem := read_layer(o)
 		if problem == "" {
@@ -577,9 +618,27 @@ report :: proc(e: ^Eval) -> string {
 	b := strings.builder_make()
 	output := strings.to_string(e.output)[e.seen:]
 	e.seen += len(output)
-	strings.write_string(&b, clipped(output))
-	if len(output) > 0 && output[len(output) - 1] != '\n' {
+	// Whole, ahead of all that cuts: of a key in two neither half is known for one.
+	// Once more after, for colours may have stood inside one.
+	safe := hidden(output)
+	bare := plain(safe)
+	shown := hidden(bare)
+	path := keep_output(e, safe) if len(shown) > RESULT_LIMIT else ""
+	strings.write_string(&b, clipped(shown, path))
+	ended := shown == "" || shown[len(shown) - 1] == '\n'
+	if raw_data(shown) != raw_data(bare) {
+		delete(shown)
+	}
+	delete(bare)
+	if raw_data(safe) != raw_data(output) {
+		delete(safe)
+	}
+	if !ended {
 		strings.write_byte(&b, '\n')
+	}
+	if e.overran {
+		e.overran = false
+		strings.write_string(&b, "[more was printed than is kept]\n")
 	}
 	unkept := "\nIts definitions were not kept." if len(e.changed) > 0 else ""
 	switch state {
@@ -593,7 +652,7 @@ report :: proc(e: ^Eval) -> string {
 			strings.write_string(&b, "[done, nothing printed]")
 		}
 	case .Failed:
-		fmt.sbprintf(&b, "ERROR: %s%s", e.failure, unkept)
+		fmt.sbprintf(&b, "ERROR: %s%s", hidden(e.failure), unkept)
 	case .Faulted:
 		fmt.sbprintf(&b, "ERROR: the code crashed: %s%s\nIts thread is parked and nodecode runs on. If the code wrote through a bad pointer, memory may be damaged: advise the operator to restart.", describe(e), unkept)
 	case .Stopped:
@@ -747,24 +806,20 @@ release :: proc(e: ^Eval) {
 	e.output, e.under_way, e.seen = {}, {}, 0
 }
 
-// call runs a command or hook of the layer, else of a cell. ok is false, with
-// the reason as text, when there is none by that name or it did not return.
+// call runs a command or hook of the layer. ok is false, with the reason as text,
+// when there is none by that name or it did not return.
 call :: proc(seat: ^Seat, name, arg: string) -> (text: string, ok: bool) {
 	o := seat.organism
 	module: Module
-	cell: ^Cell
 	{
 		sync.guard(&o.lock)
-		if has(o, name) {
-			module = o.active
-			knowledge.note_use(o.ledger, "call", "", name)
-		} else if cell = offering(o, name); cell != nil {
-			module = cell.module
-		} else {
+		if !has(o, name) {
 			return fmt.aprintf("nothing kept is named %s", name), false
 		}
+		module = o.active
+		knowledge.note_use(o.ledger, "call", "", name)
 	}
-	return called(seat, module, cell, name, arg, CALL_LIMIT)
+	return called(seat, module, nil, name, arg, CALL_LIMIT)
 }
 
 @(private)
@@ -774,18 +829,26 @@ called :: proc(seat: ^Seat, module: Module, cell: ^Cell, name, arg: string, limi
 	e.name, e.arg = strings.clone(name), strings.clone(arg)
 	start(e)
 	started := time.tick_now()
+	late := false
 	for wait(e, 50 * time.Millisecond) == .Running {
 		if sync.atomic_load(&e.waiting) {
 			started = time.tick_now()
 		}
-		if time.tick_since(started) > limit || seat.stopped != nil && sync.atomic_load(seat.stopped) {
+		late = time.tick_since(started) > limit
+		if late || seat.stopped != nil && sync.atomic_load(seat.stopped) {
 			stop(e)
 			break
 		}
 	}
-	if State(sync.atomic_load(&e.state)) != .Returned {
-		return fmt.aprintf("%s: %s", name, report(e)), false
+	if state := State(sync.atomic_load(&e.state)); state != .Returned {
+		// Its author's name for it.
+		who := strings.trim_prefix(name, ACT_PREFIX)
+		if late && (state == .Running || state == .Stopped) {
+			return fmt.aprintf("%s: it had not answered after %d seconds, and was told to stop", who, int(time.duration_seconds(limit))), false
+		}
+		return fmt.aprintf("%s: %s", who, report(e)), false
 	}
+	thread_join(e)
 	sync.guard(&e.lock)
 	return e.result, true
 }
@@ -803,7 +866,7 @@ has :: proc(o: ^Organism, name: string) -> bool {
 
 defines :: proc(o: ^Organism, name: string) -> bool {
 	sync.guard(&o.lock)
-	return has(o, name) || offering(o, name) != nil
+	return has(o, name) || offering(o, name) != nil || strings.has_prefix(name, COMMAND_PREFIX) && waits(o, bundled_named(name[len(COMMAND_PREFIX):]))
 }
 
 // definitions is the kept names, and what each file says.
@@ -841,7 +904,7 @@ forget_definition :: proc(o: ^Organism, name: string) -> (said: string, ok: bool
 		return fmt.aprintf("%s cannot be removed: %v", name, err), false
 	}
 	knowledge.note_use(o.ledger, "forget", "", name)
-	warning := vcs.commit(o.layer, fmt.tprintf("forget %s", name))
+	warning := git.commit(o.layer, fmt.tprintf("forget %s", name))
 	if problem = reload(o); problem != "" {
 		return problem, false
 	}
@@ -849,17 +912,6 @@ forget_definition :: proc(o: ^Organism, name: string) -> (said: string, ok: bool
 		warning = seal(o, fmt.tprintf("forgot %s", name))
 	}
 	return fmt.aprintf("forgot %s; git in %s still has it%s%s", name, o.layer, "\n" if warning != "" else "", warning), true
-}
-
-// clipped keeps the head and the tail of a text over RESULT_LIMIT.
-@(private)
-clipped :: proc(text: string) -> string {
-	if len(text) <= RESULT_LIMIT {
-		return text
-	}
-	head := boundary(text, RESULT_LIMIT * 3 / 4)
-	tail := boundary(text, len(text) - RESULT_LIMIT / 4)
-	return fmt.aprintf("%s\n[... %d bytes cut; print less, or write it to a file ...]\n%s", text[:head], tail - head, text[tail:])
 }
 
 // boundary is the first index at or after `index` that does not split a rune.

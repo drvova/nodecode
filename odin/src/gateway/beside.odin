@@ -3,6 +3,7 @@ package gateway
 import "../engine"
 import "../history"
 import "../http"
+import "../messages"
 import "../sys"
 import "../wire"
 import "base:runtime"
@@ -26,8 +27,8 @@ Beside :: struct {
 // beside_question is what a command asks beside the conversation, if it is
 // one that does.
 @(private)
-beside_question :: proc(kind: string, command: wire.Value) -> (question: string, ok: bool) {
-	if kind != "slash" {
+beside_question :: proc(kind: messages.Ask, command: wire.Value) -> (question: string, ok: bool) {
+	if kind != .slash {
 		return
 	}
 	name, _, args := strings.partition(strings.trim_prefix(strings.trim_space(wire.str(command, "line")), "/"), " ")
@@ -68,7 +69,7 @@ ask_beside :: proc(peer: ^Peer, about: About, question: string) -> Answer {
 		append(&peer.beside, live)
 	}
 	b := new(Beside)
-	b^ = {live, peer, {strings.clone(about.command), strings.clone(about.correlation), strings.clone(about.session), strings.clone(about.kind)}, strings.clone(question)}
+	b^ = {live, peer, {strings.clone(about.command), strings.clone(about.correlation), strings.clone(about.session), about.kind}, strings.clone(question)}
 	sys.apart(b, answer_beside)
 	return accepted("asked")
 }
@@ -95,7 +96,7 @@ answer_beside :: proc(b: ^Beside) {
 		sync.cond_broadcast(&peer.more)
 	}
 	let_go(live)
-	for text in ([]string{b.about.command, b.about.correlation, b.about.session, b.about.kind, b.question}) {
+	for text in ([]string{b.about.command, b.about.correlation, b.about.session, b.question}) {
 		delete(text)
 	}
 	free(b)

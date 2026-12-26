@@ -2,6 +2,7 @@ package main
 
 import "../adopt"
 import "../client"
+import "../commands"
 import "../profiles"
 import "../release"
 import "../service"
@@ -163,46 +164,45 @@ resume_with :: proc(session: string) {
 	fmt.println("To resume: nodecode-odin resume", session)
 }
 
-// slash runs a command. false leaves the shell.
+// SHELL is what this shell does itself with a slash command; the gateway has the others.
+// false leaves the shell.
 @(private)
-slash :: proc(shell: ^Shell, text: string) -> bool {
-	name, _, args := strings.partition(text, " ")
-	args = strings.trim_space(args)
-	switch name {
-	case "quit", "exit":
-		return false
-	case "help":
-		fmt.print(USAGE)
-	case "profile", "profiles", "gateway":
+SHELL := #partial [commands.Name]proc(shell: ^Shell, args: string) -> bool {
+	.exit    = proc(_: ^Shell, _: string) -> bool {return false},
+	.help    = proc(_: ^Shell, _: string) -> bool {
+		fmt.print(usage())
+		return true
+	},
+	.profile = proc(shell: ^Shell, args: string) -> bool {
 		words := strings.fields(args, context.temp_allocator)
-		if name != "gateway" && len(words) == 2 && words[0] == "switch" {
-			if next, problem := profiles.switched(shell.link.options.home.root, words[1]); problem != "" {
-				fmt.println(problem)
-			} else {
+		if len(words) == 2 && words[0] == "switch" {
+			next, problem := profiles.switched(shell.link.options.home.root, words[1])
+			if problem == "" {
 				shell.next = next
 				return false
 			}
-			break
+			fmt.println(problem)
+			return true
 		}
 		// It says no to what would ask, so that a flag has to say yes.
-		said: string
-		if name == "gateway" {
-			said, _ = service.command(shell.link.options.home, words)
-		} else {
-			said, _ = profiles.command(shell.link.options.home.root, words, nil)
-		}
-		fmt.println(plain(strings.trim_right(said, "\n")))
-	case "import":
-		said, _ := adopt.command(shell.link.options.home, strings.fields(args, context.temp_allocator))
-		fmt.println(plain(strings.trim_right(said, "\n")))
-	case "update":
-		said, _ := release.command(shell.link.options.home, strings.fields(args, context.temp_allocator))
-		fmt.println(plain(strings.trim_right(said, "\n")))
-	case "export":
+		return told_here(profiles.command(shell.link.options.home.root, words, nil))
+	},
+	.gateway = proc(shell: ^Shell, args: string) -> bool {
+		return told_here(service.command(shell.link.options.home, strings.fields(args, context.temp_allocator)))
+	},
+	.import_ = proc(shell: ^Shell, args: string) -> bool {
+		return told_here(adopt.command(shell.link.options.home, strings.fields(args, context.temp_allocator)))
+	},
+	.update  = proc(shell: ^Shell, args: string) -> bool {
+		return told_here(release.command(shell.link.options.home, strings.fields(args, context.temp_allocator)))
+	},
+	.export  = proc(shell: ^Shell, args: string) -> bool {
 		folder, _ := sys.working_folder()
 		said, _ := client.export(shell.link, args, folder)
 		fmt.println(plain(said))
-	case "resume":
+		return true
+	},
+	.resume  = proc(shell: ^Shell, args: string) -> bool {
 		switch {
 		case args == "":
 			fmt.println("/resume takes a session's ID; /sessions lists them")
@@ -216,23 +216,45 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 			}
 			enter(shell, fmt.tprintf("%s, in %s\n", args, plain(wire.str(state, "session", "cwd"))), true)
 		}
-	case:
-		response, problem := client.ask(shell.link, "slash", shell.link.session, {"line", text})
-		if problem != "" {
-			fmt.println(plain(problem))
-			break
+		return true
+	},
+}
+
+@(private)
+told_here :: proc(said: string, _: int) -> bool {
+	fmt.println(plain(strings.trim_right(said, "\n")))
+	return true
+}
+
+// slash runs a command. false leaves the shell.
+@(private)
+slash :: proc(shell: ^Shell, text: string) -> bool {
+	word, _, args := strings.partition(text, " ")
+	if name, known := commands.named(word); known {
+		here := SHELL[name] if SHELL[name] != nil else SHELL[commands.first_of(name)]
+		if here != nil {
+			return here(shell, strings.trim_space(args))
 		}
-		said := plain(wire.str(response, "text"))
-		if next := wire.str(response, "session_id"); next != "" {
-			if _, problem = client.choose(shell.link, next, ""); problem != "" {
-				fmt.println(plain(problem))
-				break
-			}
-			enter(shell, fmt.tprintfln("%s", said), false)
-			break
-		}
-		fmt.println(said)
 	}
+	response, problem := client.ask(shell.link, .slash, shell.link.session, {"line", text})
+	if problem != "" {
+		fmt.println(plain(problem))
+		return true
+	}
+	if wire.str(response, "turn_id") != "" {
+		return true
+	}
+	said := plain(wire.str(response, "text"))
+	next := wire.str(response, "session_id")
+	if next == "" {
+		fmt.println(said)
+		return true
+	}
+	if _, problem = client.choose(shell.link, next, ""); problem != "" {
+		fmt.println(plain(problem))
+		return true
+	}
+	enter(shell, fmt.tprintfln("%s", said), false)
 	return true
 }
 
@@ -244,7 +266,7 @@ turn :: proc(shell: ^Shell, prompt: string) -> bool {
 		sync.guard(&shell.lock)
 		shell.command, shell.turn, shell.failed = command, "", false
 	}
-	_, problem := client.ask(shell.link, "start_turn", shell.link.session, id = command, raw = client.prompt_member(prompt))
+	_, problem := client.ask(shell.link, .start_turn, shell.link.session, id = command, raw = client.prompt_member(prompt))
 	sync.guard(&shell.lock)
 	if problem != "" && problem != client.WENT {
 		note(shell, problem)
@@ -260,7 +282,7 @@ turn :: proc(shell: ^Shell, prompt: string) -> bool {
 // ask_beside has a piped question answered beside the conversation it goes to.
 @(private)
 ask_beside :: proc(shell: ^Shell, line: string) -> bool {
-	response, problem := client.ask(shell.link, "slash", shell.link.session, {"line", line})
+	response, problem := client.ask(shell.link, .slash, shell.link.session, {"line", line})
 	if problem != "" {
 		sync.guard(&shell.lock)
 		note(shell, problem)
@@ -303,7 +325,7 @@ answer :: proc(shell: ^Shell, text: string) -> bool {
 		}
 		question, session, choice = shell.question, shell.session, shell.choices[number - 1]
 	}
-	if _, problem := client.ask(shell.link, "answer_question", session, {"question_id", question}, {"answer", choice}); problem != "" {
+	if _, problem := client.ask(shell.link, .answer_question, session, {"question_id", question}, {"answer", choice}); problem != "" {
 		sync.guard(&shell.lock)
 		note(shell, problem)
 	}
@@ -400,6 +422,10 @@ on_event :: proc(data: rawptr, event: client.Event) {
 		if !shell.piped || shell.turn != "" {
 			note(shell, event.text)
 		}
+	case .Errand:
+		if !event.past && (!shell.piped || shell.turn != "") {
+			note(shell, event.name)
+		}
 	case .Completed, .Failed, .Cancelled:
 		shell.running, shell.busy = "", false
 		client.reset(&shell.shown)
@@ -448,6 +474,12 @@ say :: proc(shell: ^Shell, text: string) {
 
 @(private)
 on_call :: proc(shell: ^Shell, call: string) {
+	note(shell, call_told(call))
+}
+
+// call_told is a call's code, by its first lines.
+@(private)
+call_told :: proc(call: string) -> string {
 	arguments, _ := wire.parse(call, false, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)
 	for key in ([]string{"define", "run"}) {
@@ -455,7 +487,7 @@ on_call :: proc(shell: ^Shell, call: string) {
 			fmt.sbprintfln(&b, "%s %s", key, preview(source, 1))
 		}
 	}
-	note(shell, strings.to_string(b))
+	return strings.to_string(b)
 }
 
 @(private)
@@ -480,7 +512,7 @@ on_interrupt :: proc(shell: ^Shell) {
 			sync.lock(&shell.lock)
 			turn := shell.turn if shell.piped else shell.running
 			// Asked twice, or of nobody, it leaves.
-			if turn != "" && turn != asked && client.send(shell.link, client.command("cancel_turn", shell.link.session, {"turn_id", turn})) {
+			if turn != "" && turn != asked && client.send(shell.link, client.command(.cancel_turn, shell.link.session, {"turn_id", turn})) {
 				asked = strings.clone(turn)
 				sync.unlock(&shell.lock)
 				continue

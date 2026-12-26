@@ -1,97 +1,91 @@
-// slack carries messages between an app's conversations and nodecode. They come
+// Answers in Slack, through an app of your own.
+//
+// It carries messages between the app's conversations and nodecode. They come
 // by Socket Mode (https://docs.slack.dev/apis/events-api/using-socket-mode), and
 // answers go by the Web API. One thread listens, one sends.
 //
 // What is written into a channel opens a thread, and that thread is the room.
 package slack
 
-import own "declared:slack"
 import "base:runtime"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
-import "core:thread"
 import "core:time"
 import "nodecode:cell"
+import "nodecode:chat"
 import "nodecode:nc"
 import "nodecode:wire"
 
 // What one message of Markdown takes.
 LIMIT :: 12_000
 
-sender: ^thread.Thread
+@(channel = "app_token bot_token")
+SETUP ::
+	"1. On https://api.slack.com/apps choose Create New App, From a manifest, and paste {folder}/manifest.json.\n" +
+	"2. On its Basic Information page, under App-Level Tokens, generate one with the scope connections:write.\n" +
+	"3. On its Install App page, install it to your workspace, which shows the Bot User OAuth Token.\n" +
+	"4. Invite it to the channels it is to be in, with /invite."
+
+Settings :: struct {
+	app_token: string `secret:"yes" required:"yes" env:"SLACK_APP_TOKEN" doc:"the app-level token, which begins with xapp-"`,
+	bot_token: string `secret:"yes" required:"yes" env:"SLACK_BOT_TOKEN" doc:"the bot's token, which begins with xoxb-"`,
+	api:       string `default:"https://slack.com/api" doc:"the Web API's address"`,
+}
+
 // The bot's, as a user and as a bot.
 id, bot, username: string
 
-on_run :: proc() {
-	if !introduce() {
-		return
+@(on = "run")
+run :: proc() {
+	chat.carry({meet, listen, show, deliver})
+}
+
+meet :: proc() -> chat.Refusal {
+	me, refused := call({method = "auth.test", body = "{}"})
+	if refused.text == "" {
+		id, bot, username = cell.kept(wire.str(me, "user_id")), cell.kept(wire.str(me, "bot_id")), cell.kept(wire.str(me, "user"))
 	}
-	sender = thread.create_and_start(send_all, context)
-	// After the threads, which outlive a turn of this loop.
+	return refused
+}
+
+listen :: proc() {
 	context.allocator = context.temp_allocator
-	for failures := 1; !cell.ending(); failures += 1 {
+	for failures := 0; !cell.ending(); {
 		free_all(context.temp_allocator)
-		at, problem := call(own.settings().app_token, "apps.connections.open", "{}")
-		if problem.text == "" {
+		at, refused := call({method = "apps.connections.open", body = "{}", of_app = true})
+		if refused.text == "" {
 			s, why := nc.socket_open(wire.str(at, "url"))
 			if s == 0 {
-				problem.text = fmt.tprintf("Slack is not reached: %s", why)
+				refused.text = fmt.tprintf("Slack is not reached: %s", why)
 			} else {
 				began := time.tick_now()
-				was_well, over := listen(s)
+				was_well, over := hold(s)
 				nc.socket_close(s)
 				if over {
 					return
 				}
 				if time.tick_since(began) > time.Minute {
-					failures = 1
+					failures = 0
 				}
 				if was_well {
-					rest({}, failures)
+					chat.wait(&failures)
 					continue
 				}
-				problem.text = "Slack ended the connection"
+				refused.text = "Slack ended the connection"
 			}
 		}
-		nc.channel_state(problem.text, false)
-		if problem.final {
+		nc.channel_state(refused.text, false)
+		if refused.final {
 			return
 		}
-		rest(problem, failures)
+		chat.wait(&failures, refused)
 	}
 }
 
-on_stop :: proc() {
-	if sender != nil {
-		thread.join(sender)
-	}
-}
-
-kept :: proc(text: string) -> string {
-	return strings.clone(text, runtime.heap_allocator())
-}
-
-introduce :: proc() -> bool {
-	context.allocator = context.temp_allocator
-	for failures := 1; !cell.ending(); failures += 1 {
-		me, problem := call(own.settings().bot_token, "auth.test", "{}")
-		if problem.text == "" {
-			id, bot, username = kept(wire.str(me, "user_id")), kept(wire.str(me, "bot_id")), kept(wire.str(me, "user"))
-			return true
-		}
-		nc.channel_state(problem.text, false)
-		if problem.final {
-			return false
-		}
-		rest(problem, failures)
-	}
-	return false
-}
-
-// listen holds one connection, which Slack ends every few hours. over is when
+// hold listens to one connection, which Slack ends every few hours. over is when
 // there is no use in another.
-listen :: proc(s: nc.Socket) -> (was_well, over: bool) {
+hold :: proc(s: nc.Socket) -> (was_well, over: bool) {
 	for !cell.ending() {
 		free_all(context.temp_allocator)
 		message, open := nc.socket_next(s)
@@ -122,49 +116,47 @@ listen :: proc(s: nc.Socket) -> (was_well, over: bool) {
 	return was_well, true
 }
 
-Problem :: struct {
-	text:  string,
-	after: int,
-	// Whether another try would hear the same.
-	final: bool,
+Request :: struct {
+	method, body: string,
+	// Slack takes arguments as JSON, but for those of the methods that only read:
+	// they go in the query.
+	query:        string,
+	// It is asked with the app's token, and not the bot's.
+	of_app:       bool,
 }
 
-// call asks a method of the Web API. Slack takes these arguments as JSON, but
-// for those of the methods that only read: they go in the query.
-call :: proc(token, method, body: string, query := "") -> (result: wire.Value, problem: Problem) {
+// call asks a method of the Web API.
+call :: proc(request: Request) -> (result: wire.Value, refused: chat.Refusal) {
+	settings := cell.settings(Settings)
+	method := request.method
 	r := nc.http(
-		fmt.tprintf("%s/%s%s", strings.trim_right(own.settings().api, "/"), method, query),
-		"POST" if query == "" else "GET",
-		{{"authorization", fmt.tprintf("Bearer %s", token)}, {"content-type", "application/json; charset=utf-8"}},
-		body,
+		fmt.tprintf("%s/%s%s", strings.trim_right(settings.api, "/"), method, request.query),
+		"POST" if request.query == "" else "GET",
+		{{"authorization", fmt.tprintf("Bearer %s", settings.app_token if request.of_app else settings.bot_token)}, {"content-type", "application/json; charset=utf-8"}},
+		request.body,
 	)
 	if r.status == 0 {
 		return nil, {text = fmt.tprintf("Slack is not reached: %s", r.failure)}
 	}
 	result, _ = wire.parse(r.body)
-	if wire.at(result, "ok").(bool) or_else false {
+	if wire.yes(result, "ok") {
 		return
 	}
 	said := wire.str(result, "error")
-	problem.after, _ = strconv.parse_int(nc.header(r, "retry-after"), 10)
+	refused.code = r.status
+	refused.after, _ = strconv.parse_f64(nc.header(r, "retry-after"))
 	switch said {
 	case "invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "not_allowed_token_type":
-		problem.text = fmt.tprintf("Slack does not take the token for %s (%s); set it up again with the tokens of the app's pages", method, said)
-		problem.final = true
+		refused.text = fmt.tprintf("Slack does not take the token for %s (%s); set it up again with the tokens of the app's pages", method, said)
+		refused.final = true
 	case "", "ratelimited", "rate_limited", "internal_error", "fatal_error", "service_unavailable", "request_timeout", "team_added_to_org":
-		problem.text = fmt.tprintf("Slack said %d to %s: %s", r.status, method, said if said != "" else "nothing more")
+		refused.text = fmt.tprintf("Slack said %d to %s: %s", r.status, method, said if said != "" else "nothing more")
 	case:
 		needed := wire.str(result, "needed")
-		problem.text = fmt.tprintf("Slack refused %s: %s%s", method, said, fmt.tprintf(", needs %s", needed) if needed != "" else "")
-		problem.final = true
+		refused.text = fmt.tprintf("Slack refused %s: %s%s", method, said, fmt.tprintf(", needs %s", needed) if needed != "" else "")
+		refused.final = true
 	}
-	return nil, problem
-}
-
-// rest waits before the next try, longer each time, or as long as Slack asks.
-rest :: proc(problem: Problem, failures: int) {
-	seconds := problem.after if problem.after > 0 else min(1 << uint(clamp(failures - 1, 0, 5)), 30)
-	cell.sleep(time.Duration(seconds) * time.Second)
+	return nil, refused
 }
 
 hear :: proc(event: wire.Value) -> bool {
@@ -211,11 +203,11 @@ name_of :: proc(user: string) -> string {
 		return name
 	}
 	// One that is not told is tried again with their next message.
-	about, _ := call(own.settings().bot_token, "users.info", "", fmt.tprintf("?user=%s", user))
+	about, _ := call({method = "users.info", query = fmt.tprintf("?user=%s", user)})
 	for name in ([]string{wire.str(about, "user", "profile", "display_name"), wire.str(about, "user", "real_name"), wire.str(about, "user", "name")}) {
 		if name != "" {
 			context.allocator = runtime.heap_allocator()
-			names[kept(user)] = kept(name)
+			names[cell.kept(user)] = cell.kept(name)
 			return name
 		}
 	}
@@ -265,52 +257,29 @@ as_text :: proc(marked, user: string) -> (text: string, addressed: bool) {
 	return
 }
 
-send_all :: proc() {
-	context.allocator = context.temp_allocator
-	// The message last shown to be worked on.
-	shown := ""
-	for !cell.ending() {
-		free_all(context.temp_allocator)
-		o, found := nc.outgoing()
-		if !found {
-			continue
-		}
-		if o.id == "" {
-			if o.reply_to != "" && o.reply_to != shown {
-				channel, _, _ := strings.partition(o.room, ":")
-				call(own.settings().bot_token, "reactions.add", fmt.tprintf(`{{"channel":%s,"timestamp":%s,"name":"eyes"}}`, cell.quoted(channel), cell.quoted(o.reply_to)))
-				delete(shown, runtime.heap_allocator())
-				shown = kept(o.reply_to)
-			}
-			continue
-		}
-		if problem, done := deliver(o); done {
-			nc.delivered(o.id, problem)
-		}
+// The message last shown to be worked on.
+@(private = "file")
+shown: string
+
+show :: proc(o: nc.Outgoing) {
+	if o.reply_to == "" || o.reply_to == shown {
+		return
 	}
+	channel, _, _ := strings.partition(o.room, ":")
+	call({method = "reactions.add", body = fmt.tprintf(`{{"channel":%s,"timestamp":%s,"name":"eyes"}}`, cell.quoted(channel), cell.quoted(o.reply_to))})
+	delete(shown, runtime.heap_allocator())
+	shown = cell.kept(o.reply_to)
 }
 
-// deliver sends a text whole. It is not done when nodecode stops meanwhile: then
-// it is sent anew. problem is why it can never be.
 deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {
 	channel, _, root := strings.partition(o.room, ":")
 	under := fmt.tprintf(`,"thread_ts":%s`, cell.quoted(root)) if root != "" else ""
 	for piece in nc.pieces(o.text, LIMIT) {
 		body := fmt.tprintf(`{{"channel":%s%s,"markdown_text":%s}}`, cell.quoted(channel), under, cell.quoted(piece))
-		if problem, done = post(body); problem != "" || !done {
-			return
+		_, refused := chat.insist(call, Request{method = "chat.postMessage", body = body}) or_return
+		if refused.text != "" {
+			return refused.text, true
 		}
 	}
 	return "", true
-}
-
-post :: proc(body: string) -> (problem: string, done: bool) {
-	for failures := 1; !cell.ending(); failures += 1 {
-		_, refused := call(own.settings().bot_token, "chat.postMessage", body)
-		if refused.text == "" || refused.final {
-			return refused.text, true
-		}
-		rest(refused, failures)
-	}
-	return "", false
 }

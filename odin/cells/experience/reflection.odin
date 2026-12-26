@@ -1,6 +1,5 @@
 package experience
 
-import own "declared:experience"
 import "core:fmt"
 import "core:odin/tokenizer"
 import "core:slice"
@@ -30,7 +29,8 @@ A skill or lesson rests on this turn's evidence, and its text carries it: the sh
 // The calls a reflection's code may make.
 ALLOWED := []string{"index", "help", "recall", "recall_entry", "recall_search", "remember", "skill", "print", "printf", "text"}
 
-on_call :: proc(call: cell.Call) -> string {
+@(on = "call")
+held_back :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
 	session := nc.session()
 	child_turn: string
@@ -45,7 +45,7 @@ on_call :: proc(call: cell.Call) -> string {
 	if why := refusal(call.tool, call.arguments); why != "" {
 		return why
 	}
-	s := own.settings()
+	s := cell.settings(Settings)
 	return over_budget(cell.turn(child_turn), s.budget_calls.? or_else -1, s.budget_tokens.? or_else -1)
 }
 

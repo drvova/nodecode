@@ -543,3 +543,15 @@ usage_page :: proc(g: ^Gateway, word, session: string) -> Answer {
 	}
 	return facts_answer(usage_facts(t), RANGES[range].word)
 }
+
+// short_count is a number of tokens, as in 48k.
+short_count :: proc(n: int) -> string {
+	unit, sign := 1000, "k"
+	if n < 1000 {
+		return fmt.tprint(n)
+	} else if n >= 999_950 {
+		unit, sign = 1_000_000, "M"
+	}
+	tenths := (n * 10 + unit / 2) / unit
+	return fmt.tprintf("%d.%d%s", tenths / 10, tenths % 10, sign) if tenths % 10 > 0 else fmt.tprintf("%d%s", tenths / 10, sign)
+}

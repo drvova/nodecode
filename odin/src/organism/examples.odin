@@ -10,7 +10,8 @@ import "core:slice"
 import "core:strings"
 import "core:time"
 
-// Examples are what a cell's parts are to answer, as cell.json says it:
+// Examples are what a cell's parts are to answer, as the comment above a procedure
+// says it (comment_of), or cell.json:
 //
 //   {"tool": "weather", "call": {"action": "now", "city": "Oslo"}, "answer": "Oslo"}
 //   {"command": "weather", "args": "", "answer": "c"}
@@ -27,8 +28,9 @@ Example :: struct {
 	part:           string,
 	// How the host calls that, and with what.
 	name, argument: string,
-	// For who reads that it failed.
-	shown, want:    string,
+	// For who reads that it failed, and for its operator.
+	shown, told:    string,
+	want:           string,
 	wrong:          bool,
 }
 
@@ -58,7 +60,7 @@ examples_of :: proc(c: ^Cell) -> (examples: []Example, problem: string) {
 			if !slice.contains(c.names, x.name) {
 				return nil, fmt.aprintf("%s: there is no tool %s", at, tool)
 			}
-			if why := unfit(c, tool, x.argument); why != "" {
+			if _, why := fitted(c, tool, x.argument); why != "" {
 				return nil, fmt.aprintf("%s: %s", at, why)
 			}
 			for p in c.parts {
@@ -66,24 +68,19 @@ examples_of :: proc(c: ^Cell) -> (examples: []Example, problem: string) {
 					x.part = p.name
 				}
 			}
-			x.shown = fmt.aprintf("%s %s", tool, x.argument)
+			x.shown, x.told = fmt.aprintf("%s %s", tool, x.argument), strings.clone(call_in_words(tool, call))
 		case command != "" && tool == "" && on == "":
 			x.name, x.argument = fmt.aprintf("%s%s", COMMAND_PREFIX, command), strings.clone(wire.str(each, "args"))
 			if !slice.contains(c.names, x.name) {
 				return nil, fmt.aprintf("%s: there is no command %s", at, command)
 			}
 			x.part, x.shown = x.name, strings.trim_right_space(fmt.aprintf("/%s %s", command, x.argument))
+			x.told = strings.clone(plain_line(x.shown))
 		case on == "call" && tool == "" && command == "":
 			if !slice.contains(c.names, ON_CALL) {
 				return nil, fmt.aprintf("%s: the cell is not on call", at)
 			}
-			// The part is given the arguments as the text they come in.
-			whole := make(json.Object, context.temp_allocator)
-			arguments := wire.at(call, "arguments")
-			text, is_text := arguments.(string)
-			whole["tool"], whole["arguments"] = wire.str(call, "tool"), text if is_text else encoded(arguments if arguments != nil else wire.Value(json.Object{}))
-			x.part, x.name, x.argument = ON_CALL, ON_CALL, encoded(whole)
-			x.shown = fmt.aprintf("on call %s", x.argument)
+			before_call(&x, wire.str(call, "tool"), wire.at(call, "arguments"))
 		case:
 			return nil, fmt.aprintf("%s needs one of tool, command, or \"on\": \"call\"", at)
 		}
@@ -93,6 +90,55 @@ examples_of :: proc(c: ^Cell) -> (examples: []Example, problem: string) {
 			return nil, fmt.aprintf("%s needs answer, a text%s", at, ", or wrong, a text of the problem, and not both" if on == "" else "")
 		}
 		x.want, x.wrong = strings.clone(wrong if has_wrong else answer), has_wrong
+		append(&found, x)
+	}
+	return found[:], ""
+}
+
+// before_call has an example ask whether a tool may run.
+@(private)
+before_call :: proc(x: ^Example, tool: string, arguments: wire.Value) {
+	// The part is given the arguments as the text they come in.
+	whole := make(json.Object, context.temp_allocator)
+	text, is_text := arguments.(string)
+	whole["tool"], whole["arguments"] = tool, text if is_text else encoded(arguments if arguments != nil else wire.Value(json.Object{}))
+	x.part, x.name, x.argument = ON_CALL, ON_CALL, encoded(whole)
+	x.shown, x.told = fmt.aprintf("on call %s", x.argument), strings.clone(call_in_words(tool, arguments))
+}
+
+// examples_in is those that stand in the comments, in their order.
+@(private)
+examples_in :: proc(r: ^Reader) -> (examples: []Example, problem: string) {
+	found := make([dynamic]Example)
+	for each in r.examples {
+		x := Example{part = each.part, want = each.want, wrong = each.wrong}
+		act: ^Act
+		for &a in r.cell.acts {
+			if a.name == each.part {
+				act = &a
+			}
+		}
+		if act == nil {
+			tool, _, arguments := strings.partition(each.line, " ")
+			value, ok := wire.parse(arguments if arguments != "" else "{}")
+			if !ok || each.wrong {
+				return nil, fmt.aprintf("%s: an example of a call is \"example: TOOL {arguments} -> why not\", with nothing behind the -> where it may run", each.where_)
+			}
+			before_call(&x, tool, value)
+			append(&found, x)
+			continue
+		}
+		called := fmt.tprintf("/%s", act.command) if act.command != "" else strings.trim_space(fmt.tprintf("%s %s", act.tool, act.action))
+		x.shown = strings.trim_right_space(fmt.aprintf("%s %s", called, each.line))
+		x.told = strings.clone(plain_line(x.shown))
+		given, why := spoken(act, each.line)
+		if why != "" && (!each.wrong || !meets(why, each.want)) {
+			return nil, fmt.aprintf("%s: the example %q: %s", each.where_, x.shown, why)
+		}
+		// One whose words are refused is met here, and has nothing to call.
+		if why == "" {
+			x.name, x.argument = fmt.aprintf("%s%s", ACT_PREFIX, act.name), whole_call(act, given)
+		}
 		append(&found, x)
 	}
 	return found[:], ""
@@ -120,7 +166,7 @@ has_example :: proc(c: ^Cell, part: string) -> bool {
 without_example :: proc(c: ^Cell) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	for p in c.parts {
-		if p.tool == "" && !strings.has_prefix(p.name, TOOL_PREFIX) && !strings.has_prefix(p.name, COMMAND_PREFIX) && p.name != ON_CALL || has_example(c, p.name) {
+		if p.act == nil && p.tool == "" && !strings.has_prefix(p.name, TOOL_PREFIX) && !strings.has_prefix(p.name, COMMAND_PREFIX) && p.name != ON_CALL || has_example(c, p.name) {
 			continue
 		}
 		fmt.sbprintf(&b, "%s%s", ", " if strings.builder_len(b) > 0 else "", p.name)
@@ -158,6 +204,9 @@ tried :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 	b := strings.builder_make(context.temp_allocator)
 	failed := 0
 	for x in copied.examples {
+		if x.name == "" {
+			continue
+		}
 		said, ok := called(copied.seat, copied.module, copied, x.name, x.argument, EXAMPLE_LIMIT)
 		how: string
 		switch {
@@ -169,9 +218,9 @@ tried :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 			}
 			how = fmt.tprintf("it answered %q", said) if said != "" else "it let the call run"
 		case:
-			// The SDK puts a mark before the answer: whether it is a problem.
-			was_wrong := strings.has_prefix(said, "-")
-			said = said[min(1, len(said)):]
+			answer := read_outcome(said)
+			was_wrong := answer.wrong
+			said = answer.text if answer.text != "" else answer.session
 			if was_wrong == x.wrong && (meets(said, x.want) || x.wrong && x.want == "") {
 				continue
 			}
@@ -183,7 +232,7 @@ tried :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 	if failed == 0 {
 		return ""
 	}
-	return fmt.aprintf("%d of its %d examples in cell.json are not met:%s", failed, len(copied.examples), strings.to_string(b))
+	return fmt.aprintf("%d of its %d examples%s are not met:%s", failed, len(copied.examples), " in cell.json" if !copied.typed else "", strings.to_string(b))
 }
 
 @(private)

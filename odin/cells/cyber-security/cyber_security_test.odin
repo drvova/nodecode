@@ -6,6 +6,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // Stub answers for the programs of a machine, and has what was run on it.
@@ -279,7 +280,7 @@ test_a_site_folder_is_read :: proc(t: ^testing.T) {
 			{"", `{"kind":"files","paths":["{dir}/evil.php"]}`, .Skipped},
 		}) {
 		m := machine()
-		m.dir = whole_path(c.dir)
+		m.dir = sys.slashes(c.dir)
 		got := run_check(json_of(c.check), &m)
 		testing.expectf(t, got.status == c.status, "%s in %s: %v", c.check, c.dir, got)
 	}
