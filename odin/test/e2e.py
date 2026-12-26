@@ -8911,9 +8911,10 @@ def updates(run, env, root):
         goes_on()
         ended(root)
         os.utime(posixpath.join(into, first), (0, 0))
+        # Before the start: it looks half a minute after that, and then in half an hour.
+        third = pack("f6", 400)
         process = subprocess.Popen([begun, "serve"], env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         STARTED.append(process)
-        third = pack("f6", 400)
         deadline = time.time() + PATIENCE
         while current() != third or os.path.exists(posixpath.join(into, first)):
             assert process.poll() is None and time.time() < deadline, (current(), os.listdir(into))
@@ -8975,7 +8976,10 @@ def updates(run, env, root):
         serves(second)
         os.utime(posixpath.join(into, first), (0, 0))
         third = pack("f6", 400)
-        serves(third, 60)
+        # The one that runs may have looked before that, and looks again in half an hour.
+        said = nodecode("gateway", "restart")
+        assert said.returncode == 0, said
+        serves(third)
         assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "current", "host"])
 
 
