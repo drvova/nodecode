@@ -562,7 +562,8 @@ tagged :: proc(schema: json.Object, tag: reflect.Struct_Tag, at: string, is_sett
 			continue
 		}
 		known += 1
-		plain, _, _ := strconv.unquote_string(fmt.tprintf("\"%s\"", text))
+		// It is a part of what it is given if nothing in it is escaped, so that has to last.
+		plain, _, _ := strconv.unquote_string(fmt.aprintf("\"%s\"", text))
 		switch key {
 		case "default":
 			kind := wire.str(said, "type")

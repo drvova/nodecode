@@ -347,3 +347,29 @@ a_sentence_ends_at_its_period :: proc(t: ^testing.T) {
 		testing.expect_value(t, first_sentence(each[0]), each[1])
 	}
 }
+
+// What is known of a cell stays as it was read, whatever came into temporary memory since.
+@(test)
+what_is_read_of_a_cell_lasts :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-lasts-*", context.allocator)
+	defer os.remove_all(root)
+	o, _, _ := create(root)
+	told :: proc(c: ^Cell) -> string {
+		return fmt.aprint(c.about, c.names, c.acts, c.parts, c.examples, encoded(c.manifest))
+	}
+	for b in BUNDLED {
+		testing.expect_value(t, write_bundled(b, fmt.tprintf("%s/%s", o.cells_folder, b.name)), "")
+		c := read_cell(o, b.name)
+		testing.expect_value(t, c.problem, "")
+		before := told(c)
+		free_all(context.temp_allocator)
+		for _ in 0 ..< 64 {
+			over, _ := make([]u8, 16 << 10, context.temp_allocator)
+			for &each in over {
+				each = '#'
+			}
+		}
+		testing.expectf(t, told(c) == before, "%s is told otherwise", b.name)
+	}
+}
