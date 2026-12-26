@@ -7425,6 +7425,15 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     listed = run("cells")
     assert "lamp" in listed.stdout and "died early" not in listed.stdout + listed.stderr, listed
 
+    # A start that has to compile says so to who waits for it.
+    ended(root)
+    shutil.rmtree(root + "/cache/nodecode/odin/layers")
+    term = Terminal(env, root)
+    term.until("building the cell clock")
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
+
 
 def memory(run, env, root):
     """What one session keeps, the next begins with."""

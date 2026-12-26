@@ -357,6 +357,15 @@ a_command_in_an_answer_stands_out :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+a_mistyped_command_names_the_one_that_is_close :: proc(t: ^testing.T) {
+	offered := []Suggestion{{text = "/themes"}, {text = "/sessions", alias = "/resume"}, {text = "/tree"}}
+	testing.expect_value(t, near_command(offered, "/theme dark"), "/themes")
+	testing.expect_value(t, near_command(offered, "/resme"), "/resume")
+	testing.expect_value(t, near_command(offered, "/deploy"), "")
+	testing.expect_value(t, near_command(offered, "/x"), "")
+}
+
 // A bare slash is not to overwhelm; what it leaves out is one word away.
 @(test)
 a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {

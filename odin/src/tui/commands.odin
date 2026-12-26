@@ -145,6 +145,22 @@ line :: proc(app: ^App, text: string) {
 	send(app, .Line, .slash, {"line", text[1:]}, text = text)
 }
 
+// near_command is the one that the line's was most likely to be, empty if none is
+// close: a letter in three may be wrong.
+@(private)
+near_command :: proc(offered: []Suggestion, line: string) -> (near: string) {
+	word, _, _ := strings.partition(line, " ")
+	least := max(1, (len(word) - 1) / 3) + 1
+	for command in offered {
+		for name in ([]string{command.text, command.alias}) {
+			if far := strings.levenshtein_distance(word, name, context.temp_allocator); name != "" && far < least {
+				near, least = name, far
+			}
+		}
+	}
+	return
+}
+
 // launch has the launcher do it, beside the session as any command would run.
 @(private)
 launch :: proc(app: ^App, command, args: string) {

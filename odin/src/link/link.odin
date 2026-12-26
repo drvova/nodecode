@@ -244,7 +244,7 @@ status :: proc(l: ^Link, picture: bool) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	switch state_of(l) {
 	case .off:
-		strings.write_string(&b, "link: off. /link on puts this machine's page within reach of a browser elsewhere")
+		strings.write_string(&b, "link: off\n\n/link on   opens this machine's page to a browser elsewhere")
 	case .connecting:
 		strings.write_string(&b, "link: on, connecting")
 	case .failing:

@@ -7,7 +7,9 @@ import "nodecode:cell"
 
 // How a rule is typed after /check on and /check off.
 
-FIRST :: `/check on "COMMAND" [PATTERN] runs a command after each round that wrote files the pattern fits, such as *.go; {files} in it stands for those files`
+FIRST :: `/check on "COMMAND"        runs it after each round that wrote files
+/check on "COMMAND" *.go   only for files that fit
+{files} in COMMAND stands for the files that were written`
 
 NOWHERE :: "rules belong to a session's folder, and there is none here"
 

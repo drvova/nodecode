@@ -296,7 +296,7 @@ shown :: proc() -> cell.Answer {
 	}
 	in_force := rules_for(about.folder)
 	if len(in_force.rules) == 0 {
-		return fmt.tprintf("no rule for %s\n%s", about.folder, FIRST)
+		return fmt.tprintf("no check for %s\n\n%s", about.folder, FIRST)
 	}
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%s\n", "off in this folder; /check on turns them on" if in_force.off else "this session was made for one task, and runs none" if about.apart else "run after each round of calls that wrote such files")

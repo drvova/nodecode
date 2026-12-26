@@ -77,7 +77,7 @@ overview :: proc(g: ^Gateway, session: string) -> []Fact {
 		}
 	}
 	if len(facts) == 1 {
-		fact(&facts, "Nothing is reported", "nothing was tried out for this")
+		fact(&facts, "Nothing", "no problem was reported")
 	}
 
 	fact(&facts, "Runtime", fmt.tprintf("as of %s", now), kind = .heading)

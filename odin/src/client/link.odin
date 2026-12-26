@@ -222,7 +222,7 @@ attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: s
 		}
 		if fd == sys.NONE {
 			said: string
-			said, fd = start_organism(link.options)
+			said, fd = start_organism(link.options, aloud = !again)
 			switch {
 			case said == "ready":
 				link.started = true
@@ -277,12 +277,25 @@ greet :: proc(link: ^Link, fd: sys.FD) -> (problem: string) {
 	return ""
 }
 
+// BUILDING begins a line that a gateway writes ahead of what it says of its start:
+// a cell's name follows.
+BUILDING :: "building "
+
+// show_building puts what is waited for on the person's terminal, over the last one;
+// nothing takes it away. Plain characters, as the terminal is not set up yet.
+@(private)
+show_building :: proc(cell: string) {
+	text := fmt.tprintf("nodecode: building the cell %s", cell) if cell != "" else ""
+	fmt.eprintf("\r%s\r%s", strings.repeat(" ", 72, context.temp_allocator), text)
+}
+
 // start_organism runs this binary as a gateway that lasts while it is used. It
 // answers what that said of its start: ready, busy PID, or why it cannot. It is
 // handed its client, whose end comes back as fd: one that had yet to connect
-// would find it gone when another came and left before.
+// would find it gone when another came and left before. aloud says on a terminal
+// which cell it builds.
 @(private)
-start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
+start_organism :: proc(options: Options, aloud: bool) -> (said: string, fd: sys.FD) {
 	fd = sys.NONE
 	self, known := sys.own_program()
 	if !known || !os.exists(self) {
@@ -325,14 +338,30 @@ start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 	sys.close(input)
 	b := strings.builder_make(context.temp_allocator)
 	chunk: [1024]byte
+	seen := 0
+	shown := false
 	for ok {
 		n := sys.read(from, chunk[:])
 		if n <= 0 {
 			break
 		}
 		strings.write_bytes(&b, chunk[:n])
+		for strings.has_prefix(strings.to_string(b)[seen:], BUILDING) {
+			line, end, _ := strings.partition(strings.to_string(b)[seen:], "\n")
+			if end == "" {
+				break
+			}
+			seen += len(line) + len(end)
+			if aloud && os.is_tty(os.stderr) {
+				show_building(line[len(BUILDING):])
+				shown = true
+			}
+		}
 	}
-	said = strings.trim_space(strings.to_string(b))
+	if shown {
+		show_building("")
+	}
+	said = strings.trim_space(strings.to_string(b)[seen:])
 	if said == "" {
 		said = fmt.tprintf("the organism did not start: %s/gateway.log may say why", folder)
 	}
