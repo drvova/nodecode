@@ -39,7 +39,7 @@ run :: proc() {
 meet :: proc() -> chat.Refusal {
 	me, refused := call({"getMe", "{}"})
 	if refused.text == "" {
-		id, username = chat.kept(text_of(me, "id")), chat.kept(wire.str(me, "username"))
+		id, username = cell.kept(text_of(me, "id")), cell.kept(wire.str(me, "username"))
 	}
 	// Of all else it may think better.
 	refused.final = refused.code == 401 || refused.code == 404
@@ -82,7 +82,7 @@ call :: proc(request: Request) -> (result: wire.Value, refused: chat.Refusal) {
 		return nil, {text = fmt.tprintf("Telegram is not reached: %s", r.failure)}
 	}
 	answer, _ := wire.parse(r.body)
-	if wire.at(answer, "ok").(bool) or_else false {
+	if wire.yes(answer, "ok") {
 		return wire.at(answer, "result"), {}
 	}
 	refused.code, refused.after = r.status, wire.number(answer, "parameters", "retry_after")
@@ -121,7 +121,7 @@ hear :: proc(message: wire.Value) -> bool {
 		room   = text_of(message, "chat", "id"),
 		user   = text_of(message, "from", "id"),
 		name   = wire.str(message, "from", "first_name"),
-		is_bot = wire.at(message, "from", "is_bot").(bool) or_else false,
+		is_bot = wire.yes(message, "from", "is_bot"),
 		id     = text_of(message, "message_id"),
 		text   = wire.str(message, "text"),
 		sent   = i64(wire.integer(message, "date")),
@@ -130,7 +130,7 @@ hear :: proc(message: wire.Value) -> bool {
 		// Then "from" is nobody: the chat itself speaks, by one of its admins.
 		h.user, h.name, h.is_bot = text_of(as, "id"), wire.str(as, "title"), false
 	}
-	if wire.at(message, "is_topic_message").(bool) or_else false {
+	if wire.yes(message, "is_topic_message") {
 		h.parent = h.room
 		h.room = fmt.tprintf("%s/%s", h.room, text_of(message, "message_thread_id"))
 	}

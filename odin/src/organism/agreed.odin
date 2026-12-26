@@ -167,7 +167,7 @@ in_words :: proc(c: ^Cell) -> string {
 	for key in sorted_keys(wire.at(m, "settings")) {
 		section(&b, "You can set", &headed)
 		secret := type_of(wire.at(m, "settings", key)) == "secret"
-		must := wire.at(m, "settings", key, "required").(bool) or_else false
+		must := wire.yes(m, "settings", key, "required")
 		fmt.sbprintf(&b, "  %s%s%s\n", key, ", a secret" if secret else "", ", which it needs" if must else "")
 	}
 	headed = false

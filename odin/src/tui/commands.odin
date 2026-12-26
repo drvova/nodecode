@@ -350,8 +350,8 @@ take_commands :: proc(app: ^App, offered: []wire.Value) {
 	}
 	for entry in offered {
 		name, about := fmt.tprintf("/%s", wire.str(entry, "name")), wire.str(entry, "description")
-		is_written := wire.at(entry, "written").(bool) or_else false
-		is_unused := wire.at(entry, "hidden").(bool) or_else false
+		is_written := wire.yes(entry, "written")
+		is_unused := wire.yes(entry, "hidden")
 		if known, taken := commands.slash_named(name); taken {
 			if !is_written && commands.COMMANDS[known].of != nil {
 				// It stands beside the other.

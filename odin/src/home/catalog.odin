@@ -307,7 +307,7 @@ model_of :: proc(id: string, row: wire.Value) -> (m: Model) {
 	outputs := wire.array(row, "modalities", "output")
 	m.npm, m.api = strings.clone(wire.str(row, "provider", "npm")), strings.clone(wire.str(row, "provider", "api"))
 	m.shape = strings.clone(wire.str(row, "provider", "shape"))
-	m.works = wire.at(row, "tool_call").(json.Boolean) or_else false
+	m.works = wire.yes(row, "tool_call")
 	for kind in outputs {
 		m.works &= wire.str(kind) == "text"
 	}

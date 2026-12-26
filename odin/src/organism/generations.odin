@@ -68,7 +68,7 @@ read_generation :: proc(o: ^Organism, number: int) -> (g: Generation, problem: s
 	}
 	g = {number, wire.str(said, "at"), wire.str(said, "by"), wire.str(said, "session"), make([]Row, len(wire.array(said, "rows")))}
 	for each, i in wire.array(said, "rows") {
-		g.rows[i] = {wire.str(each, "name"), wire.str(each, "revision"), wire.str(each, "git"), wire.str(each, "path"), wire.at(each, "off").(bool) or_else false}
+		g.rows[i] = {wire.str(each, "name"), wire.str(each, "revision"), wire.str(each, "git"), wire.str(each, "path"), wire.yes(each, "off")}
 	}
 	return g, ""
 }

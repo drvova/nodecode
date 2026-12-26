@@ -242,7 +242,7 @@ resolved_setting :: proc(c: ^Cell, config: wire.Value, key: string) -> (value: w
 	} else {
 		value, found = wire.given(said, "default")
 	}
-	if !found && (wire.at(said, "required").(bool) or_else false) {
+	if !found && wire.yes(said, "required") {
 		doc := wire.str(said, "doc")
 		if type_of(said) == "secret" {
 			usual := wire.str(said, "env")
@@ -365,7 +365,7 @@ generated :: proc(c: ^Cell) -> (source, problem: string) {
 			return
 		}
 		properties[key] = said
-		if must := wire.at(said, "required").(bool) or_else false; must {
+		if must := wire.yes(said, "required"); must {
 			append(&sure, wire.Value(key))
 		}
 	}

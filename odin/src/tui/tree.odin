@@ -31,7 +31,7 @@ fill_tree :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool 
 		branches := follows[parent]
 		follows[parent] = true
 		depths[number] = min(depths[parent] + (1 if branches else 0), 12)
-		head, shown := wire.at(turn, "head").(bool) or_else false, wire.at(turn, "shown").(bool) or_else false
+		head, shown := wire.yes(turn, "head"), wire.yes(turn, "shown")
 		at_start &= !head
 		state := wire.str(turn, "state")
 		marks := strings.builder_make(context.temp_allocator)

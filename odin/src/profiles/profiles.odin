@@ -283,7 +283,7 @@ channels_off :: proc(root: string) -> (problem: string) {
 	for cell in cells {
 		data, _ := os.read_entire_file(fmt.tprintf("%s/cell.json", cell.fullpath), context.temp_allocator)
 		manifest, _ := wire.parse(string(data), false, context.temp_allocator)
-		is_channel := wire.at(manifest, "channel").(bool) or_else false
+		is_channel := wire.yes(manifest, "channel")
 		// One without a cell.json says so in its source.
 		sources, _ := os.read_all_directory_by_path(cell.fullpath, context.temp_allocator)
 		for source in sources {

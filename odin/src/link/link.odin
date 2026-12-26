@@ -93,7 +93,7 @@ resume :: proc(l: ^Link) -> (problem: string) {
 	for b in wire.array(kept, "browsers") {
 		append(&l.browsers, Browser{wire.str(b, "id"), wire.str(b, "hash"), wire.str(b, "agent"), wire.str(b, "place"), wire.str(b, "allowed")})
 	}
-	if l.on = wire.at(kept, "on").(bool) or_else false; l.on {
+	if l.on = wire.yes(kept, "on"); l.on {
 		keep_line(l)
 	}
 	return ""

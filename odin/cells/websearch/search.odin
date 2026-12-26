@@ -141,7 +141,7 @@ ask :: proc(s: Settings, provider: Provider, query: string, n: int) -> (answer: 
 		return wire.str(object, "answer"), hits_of(wire.array(object, "results"), "content", "published_date", n), nil
 	case .Firecrawl:
 		object = api(address(s.firecrawl_api, "/v2/search"), key, fmt.tprintf(`{{"query":%s,"limit":%d,"sources":[{{"type":"web"}}]}}`, cell.quoted(query), n), 30) or_return
-		if why := wire.str(object, "error"); why != "" && !(wire.at(object, "success").(bool) or_else false) {
+		if why := wire.str(object, "error"); why != "" && !wire.yes(object, "success") {
 			return "", nil, why
 		}
 		return "", hits_of(wire.array(object, "data", "web"), "description", "date", n), nil
@@ -290,7 +290,7 @@ exa_tool :: proc(s: Settings, tool, arguments: string, seconds: int) -> (text: s
 	if why := wire.str(object, "error", "message"); why != "" {
 		return "", why
 	}
-	if wire.at(object, "result", "isError").(bool) or_else false {
+	if wire.yes(object, "result", "isError") {
 		return "", text if text != "" else "its tool failed"
 	}
 	return

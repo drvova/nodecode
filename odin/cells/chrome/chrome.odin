@@ -234,7 +234,7 @@ ask :: proc(a: ^Asked, action: string) -> (result: wire.Value, wrong: cell.Answe
 		}
 	}
 	seconds := DEFAULT_SECONDS
-	if action == "page.screenshot" && yes(a.params, "fullPage") {
+	if action == "page.screenshot" && wire.yes(a.params, "fullPage") {
 		seconds = 120
 	}
 	if wanted := wire.number(a.params, "timeoutMs") / 1000; wanted > 0 {
@@ -648,7 +648,7 @@ doctor :: proc(b: ^Bridge) -> string {
 	if version != b.version {
 		fmt.sbprintf(&out, "\nthe extension is not the %s that is installed here: reload it at chrome://extensions", b.version)
 	}
-	if yes(page, "webdriver") {
+	if wire.yes(page, "webdriver") {
 		strings.write_string(&out, "\nChrome tells sites that it is automated (navigator.webdriver)")
 	}
 	sync.guard(&b.lock)

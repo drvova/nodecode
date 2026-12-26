@@ -37,6 +37,11 @@ str :: proc(value: Value, path: ..string) -> string {
 	return at(value, ..path).(json.String) or_else ""
 }
 
+// yes is whether a value is true, and not only there.
+yes :: proc(value: Value, path: ..string) -> bool {
+	return at(value, ..path).(json.Boolean) or_else false
+}
+
 integer :: proc(value: Value, path: ..string) -> (number: int, found: bool) #optional_ok {
 	#partial switch v in at(value, ..path) {
 	case json.Integer:

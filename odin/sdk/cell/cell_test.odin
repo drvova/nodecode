@@ -52,4 +52,15 @@ texts_are_cut_and_quoted_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, clip("a\u00e9b", 2), "a...")
 	testing.expect_value(t, one_line(" a\n\tb  c "), "a b c")
 	testing.expect_value(t, shell_word("it's"), `'it'\''s'`)
+	for each in ([][3]string{{`"go \"vet\"" *.go`, `go "vet"`, "*.go"}, {`'a\"b' c`, `a\"b`, "c"}}) {
+		inside, rest, closed := unquoted(each[0])
+		testing.expect(t, inside == each[1] && rest == each[2] && closed, each[0])
+	}
+	for each in ([]string{"", "go vet", `"go vet`}) {
+		_, _, closed := unquoted(each)
+		testing.expect(t, !closed, each)
+	}
+	testing.expect_value(t, clean("a\x1b[1m\u202e\nb"), "a[1m\nb")
+	testing.expect_value(t, counted(1, "file"), "1 file")
+	testing.expect_value(t, counted(0, "file"), "0 files")
 }

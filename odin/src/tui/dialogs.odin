@@ -435,7 +435,7 @@ fill_cells :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool
 	clear_items(d)
 	for entry in wire.array(response, "cells") {
 		name, state := wire.str(entry, "name"), wire.str(entry, "state")
-		changed := wire.at(entry, "changed").(bool) or_else false
+		changed := wire.yes(entry, "changed")
 		problem := wire.str(entry, "problem")
 		item := offer(d, name, name, problem if problem != "" else wire.str(entry, "description"), here = state == "on" && !changed)
 		item.bad = problem != ""

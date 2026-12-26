@@ -174,7 +174,7 @@ OBEYS := [messages.Ask]struct {
 			if a.live.running != turn {
 				return rejected("turn_mismatch", "turn_id is not the active turn")
 			}
-			a.live.retract = wire.at(a.command, "retract").(bool) or_else false
+			a.live.retract = wire.yes(a.command, "retract")
 			http.stop(&a.live.cancel)
 		}
 		return accepted("cancellation requested", turn_member(turn))
@@ -807,7 +807,7 @@ preview_session :: proc(g: ^Gateway, id: string) -> Answer {
 @(private)
 subscribe :: proc(peer: ^Peer, command: wire.Value) {
 	unfollow(peer)
-	show_board(peer, wire.at(command, "answers").(bool) or_else false)
+	show_board(peer, wire.yes(command, "answers"))
 	for item in wire.array(command, "subscriptions") {
 		id, bare := item.(string)
 		cursor := 0
@@ -815,7 +815,7 @@ subscribe :: proc(peer: ^Peer, command: wire.Value) {
 		if !bare {
 			id = wire.str(item, "session_id")
 			cursor = wire.integer(item, "cursor")
-			quietly = wire.at(item, "live_only").(bool) or_else false
+			quietly = wire.yes(item, "live_only")
 		}
 		live, problem := find(peer.g, id)
 		if problem == "" {

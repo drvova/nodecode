@@ -107,9 +107,9 @@ fill_sessions :: proc(app: ^App, asked: Asked, response: wire.Value, _: string) 
 		item.draft = len(written.text) > 0
 		item.state = state_of(wire.str(entry, "state"))
 		item.aside = strings.clone(age_of(wire.str(entry, "updated_at")))
-		pinned := wire.at(entry, "pinned").(bool) or_else false
+		pinned := wire.yes(entry, "pinned")
 		item.group = strings.clone(PINS if pinned else day_of(wire.str(entry, "updated_at")))
-		if wire.at(entry, "apart").(bool) or_else false && !pinned {
+		if wire.yes(entry, "apart") && !pinned {
 			item.behind = strings.clone(wire.str(entry, "parent"))
 		}
 	}

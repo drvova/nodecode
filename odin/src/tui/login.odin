@@ -91,7 +91,7 @@ open_key_form :: proc(app: ^App, login: wire.Value, first: bool) {
 	d.kind = .Key
 	f := &d.form
 	f.provider, f.name, f.page = strings.clone(wire.str(login, "id")), strings.clone(wire.str(login, "name")), strings.clone(wire.str(login, "page"))
-	f.about, f.browser = strings.clone(wire.str(login, "key")), wire.at(login, "browser").(bool) or_else false
+	f.about, f.browser = strings.clone(wire.str(login, "key")), wire.yes(login, "browser")
 	for blank in wire.array(login, "blanks") {
 		append(&f.asks, strings.clone(wire.str(blank)))
 	}
@@ -224,7 +224,7 @@ fill_logins :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> boo
 			return
 		}
 		program := wire.str(login, "program")
-		about := fmt.tprintf("its own program, %s", program) if program != "" else "in a browser, or with a key" if wire.at(login, "browser").(bool) or_else false else ""
+		about := fmt.tprintf("its own program, %s", program) if program != "" else "in a browser, or with a key" if wire.yes(login, "browser") else ""
 		if accounts := wire.array(login, "accounts"); wire.str(login, "from") != "" {
 			about = fmt.tprintf("%s%s", "" if program != "" else "key from ", wire.str(login, "from"))
 		} else if len(accounts) == 1 {
@@ -235,7 +235,7 @@ fill_logins :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> boo
 			about = fmt.tprintf("%s · %d accounts", wire.str(accounts[0]), len(accounts))
 		}
 		item := offer(d, id, name, about, here = has_key(login))
-		item.there = wire.at(login, "there").(bool) or_else false
+		item.there = wire.yes(login, "there")
 		if models := wire.integer(login, "models"); models > 0 {
 			item.aside = fmt.aprintf("%d model%s", models, "" if models == 1 else "s")
 		}
@@ -331,7 +331,7 @@ fill_accounts :: proc(app: ^App, login: wire.Value) {
 	d.loading = false
 	keep(&d.title, wire.str(login, "name"))
 	clear_items(d)
-	in_use := wire.at(login, "in_use").(bool) or_else false
+	in_use := wire.yes(login, "in_use")
 	if from := wire.str(login, "from"); from != "" {
 		offer(d, "", from, "in use; it is changed there, not here", here = true).still = true
 	}
@@ -360,7 +360,7 @@ SIGN_IN_AGAIN :: "\x00again"
 @(private)
 sign_in_by_program :: proc(app: ^App, login: wire.Value) {
 	id, how := wire.str(login, "id"), wire.str(login, "mind")
-	there := wire.at(login, "there").(bool) or_else false
+	there := wire.yes(login, "there")
 	close_dialog(app)
 	if there {
 		sign_in(app, id)

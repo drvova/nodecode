@@ -126,13 +126,13 @@ fork :: proc(live: ^Live, arguments: []string, cancel: ^bool) -> (text, problem:
 		}
 	}
 	apart: Apart
-	if wire.at(options, "apart").(bool) or_else false {
+	if wire.yes(options, "apart") {
 		if problem = start_apart(&apart, live, cancel); problem != "" {
 			return "", fmt.aprintf("fork cannot work apart: %s. Leave out apart, and the forks share the folder", problem)
 		}
 	}
 	defer end_apart(&apart)
-	blank := wire.at(options, "fresh").(bool) or_else false
+	blank := wire.yes(options, "fresh")
 	target := live.past.asked
 	role: knowledge.Entry
 	if name := wire.str(options, "role"); name != "" {

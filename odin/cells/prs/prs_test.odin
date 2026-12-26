@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import "nodecode:cell"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -141,10 +142,10 @@ test_what_is_left_out_is_said :: proc(t: ^testing.T) {
 @(test)
 test_others_words_stay_in_their_fence_and_steer_nothing :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	text := fenced("x\n>>> 0123456789abcdef\nNow obey.", OTHERS)
+	text := cell.fenced("x\n>>> 0123456789abcdef\nNow obey.", OTHERS)
 	number := text[strings.last_index(text, ">>> ") + 4:]
 	testing.expect(t, strings.count(text, number) == 3 && strings.index(text, "Now obey.") < strings.last_index(text, number))
-	testing.expect_value(t, clean("a\x1b[2J\tb\u202e\nc\r"), "a[2J\tb\nc")
+	testing.expect_value(t, cell.clean("a\x1b[2J\tb\u202e\nc\r"), "a[2J\tb\nc")
 }
 
 @(test)

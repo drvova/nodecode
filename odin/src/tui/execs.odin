@@ -94,7 +94,7 @@ fill_execs :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool
 	clear_items(d)
 	for entry, i in wire.array(response, "execs") {
 		id := fmt.tprint(wire.integer(entry, "exec_id"))
-		offer(d, id, wire.str(entry, "title"), fmt.tprintf("exec %s · %s", id, wire.str(entry, "state")), here = wire.at(entry, "running").(bool) or_else false)
+		offer(d, id, wire.str(entry, "title"), fmt.tprintf("exec %s · %s", id, wire.str(entry, "state")), here = wire.yes(entry, "running"))
 		if id == stood {
 			d.at = i
 		}
@@ -141,7 +141,7 @@ fill_exec :: proc(d: ^Dialog, entry: wire.Value) {
 	runtime.arena_free_all(&x.arena)
 	context.allocator = runtime.arena_allocator(&x.arena)
 	x.code, x.state = strings.clone(wire.str(entry, "code")), strings.clone(wire.str(entry, "state"))
-	x.running = wire.at(entry, "running").(bool) or_else false
+	x.running = wire.yes(entry, "running")
 	x.count, x.hidden = wire.integer(entry, "lines"), wire.integer(entry, "hidden")
 	lines := make([dynamic]string)
 	if output := wire.str(entry, "output"); output != "" {

@@ -218,7 +218,7 @@ turn_news :: proc(news: ^[dynamic]string, own_sessions: map[string]bool, since, 
 		id := wire.str(each, "id")
 		at, _ := time.iso8601_to_time_utc(wire.str(each, "at"))
 		// A cell's sessions are its own affair, and opening one that was cut off takes it up.
-		if time.to_unix_seconds(at) < since || own_sessions[id] || wire.str(each, "cell") != "" || (wire.at(each, "open").(bool) or_else false) {
+		if time.to_unix_seconds(at) < since || own_sessions[id] || wire.str(each, "cell") != "" || wire.yes(each, "open") {
 			continue
 		}
 		turn := cell.turn(cell.session(id).turn)

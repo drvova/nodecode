@@ -87,7 +87,7 @@ about :: proc(repo: string, n: int, room: Room) -> (text: string, is_pull: bool,
 	if is_pull {
 		pull := (asked(fmt.tprintf("/repos/%s/pulls/%d", repo, n)) or_return).value
 		p := pull_of(pull)
-		if wire.at(pull, "merged").(bool) or_else false {
+		if wire.yes(pull, "merged") {
 			state = "merged"
 		} else if p.draft {
 			state = "draft"
@@ -257,7 +257,7 @@ remarks :: proc(pull: wire.Value, me: string) -> []Comment {
 				mine = max(mine, wire.str(each, "createdAt"))
 			}
 		}
-		if (wire.at(thread, "isResolved").(bool) or_else false) || since == len(comments) {
+		if wire.yes(thread, "isResolved") || since == len(comments) {
 			continue
 		}
 		b := strings.builder_make()
@@ -287,20 +287,6 @@ remarks :: proc(pull: wire.Value, me: string) -> []Comment {
 		}
 	}
 	return all[:]
-}
-
-// clean is others' text without what steers a terminal or hides in one.
-clean :: proc(text: string) -> string {
-	b := strings.builder_make()
-	for r in strings.to_valid_utf8(text, "?") {
-		switch r {
-		case '\n', '\t':
-		case 0 ..< 0x20, 0x7f ..< 0xa0, 0x200b ..= 0x200f, 0x2028 ..= 0x202e, 0x2060 ..= 0x206f, 0xfeff, 0xe0000 ..= 0xe007f:
-			continue
-		}
-		strings.write_rune(&b, r)
-	}
-	return strings.to_string(b)
 }
 
 Check :: struct {

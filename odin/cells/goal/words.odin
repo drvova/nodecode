@@ -73,7 +73,7 @@ parse_request :: proc(text: string) -> (r: Request, problem: string) {
 			if after == "" || after[0] != '"' && after[0] != '\'' {
 				break options
 			}
-			command, behind, closed := unquoted(after)
+			command, behind, closed := cell.unquoted(after)
 			if !closed {
 				return r, fmt.tprintf("the command has no closing %c: %s", after[0], USAGE)
 			}
@@ -123,22 +123,6 @@ word_of :: proc(text: string) -> (word, rest: string) {
 		return text, ""
 	}
 	return text[:end], strings.trim_space(text[end:])
-}
-
-// unquoted reads a command in quotes. In double ones \" is a quote, and every
-// other backslash is the shell's.
-unquoted :: proc(text: string) -> (command, rest: string, closed: bool) {
-	mark := text[0]
-	b := strings.builder_make(context.temp_allocator)
-	for i := 1; i < len(text); i += 1 {
-		if mark == '"' && strings.has_prefix(text[i:], `\"`) {
-			i += 1
-		} else if text[i] == mark {
-			return strings.to_string(b), strings.trim_space(text[i + 1:]), true
-		}
-		strings.write_byte(&b, text[i])
-	}
-	return
 }
 
 // verdict reads a judge's answer: met when its first line says MET, never when
@@ -226,10 +210,6 @@ tail :: proc(text: string, most: int) -> string {
 	return fmt.tprintf("...%s", text[at:])
 }
 
-counted :: proc(number: int, name: string) -> string {
-	return fmt.tprintf("%d %s%s", number, name, "" if number == 1 else "s")
-}
-
 check_name :: proc(g: ^Goal) -> string {
 	return fmt.tprintf("`%s`", g.check) if g.check != "" else "the judge"
 }
@@ -266,11 +246,11 @@ ending :: proc(g: ^Goal) -> string {
 	case g.ways > 1:
 		return fmt.tprintf("Goal %s: %s", "met" if g.end == .Met else "not met" if g.end == .Spent else "stopped", g.detail)
 	case g.end == .Met:
-		return fmt.tprintf("Goal met after %s. The check (%s): %s", counted(spent, "turn"), check_name(g), g.detail)
+		return fmt.tprintf("Goal met after %s. The check (%s): %s", cell.counted(spent, "turn"), check_name(g), g.detail)
 	case g.end == .Spent:
-		return fmt.tprintf("Goal not met: all %s spent. The last check (%s): %s", counted(g.turns, "turn"), check_name(g), g.detail)
+		return fmt.tprintf("Goal not met: all %s spent. The last check (%s): %s", cell.counted(g.turns, "turn"), check_name(g), g.detail)
 	}
-	return fmt.tprintf("Goal stopped after %s: %s", counted(spent, "checked turn"), g.detail)
+	return fmt.tprintf("Goal stopped after %s: %s", cell.counted(spent, "checked turn"), g.detail)
 }
 
 // standing is a session's goal as it is, or how its last one ended. The caller
@@ -294,10 +274,10 @@ standing :: proc(session: string) -> string {
 	how := fmt.tprintf("%s exits 0", check_name(g)) if g.check != "" else "a judge"
 	fmt.sbprintf(&b, "goal: %s\ncheck: %s%s\n", g.condition, how, ", in each attempt's copy" if g.ways > 1 else ", a fork of this session" if g.check == "" else "")
 	if g.ways > 1 {
-		fmt.sbprintf(&b, "%d attempts of up to %s each: %s%s", g.ways, counted(g.turns, "turn"), attempts_line(g), "\nthe picker is choosing" if g.order != "" else "")
+		fmt.sbprintf(&b, "%d attempts of up to %s each: %s%s", g.ways, cell.counted(g.turns, "turn"), attempts_line(g), "\nthe picker is choosing" if g.order != "" else "")
 		return strings.to_string(b)
 	}
-	fmt.sbprintf(&b, "checked %d of %s%s", len(g.checks), counted(g.turns, "turn"), "; the judge is checking" if g.judge.session != "" else "")
+	fmt.sbprintf(&b, "checked %d of %s%s", len(g.checks), cell.counted(g.turns, "turn"), "; the judge is checking" if g.judge.session != "" else "")
 	if len(g.checks) > 0 {
 		last := g.checks[len(g.checks) - 1]
 		fmt.sbprintf(&b, "\nlast check: %s -- %s", "met" if last.met else "not met", cell.clip(cell.one_line(last.detail), 300))
@@ -315,9 +295,9 @@ attempts_line :: proc(g: ^Goal) -> string {
 	for a in g.attempts {
 		fmt.sbprintf(&b, "%s%s ", "; " if strings.builder_len(b) > 0 else "", a.letter)
 		if own := goal_of(a); own.end != .None {
-			fmt.sbprintf(&b, "%s after %s", wire.word_of(own.end), counted(len(own.checks), "turn"))
+			fmt.sbprintf(&b, "%s after %s", wire.word_of(own.end), cell.counted(len(own.checks), "turn"))
 		} else {
-			fmt.sbprintf(&b, "working, %s checked", counted(len(own.checks), "turn"))
+			fmt.sbprintf(&b, "working, %s checked", cell.counted(len(own.checks), "turn"))
 		}
 	}
 	return strings.to_string(b)

@@ -9,7 +9,7 @@ import "core:sync"
 
 @(private)
 is_channel :: proc(c: ^Cell) -> bool {
-	return wire.at(c.manifest, "channel").(bool) or_else false
+	return wire.yes(c.manifest, "channel")
 }
 
 // access_text is the access settings of a channel as the config has them now,

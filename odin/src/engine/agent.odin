@@ -350,7 +350,7 @@ begin_crew :: proc(p: home.Provider, folder: string, cancel: ^http.Cancel) -> (c
 				}
 			}
 		}
-		c.images = wire.at(value, "agentCapabilities", "promptCapabilities", "image").(bool) or_else false
+		c.images = wire.yes(value, "agentCapabilities", "promptCapabilities", "image")
 	}
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')

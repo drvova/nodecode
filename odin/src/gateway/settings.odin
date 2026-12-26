@@ -128,7 +128,7 @@ UNITS := [][2]string{{"_minutes", "min"}, {"_seconds", "sec"}, {"_days", "days"}
 @(private)
 described_setting :: proc(cell, key: string, schema: wire.Value) -> (s: Setting) {
 	s = {id = fmt.tprintf("cells.%s.%s", cell, key), label = worded(key), doc = wire.str(schema, "doc"), schema = schema, usual = text_of(wire.at(schema, "default"))}
-	s.kept = wire.at(schema, "required").(bool) or_else false
+	s.kept = wire.yes(schema, "required")
 	for unit in UNITS {
 		if strings.has_suffix(key, unit[0]) {
 			s.unit = unit[1]

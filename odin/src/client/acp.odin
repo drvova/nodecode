@@ -565,7 +565,7 @@ offer_commands :: proc(s: ^Editor_Session) {
 	strings.write_string(&b, `"sessionUpdate":"available_commands_update","availableCommands":[`)
 	for c in wire.array(found, "commands") {
 		// The editor cannot be told to draw its transcript again.
-		if (wire.at(c, "moves").(json.Boolean) or_else false) || (wire.at(c, "hidden").(json.Boolean) or_else false) {
+		if wire.yes(c, "moves") || wire.yes(c, "hidden") {
 			continue
 		}
 		wire.comma(&b)

@@ -88,7 +88,7 @@ read_team :: proc(dir: string) -> (t: ^Team, ok: bool) {
 	}
 	t = new(Team)
 	t.dir, t.origin, t.watcher = strings.clone(dir), keep(v, "origin"), keep(v, "watcher")
-	t.scored, t.watching = yes(v, "scored"), yes(v, "watching")
+	t.scored, t.watching = wire.yes(v, "scored"), wire.yes(v, "watching")
 	t.tokens, t.seconds, t.opened = wire.integer(v, "tokens"), wire.integer(v, "seconds"), i64(wire.integer(v, "opened"))
 	for each in wire.array(v, "nodes") {
 		n := new(Node)
@@ -101,10 +101,6 @@ read_team :: proc(dir: string) -> (t: ^Team, ok: bool) {
 		append(&t.nodes, n)
 	}
 	return t, true
-}
-
-yes :: proc(v: wire.Value, key: string) -> bool {
-	return wire.at(v, key).(bool) or_else false
 }
 
 // keep writes a team to its folder. The caller holds the lock.

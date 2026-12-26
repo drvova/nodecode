@@ -346,7 +346,7 @@ read_firecrawl :: proc(s: Settings, url: string) -> (r: Reading) {
 	if why, failed := problem.?; failed {
 		return {problem = why}
 	}
-	if !(wire.at(object, "success").(bool) or_else false) {
+	if !wire.yes(object, "success") {
 		said := wire.str(object, "error")
 		return {problem = said if said != "" else "it failed, and did not say why"}
 	}

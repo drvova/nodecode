@@ -159,7 +159,7 @@ pull_of :: proc(v: wire.Value) -> Pull {
 		updated     = wire.str(v, "updated_at"),
 		body        = wire.str(v, "body"),
 		mergeable   = wire.str(v, "mergeable_state"),
-		draft       = wire.at(v, "draft").(bool) or_else false,
+		draft       = wire.yes(v, "draft"),
 		labels      = labels[:],
 	}
 }
@@ -217,11 +217,11 @@ names_at :: proc(repo: string, n: int, head: string) -> (names: string, problem:
 	sync.guard(&lock)
 	context.allocator = runtime.heap_allocator()
 	if old, found := touched[key]; found {
-		drop(old.head)
-		drop(old.names)
-		touched[key] = {kept(head), kept(names)}
+		cell.drop(old.head)
+		cell.drop(old.names)
+		touched[key] = {cell.kept(head), cell.kept(names)}
 	} else {
-		touched[kept(key)] = {kept(head), kept(names)}
+		touched[cell.kept(key)] = {cell.kept(head), cell.kept(names)}
 	}
 	return
 }
@@ -326,14 +326,14 @@ keep_mark :: proc(key, head: string, mark: Mark) {
 	forget_mark(key)
 	sync.guard(&lock)
 	context.allocator = runtime.heap_allocator()
-	marks[kept(key)] = {kept(head), {kept(mark.sha), kept(mark.rank), kept(cell.clip(mark.text, 1500, "")), kept(mark.url)}}
+	marks[cell.kept(key)] = {cell.kept(head), {cell.kept(mark.sha), cell.kept(mark.rank), cell.kept(cell.clip(mark.text, 1500, "")), cell.kept(mark.url)}}
 }
 
 forget_mark :: proc(key: string) {
 	sync.guard(&lock)
 	if name, at := delete_key(&marks, key); name != "" {
 		for text in ([]string{name, at.head, at.mark.sha, at.mark.rank, at.mark.text, at.mark.url}) {
-			drop(text)
+			cell.drop(text)
 		}
 	}
 }
@@ -354,7 +354,7 @@ login :: proc() -> (name: string, problem: Problem) {
 	}
 	sync.guard(&lock)
 	if mine == "" {
-		mine = kept(name)
+		mine = cell.kept(name)
 	}
 	return
 }

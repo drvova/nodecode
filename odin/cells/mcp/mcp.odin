@@ -128,7 +128,7 @@ call :: proc(server, tool: string, arguments: json.Object = nil, timeout: Maybe(
 			return cell.Problem{problem.?}
 		}
 		text := clipped(rendered(result), a.limit)
-		if wire.at(result, "isError").(bool) or_else false {
+		if wire.yes(result, "isError") {
 			return fmt.tprintf("ERROR from the tool: %s", text)
 		}
 		return text

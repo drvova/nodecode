@@ -4,7 +4,9 @@
 // call, or the round of an `every`, ends. Clone what is to stay.
 package cell
 
+import "base:runtime"
 import "core:fmt"
+import "core:math/rand"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -163,9 +165,9 @@ session :: proc(id := "") -> (s: Session, there: bool) #optional_ok {
 			turn = wire.str(v, "turn"),
 			provider = wire.str(v, "provider"),
 			model = wire.str(v, "model"),
-			apart = yes(v, "apart"),
-			room = yes(v, "room"),
-			working = yes(v, "working"),
+			apart = wire.yes(v, "apart"),
+			room = wire.yes(v, "room"),
+			working = wire.yes(v, "working"),
 			waiting = wire.integer(v, "waiting"),
 			written = written,
 		},
@@ -213,7 +215,7 @@ turn_of :: proc(text: string) -> (t: Turn, ok: bool) {
 		id      = wire.str(v, "id"),
 		session = wire.str(v, "session"),
 		cell    = wire.str(v, "cell"),
-		wake    = yes(v, "wake"),
+		wake    = wire.yes(v, "wake"),
 		prompt  = wire.str(v, "prompt"),
 		answer  = wire.str(v, "answer"),
 		reason  = wire.str(v, "reason"),
@@ -240,14 +242,9 @@ turn_of :: proc(text: string) -> (t: Turn, ok: bool) {
 		t.rounds[i] = {wire.str(r, "provider"), wire.str(r, "model"), wire.integer(r, "milliseconds"), wire.integer(r, "input"), wire.integer(r, "output"), wire.integer(r, "cache_read"), wire.integer(r, "cache_write")}
 	}
 	for c, i in wire.array(v, "calls") {
-		t.calls[i] = {wire.str(c, "tool"), wire.integer(c, "milliseconds"), yes(c, "failed")}
+		t.calls[i] = {wire.str(c, "tool"), wire.integer(c, "milliseconds"), wire.yes(c, "failed")}
 	}
 	return t, true
-}
-
-@(private)
-yes :: proc(v: wire.Value, key: string) -> bool {
-	return wire.at(v, key).(bool) or_else false
 }
 
 // settings are the cell's as they are now, in its own struct: the operator may
@@ -278,6 +275,59 @@ clip :: proc(text: string, most: int, mark := "...") -> string {
 
 // quoted is a text as JSON.
 quoted :: wire.quoted
+
+// unquoted reads a text in quotes that others follow. In double ones \" is a quote, and
+// every other backslash stays, for the shell. It is not closed either when no quote begins it.
+unquoted :: proc(text: string) -> (inside, rest: string, closed: bool) {
+	if text == "" || text[0] != '"' && text[0] != '\'' {
+		return
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for i := 1; i < len(text); i += 1 {
+		if text[0] == '"' && strings.has_prefix(text[i:], `\"`) {
+			i += 1
+		} else if text[i] == text[0] {
+			return strings.to_string(b), strings.trim_space(text[i + 1:]), true
+		}
+		strings.write_byte(&b, text[i])
+	}
+	return
+}
+
+// counted is a number of things: 1 file, 2 files.
+counted :: proc(n: int, what: string) -> string {
+	return fmt.tprintf("%d %s%s", n, what, "" if n == 1 else "s")
+}
+
+// kept is a text that outlasts the round or the call it came in, until drop.
+kept :: proc(text: string) -> string {
+	return strings.clone(text, runtime.heap_allocator())
+}
+
+drop :: proc(text: string) {
+	delete(text, runtime.heap_allocator())
+}
+
+// clean is a text of others without what a terminal acts on or hides from the eye.
+clean :: proc(text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for r in strings.to_valid_utf8(text, "?", context.temp_allocator) {
+		switch r {
+		case '\n', '\t':
+		case 0 ..< 0x20, 0x7f ..< 0xa0, 0x200b ..= 0x200f, 0x2028 ..= 0x202e, 0x2060 ..= 0x206f, 0xfeff, 0xe0000 ..= 0xe007f:
+			continue
+		}
+		strings.write_rune(&b, r)
+	}
+	return strings.to_string(b)
+}
+
+// fenced puts a text of others for the model, cleaned, between two lines that it could not
+// know of. what goes on from "What stands between them ...".
+fenced :: proc(text, what: string) -> string {
+	number := rand.uint64()
+	return fmt.tprintf("What stands between the two lines with %016x %s\n<<< %016x\n%s\n>>> %016x", number, what, number, clean(text), number)
+}
 
 // shell_word is a text as one word of the shell that nc.sh runs.
 shell_word :: proc(text: string) -> string {

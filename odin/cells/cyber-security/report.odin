@@ -51,7 +51,7 @@ weight :: proc(row: Row) -> int {
 }
 
 heading :: proc(a: wire.Value) -> string {
-	return fmt.tprintf("%s%s %s -- %s", strings.to_upper(wire.str(a, "severity")), " (exploited)" if wire.at(a, "exploited").(bool) or_else false else "", wire.str(a, "id"), wire.str(a, "title"))
+	return fmt.tprintf("%s%s %s -- %s", strings.to_upper(wire.str(a, "severity")), " (exploited)" if wire.yes(a, "exploited") else "", wire.str(a, "id"), wire.str(a, "title"))
 }
 
 // report names each advisory that calls for something on lines of its own, and

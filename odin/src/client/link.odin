@@ -533,7 +533,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	event := Event{
 		turn = wire.str(fact, "turn_id"), command = wire.str(fact, "event", "metadata", "command_id"),
 		at = wire.str(fact, "event", "metadata", "occurred_at"),
-		past = past, wake = wire.at(payload, "wake").(bool) or_else false,
+		past = past, wake = wire.yes(payload, "wake"),
 	}
 	which, known := messages.named(&messages.FACTS, wire.str(fact, "event", "type"))
 	if !known {
@@ -551,7 +551,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	case .Answer:
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
-		event.goes_on = wire.at(payload, "goes-on").(bool) or_else false
+		event.goes_on = wire.yes(payload, "goes-on")
 		event.tokens = wire.integer(payload, "tokens")
 		if said, there := wire.given(payload, "dollars"); there {
 			event.dollars = wire.number(said)
@@ -562,7 +562,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	case .Result:
 		event.kind, event.text = .Result, wire.str(payload, "result")
 		event.call = wire.str(payload, "call-id")
-		event.failed = wire.at(payload, "failed").(bool) or_else false
+		event.failed = wire.yes(payload, "failed")
 		event.steps = steps_of(payload)
 	case .Changed:
 		event.kind, event.steps = .Changed, steps_of(payload)

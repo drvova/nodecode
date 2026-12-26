@@ -196,6 +196,11 @@ chat, `SCREEN` in the full screen, `SHELL` in the line shell and `WORDS` in the
 launcher. So a new command is a name, a row, and a procedure where it is done; a name
 that one of them misspells does not compile. What cells and files add comes at run time.
 
+**Dialogs and settings are rows too.** What a dialog is and does stands in its row of
+`DIALOGS` (`src/tui/dialogs.odin`), and what it leaves out is done as in every other. A kind
+of setting has a row for what the arrows and Enter do to it (`SETTING_KINDS` in the shell)
+and one for how the config has it (`SETTING_TYPES` in the gateway).
+
 **Completion** (`src/app/complete.odin`): `completions bash|zsh|fish|powershell`
 prints a script that asks `nodecode-odin __complete WORDS...` on Tab, the last
 word being the one typed. It answers with a candidate a line, a tab and a few
@@ -563,7 +568,7 @@ generations. Other terminals were studied for ideas, none for its looks.
   step. Nothing is taken out there; `/evict` does that. `/usage` sets amounts side by
   side so too. What has no room under the prompt goes, the least needed first. Each part
   does on a click what it is about.
-- `/` and the menu begin with the few commands of every day (`EVERYDAY`), so that they
+- `/` and the menu begin with the few commands of every day (`everyday` in `GUIDE`), so that they
   do not overwhelm. The others come with the first letters typed, or with a word of what
   they do; found that way, Enter puts one in the prompt and does not run it. Models and
   themes come into the menu with the words too. `/help` has everything.
@@ -886,16 +891,16 @@ composer already had words. Images are not kept, nor more than 256 KB, nor anyth
 `--ephemeral`; after 30 days a file is removed. A new session that nothing was sent in has
 an id that no list shows, so its draft can only be found as a file.
 
-**What a command takes.** `ARGUMENTS` in `src/tui/complete.odin` says for each command where
-its words come from: what the shell has, a file, or a list of the gateway's, which is asked
-for once as the first word begins; an answer that comes after is dropped by the number of its
-opening. The words that begin as was typed stand first, then those that have the letters
-in their order. Enter sends the line as it is typed unless an arrow went to a row, for a
-list that comes late must not change what is sent. A command of a cell's or a file's has its
-hint behind it instead.
+**What a command takes.** Its row of `COMMANDS` says where its words come from: what the
+shell has, a file, or a list of the gateway's, which is asked for once as the first word
+begins; an answer that comes after is dropped by the number of its opening. The words
+that begin as was typed stand first, then those that have the letters in their order.
+Enter sends the line as it is typed unless an arrow went to a row, for a list that comes
+late must not change what is sent. A command of a cell's or a file's has its hint behind
+it instead.
 
 **Help.** `/help` or `?` lists what there is to type and to press by what it is for,
-a command and its keys in one row. `GUIDE` in `src/tui/app.odin` is its one table;
+a command and its keys in one row. `GUIDE` in `src/tui/commands.odin` is its one table;
 it also orders the commands after a slash, so a new command or key goes there. A
 cell's commands come after them, and those of files last.
 

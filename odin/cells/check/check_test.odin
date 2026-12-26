@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "nodecode:cell"
 
 @(test)
 test_a_line_is_the_same_wherever_it_moved :: proc(t: ^testing.T) {
@@ -59,11 +60,11 @@ test_a_rule_is_for_the_files_that_fit :: proc(t: ^testing.T) {
 
 @(test)
 test_the_command_is_what_stands_in_quotes :: proc(t: ^testing.T) {
-	command, rest, closed := unquoted(`"grep \"a b\" x\y"  *.go`)
+	command, rest, closed := cell.unquoted(`"grep \"a b\" x\y"  *.go`)
 	testing.expect(t, closed && command == `grep "a b" x\y` && rest == "*.go", command)
-	_, _, closed = unquoted("go vet")
+	_, _, closed = cell.unquoted("go vet")
 	testing.expect(t, !closed)
-	_, _, closed = unquoted(`"go vet`)
+	_, _, closed = cell.unquoted(`"go vet`)
 	testing.expect(t, !closed)
 	testing.expect(t, is_pattern("*.go") && !is_pattern("*.go *.c"))
 }

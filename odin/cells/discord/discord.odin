@@ -56,7 +56,7 @@ run :: proc() {
 meet :: proc() -> chat.Refusal {
 	me, refused := call({"GET", "/users/@me", ""})
 	if refused.text == "" {
-		id, username = chat.kept(wire.str(me, "id")), chat.kept(wire.str(me, "username"))
+		id, username = cell.kept(wire.str(me, "id")), cell.kept(wire.str(me, "username"))
 	}
 	// Of all else it may think better.
 	refused.final = refused.code == 401
@@ -79,7 +79,7 @@ listen :: proc() {
 				chat.wait(&failures, refused)
 				continue
 			}
-			session.address = chat.kept(wire.str(at, "url"))
+			session.address = cell.kept(wire.str(at, "url"))
 		}
 		began := time.tick_now()
 		why, was_well := hold(&session, intents)
@@ -177,14 +177,14 @@ hold :: proc(session: ^Session, intents: int) -> (why: string, was_well: bool) {
 		case 7:
 			return "it asked for a new connection", was_well
 		case 9:
-			if !(wire.at(event, "d").(bool) or_else false) {
+			if !wire.yes(event, "d") {
 				session^ = {}
 			}
 			return "it no longer knew the session", was_well
 		case 0:
 			switch wire.str(event, "t") {
 			case "READY":
-				session.id, session.address = chat.kept(wire.str(event, "d", "session_id")), chat.kept(wire.str(event, "d", "resume_gateway_url"))
+				session.id, session.address = cell.kept(wire.str(event, "d", "session_id")), cell.kept(wire.str(event, "d", "resume_gateway_url"))
 				was_well = true
 				nc.channel_state(fmt.tprintf("connected as %s%s", username, "" if intents & CONTENT != 0 else "; in servers it reads only what mentions it, as Message Content Intent is off on the Bot page of its application"), true)
 			case "RESUMED":
@@ -299,7 +299,7 @@ hear :: proc(message: wire.Value) -> bool {
 		quoted    = wire.str(before, "content"),
 		files     = len(wire.array(message, "attachments")),
 		addressed = wire.str(before, "author", "id") == id,
-		is_bot    = (wire.at(message, "author", "bot").(bool) or_else false) || wire.str(message, "webhook_id") != "",
+		is_bot    = wire.yes(message, "author", "bot") || wire.str(message, "webhook_id") != "",
 		sent      = moment(wire.str(message, "id")),
 	}
 	guild := wire.str(message, "guild_id")
@@ -381,9 +381,9 @@ place_of :: proc(room: string) -> (place: nc.Place, parent: string) {
 	}
 	at := Where{.Group, ""}
 	if kind := wire.integer(channel, "type"); kind >= 10 && kind <= 12 {
-		at = {.Thread, chat.kept(wire.str(channel, "parent_id"))}
+		at = {.Thread, cell.kept(wire.str(channel, "parent_id"))}
 	}
-	places[chat.kept(room)] = at
+	places[cell.kept(room)] = at
 	return at.place, at.parent
 }
 
@@ -395,10 +395,10 @@ own_roles :: proc(guild: string) -> []string {
 	context.allocator = runtime.heap_allocator()
 	roles := make([dynamic]string)
 	for role in wire.array(member, "roles") {
-		append(&roles, chat.kept(role.(string) or_else ""))
+		append(&roles, cell.kept(role.(string) or_else ""))
 	}
 	if done && refused.text == "" {
-		roles_in[chat.kept(guild)] = roles[:]
+		roles_in[cell.kept(guild)] = roles[:]
 	}
 	return roles[:]
 }

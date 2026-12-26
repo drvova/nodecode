@@ -154,10 +154,10 @@ begin :: proc(about: cell.Session, given: string, number: int) -> (said: string,
 	} else {
 		pull := (asked(fmt.tprintf("/repos/%s/pulls/%d", repo, n)) or_return).value
 		if state := wire.str(pull, "state"); state != "open" {
-			return "", fmt.tprintf("%s is %s, not open", key_of(repo, n), clean(state))
+			return "", fmt.tprintf("%s is %s, not open", key_of(repo, n), cell.clean(state))
 		}
 		if head_ref(pull) != branch || !strings.equal_fold(wire.str(pull, "head", "repo", "full_name"), origin) {
-			return "", fmt.tprintf("the branch of %s is %s, which is not checked out here", key_of(repo, n), clean(wire.str(pull, "head", "label")))
+			return "", fmt.tprintf("the branch of %s is %s, which is not checked out here", key_of(repo, n), cell.clean(wire.str(pull, "head", "label")))
 		}
 	}
 	key := key_of(repo, n)
@@ -167,7 +167,7 @@ begin :: proc(about: cell.Session, given: string, number: int) -> (said: string,
 
 	put_off(about.id)
 	g := new(Green, runtime.heap_allocator())
-	g^ = {session = kept(about.id), folder = kept(folder), branch = kept(branch), repo = kept(repo), key = kept(key), sha = kept(head)}
+	g^ = {session = cell.kept(about.id), folder = cell.kept(folder), branch = cell.kept(branch), repo = cell.kept(repo), key = cell.kept(key), sha = cell.kept(head)}
 	{
 		sync.guard(&lock)
 		greens.allocator = runtime.heap_allocator()
@@ -180,7 +180,7 @@ begin :: proc(about: cell.Session, given: string, number: int) -> (said: string,
 		GO :: "Go on"
 		// Made ahead: words made among the choices would take their place.
 		detail := fmt.tprintf("/prs green for %s, in %s", g.key, g.folder)
-		answer := nc.ask(fmt.tprintf("It will commit to %s and push to origin, at most %d times. Go on?", clean(g.branch), ROUNDS), GO, "Not now", detail = detail, seconds = 300)
+		answer := nc.ask(fmt.tprintf("It will commit to %s and push to origin, at most %d times. Go on?", cell.clean(g.branch), ROUNDS), GO, "Not now", detail = detail, seconds = 300)
 		{
 			sync.guard(&lock)
 			g.since, g.due = time.tick_now(), time.tick_now()
@@ -223,7 +223,7 @@ look_at_checks :: proc() {
 			case g.off:
 				ordered_remove(&greens, i)
 				for text in ([]string{g.session, g.folder, g.branch, g.repo, g.key, g.sha, g.turn, g.failing, g.endings}) {
-					drop(text)
+					cell.drop(text)
 				}
 				free(g, runtime.heap_allocator())
 			case g.state == .Checks || g.state == .Working:
@@ -239,8 +239,8 @@ look_at_checks :: proc() {
 }
 
 set :: proc(into: ^string, text: string) {
-	drop(into^)
-	into^ = kept(text)
+	cell.drop(into^)
+	into^ = cell.kept(text)
 }
 
 later :: proc(g: ^Green, after: time.Duration) {
@@ -258,12 +258,12 @@ over :: proc(g: ^Green, format: string, args: ..any) {
 		return
 	}
 	put_off(g.session)
-	nc.notice(hidden(clean(fmt.tprintf("%s: %s", g.key, fmt.tprintf(format, ..args)))))
+	nc.notice(hidden(cell.clean(fmt.tprintf("%s: %s", g.key, fmt.tprintf(format, ..args)))))
 }
 
 show_row :: proc(g: ^Green, text: string) {
 	if !is_off(g) {
-		nc.row("green", clean(fmt.tprintf("checks · %s", text)), g.session)
+		nc.row("green", cell.clean(fmt.tprintf("checks · %s", text)), g.session)
 	}
 }
 
@@ -434,12 +434,12 @@ have_fixed :: proc(g: ^Green, checks: []Check) {
 	}
 	set(&g.endings, strings.to_string(endings))
 	b := strings.builder_make()
-	fmt.sbprintf(&b, "[prs: checks fail on %s, round %d of %d]\n\nFailed at %s: %s. Find the cause and make the smallest fix of it. Switch off or loosen no test and no check. Then commit it on the branch %s. Do not push: that is done once you are finished.", g.key, g.round + 1, ROUNDS, short(g.sha), clean(g.failing), g.branch)
+	fmt.sbprintf(&b, "[prs: checks fail on %s, round %d of %d]\n\nFailed at %s: %s. Find the cause and make the smallest fix of it. Switch off or loosen no test and no check. Then commit it on the branch %s. Do not push: that is done once you are finished.", g.key, g.round + 1, ROUNDS, short(g.sha), cell.clean(g.failing), g.branch)
 	if len(unread) > 0 {
-		fmt.sbprintf(&b, " There is no log here of: %s.", line_of(clean(strings.join(unread[:], ", ")), 300))
+		fmt.sbprintf(&b, " There is no log here of: %s.", line_of(cell.clean(strings.join(unread[:], ", ")), 300))
 	}
 	if shown > 0 {
-		fmt.sbprintf(&b, "\n\n%s", fenced(clean(strings.to_string(logs)), OTHERS))
+		fmt.sbprintf(&b, "\n\n%s", cell.fenced(strings.to_string(logs), OTHERS))
 	}
 	if is_off(g) {
 		return
@@ -581,12 +581,12 @@ load_greens :: proc() {
 	read, _ := wire.parse(string(data))
 	for session in wire.object(read) {
 		g := new(Green, runtime.heap_allocator())
-		g^ = {session = kept(session), key = kept(wire.str(read, session)), state = .Stopped}
+		g^ = {session = cell.kept(session), key = cell.kept(wire.str(read, session)), state = .Stopped}
 		{
 			sync.guard(&lock)
 			greens.allocator = runtime.heap_allocator()
 			append(&greens, g)
 		}
-		nc.row("green", clean(fmt.tprintf("checks of %s · stopped by a restart; /prs green goes on, /prs green off takes this away", g.key)), g.session)
+		nc.row("green", cell.clean(fmt.tprintf("checks of %s · stopped by a restart; /prs green goes on, /prs green off takes this away", g.key)), g.session)
 	}
 }

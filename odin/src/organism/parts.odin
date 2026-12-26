@@ -166,7 +166,7 @@ pace :: proc(manifest: wire.Value, job: string) -> (every: time.Duration, settin
 	if of := wire.at(manifest, "settings", said); of != nil {
 		_, usual := wire.given(of, "default")
 		least, _ := wire.integer(of, "minimum")
-		if type_of(of) != "integer" || least < 1 || !usual && !(wire.at(of, "required").(bool) or_else false) {
+		if type_of(of) != "integer" || least < 1 || !usual && !wire.yes(of, "required") {
 			return 0, "", fmt.aprintf("every.%s in cell.json: the setting %s must be an integer with a minimum of 1, and have a default or be required", job, said)
 		}
 		return 0, said, ""

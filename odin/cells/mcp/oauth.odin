@@ -405,8 +405,8 @@ take_metadata :: proc(a: ^Authority, m: wire.Value, from: string) -> (problem: M
 	a.issuer, a.authorize, a.token = wire.str(m, "issuer"), wire.str(m, "authorization_endpoint"), wire.str(m, "token_endpoint")
 	a.register, a.revoke = wire.str(m, "registration_endpoint"), wire.str(m, "revocation_endpoint")
 	a.auth_methods = strings_of(m, "token_endpoint_auth_methods_supported")
-	a.names_itself = wire.at(m, "authorization_response_iss_parameter_supported").(bool) or_else false
-	a.takes_documents = (wire.at(m, "client_id_metadata_document_supported").(bool) or_else false) && has(a.auth_methods, "none")
+	a.names_itself = wire.yes(m, "authorization_response_iss_parameter_supported")
+	a.takes_documents = wire.yes(m, "client_id_metadata_document_supported") && has(a.auth_methods, "none")
 	types, methods := strings_of(m, "response_types_supported"), strings_of(m, "code_challenge_methods_supported")
 	switch {
 	case a.issuer == "" || a.authorize == "" || a.token == "":

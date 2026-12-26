@@ -200,7 +200,7 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 		p.summary = "" if is_off(said) else said
 	}
 	p.proxy = strings.clone(wire.str(entry, "proxy"))
-	p.websocket = p.dialect == .Openai_Responses && (wire.at(entry, "websocket").(bool) or_else false)
+	p.websocket = p.dialect == .Openai_Responses && wire.yes(entry, "websocket")
 	p.idle = time.Duration(wire.integer(entry, "stream_idle_timeout_ms") or_else DEFAULT_IDLE_MS) * time.Millisecond
 	p.request_retries = max(0, wire.integer(entry, "request_max_retries") or_else DEFAULT_REQUEST_RETRIES)
 	p.stream_retries = max(0, wire.integer(entry, "stream_max_retries") or_else DEFAULT_STREAM_RETRIES)

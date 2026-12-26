@@ -44,7 +44,7 @@ run :: proc() {
 meet :: proc() -> chat.Refusal {
 	me, refused := call({method = "auth.test", body = "{}"})
 	if refused.text == "" {
-		id, bot, username = chat.kept(wire.str(me, "user_id")), chat.kept(wire.str(me, "bot_id")), chat.kept(wire.str(me, "user"))
+		id, bot, username = cell.kept(wire.str(me, "user_id")), cell.kept(wire.str(me, "bot_id")), cell.kept(wire.str(me, "user"))
 	}
 	return refused
 }
@@ -139,7 +139,7 @@ call :: proc(request: Request) -> (result: wire.Value, refused: chat.Refusal) {
 		return nil, {text = fmt.tprintf("Slack is not reached: %s", r.failure)}
 	}
 	result, _ = wire.parse(r.body)
-	if wire.at(result, "ok").(bool) or_else false {
+	if wire.yes(result, "ok") {
 		return
 	}
 	said := wire.str(result, "error")
@@ -207,7 +207,7 @@ name_of :: proc(user: string) -> string {
 	for name in ([]string{wire.str(about, "user", "profile", "display_name"), wire.str(about, "user", "real_name"), wire.str(about, "user", "name")}) {
 		if name != "" {
 			context.allocator = runtime.heap_allocator()
-			names[chat.kept(user)] = chat.kept(name)
+			names[cell.kept(user)] = cell.kept(name)
 			return name
 		}
 	}
@@ -268,7 +268,7 @@ show :: proc(o: nc.Outgoing) {
 	channel, _, _ := strings.partition(o.room, ":")
 	call({method = "reactions.add", body = fmt.tprintf(`{{"channel":%s,"timestamp":%s,"name":"eyes"}}`, cell.quoted(channel), cell.quoted(o.reply_to))})
 	delete(shown, runtime.heap_allocator())
-	shown = chat.kept(o.reply_to)
+	shown = cell.kept(o.reply_to)
 }
 
 deliver :: proc(o: nc.Outgoing) -> (problem: string, done: bool) {

@@ -120,7 +120,7 @@ told_of :: proc(given: string, n: int) -> cell.Answer {
 	if problem == nil {
 		text, _, problem = about(repo, n, {body = 16_000, comments = 40_000})
 	}
-	return told(clean(text), problem)
+	return told(cell.clean(text), problem)
 }
 
 // Gives an issue or a pull request to the model to work on.
@@ -149,7 +149,7 @@ take :: proc(which: string, note := "") -> cell.Answer {
 	if note != "" {
 		fmt.sbprintf(&b, " %s", note)
 	}
-	fmt.sbprintf(&b, "\n\n%s", fenced(hidden(clean(text)), OTHERS))
+	fmt.sbprintf(&b, "\n\n%s", cell.fenced(hidden(cell.clean(text)), OTHERS))
 	nc.submit(strings.to_string(b))
 	return fmt.tprintf("%s is with the model", key_of(repo, n))
 }
@@ -196,13 +196,13 @@ to_answer :: proc(word: string) -> (prompt, said: string, problem: Problem) {
 		return "", fmt.tprintf("nothing on %s waits for an answer of yours", key), nil
 	}
 	b := strings.builder_make()
-	fmt.sbprintf(&b, "[prs: answer %d review comment%s on %s]\n\nThey are on my own pull request %q. Check each against the code. Where it is right, change the code. To each of the rest draft a short answer that says why not. Post nothing: show the drafts here at the end, each with its file and line.", count, "" if count == 1 else "s", key, line_of(clean(pull.title), 100))
+	fmt.sbprintf(&b, "[prs: answer %d review comment%s on %s]\n\nThey are on my own pull request %q. Check each against the code. Where it is right, change the code. To each of the rest draft a short answer that says why not. Post nothing: show the drafts here at the end, each with its file and line.", count, "" if count == 1 else "s", key, line_of(cell.clean(pull.title), 100))
 	if name := head_ref(a.value); branch != name {
-		fmt.sbprintf(&b, " Its branch is %s, and here %s is checked out: say so before you change anything.", clean(name), branch if branch != "" else "no branch")
+		fmt.sbprintf(&b, " Its branch is %s, and here %s is checked out: say so before you change anything.", cell.clean(name), branch if branch != "" else "no branch")
 	}
 	if left_out != "" {
 		fmt.sbprintf(&b, " %s", left_out)
 	}
-	fmt.sbprintf(&b, "\n\n%s", fenced(clean(open), OTHERS))
+	fmt.sbprintf(&b, "\n\n%s", cell.fenced(open, OTHERS))
 	return strings.to_string(b), "", nil
 }

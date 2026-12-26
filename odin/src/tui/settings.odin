@@ -136,7 +136,7 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 		return strings.clone(wire.str(value, name))
 	}
 	yes :: proc(value: wire.Value, name: string) -> bool {
-		return wire.at(value, name).(bool) or_else false
+		return wire.yes(value, name)
 	}
 	sections := wire.array(response, "sections")
 	v.loading = false

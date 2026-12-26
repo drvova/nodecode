@@ -380,7 +380,7 @@ web_page :: proc(l: ^Launch) {
 		programs.detach(opener, folder, nowhere, nowhere, nowhere)
 		sys.close(nowhere)
 	}
-	if print || !(wire.at(said, "while_used").(bool) or_else false) {
+	if print || !wire.yes(said, "while_used") {
 		leave(link, true)
 	}
 	fmt.println("The page is there while this or a shell runs; gateway on keeps it. Ctrl-C ends this.")

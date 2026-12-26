@@ -41,9 +41,9 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 	if cell.ending() {
 		return "the cell is being turned off"
 	}
-	drop(p.repo)
-	drop(p.report)
-	preparation = {repo = kept(repo), n = n, tell = tell}
+	cell.drop(p.repo)
+	cell.drop(p.report)
+	preparation = {repo = cell.kept(repo), n = n, tell = tell}
 	sync.atomic_store(&preparing, true)
 	if !sys.apart(p, proc(p: ^Preparation) {
 		context.allocator = context.temp_allocator
@@ -55,7 +55,7 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 		tell: bool
 		{
 			sync.guard(&lock)
-			p.report = kept(report)
+			p.report = cell.kept(report)
 			tell = p.tell && !cell.ending()
 		}
 		if tell {

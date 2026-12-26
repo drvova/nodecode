@@ -2,8 +2,6 @@
 // and nodecode: telegram, discord and slack.
 package chat
 
-import "base:runtime"
-import "core:strings"
 import "core:thread"
 import "core:time"
 import "nodecode:cell"
@@ -91,9 +89,4 @@ wait :: proc(failures: ^int, refused := Refusal{}) -> bool {
 	seconds := refused.after if refused.after > 0 else f64(min(1 << uint(failures^), 30))
 	failures^ = min(failures^ + 1, 5)
 	return cell.sleep(time.Duration(seconds * 1000) * time.Millisecond)
-}
-
-// kept is a text that outlasts the round it came in.
-kept :: proc(text: string) -> string {
-	return strings.clone(text, runtime.heap_allocator())
 }

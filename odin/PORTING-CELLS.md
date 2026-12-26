@@ -324,7 +324,7 @@ docs`. In double quotes `\"` is a quote and every other backslash is the shell's
 single ones nothing is special.
 
 **A step at a time.** A goal is a file, `ID.json`, in the cell's folder, written whole
-at each step. `take_steps` alone checks, forks and prompts. `on_turn` notes that a turn was
+at each step. `take_steps` alone checks, forks and prompts. `turn_ended` notes that a turn was
 cancelled and wakes it. It then compares what the file says with the session and the
 log, and takes the one step that is due. So the end of a turn that nobody heard is found
 as well, and a restart loses nothing. A turn is given only to a session that is idle:
@@ -594,7 +594,7 @@ line that ends each review, `<!-- nodecode-prs sha=... rank=... -->`, the Lisp c
 own. A list that did not move is answered with 304.
 
 **The budget** is `session_prompt`'s: past `turn_minutes` calls are refused. A minute
-later the turn is stopped. `concurrent` turns run at once, and `on_turn` hears that a
+later the turn is stopped. `concurrent` turns run at once, and `turn_ended` hears that a
 place is free, which the next poll fills.
 
 **A pull request's session only judges.** What it reads was written by strangers, so
@@ -670,7 +670,7 @@ to `weekly`. It comes as `never`. The whole of a page is `cells/qa/report.schema
 and `/qa show` prints the next one.
 
 **Nothing is counted before the choice.** `share` is read within five seconds of a
-change. From then on each turn that `on_turn` tells of adds a line of numbers and
+change. From then on each turn that ends adds a line of numbers and
 names to `turns.jsonl`; a turn that began earlier is left out. Set back to `never`, the
 counts are deleted. `NODECODE_QA=0` goes before the setting: nothing is counted or sent,
 by hand neither.
