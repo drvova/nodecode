@@ -219,10 +219,16 @@ flaw :: proc(schema: wire.Value, where_: string, is_setting := false) -> (proble
 }
 
 // resolved_setting is what a setting is now: what the config says under
-// cells.NAME, else its default. found is false when it has neither.
+// cells.NAME, else its default, which alone counts while examples are tried. found is
+// false when it has neither.
 @(private)
 resolved_setting :: proc(c: ^Cell, config: wire.Value, key: string) -> (value: wire.Value, found: bool, problem: string) {
 	said := wire.at(c.manifest, "settings", key)
+	if c.tried_in != "" && c.typed && !wire.yes(said, "required") {
+		// An example holds for everybody, and must not reach what the operator named here.
+		value, found = wire.given(said, "default")
+		return
+	}
 	section := wire.at(config, "cells", c.name)
 	where_ := fmt.tprintf("cells.%s.%s", c.name, key)
 	if type_of(said) == "secret" {

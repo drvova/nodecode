@@ -289,7 +289,8 @@ nodecode writes the missing ones itself.
 **`examples` say what a cell is to answer**, and are tried each time it is turned on by hand or
 installed, before it takes the place of the one that runs; not when nodecode starts. They
 run against a second copy of the library, with an empty data folder and no session, and the
-parts that have none are named. A cell's code is still trusted: what an example does over
+parts that have none are named. The settings are at their defaults then, but for one that is
+required and for a cell with a `cell.json`, which has the operator's. A cell's code is still trusted: what an example does over
 the network or to a file elsewhere is done. Cells are also built with the compiler's checks
 for unused and hidden variables, and the procedures of `nc` that may say that something
 failed have `@(require_results)`.

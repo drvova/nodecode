@@ -101,7 +101,7 @@ A cell the operator asks for, with /cell or otherwise, is agreed on before it is
 5. Tell them how to use it, and what nothing checked.
 
 An example is what an operator would type behind the command, or behind a tool's action: "example: Oslo days=2 -> a text the answer has", nothing after -> for an empty answer, "wrong: ? -> a text of the problem". Give each procedure one, and one that is to go wrong. Above @(on = "call") it is "example: eval {"run": "..."} -> why not".
-Each time the cell is turned on they are tried, as they stand in the file, with a copy of it that starts afresh: start runs, run and every do not, nc.data() is an empty folder, and there is no session. One that is not met stops the cell from being turned on, the one that ran goes on, and you are told what was answered. All else in them is real, a request over the network and a file elsewhere too: leave out what does harm, or what answers otherwise each time. You are told which parts have no example.
+Each time the cell is turned on they are tried, as they stand in the file, with a copy of it that starts afresh: start runs, run and every do not, nc.data() is an empty folder, each setting is at its default, and there is no session. One that is not met stops the cell from being turned on, the one that ran goes on, and you are told what was answered. All else in them is real, a request over the network and a file elsewhere too: leave out what does harm, or what answers otherwise each time. You are told which parts have no example.
 The compiler refuses a variable that is never used or hides another, and an answer thrown away that may say that something failed: take it, or write _ = .
 
 The package may have any number of files and folders. Import what it uses:

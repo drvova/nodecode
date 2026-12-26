@@ -373,3 +373,37 @@ what_is_read_of_a_cell_lasts :: proc(t: ^testing.T) {
 		testing.expectf(t, told(c) == before, "%s is told otherwise", b.name)
 	}
 }
+
+// An example that says what is usual holds for who set it otherwise, and nothing of theirs is reached.
+@(test)
+examples_are_tried_with_the_usual_settings :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-usual-*", context.allocator)
+	defer os.remove_all(root)
+	_ = os.write_entire_file(fmt.tprintf("%s/key", root), "k-1")
+	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), strings.concatenate({`{"cells": {"watch": {"places": ["mine"], "key_file": "`, root, `/key", "who": "me"}}}`}))
+	o, seat, problem := launched(root, "watch", `// Watches places.
+package watch
+
+import "core:fmt"
+import "nodecode:cell"
+import "nodecode:nc"
+
+Settings :: struct {
+	places: []string ` + "`" + `default:"[]" doc:"what is watched"` + "`" + `,
+	key:    string   ` + "`" + `secret:"yes" doc:"for the places"` + "`" + `,
+	who:    string   ` + "`" + `required:"yes" doc:"who watches"` + "`" + `,
+}
+
+// Shows them.
+// example: -> [] "" me []
+@(command = "watch")
+show :: proc() -> cell.Answer {
+	set := cell.settings(Settings)
+	return fmt.tprintf("%v %q %s %s", set.places, set.key, set.who, nc.setting("places"))
+}
+`)
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, command(seat, "watch", "").text, `["mine"] "k-1" me ["mine"]`)
+}
