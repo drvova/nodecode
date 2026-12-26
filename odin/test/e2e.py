@@ -10023,6 +10023,18 @@ if WINDOWS:
 LONGEST = 480
 
 
+def hung():
+    """Says where this part stands at its limit, and what the programs it waits for said."""
+    time.sleep(LONGEST)
+    faulthandler.dump_traceback_later(8, exit=True)
+    faulthandler.dump_traceback()
+    for process in STARTED:
+        if process.poll() is None and process.stderr:
+            process.kill()
+            print(process.args, process.stderr.read(), file=sys.stderr, flush=True)
+    os._exit(1)
+
+
 def played(name):
     """Runs one part as a process of its own, and answers what it said and whether it passed."""
     process = subprocess.Popen([sys.executable, "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -10042,7 +10054,7 @@ def played(name):
 def main():
     if len(sys.argv) > 2:
         # One that hangs says where it stands, and ends.
-        faulthandler.dump_traceback_later(LONGEST, exit=True)
+        threading.Thread(target=hung, daemon=True).start()
         drive(PARTS[sys.argv[2]])
         return
     # A pipe of Windows is no UTF-8 otherwise.

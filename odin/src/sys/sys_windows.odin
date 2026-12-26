@@ -499,8 +499,12 @@ on_signal :: proc(signals: bit_set[Signal], handler: proc "c" ()) {
 		}, true)
 }
 
+// exit ends the process at once, whatever its threads do. ExitProcess does not: it ends
+// the threads and then runs the end of every library, a cell's too, which waits for
+// ever on a lock that one of them held.
 exit :: proc(code: int) -> ! {
-	win.ExitProcess(win.c_uint(code))
+	win.TerminateProcess(win.GetCurrentProcess(), win.UINT(code))
+	win.ExitProcess(win.UINT(code))
 }
 
 // replace has a program run on this one's terminal, and ends as it does: no
