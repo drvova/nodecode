@@ -289,13 +289,13 @@ code_block :: proc(lines: ^[dynamic]Line, source: []string, indent: int, languag
 		for skip < indent && skip < len(text) && text[skip] == ' ' {
 			skip += 1
 		}
-		for line in wrap(colored(text[skip:], known, p, &comment), max(width - RAIL, 1)) {
+		for line in wrap_code(colored(text[skip:], known, p, &comment), max(width - RAIL, 1)) {
 			line := line
 			spans := make([]Span, len(line.spans) + 1)
 			spans[0] = {"│ ", p[.Rule]}
 			copy(spans[1:], line.spans)
 			line.spans = spans
-			line.gutter = RAIL
+			line.gutter += RAIL
 			if code := text[skip:]; is_diff && !strings.has_prefix(code, "+++") && !strings.has_prefix(code, "---") {
 				line.bg = tint(p, .Added) if strings.has_prefix(code, "+") else tint(p, .Removed) if strings.has_prefix(code, "-") else {}
 			}

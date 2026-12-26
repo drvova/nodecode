@@ -90,6 +90,20 @@ wrap :: proc(spans: []Span, width: int, first: []Span = nil, rest: []Span = nil,
 	return lines[:]
 }
 
+// wrap_code is wrap for a line of code. What goes on below stands further in than the
+// line does, as it would pass for a line of its own; that much is no part of the text.
+wrap_code :: proc(spans: []Span, width: int, first: []Span = nil, rest: []Span = nil) -> []Line {
+	text := plain_text({spans = spans})
+	hang := min(len(text) - len(strings.trim_left(text, " ")) + 2, width / 3)
+	base := spans_width(first)
+	// The first line has the room that the others lose.
+	made := wrap(spans, width, first, with(rest, {strings.repeat(" ", hang), {}}), short = -hang)
+	for &line, i in made {
+		line.gutter = base if i == 0 else base + hang
+	}
+	return made
+}
+
 @(private)
 joined :: proc(head: []Span, pieces: []Piece) -> []Span {
 	spans := make([dynamic]Span)

@@ -419,10 +419,7 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 			if fresh {
 				number := one(fmt.aprintf("%*d ", digits, line.number), muted)
 				comment := false
-				append(&made, ..wrap(colored(tabs(line.text, TAB), language, p, &comment), width - EDGED, number, one(strings.repeat(" ", digits + 1), {})))
-				for &row in made {
-					row.gutter = digits + 1
-				}
+				append(&made, ..wrap_code(colored(tabs(line.text, TAB), language, p, &comment), width - EDGED, number, one(strings.repeat(" ", digits + 1), {})))
 				continue
 			}
 			append(&made, ..lay_diff_line(line, p, width - EDGED, language, digits))
@@ -440,6 +437,8 @@ lay_file :: proc(t: ^Transcript, step: Step, lines: ^[dynamic]Line, width: int, 
 lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, whole: bool) {
 	WINDOW :: 20
 	p := &t.palette
+	// The question is shown by itself, and most often says all that the code does.
+	asks := t.asking && !row.done
 	apart(lines)
 	tone := Tone.Accent if !row.done else .Danger if row.failed && !row.cut else .Muted
 	card := Card{lines, width, {fg = p[tone].fg}}
@@ -447,7 +446,7 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 	head := one("● " if !row.done else "■ " if row.cut else "✕ " if row.failed else "✓ ", p[.Success if tone == .Muted && !row.cut else tone])
 	head = with(head, {strings.clone(one_line(row.title)) if row.noted else "Code", bold(p[.Foreground])})
 	if !row.done || row.cut || row.failed {
-		head = with(head, {" running" if !row.done else " stopped" if row.cut else " failed", p[tone]})
+		head = with(head, {" waiting for you" if asks else " running" if !row.done else " stopped" if row.cut else " failed", p[tone]})
 	}
 	if took := row.took if row.done else time.tick_since(row.began); took >= 100 * time.Millisecond {
 		head = with(head, {fmt.aprintf(" · %s", span_of(took)), p[.Muted]})
@@ -455,7 +454,7 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 	card_head(card, head)
 
 	code := make([dynamic]Line)
-	if whole || len(row.steps) == 0 {
+	if whole || len(row.steps) == 0 && !asks {
 		asked, _ := wire.parse(strings.to_string(row.text), false, context.temp_allocator)
 		titled := false
 		// The title is of the first of these that there is.
@@ -473,7 +472,7 @@ lay_run :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int, wh
 			}
 			comment := false
 			for text in strings.split(tabs(source, 4), "\n", context.temp_allocator) {
-				append(&code, ..wrap(colored(text, "odin", p, &comment), inner))
+				append(&code, ..wrap_code(colored(text, "odin", p, &comment), inner))
 			}
 		}
 		for key, value in wire.object(asked, "strings") {

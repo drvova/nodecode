@@ -204,9 +204,9 @@ lay_diff_line :: proc(line: Diff_Line, p: ^Palette, width: int, language := "", 
 		first[1].style.fg = legible(sign.fg, p[.Foreground].fg, ground)
 		paint_changed(&body, line, language, p, tone)
 	}
-	made := wrap(body[:], width, first, one(strings.repeat(" ", gutter), {}))
+	made := wrap_code(body[:], width, first, one(strings.repeat(" ", gutter), {}))
 	for &row in made {
-		row.gutter, row.bg = gutter, ground
+		row.bg = ground
 	}
 	return made
 }
