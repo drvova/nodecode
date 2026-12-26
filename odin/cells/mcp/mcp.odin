@@ -390,7 +390,7 @@ status :: proc() -> string {
 		}
 	}
 	if strings.builder_len(b) == 0 {
-		return "no MCP server is configured. " + ADD_USAGE + ". Or in config.jsonc, under \"cells\": {\"mcp\": {\"servers\": {\"NAME\": {\"command\": \"npx\", \"args\": [\"-y\", \"PACKAGE\"]}, \"OTHER\": {\"url\": \"https://...\"}}}}"
+		return "no MCP server yet\n\n" + ADD_USAGE
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
 }
