@@ -451,7 +451,8 @@ Field :: struct {
 	optional:                    bool,
 }
 
-// write_type writes a struct for an object's description, which wire.read reads.
+// write_type writes a struct for an object's description, and its reader, which cells
+// that were written with one call by its name.
 // An optional member without a default is a Maybe, unless its type has an empty
 // value of its own that says as much.
 @(private)
@@ -528,7 +529,7 @@ write_type :: proc(b: ^strings.Builder, name: string, schema: wire.Value, about:
 		}
 		strings.write_string(b, ",\n")
 	}
-	strings.write_string(b, "}\n")
+	fmt.sbprintf(b, "}}\n\nread_%s :: proc(value: wire.Value) -> %s {{\n\treturn wire.read(%s, value, context.temp_allocator)\n}}\n", name, name, name)
 	return ""
 }
 

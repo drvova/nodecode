@@ -84,7 +84,8 @@ tool_weather :: proc(call: own.Weather_Call) -> cell.Answer {
 on_call :: proc(call: cell.Call) -> string { return "not that" if call == {"eval", "bad"} else "" }
 on_prompt :: proc(prompt: string) -> string { return "" }
 on_start :: proc() {
-	told += 1
+	// The reader of a type is by its name for cells that were written with one.
+	told += 1 if own.read_Settings(nil).most == 3 && own.read_Weather_Call(nil).day == nil else 100
 	// From a thread of its own, it is still the cell that speaks.
 	t := thread.create_and_start(proc() { nc.row("w", nc.setting("most")) })
 	thread.join(t)
