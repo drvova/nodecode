@@ -2609,7 +2609,9 @@ def fork_rows(run, env, root):
     term.gone("esc stops")
     assert "· Wait for the file ·" not in term.text(), term.text()
     term.keys("/sessions\r")
-    assert "s-fork" not in term.until("+6 forks") and "fork 1" not in term.text(), term.text()
+    # Beside the list, the last reply of the one it stands on tells of its fork.
+    term.until("+6 forks")
+    assert "This folder 1 " in term.text() and "fork 1: " not in term.text(), term.text()
     term.keys("\x1b[C")
     term.until("fork 1: look around")
     term.keys("\x1b[D")
@@ -8758,10 +8760,17 @@ def gateway(run, env, root):
         # A shell goes on with the one that comes back, and starts none of its own.
         term = Screen(env, root)
         term.until("▌ ")
+
+        def back_after(word):
+            # It is said for seconds, which the command itself may take: so it is looked for meanwhile.
+            with concurrent.futures.ThreadPoolExecutor() as beside:
+                done = beside.submit(run, "gateway", word)
+                term.until("the organism is back")
+                assert done.result().returncode == 0, done.result()
+
         before = kept()
-        assert run("gateway", "restart").returncode == 0
+        back_after("restart")
         assert kept() != before
-        term.until("the organism is back")
         term.keys("after\r")
         term.until("heard: after")
         assert organism(root) == kept()
@@ -8777,8 +8786,7 @@ def gateway(run, env, root):
         # Off, the client's own organism takes over at once.
         term.gone("the organism is back")
         started = time.time()
-        assert run("gateway", "off").returncode == 0
-        term.until("the organism is back")
+        back_after("off")
         term.keys("without it\r")
         term.until("heard: without it")
         assert time.time() - started < 10 and os.listdir(units) == []
