@@ -100,6 +100,34 @@ close_settings :: proc(v: ^Settings) {
 }
 
 @(private)
+answer_settings :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool {
+	fill_settings(app, response)
+	return true
+}
+
+@(private)
+settings_hold :: proc(d: ^Dialog) -> bool {
+	return d.settings.editing || d.settings.saving
+}
+
+@(private)
+settings_type :: proc(app: ^App, text: string) {
+	if app.dialog.settings.editing {
+		insert(&app.dialog.settings.field, text)
+		return
+	}
+	insert(&app.dialog.look, text)
+	settings_searched(app)
+}
+
+// settings_searched is told that what is searched for is another.
+@(private)
+settings_searched :: proc(app: ^App) {
+	app.dialog.settings.hit = 0
+	quiet_setting(app)
+}
+
+@(private)
 own_page :: proc(app: ^App) -> Page {
 	saved, _ := os.read_entire_file(home.path(app.home, "theme-selection", context.temp_allocator), context.temp_allocator)
 	return {
@@ -590,12 +618,12 @@ settings_key :: proc(app: ^App, key: Key) {
 	stepped := s != nil && (s.kind == .toggle || s.kind == .choice || s.kind == .viewport)
 	switch {
 	case search_key(app, key, space = len(app.dialog.look.text) > 0 && !stepped):
-		page_searched(app)
+		settings_searched(app)
 	case key.code == .Escape:
 		switch {
 		case len(app.dialog.look.text) > 0:
 			empty(&app.dialog.look)
-			page_searched(app)
+			settings_searched(app)
 		case !v.on_rail:
 			open_page(app, v.page, true)
 		case:

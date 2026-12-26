@@ -56,7 +56,7 @@ close_key_form :: proc(f: ^Key_Form) {
 // asking is what the line that is typed into is for.
 @(private)
 asking :: proc(d: ^Dialog) -> string {
-	return d.form.asks[len(d.form.got)] if d.kind == .Key && len(d.form.got) < len(d.form.asks) else ""
+	return d.form.asks[len(d.form.got)] if len(d.form.got) < len(d.form.asks) else ""
 }
 
 @(private)
@@ -177,7 +177,7 @@ login_changed :: proc(app: ^App, provider: string, response: wire.Value) {
 	}
 	close_dialog(app)
 	app.dialog.kind = .Login
-	fill_logins(app, response)
+	fill_dialog(app, .Logins, response)
 }
 
 @(private)
@@ -185,31 +185,35 @@ has_key :: proc(login: wire.Value) -> bool {
 	return len(wire.array(login, "accounts")) > 0 || wire.str(login, "from") != ""
 }
 
+// answer_accounts has the accounts of the one provider that was asked for, or
+// what makes the first of them.
 @(private)
-fill_logins :: proc(app: ^App, response: wire.Value) {
+answer_accounts :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool {
+	only := wire.str(response, "only")
+	if only == "" || app.dialog.id != only {
+		return false
+	}
+	for login in wire.array(response, "logins") {
+		if has_key(login) {
+			fill_accounts(app, login)
+		} else if wire.str(login, "program") != "" {
+			sign_in_by_program(app, login)
+		} else {
+			open_key_form(app, login, true)
+		}
+		return true
+	}
+	close_dialog(app)
+	notice(app, fmt.tprintf("no key can be saved for %s", only), bad = true)
+	return true
+}
+
+@(private)
+fill_logins :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool {
 	d := &app.dialog
-	if only := wire.str(response, "only"); only != "" {
-		if d.kind != .Accounts || d.id != only {
-			return
-		}
-		for login in wire.array(response, "logins") {
-			if has_key(login) {
-				fill_accounts(app, login)
-			} else if wire.str(login, "program") != "" {
-				sign_in_by_program(app, login)
-			} else {
-				open_key_form(app, login, true)
-			}
-			return
-		}
-		close_dialog(app)
-		notice(app, fmt.tprintf("no key can be saved for %s", only), bad = true)
-		return
+	if wire.str(response, "only") != "" {
+		return false
 	}
-	if d.kind != .Login {
-		return
-	}
-	d.loading = false
 	stood := strings.clone(d.items[d.at].value if d.at < len(d.items) else "", context.temp_allocator)
 	clear_items(d)
 	own := false
@@ -277,6 +281,47 @@ fill_logins :: proc(app: ^App, response: wire.Value) {
 			d.at = i
 		}
 	}
+	return true
+}
+
+// arrange_logins hides those that few know until they are looked for.
+@(private)
+arrange_logins :: proc(d: ^Dialog, found: ^[dynamic]int, words: []string) {
+	if len(words) > 0 {
+		rank_menu(d, found[:], words[0])
+		return
+	}
+	for at := len(found) - 1; at >= 0; at -= 1 {
+		if item := d.items[found[at]]; !item.here && !item.there && !slice.contains(FIRST_PROVIDERS, item.value) {
+			ordered_remove(found, at)
+		}
+	}
+}
+
+// Those that are looked for come by how well they fit.
+@(private)
+logins_heading :: proc(d: ^Dialog, item: Item) -> string {
+	return item.group if len(sought_words(d)) == 0 else ""
+}
+
+@(private)
+logins_look :: proc(d: ^Dialog) -> string {
+	return fmt.tprintf("Search all %d providers", len(d.items)) if len(d.items) > 0 else DIALOGS[.Login].look
+}
+
+@(private)
+choose_login :: proc(app: ^App) {
+	if item := stood_item(&app.dialog); item != nil && item.value != OWN_SERVICE {
+		open_accounts(app, item.value)
+	} else if item != nil {
+		close_dialog(app)
+		sign_in(app)
+	}
+}
+
+@(private)
+back_to_logins :: proc(app: ^App) {
+	open_dialog(app, .Login)
 }
 
 // fill_accounts has an account's name as its row's value; the others have none.
@@ -326,7 +371,7 @@ sign_in_by_program :: proc(app: ^App, login: wire.Value) {
 
 @(private)
 stood_account :: proc(d: ^Dialog) -> (name: string, ok: bool) {
-	if d.kind != .Accounts || d.at >= len(d.items) || d.items[d.at].value == "" || d.items[d.at].value == SIGN_IN_AGAIN {
+	if d.at >= len(d.items) || d.items[d.at].value == "" || d.items[d.at].value == SIGN_IN_AGAIN {
 		return
 	}
 	return d.items[d.at].value, true
@@ -364,44 +409,85 @@ drop_account :: proc(app: ^App) {
 	send(app, .Login, "drop_login", {"provider", d.id}, {"account", name}, text = d.id)
 }
 
-// told_of_login is what stands over the rows of an account's dialogs.
 @(private)
-told_of_login :: proc(app: ^App, width: int, roomy: bool) -> []Line {
+accounts_title :: proc(app: ^App) -> string {
+	return fmt.tprintf("Accounts · %s", app.dialog.title)
+}
+
+@(private)
+accounts_key :: proc(app: ^App, key: Key) -> bool {
+	if is_forget(key) {
+		drop_account(app)
+	}
+	return true
+}
+
+@(private)
+accounts_hints :: proc(app: ^App, _: bool, hints: ^[dynamic]Hint) {
+	_, on := stood_account(&app.dialog)
+	if on {
+		append(hints, hint(FORGET, "forget"))
+	}
+	append(hints, hint({code = .Enter}, "use it" if on else "add"))
+}
+
+@(private)
+told_accounts :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 	d, p := &app.dialog, &app.palette
-	context.allocator = context.temp_allocator
-	lines := make([dynamic]Line)
-	add :: proc(lines: ^[dynamic]Line, text: string, tone: Style, width: int) {
-		for line in wrap(one(text, tone), width) {
-			append(lines, line)
-		}
+	told := make([dynamic]Line)
+	if name, on := stood_account(d); on && d.detail == name {
+		append(&told, ..wrap(one(fmt.tprintf("Press Ctrl+X again to forget %s here. The key itself stays good.", name), {fg = p[.Danger].fg}), width))
+	} else if d.beside != "" {
+		append(&told, ..wrap(one(fmt.tprintf("About its models and keys: %s", d.beside), {fg = p[.Muted].fg}), width))
 	}
+	if roomy && len(told) > 0 {
+		append(&told, Line{})
+	}
+	return told[:min(len(told), max(rows, 0))]
+}
+
+@(private)
+key_title :: proc(app: ^App) -> string {
+	return fmt.tprintf("Add a key · %s", app.dialog.form.name)
+}
+
+@(private)
+key_hints :: proc(app: ^App, _: bool, hints: ^[dynamic]Hint) {
+	f := &app.dialog.form
+	append(hints, hint({code = .Enter}, "save" if len(f.got) + 1 >= len(f.asks) else "next"))
+}
+
+// back_from_key goes to the accounts, if there are any.
+@(private)
+back_from_key :: proc(app: ^App) {
+	if f := &app.dialog.form; slice.contains(f.asks[:], ASK_NAME) {
+		open_accounts(app, f.provider)
+	} else {
+		open_dialog(app, .Login)
+	}
+}
+
+@(private)
+told_key :: proc(app: ^App, width, rows: int, _: bool) -> []Line {
+	d, p := &app.dialog, &app.palette
+	f := &d.form
+	told := make([dynamic]Line)
 	muted := Style{fg = p[.Muted].fg}
-	if d.kind == .Accounts {
-		if name, on := stood_account(d); on && d.detail == name {
-			add(&lines, fmt.tprintf("Press Ctrl+X again to forget %s here. The key itself stays good.", name), {fg = p[.Danger].fg}, width)
-		} else if d.beside != "" {
-			add(&lines, fmt.tprintf("About its models and keys: %s", d.beside), muted, width)
-		}
-		if roomy && len(lines) > 0 {
-			append(&lines, Line{})
-		}
-		return lines[:]
-	}
 	if d.loading {
-		add(&lines, fmt.tprintf("Asking %s whether it knows the key…", d.form.name), muted, width)
-		return lines[:]
-	}
-	if len(d.form.asks) > 1 {
-		add(&lines, fmt.tprintf("%d of %d", len(d.form.got) + 1, len(d.form.asks)), muted, width)
-	}
-	if asking(d) == ASK_KEY {
-		if d.form.about != "" {
-			add(&lines, fmt.tprintf("It is %s.", d.form.about), {fg = p[.Foreground].fg}, width)
+		append(&told, ..wrap(one(fmt.tprintf("Asking %s whether it knows the key…", f.name), muted), width))
+	} else {
+		if len(f.asks) > 1 {
+			append(&told, ..wrap(one(fmt.tprintf("%d of %d", len(f.got) + 1, len(f.asks)), muted), width))
 		}
-		if d.form.page != "" {
-			add(&lines, fmt.tprintf("About its models and keys: %s", d.form.page), muted, width)
+		if asking(d) == ASK_KEY {
+			if f.about != "" {
+				append(&told, ..wrap(one(fmt.tprintf("It is %s.", f.about), {fg = p[.Foreground].fg}), width))
+			}
+			if f.page != "" {
+				append(&told, ..wrap(one(fmt.tprintf("About its models and keys: %s", f.page), muted), width))
+			}
+			append(&told, ..wrap(one("It is kept in auth.json, for your eyes alone, and is not shown again.", muted), width))
 		}
-		add(&lines, "It is kept in auth.json, for your eyes alone, and is not shown again.", muted, width)
 	}
-	return lines[:]
+	return told[:min(len(told), max(rows, 0))]
 }

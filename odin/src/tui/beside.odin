@@ -86,3 +86,39 @@ beside_lines :: proc(app: ^App, width: int) -> []Line {
 	}
 	return lines
 }
+
+@(private)
+beside_move :: proc(app: ^App, by: int) {
+	app.dialog.top = clamp(app.dialog.top + by, 0, max(int) / 2)
+}
+
+@(private)
+copy_beside :: proc(app: ^App) {
+	d := &app.dialog
+	if !d.loading && !d.bad {
+		copy_text(d.detail)
+		close_dialog(app)
+		notice(app, "copied")
+	}
+}
+
+@(private)
+beside_hints :: proc(app: ^App, over: bool, hints: ^[dynamic]Hint) {
+	d := &app.dialog
+	if over {
+		append(hints, Hint{sign = "↑↓", does = "scroll"})
+	}
+	if !d.loading && !d.bad {
+		append(hints, hint({code = .Enter}, "copy"))
+	}
+	hint_full(app, over, hints)
+	append(hints, hint({code = .Escape}, "stop" if d.loading else "close"))
+}
+
+@(private)
+close_beside :: proc(app: ^App) {
+	if app.dialog.loading {
+		// Nobody waits for it any more.
+		client.send(app.link, client.command("stop_beside", app.dialog.session))
+	}
+}

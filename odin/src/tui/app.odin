@@ -831,22 +831,14 @@ on_reply :: proc(app: ^App, id, text: string) {
 		for prompt in wire.array(response, "prompts") {
 			append(&app.prompts, strings.clone(draft_of(prompt.(string) or_else "")))
 		}
-	case .Sessions, .Turns, .Models, .Cells, .Facts:
-		fill_dialog(app, waited.kind, response)
-	case .Logins:
-		fill_logins(app, response)
+	case .Sessions, .Preview, .Mentions, .Turns, .Models, .Cells, .Facts, .Held, .Logins, .Generations, .Way_Back, .Settings:
+		fill_dialog(app, waited.kind, response, waited.text)
 	case .Login:
 		login_changed(app, waited.text, response)
 	case .Add_Login:
 		for login in wire.array(response, "logins") {
 			open_key_form(app, login, len(wire.array(login, "accounts")) == 0)
 		}
-	case .Held:
-		fill_dialog(app, .Held, response, waited.text)
-	case .Preview:
-		take_preview(app, response)
-	case .Mentions:
-		take_mentions(app, response)
 	case .Recent:
 		take_recent(app, response)
 	case .Cell:
@@ -854,27 +846,18 @@ on_reply :: proc(app: ^App, id, text: string) {
 		if app.dialog.kind == .Cells {
 			send(app, .Cells, "list_cells")
 		}
-	case .Generations:
-		if app.dialog.kind == .Generations {
-			fill_selves(app, response)
-		}
-	case .Way_Back:
-		if app.dialog.kind == .Generations {
-			fill_way_back(app, response)
-		}
 	case .Go_Back:
 		went_back(app, wire.str(response, "text"), true)
 		send(app, .State, "get_state")
 		send(app, .Commands, "list_commands")
 	case .Execs:
-		fill_execs(app, waited.text != "", response)
+		if waited.text != "" && app.dialog.kind == .None && !open_execs(app, wire.array(response, "execs")) {
+			return
+		}
+		fill_dialog(app, .Execs, response)
 	case .Stop_Exec:
 		if app.dialog.kind == .Execs || app.dialog.kind == .Exec {
 			ask_execs(app)
-		}
-	case .Settings:
-		if app.dialog.kind == .Settings {
-			fill_settings(app, response)
 		}
 	case .Setting, .Reset:
 		setting_changed(app, waited.kind, waited.text, response, "")

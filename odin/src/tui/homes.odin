@@ -25,7 +25,8 @@ fill_profiles :: proc(app: ^App) {
 		used := "never used" if p.used == {} else "in use" if p.served_by != 0 else ago(p.used)
 		item.aside = fmt.aprintf("%s%s", "starts by default · " if p.active else "", used)
 	}
-	offer(d, "", ADD_PROFILE, "a home of its own: its settings, sessions and cells")
+	// There is always another to make.
+	offer(d, "", ADD_PROFILE, "a home of its own: its settings, sessions and cells").always = true
 	if stood != "" {
 		for item, i in d.items {
 			if item.value == stood {
@@ -33,6 +34,49 @@ fill_profiles :: proc(app: ^App) {
 			}
 		}
 	}
+}
+
+@(private)
+open_profiles :: proc(app: ^App) -> (refused: string) {
+	fill_profiles(app)
+	return
+}
+
+@(private)
+choose_profile :: proc(app: ^App) {
+	if stood_profile(&app.dialog) == "" {
+		open_new_profile(app, strings.trim_space(said(&app.dialog.look)))
+		return
+	}
+	name, _ := take_item(app)
+	line(app, fmt.tprintf("/profile switch %s", name))
+}
+
+@(private)
+profiles_key :: proc(app: ^App, key: Key) -> bool {
+	switch {
+	case key.code == .Tab:
+		default_profile(app)
+	case key == FORGET:
+		drop_profile(app)
+	case:
+		return false
+	}
+	return true
+}
+
+@(private)
+profiles_hints :: proc(app: ^App, _: bool, hints: ^[dynamic]Hint) {
+	if stood_profile(&app.dialog) == "" {
+		append(hints, hint({code = .Enter}, "make one"))
+	} else {
+		append(hints, hint({code = .Enter}, "go on in it"), hint({code = .Tab}, "make default"), hint(FORGET, "delete"))
+	}
+}
+
+@(private)
+back_to_profiles :: proc(app: ^App) {
+	open_dialog(app, .Profiles)
 }
 
 @(private)
@@ -81,10 +125,8 @@ make_profile :: proc(app: ^App) {
 
 @(private)
 stood_profile :: proc(d: ^Dialog) -> string {
-	if shown := fitting(d); d.kind == .Profiles && d.at < len(shown) {
-		return d.items[shown[d.at]].value
-	}
-	return ""
+	item := stood_item(d)
+	return item.value if item != nil else ""
 }
 
 @(private)
@@ -126,7 +168,7 @@ drop_profile :: proc(app: ^App) {
 }
 
 @(private)
-told_of_profiles :: proc(app: ^App, width: int, roomy: bool) -> []Line {
+told_of_profiles :: proc(app: ^App, width, rows: int, roomy: bool) -> []Line {
 	d, p := &app.dialog, &app.palette
 	name := stood_profile(d)
 	if name == "" || d.detail != name {
@@ -137,7 +179,7 @@ told_of_profiles :: proc(app: ^App, width: int, roomy: bool) -> []Line {
 	if roomy {
 		append(&lines, Line{})
 	}
-	return lines[:]
+	return lines[:min(len(lines), max(rows, 0))]
 }
 
 // ago is how long since a time, in one unit.

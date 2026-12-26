@@ -79,6 +79,13 @@ seek :: proc(app: ^App, width: int) {
 	v.at_found = clamp(v.at_found, 0, max(len(v.found) - 1, 0))
 }
 
+@(private)
+open_find :: proc(app: ^App) -> (refused: string) {
+	app.view.sought = app.view.first + app.view.height - 1
+	clear(&app.view.found)
+	return
+}
+
 // find_anew is for another look: it stands on the last place above the end of
 // what was on the screen when the search began. What Standard has nowhere it
 // counts in Developer.
@@ -174,7 +181,8 @@ not_there :: proc(title: string, folded: int, key: string, width: int) -> string
 
 // draw_find stands where the composer does, and answers its first row.
 @(private)
-draw_find :: proc(app: ^App, bottom: int, roomy: bool) -> int {
+draw_find :: proc(app: ^App, width, bottom: int, roomy: bool) -> int {
+	seek(app, width)
 	d, v := &app.dialog, &app.view
 	title := DIALOGS[.Find].title
 	if len(v.found) > 0 {
