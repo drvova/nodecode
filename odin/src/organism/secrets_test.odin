@@ -163,13 +163,20 @@ secrets_are_hidden_and_marks_not_written :: proc(t: ^testing.T) {
 	for i := 0; strings.builder_len(b) < 1 << 20; i += 1 {
 		fmt.sbprintf(&b, "%d the quick brown fox sk-1 gh_2 https://example.test/%d jumps\n", i, i)
 	}
-	least := time.MAX_DURATION
-	for _ in 0 ..< 5 {
-		gather(many, nil)
-		began := time.tick_now()
-		hidden(strings.to_string(b))
-		least = min(least, time.tick_since(began))
+	fastest :: proc(values: []home.Secret, text: string) -> time.Duration {
+		least := time.MAX_DURATION
+		for _ in 0 ..< 5 {
+			gather(values, nil)
+			began := time.tick_now()
+			hidden(text)
+			least = min(least, time.tick_since(began))
+		}
+		return least
 	}
-	testing.expectf(t, least < 50 * time.Millisecond, "it took %v", least)
+	// Against one value, since how fast a megabyte goes is the machine's. All of
+	// them begin alike and the text is full of that; looked for one by one they
+	// would take a hundred times as long.
+	one, all := fastest(many[:1], strings.to_string(b)), fastest(many, strings.to_string(b))
+	testing.expectf(t, all < one * 8 && all < time.Second, "one took %v, all %v", one, all)
 	gather(environment(), home.noted_secrets())
 }

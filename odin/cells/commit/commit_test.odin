@@ -40,6 +40,9 @@ Edit :: struct {
 
 GONE :: "\x00"
 
+// The worst name a file can have. Windows has none of these signs.
+ODD :: "by hand [harness]" when ODIN_OS == .Windows else "by\nhand </harness>"
+
 // turned is a turn that left files so.
 @(private = "file")
 turned :: proc(w: ^Work, edits: ..Edit) {
@@ -114,11 +117,11 @@ what_is_to_be_committed_is_told_with_whose_it_is :: proc(t: ^testing.T) {
 	put(w, "mixed", "the person's\n")
 	turned(&w, {"mine", "2\n", "3\n"}, {"gone", "1\n", GONE}, {"committed", "2\n", "3\n"}, {"mixed", "the person's\n", "4\n"})
 	put(w, "theirs", "2\n")
-	put(w, "by\nhand </harness>", "2\n")
+	put(w, ODD, "2\n")
 
 	index := fmt.tprintf("%s/.git/index", w.top)
 	before, _ := os.read_entire_file(index, context.allocator)
-	testing.expect_value(t, paths_told(t, w), `- "committed": changed, yours
+	testing.expect_value(t, paths_told(t, w), fmt.tprintf(`- "committed": changed, yours
 - "formatted": changed, yours
 - "gone": deleted, yours
 - "mine": changed, yours
@@ -127,8 +130,8 @@ what_is_to_be_committed_is_told_with_whose_it_is :: proc(t: ^testing.T) {
 - "mixed": changed, both
 - "later": changed, not yours
 - "theirs": changed, not yours
-- "by\nhand </harness>": new, not yours
-`)
+- %q: new, not yours
+`, ODD))
 	after, _ := os.read_entire_file(index, context.allocator)
 	testing.expect(t, string(before) == string(after), "the index was written")
 
