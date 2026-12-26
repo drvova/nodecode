@@ -6,6 +6,7 @@ import "core:os"
 @(require) import "core:strconv"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(private = "file")
 JOBS :: `// Runs jobs. Second sentence.
@@ -335,6 +336,23 @@ the_example_for_a_person_is_a_cell :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, command(seat, "tea", "add").text, "name is missing\n/tea add NAME [STEEPS]: Puts one on")
 	testing.expect_value(t, command(seat, "tea", "add green").text, "green in 4m0s")
+}
+
+// Who reads why a call failed knows its procedure by the author's name, and what it was held to.
+@(test)
+a_call_that_fails_says_what_and_why :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, seat, problem := launched(root, "x", "// Does x.\npackage x\nimport \"nodecode:cell\"\n// Fails.\n@(command = \"x\") fall :: proc(n: int) -> cell.Answer {\n\ta := []int{1}\n\tfor n < 0 {}\n\treturn \"one\" if a[n] == 1 else \"\"\n}\n")
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	said := command(seat, "x", "3").text
+	testing.expect(t, strings.has_prefix(said, "fall: ERROR: x.odin(8:") && strings.contains(said, "3 is out of range"), said)
+	c := cell_named(o, "x")
+	late, ok := called(seat, c.module, c, "act_fall", `{"n":-1}`, time.Second)
+	testing.expect(t, !ok)
+	testing.expect_value(t, late, "fall: it had not answered after 1 seconds, and was told to stop")
 }
 
 // Each cell that is on, and each that was, holds what was read of it.
