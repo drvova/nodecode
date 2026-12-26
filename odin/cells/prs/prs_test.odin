@@ -23,6 +23,7 @@ test_a_rank_is_read_back_from_its_review :: proc(t: ^testing.T) {
 	mark, found := mark_in(wire.str(v, "body"))
 	testing.expect(t, found)
 	testing.expect_value(t, mark.rank, "p2")
+	testing.expect_value(t, wire.word_of(Rank.p2), "p2")
 	testing.expect_value(t, mark.sha, HEAD)
 	testing.expect(t, strings.has_prefix(mark.text, "Closing.\n\nFine."))
 
