@@ -37,7 +37,7 @@ open_held :: proc(app: ^App, part: int, stood := 0) {
 	close_dialog(app)
 	d := &app.dialog
 	d.kind, d.within, d.stood, d.loading = .Held, part + 1, stood, true
-	send(app, .Held, "list_context", {"of", CONTEXT_PARTS[part]})
+	send(app, .Held, .list_context, {"of", CONTEXT_PARTS[part]})
 }
 
 @(private)
@@ -74,7 +74,7 @@ choose_held :: proc(app: ^App) {
 	}
 	d.stood = shown[d.at]
 	item := d.items[d.stood]
-	send(app, .Held, "list_context", {"of", CONTEXT_PARTS[d.within - 1]}, {"entry", item.value}, text = item.label)
+	send(app, .Held, .list_context, {"of", CONTEXT_PARTS[d.within - 1]}, {"entry", item.value}, text = item.label)
 }
 
 @(private)

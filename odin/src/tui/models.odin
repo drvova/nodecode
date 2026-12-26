@@ -134,7 +134,7 @@ choose_model :: proc(app: ^App) {
 	}
 	open_settings(app, setting)
 	app.dialog.settings.changing += 1
-	send(app, .Setting, "change_setting", {"setting", setting}, {"text", value}, text = setting)
+	send(app, .Setting, .change_setting, {"setting", setting}, {"text", value}, text = setting)
 }
 
 @(private)

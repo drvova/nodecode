@@ -105,7 +105,7 @@ pop_end :: proc(live: ^Live, kind, detail: string) {
 		body = fmt.tprintf("Turn failed — %s: %s", labelled(live), strings.cut(first, 0, 120))
 	}
 	if warning := pop(live.g, body, len(live.followers) > 0); warning != "" {
-		broadcast(live, typed("organism.notice", "", {"text", warning}, {"level", LEVELS[.Warning]}))
+		broadcast(live, typed(.Notice, "", {"text", warning}, {"level", LEVELS[.Warning]}))
 	}
 }
 

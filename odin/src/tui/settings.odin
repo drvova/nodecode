@@ -70,7 +70,7 @@ open_settings :: proc(app: ^App, at := "") {
 	close_dialog(app)
 	app.dialog.kind = .Settings
 	app.dialog.settings = v
-	send(app, .Settings, "list_settings")
+	send(app, .Settings, .list_settings)
 }
 
 @(private)
@@ -377,7 +377,7 @@ change_setting :: proc(app: ^App, s: ^Setting, text: string) {
 		return
 	}
 	app.dialog.settings.changing += 1
-	send(app, .Setting, "change_setting", {"setting", s.id}, {"text", text}, text = s.id)
+	send(app, .Setting, .change_setting, {"setting", s.id}, {"text", text}, text = s.id)
 }
 
 // step_setting goes to the option beside, or a number a step on. Past an end
@@ -416,7 +416,7 @@ reset_all :: proc(app: ^App) {
 	app.developer = false
 	forget_theme(app)
 	v.changing += 1
-	send(app, .Reset, "reset_settings", text = fmt.tprintf("Reset %d setting%s · applies now", count, "" if count == 1 else "s"))
+	send(app, .Reset, .reset_settings, text = fmt.tprintf("Reset %d setting%s · applies now", count, "" if count == 1 else "s"))
 }
 
 // setting_changed is told how a change went: the settings as they are now, or
@@ -436,7 +436,7 @@ setting_changed :: proc(app: ^App, kind: Asked, of: string, response: wire.Value
 			notice(app, refused, bad = true)
 		}
 		if open && v.changing == 0 {
-			send(app, .Settings, "list_settings")
+			send(app, .Settings, .list_settings)
 		}
 		return
 	}

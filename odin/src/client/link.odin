@@ -5,6 +5,7 @@ package client
 
 import "../gateway"
 import "../home"
+import "../messages"
 import "../programs"
 import "../service"
 import "../sys"
@@ -392,7 +393,7 @@ pump :: proc(link: ^Link) {
 		tell(link, {kind = .Back})
 		// Under its own id again, should nothing have been stored in it yet.
 		if link.session != "" {
-			send(link, command("create_session", link.session, {"cwd", link.folder}))
+			send(link, command(.create_session, link.session, {"cwd", link.folder}))
 			follow(link, link.cursor)
 		}
 	}
@@ -412,8 +413,8 @@ tell :: proc(link: ^Link, event: Event) {
 hear :: proc(link: ^Link, line: string) {
 	frame, _ := wire.parse(line, false, context.temp_allocator)
 	payload := wire.at(frame, "payload")
-	kind := wire.str(payload, "type")
-	if kind == "gateway_turn_command_result" {
+	kind, known := messages.named(&messages.TOLD, wire.str(payload, "type"))
+	if known && kind == .Result {
 		id := wire.str(payload, "result", "command_id")
 		sync.guard(&link.lock)
 		if id in link.answers {
@@ -435,8 +436,13 @@ hear :: proc(link: ^Link, line: string) {
 			return
 		}
 	}
+	if !known {
+		return
+	}
 	switch kind {
-	case "session_stream_resumed":
+	case .Hello:
+		// greet took it.
+	case .Resumed:
 		_, resumed := wire.integer(payload, "resumed_after")
 		tell(link, {kind = .Replay, text = wire.str(payload, "title"), past = !resumed})
 		for fact in wire.array(payload, "accumulated_frames") {
@@ -445,28 +451,30 @@ hear :: proc(link: ^Link, line: string) {
 		link.cursor = max(link.cursor, wire.integer(frame, "cursor"))
 		tell(link, {kind = .Busy if wire.str(payload, "admission_state") == "active" else .Ready, past = !resumed, again = link.again, connection = link.connection})
 		link.again = false
-	case "session_stream_event":
+	case .Event:
 		told(link, wire.at(payload, "frame"), false)
-	case "session_resync_required":
+	case .Resync:
 		follow(link, 0)
-	case "item_delta":
+	case .Delta:
 		event := Event{turn = wire.str(payload, "turn_id"), text = wire.str(payload, "delta", "text")}
-		switch wire.str(payload, "delta", "type") {
-		case "text":
-			event.kind = .Text
-		case "reasoning":
-			event.kind = .Thinking
-		case "stream_reset":
-			event.kind = .Voided
-		case:
+		piece, is_ours := messages.named(&messages.PIECES, wire.str(payload, "delta", "type"))
+		if !is_ours {
 			return
 		}
+		switch piece {
+		case .Text:
+			event.kind = .Text
+		case .Thought:
+			event.kind = .Thinking
+		case .Reset:
+			event.kind = .Voided
+		}
 		tell(link, event)
-	case "gateway_turn_command_result":
+	case .Result:
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, wire.at(payload, "result"))
 		tell(link, {kind = .Reply, command = wire.str(payload, "result", "command_id"), text = strings.to_string(b)})
-	case "organism.note":
+	case .Note:
 		retry := Retry {
 			why   = wire.str(payload, "retry", "why"),
 			wait  = time.Duration(wire.integer(payload, "retry", "wait_ms")) * time.Millisecond,
@@ -474,7 +482,7 @@ hear :: proc(link: ^Link, line: string) {
 			of    = wire.integer(payload, "retry", "of"),
 		}
 		tell(link, {kind = .Note, text = wire.str(payload, "text"), retry = retry, until = moment_of(payload, "until_ms")})
-	case "organism.notice":
+	case .Notice:
 		text := wire.str(payload, "text")
 		if cell := wire.str(payload, "cell"); cell != "" {
 			text = fmt.tprintf("%s: %s", cell, text)
@@ -483,11 +491,11 @@ hear :: proc(link: ^Link, line: string) {
 			text = fmt.tprintf("%s: %s", level, text)
 		}
 		tell(link, {kind = .Note, text = text})
-	case "organism.plan":
+	case .Plan:
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, wire.at(payload, "steps"))
 		tell(link, {kind = .Plan, steps = strings.to_string(b)})
-	case "organism.rows":
+	case .Rows:
 		texts := make([dynamic]string, context.temp_allocator)
 		leads := strings.builder_make(context.temp_allocator)
 		strings.write_byte(&leads, '[')
@@ -504,15 +512,15 @@ hear :: proc(link: ^Link, line: string) {
 		}
 		strings.write_byte(&leads, ']')
 		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator), steps = strings.to_string(leads)})
-	case "organism.questions":
+	case .Questions:
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, payload)
 		tell(link, {kind = .Questions, text = strings.to_string(b)})
-	case "commands_changed":
+	case .Commands_Changed:
 		tell(link, {kind = .Commands})
-	case "session_titled":
+	case .Titled:
 		tell(link, {kind = .Title, text = wire.str(payload, "title")})
-	case "sync_protocol_error":
+	case .Refusal:
 		tell(link, {kind = .Note, text = wire.str(payload, "message")})
 	}
 }
@@ -527,16 +535,20 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		at = wire.str(fact, "event", "metadata", "occurred_at"),
 		past = past, wake = wire.at(payload, "wake").(bool) or_else false,
 	}
-	switch wire.str(fact, "event", "type") {
-	case "turn.started":
+	which, known := messages.named(&messages.FACTS, wire.str(fact, "event", "type"))
+	if !known {
+		return
+	}
+	switch which {
+	case .Started:
 		event.kind = .Started
-	case "turn.input_committed":
+	case .Asked:
 		event.kind, event.text = .Asked, wire.str(payload, "message", "content")
 		event.facts = wire.str(payload, "facts")
 		if typed := wire.str(payload, "typed"); typed != "" {
 			event.text, event.sent = typed, event.text
 		}
-	case "turn.assistant_message_completed":
+	case .Answer:
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
 		event.goes_on = wire.at(payload, "goes-on").(bool) or_else false
@@ -544,28 +556,28 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		if said, there := wire.given(payload, "dollars"); there {
 			event.dollars = wire.number(said)
 		}
-	case "turn.tool_call_started":
+	case .Call:
 		event.kind, event.text = .Call, wire.str(payload, "arguments")
 		event.call, event.name = wire.str(payload, "call-id"), wire.str(payload, "tool-name")
-	case "turn.tool_result":
+	case .Result:
 		event.kind, event.text = .Result, wire.str(payload, "result")
 		event.call = wire.str(payload, "call-id")
 		event.failed = wire.at(payload, "failed").(bool) or_else false
 		event.steps = steps_of(payload)
-	case "turn.files_changed":
+	case .Changed:
 		event.kind, event.steps = .Changed, steps_of(payload)
-	case "turn.completed":
+	case .Completed:
 		event.kind = .Completed
-	case "turn.failed":
+	case .Failed:
 		if seq == 0 {
 			// It could not even be stored, nor may its start have been.
 			event.kind = .Started
 			tell(link, event)
 		}
 		event.kind, event.text = .Failed, wire.str(payload, "detail")
-	case "turn.cancelled":
+	case .Cancelled:
 		event.kind = .Cancelled
-	case "session.errand_ended":
+	case .Errand_Ended:
 		event.kind, event.text = .Errand, wire.str(payload, "answer")
 		files := wire.at(payload, "files")
 		b := strings.builder_make(context.temp_allocator)
@@ -579,8 +591,6 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		if count := len(wire.array(files)); count > 0 {
 			event.name = fmt.tprintf("%s · %d file%s", event.name, count, "" if count == 1 else "s")
 		}
-	case:
-		return
 	}
 	tell(link, event)
 }
@@ -642,10 +652,10 @@ new_command :: proc() -> string {
 }
 
 // command is a line for the gateway. An id is only for a client that looks for the answer.
-command :: proc(kind, session: string, members: ..[2]string, id := "", raw := "") -> string {
+command :: proc(kind: messages.Ask, session: string, members: ..[2]string, id := "", raw := "") -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
-	wire.str_member(&b, "type", kind)
+	wire.str_member(&b, "type", messages.name_of(kind))
 	wire.str_member(&b, "command_id", id if id != "" else new_command())
 	if session != "" {
 		wire.str_member(&b, "session_id", session)
@@ -696,7 +706,7 @@ WENT :: "the organism went before it answered"
 // ask sends a command and waits for its result, which is the temp allocator's.
 // problem is the gateway's refusal, or that it went before it answered. The
 // link's own thread must not ask: it is the one that hears the answer.
-ask :: proc(link: ^Link, kind, session: string, members: ..[2]string, id := "", raw := "") -> (response: wire.Value, problem: string) {
+ask :: proc(link: ^Link, kind: messages.Ask, session: string, members: ..[2]string, id := "", raw := "") -> (response: wire.Value, problem: string) {
 	id := id if id != "" else new_command()
 	{
 		sync.guard(&link.lock)
@@ -727,12 +737,12 @@ choose :: proc(link: ^Link, id, folder: string) -> (state: wire.Value, problem: 
 	id := id
 	if id == "" {
 		made: wire.Value
-		if made, problem = ask(link, "create_session", "", {"cwd", folder}); problem != "" {
+		if made, problem = ask(link, .create_session, "", {"cwd", folder}); problem != "" {
 			return
 		}
 		id = wire.str(made, "session_id")
 	}
-	if state, problem = ask(link, "get_state", id); problem != "" {
+	if state, problem = ask(link, .get_state, id); problem != "" {
 		return
 	}
 	sync.guard(&link.lock)
@@ -744,7 +754,9 @@ choose :: proc(link: ^Link, id, folder: string) -> (state: wire.Value, problem: 
 // follow subscribes to the link's session, past a cursor.
 follow :: proc(link: ^Link, cursor: int) -> bool {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"set_session_subscriptions","subscriptions":[{`)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "type", messages.name_of(.set_session_subscriptions))
+	strings.write_string(&b, `,"subscriptions":[{`)
 	wire.str_member(&b, "session_id", link.session)
 	if cursor > 0 {
 		wire.member(&b, "cursor")

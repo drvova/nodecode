@@ -4,16 +4,14 @@
 package tui
 
 import "../client"
-import "../gateway"
 import "../home"
-import "../profiles"
+import "../messages"
 import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:terminal"
@@ -273,7 +271,7 @@ run :: proc(options: Options) -> (stood, next, problem: string) {
 		sweep_drafts(app.home)
 	}
 	enter(app, state)
-	send(app, .Prompts, "list_prompts")
+	send(app, .Prompts, .list_prompts)
 	loop(app)
 	save_draft(app)
 	sys.give_terminal_back()
@@ -478,7 +476,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		} else if app.began == {} {
 			app.began = app.heard
 		}
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 		return
 	case .Lost:
 		save_draft(app)
@@ -549,9 +547,9 @@ on_news :: proc(app: ^App, event: client.Event) {
 		on_questions(app, event.text)
 		return
 	case .Commands:
-		send(app, .Commands, "list_commands")
+		send(app, .Commands, .list_commands)
 		if app.dialog.kind == .Cells {
-			send(app, .Cells, "list_cells")
+			send(app, .Cells, .list_cells)
 		}
 		return
 	case .Note:
@@ -572,7 +570,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 	}
 	take(&app.transcript, event)
 	if !event.past && (event.kind == .Answer || event.kind == .Completed || event.kind == .Failed || event.kind == .Cancelled) {
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 	}
 }
 
@@ -703,8 +701,8 @@ enter :: proc(app: ^App, state: wire.Value, with_draft := false) {
 	forget_files(&app.files)
 	clear_board(app)
 	on_state(app, state)
-	send(app, .Recent, "list_sessions", {"cwd", app.where_})
-	send(app, .Commands, "list_commands")
+	send(app, .Recent, .list_sessions, {"cwd", app.where_})
+	send(app, .Commands, .list_commands)
 	client.follow(app.link, 0)
 }
 
@@ -723,7 +721,7 @@ switch_to :: proc(app: ^App, id: string, with_draft := false) {
 
 // send asks the gateway for something, whose answer is news like any other.
 @(private)
-send :: proc(app: ^App, kind: Asked, command: string, members: ..[2]string, raw := "", text := "", request := "", session := "") {
+send :: proc(app: ^App, kind: Asked, command: messages.Ask, members: ..[2]string, raw := "", text := "", request := "", session := "") {
 	id := client.new_command()
 	session := session if session != "" else app.session
 	if !client.send(app.link, client.command(command, session, ..members, id = id, raw = raw), id) {
@@ -768,7 +766,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 		if waited.kind == .Prompt && wire.str(result, "code") == "turn_mismatch" {
 			// The turn it was to steer ended first.
-			send(app, .Prompt, "start_turn", raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
+			send(app, .Prompt, .start_turn, raw = waited.request, text = waited.text, session = wire.str(result, "session_id"))
 			return
 		}
 		message := wire.str(result, "message")
@@ -821,7 +819,7 @@ on_reply :: proc(app: ^App, id, text: string) {
 		on_line(app, waited, response)
 	case .Rename:
 		notice(app, wire.str(response, "text"))
-		send(app, .Sessions, "list_sessions")
+		send(app, .Sessions, .list_sessions)
 	case .Commands:
 		take_commands(app, wire.array(response, "commands"))
 	case .Words:
@@ -844,12 +842,12 @@ on_reply :: proc(app: ^App, id, text: string) {
 	case .Cell:
 		notice(app, wire.str(response, "text"))
 		if app.dialog.kind == .Cells {
-			send(app, .Cells, "list_cells")
+			send(app, .Cells, .list_cells)
 		}
 	case .Go_Back:
 		went_back(app, wire.str(response, "text"), true)
-		send(app, .State, "get_state")
-		send(app, .Commands, "list_commands")
+		send(app, .State, .get_state)
+		send(app, .Commands, .list_commands)
 	case .Execs:
 		if waited.text != "" && app.dialog.kind == .None && !open_execs(app, wire.array(response, "execs")) {
 			return
@@ -862,11 +860,11 @@ on_reply :: proc(app: ^App, id, text: string) {
 	case .Setting, .Reset:
 		setting_changed(app, waited.kind, waited.text, response, "")
 		// The model a new session starts on may be another.
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 	case .Beside:
 		beside_answered(app, waited.request, wire.str(response, "text"))
 		// It was paid for.
-		send(app, .State, "get_state")
+		send(app, .State, .get_state)
 	case .Answer:
 	}
 }
@@ -1095,332 +1093,6 @@ notice :: proc(app: ^App, text: string, bad := false) {
 	app.toast_until = time.tick_add(time.tick_now(), 5 * time.Second)
 }
 
-// Commands this shell answers itself.
-@(private)
-LOCAL_COMMANDS := []Suggestion{
-	{text = "/help", about = "Show commands and key bindings"},
-	{text = "/history", about = "Pick a past prompt into the composer"},
-	{text = "/settings", about = "Every setting, a page for each part"},
-	{text = "/themes", about = "List themes or switch the active theme"},
-	{text = "/profile", about = "Pick a profile and go on in it; help tells more"},
-	{text = "/gateway", about = "Whether the organism runs in the background: on, off, restart, logs"},
-	{text = "/login", about = "Sign in to a provider, or switch between your accounts"},
-	{text = "/import", about = "Bring over what other agents keep here; it asks for --yes first"},
-	{text = "/update", about = "Move to the newest release; --check only says what there is"},
-	{text = "/review", about = "Read what this session changed, or git has: /review [. | BRANCH | COMMIT]"},
-	{text = "/plan", about = "Read the plan, and comment on its steps"},
-	{text = "/annotate", about = "Comment on the lines of an answer, or of a file: /annotate [PATH]"},
-	{text = "/execs", about = "Watch an exec's live output or how it ended, or interrupt it"},
-	{text = "/find", about = "Find text in the conversation: /find [TEXT]"},
-	{text = "/copy", about = "Copy the last answer, or its last code block: /copy [code]"},
-	{text = "/editor", about = "Write a message in $VISUAL or $EDITOR"},
-	{text = "/questions", about = "Answer what the organism asks"},
-	{text = "/details", about = "Switch between the Standard and Developer viewport"},
-	{text = "/export", about = "Save this session as Markdown: /export [PATH]"},
-	{text = "/exit", about = "Leave; what runs goes on"},
-}
-
-// A command's other name stands beside it, not in the list.
-@(private)
-ALIASES := [][2]string{{"/clear", "/new"}, {"/sessions", "/resume"}, {"/think", "/effort"}, {"/exit", "/quit"}}
-
-// Guide_Row is something to type or to press: a command, with the action that
-// does the same if there is one, an action alone, or a key that is always so.
-@(private)
-Guide_Row :: struct {
-	command:    string,
-	action:     Maybe(Action),
-	key, about: string,
-}
-
-@(private)
-Guide_Part :: struct {
-	name: string,
-	rows: []Guide_Row,
-}
-
-// GUIDE is /help, by what somebody wants to do. Its commands stand in the same
-// order after a slash and in the menu, and it says which key does what a
-// command does. Every action is in it once.
-@(private)
-GUIDE := []Guide_Part{
-	{"Start here", {
-		{command = "/help", action = .Help},
-		{action = .Open_Command_Palette},
-		{key = "Esc", about = "Interrupt the turn; twice when none runs, the session tree"},
-		{key = "Ctrl+C", about = "Clear the composer, then interrupt the turn, then quit"},
-		{action = .Toggle_Dialog_Fullscreen},
-	}},
-	{"Sessions", {
-		{command = "/clear"},
-		{command = "/sessions", action = .Sessions_Dialog},
-		{key = "Left", about = "With an empty composer, pick a session"},
-		{command = "/rename"},
-		{action = .Rename},
-		{command = "/pin"},
-		{action = .Pin},
-		{command = "/fork"},
-		{command = "/worktree"},
-		{command = "/tree"},
-		{command = "/export"},
-		{command = "/exit", action = .Quit},
-	}},
-	{"Talk", {
-		{action = .Submit},
-		{action = .Submit_Turn_Queue},
-		{action = .Insert_Newline},
-		{key = "@", about = "Complete a file's path"},
-		{key = "!command", about = "Run a command here, beside the session"},
-		{action = .Paste_Image},
-		{key = "Ctrl+Z", about = "Take back the last change of the draft"},
-		{key = "Ctrl+Y", about = "Put back what Ctrl+W, Ctrl+U, Ctrl+K or Alt+D cut last"},
-		{action = .Accept_Suggestion},
-		{action = .History_Previous},
-		{action = .History_Next},
-		{command = "/history", action = .History_Dialog},
-		{command = "/editor", action = .Open_Editor},
-		{command = "/questions"},
-		{command = "/btw"},
-		{command = "/errand"},
-		{command = "/retry", action = .Retry},
-	}},
-	{"Changes and plan", {
-		{command = "/review", action = .Review},
-		{command = "/commit"},
-		{command = "/plan"},
-		{command = "/annotate"},
-		{command = "/undo"},
-		{command = "/redo"},
-	}},
-	{"Look and find", {
-		{command = "/find", action = .Find},
-		{action = .Tags},
-		{action = .Previous_Prompt},
-		{action = .Next_Prompt},
-		{action = .Page_Up},
-		{action = .Page_Down},
-		{action = .Scroll_Home},
-		{action = .Scroll_End},
-		{command = "/copy"},
-		{action = .Copy_Selection},
-		{command = "/details", action = .Toggle_Viewport},
-	}},
-	{"Models and settings", {
-		{command = "/models"},
-		{action = .Previous_Model},
-		{command = "/think", action = .Next_Effort},
-		{command = "/context"},
-		{command = "/evict"},
-		{command = "/usage"},
-		{command = "/themes"},
-		{command = "/settings"},
-		{command = "/profile"},
-		{command = "/login"},
-		{command = "/import"},
-	}},
-	{"Machine", {
-		{command = "/status"},
-		{command = "/execs"},
-		{command = "/gateway"},
-		{command = "/web"},
-		{command = "/link"},
-		{command = "/channels"},
-		{command = "/cell"},
-		{command = "/cells"},
-		{command = "/generations"},
-		{command = "/rollback"},
-		{command = "/update"},
-	}},
-}
-
-// place_of is where the guide has a command. One it does not know, a cell's, is
-// behind them all.
-@(private)
-place_of :: proc(command: string) -> (place: int, known: bool) {
-	for part in GUIDE {
-		for row in part.rows {
-			if row.command == command {
-				return place, true
-			}
-			place += 1
-		}
-	}
-	return
-}
-
-// key_of is the chord that does what a command does.
-@(private)
-key_of :: proc(app: ^App, command: string) -> string {
-	for part in GUIDE {
-		for row in part.rows {
-			action := row.action.? or_continue
-			if keys := app.keys.actions[action]; row.command == command && len(keys) > 0 {
-				return titled(chord_of(keys[0]))
-			}
-		}
-	}
-	return ""
-}
-
-// line runs a slash line.
-@(private)
-line :: proc(app: ^App, text: string) {
-	name, _, args := strings.partition(text[1:], " ")
-	args = strings.trim_space(args)
-	switch name {
-	case "quit", "exit":
-		app.quit = true
-		return
-	case "help":
-		open_dialog(app, .Help)
-		return
-	case "history":
-		open_dialog(app, .History)
-		return
-	case "profile", "profiles", "gateway", "import", "update":
-		words := strings.fields(args, context.temp_allocator)
-		if len(words) == 0 && (strings.has_prefix(name, "profile") || name == "gateway") {
-			open_dialog(app, .Gateway if name == "gateway" else .Profiles)
-			return
-		}
-		if strings.has_prefix(name, "profile") && len(words) == 2 && words[0] == "switch" {
-			next, why := profiles.switched(app.home.root, words[1])
-			if why != "" {
-				notice(app, why, bad = true)
-				return
-			}
-			app.next, app.quit = next, true
-			return
-		}
-		// The launcher does it, beside the session as any command would run.
-		argv := make([dynamic]string, context.temp_allocator)
-		append(&argv, ..own_command(app, name))
-		append(&argv, ..words)
-		close_dialog(app)
-		app.dialog.kind = .Local
-		app.dialog.local = run_local(argv[:], app.folder, text[1:])
-		return
-	case "login":
-		open_dialog(app, .Login)
-		return
-	case "plan":
-		open_plan(app)
-		return
-	case "annotate":
-		if args == "" {
-			open_annotate(app)
-		} else {
-			open_file(app, args)
-		}
-		return
-	case "review":
-		open_review(app, name = args)
-		return
-	case "btw":
-		ask_beside(app, args)
-		return
-	case "questions":
-		open_dialog(app, .Question)
-		return
-	case "execs":
-		ask_execs(app, opening = true)
-		return
-	case "editor":
-		write_outside(app)
-		return
-	case "find":
-		open_dialog(app, .Find)
-		dialog_type(app, args)
-		return
-	case "copy":
-		switch args {
-		case "", "code":
-			copy_answer(app, args == "code")
-		case:
-			notice(app, "/copy takes code, or nothing for the answer", bad = true)
-		}
-		return
-	case "details":
-		switch args {
-		case "":
-			open_dialog(app, .Viewport)
-		case "standard", "developer":
-			app.developer = args == "standard"
-			toggle_viewport(app)
-		case:
-			notice(app, "/details takes standard or developer", bad = true)
-		}
-		return
-	case "usage":
-		if range, ok := gateway.range_named(args if args != "" else "session"); ok {
-			open_usage(app, range)
-		} else {
-			notice(app, gateway.NO_RANGE, bad = true)
-		}
-		return
-	case "settings":
-		open_settings(app, args)
-		return
-	case "generations":
-		if number, ok := strconv.parse_int(strings.trim_prefix(args, "#"), 10); ok && number > 0 || args == "" {
-			open_selves(app, number)
-		} else {
-			notice(app, "generations: no generation by that number; /generations alone lists them", bad = true)
-		}
-		return
-	case "export":
-		said, ok := client.export(app.link, args, app.folder)
-		notice(app, said, bad = !ok)
-		return
-	case "resume":
-		if args != "" {
-			switch_to(app, args)
-			return
-		}
-	case "themes":
-		if args == "" {
-			open_dialog(app, .Themes)
-		} else if slice.contains(theme_names(app.home), args) {
-			choose_theme(app, args)
-		} else {
-			notice(app, fmt.tprintf("there is no theme %s", args), bad = true)
-		}
-		return
-	}
-	if args == "" {
-		switch name {
-		case "sessions", "resume":
-			open_dialog(app, .Sessions)
-			return
-		case "tree":
-			open_dialog(app, .Tree)
-			return
-		case "models":
-			open_dialog(app, .Models)
-			return
-		case "cells":
-			open_dialog(app, .Cells)
-			return
-		case "status":
-			open_dialog(app, .Status)
-			return
-		case "effort", "think":
-			open_dialog(app, .Effort)
-			return
-		case "context":
-			open_dialog(app, .Context)
-			return
-		case "evict":
-			open_dialog(app, .Evict)
-			return
-		case "rename":
-			open_dialog(app, .Rename)
-			return
-		}
-	}
-	send(app, .Line, "slash", {"line", text[1:]}, text = text)
-}
-
 @(private)
 on_line :: proc(app: ^App, asked: Waiting, response: wire.Value) {
 	text := strings.trim_space(wire.str(response, "text"))
@@ -1441,75 +1113,9 @@ on_line :: proc(app: ^App, asked: Waiting, response: wire.Value) {
 	} else {
 		open_answer(app, asked.text, text)
 	}
-	send(app, .State, "get_state")
+	send(app, .State, .get_state)
 	// A command may have been kept, or forgotten.
-	send(app, .Commands, "list_commands")
-}
-
-// take_commands puts what the gateway offers beside what the shell does itself.
-@(private)
-take_commands :: proc(app: ^App, offered: []wire.Value) {
-	for list in ([]^[dynamic]Suggestion{&app.commands, &app.unused}) {
-		for command in list {
-			delete(command.text)
-			delete(command.about)
-			delete(command.hint)
-			for word in command.words {
-				delete(word.text)
-				delete(word.about)
-			}
-			delete(command.words)
-		}
-		clear(list)
-	}
-	for command in LOCAL_COMMANDS {
-		append(&app.commands, Suggestion{text = strings.clone(command.text), about = strings.clone(command.about)})
-	}
-	add: for entry in offered {
-		name, about := fmt.tprintf("/%s", wire.str(entry, "name")), wire.str(entry, "description")
-		is_written := wire.at(entry, "written").(bool) or_else false
-		is_unused := wire.at(entry, "hidden").(bool) or_else false
-		if is_written {
-			// The shell takes these before the gateway hears of them.
-			taken := name == "/profiles"
-			for command in LOCAL_COMMANDS {
-				taken ||= name == command.text
-			}
-			for known in ALIASES {
-				taken ||= name == known[1]
-			}
-			if taken && !is_unused {
-				is_unused, about = true, fmt.tprintf("not used: the name is taken%s", about[max(strings.last_index(about, " · "), 0):])
-			}
-		} else {
-			for known in ALIASES {
-				if name == known[1] {
-					continue add
-				}
-			}
-		}
-		words := make([]Suggestion, len(wire.array(entry, "words")))
-		for word, i in wire.array(entry, "words") {
-			words[i] = {text = strings.clone(wire.str(word, "word")), about = strings.clone(wire.str(word, "description"))}
-		}
-		append(&app.unused if is_unused else &app.commands, Suggestion{text = strings.clone(name), about = strings.clone(about), hint = strings.clone(wire.str(entry, "hint")), written = is_written, words = words})
-	}
-	for &command in app.commands {
-		for known in ALIASES {
-			if command.text == known[0] {
-				command.alias = known[1]
-			}
-		}
-	}
-	slice.sort_by(app.commands[:], proc(a, b: Suggestion) -> bool {
-		first, _ := place_of(a.text)
-		second, _ := place_of(b.text)
-		return first < second || first == second && a.text < b.text
-	})
-	if d := &app.dialog; d.kind == .Help && len(d.look.text) == 0 {
-		clear_items(d)
-		offer_guide(app)
-	}
+	send(app, .Commands, .list_commands)
 }
 
 @(private)
@@ -1559,7 +1165,7 @@ submit :: proc(app: ^App, queue := false) {
 	app.at_prompt = 0
 	switch {
 	case is_line && len(pictures) > 0 && strings.has_prefix(text, ERRAND):
-		send(app, .Line, "slash", {"line", text[1:]}, raw = request, text = text)
+		send(app, .Line, .slash, {"line", text[1:]}, raw = request, text = text)
 		return
 	case is_line:
 		line(app, text)
@@ -1578,10 +1184,10 @@ submit :: proc(app: ^App, queue := false) {
 		wire.str_member(&b, "expected_turn_id", app.running)
 		strings.write_byte(&b, ',')
 		strings.write_string(&b, request[len(OPEN):])
-		send(app, .Prompt, "steer_turn", raw = strings.to_string(b), text = draft, request = request)
+		send(app, .Prompt, .steer_turn, raw = strings.to_string(b), text = draft, request = request)
 		return
 	}
-	send(app, .Prompt, "start_turn", raw = request, text = draft)
+	send(app, .Prompt, .start_turn, raw = request, text = draft)
 }
 
 // release submits what was held for a session that has begun, one of which may
@@ -1678,7 +1284,7 @@ interrupt :: proc(app: ^App) {
 	app.stopping = true
 	// With a prompt waiting it only makes way: what was asked stays asked.
 	raw := `"retract":true` if app.own == app.running && len(app.queue) == 0 else ""
-	client.send(app.link, client.command("cancel_turn", app.session, {"turn_id", app.running}, raw = raw))
+	client.send(app.link, client.command(.cancel_turn, app.session, {"turn_id", app.running}, raw = raw))
 }
 
 @(private)
@@ -1818,7 +1424,7 @@ on_key :: proc(app: ^App, key: Key) {
 	case is(k, key, .Next_Effort):
 		next_effort(app)
 	case is(k, key, .Previous_Model):
-		send(app, .Line, "previous_model")
+		send(app, .Line, .previous_model)
 	case is(k, key, .Retry):
 		line(app, "/retry")
 	case is(k, key, .Previous_Prompt):
@@ -1841,7 +1447,7 @@ on_key :: proc(app: ^App, key: Key) {
 		app.quit = true
 	case is(k, key, .History_Previous):
 		if bare && len(app.queue) > 0 {
-			send(app, .Withdraw, "withdraw_prompt", {"prompt_id", app.queue[len(app.queue) - 1].id})
+			send(app, .Withdraw, .withdraw_prompt, {"prompt_id", app.queue[len(app.queue) - 1].id})
 		} else if !up_or_down(e, app.view.draft_width, -1) {
 			recall(app, 1)
 		}
@@ -1857,7 +1463,7 @@ on_key :: proc(app: ^App, key: Key) {
 			}
 			if said(e) == "/" {
 				// A file may have come, or changed.
-				send(app, .Commands, "list_commands")
+				send(app, .Commands, .list_commands)
 			}
 		}
 	}

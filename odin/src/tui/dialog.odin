@@ -114,9 +114,9 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 		offer(d, item.value, item.label, item.about)
 	}
 	for asked in own.takes {
-		if LISTS[asked] != "" {
+		if list, there := LISTS[asked].?; there {
 			d.loading = true
-			send(app, asked, LISTS[asked])
+			send(app, asked, list)
 		}
 	}
 	if own.open != nil {
@@ -189,7 +189,7 @@ close_dialog :: proc(app: ^App) {
 		close_local(d.local)
 		if app.model == "" {
 			// An import may have brought one.
-			send(app, .State, "get_state")
+			send(app, .State, .get_state)
 		}
 	}
 	if d.exec != nil {
@@ -444,7 +444,7 @@ dialog_choose :: proc(app: ^App) {
 	d, own := &app.dialog, &DIALOGS[app.dialog.kind]
 	if d.naming != "" {
 		name := strings.trim_space(said(&d.look))
-		send(app, .Rename, "slash", {"line", fmt.tprintf("rename %s", name)}, session = d.naming)
+		send(app, .Rename, .slash, {"line", fmt.tprintf("rename %s", name)}, session = d.naming)
 		if own.names {
 			close_dialog(app)
 			return

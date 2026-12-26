@@ -76,7 +76,7 @@ question_key :: proc(app: ^App, key: Key) -> bool {
 answer_question :: proc(app: ^App) {
 	d := &app.dialog
 	if item := stood_item(d); item != nil {
-		send(app, .Answer, "answer_question", {"question_id", d.id}, {"answer", item.value}, session = d.session)
+		send(app, .Answer, .answer_question, {"question_id", d.id}, {"answer", item.value}, session = d.session)
 		close_dialog(app)
 	}
 }

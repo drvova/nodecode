@@ -28,9 +28,9 @@ ask_facts :: proc(app: ^App) {
 	d := &app.dialog
 	d.loading = true
 	if d.kind == .Status {
-		send(app, .Facts, "overview")
+		send(app, .Facts, .overview)
 	} else {
-		send(app, .Facts, "usage", {"range", gateway.RANGES[gateway.Range(d.tab)].word})
+		send(app, .Facts, .usage, {"range", gateway.RANGES[gateway.Range(d.tab)].word})
 	}
 }
 

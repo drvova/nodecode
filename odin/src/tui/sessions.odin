@@ -183,7 +183,7 @@ sessions_key :: proc(app: ^App, key: Key) -> bool {
 		}
 	case is(k, key, .Pin):
 		if item != nil {
-			send(app, .Rename, "slash", {"line", "pin"}, session = item.value)
+			send(app, .Rename, .slash, {"line", "pin"}, session = item.value)
 		}
 	case len(d.look.text) == 0 && (key.code == .Left || key.code == .Right):
 		fold_forks(d, key.code == .Left)
@@ -375,7 +375,7 @@ pulse_sessions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 	}
 	d.asked = now
 	if !app.lost {
-		send(app, .Sessions, "list_sessions")
+		send(app, .Sessions, .list_sessions)
 	}
 	return EVERY
 }
@@ -440,7 +440,7 @@ seek_mentions :: proc(app: ^App, now: time.Tick) -> time.Duration {
 		return left
 	}
 	keep(&m.asked, words)
-	send(app, .Mentions, "search_sessions", {"words", words})
+	send(app, .Mentions, .search_sessions, {"words", words})
 	return -1
 }
 
@@ -494,7 +494,7 @@ want_preview :: proc(app: ^App, item: Item) {
 		return
 	}
 	v.asked, v.stale = strings.clone(item.value), false
-	send(app, .Preview, "preview_session", session = item.value)
+	send(app, .Preview, .preview_session, session = item.value)
 }
 
 @(private)

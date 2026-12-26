@@ -111,9 +111,12 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 	case .Plan:
 		if live != nil {
 			done, _ := strconv.parse_int(arguments[0], 10)
-			line := fmt.tprintf(`{{"type":"organism.plan","steps":[%s]}}`, organism.planned(done, arguments[1]))
+			b := strings.builder_make(context.temp_allocator)
+			begin(&b, .Plan)
+			wire.raw_member(&b, "steps", fmt.tprintf("[%s]", organism.planned(done, arguments[1])))
+			strings.write_byte(&b, '}')
 			sync.guard(&live.lock)
-			broadcast(live, line)
+			broadcast(live, strings.to_string(b))
 		}
 	case .Notice:
 		level, _ := strconv.parse_int(arguments[1], 10)
@@ -202,13 +205,13 @@ cell_stopped :: proc(data: rawptr, cell: string) {
 
 @(private)
 commands_changed :: proc(data: rawptr) {
-	tell_all((^Gateway)(data), frame("", `{"type":"commands_changed"}`))
+	tell_all((^Gateway)(data), frame("", typed(.Commands_Changed, "")))
 }
 
 @(private)
 notice :: proc(g: ^Gateway, live: ^Live, s: Standing) {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"organism.notice"`)
+	begin(&b, .Notice)
 	wire.str_member(&b, "text", s.text)
 	wire.str_member(&b, "level", LEVELS[s.level])
 	if s.cell != "" {
@@ -258,7 +261,8 @@ tell_all :: proc(g: ^Gateway, line: string, answering := false) {
 @(private)
 rows_frame :: proc(g: ^Gateway) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"organism.rows","rows":[`)
+	begin(&b, .Rows)
+	strings.write_string(&b, `,"rows":[`)
 	for row in g.board.rows {
 		wire.comma(&b)
 		strings.write_byte(&b, '{')
@@ -299,7 +303,7 @@ questions_frame :: proc(g: ^Gateway) -> string {
 		return text
 	}
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"organism.questions"`)
+	begin(&b, .Questions)
 	wire.str_member(&b, "now", at(time.now()))
 	strings.write_string(&b, `,"questions":[`)
 	for q in g.board.questions {

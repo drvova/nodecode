@@ -8531,15 +8531,15 @@ def questions(run, env, root):
     # A cell is turned on from its list.
     term.keys(evaluate('nc.print(nc.cell_make("lamp", "Lights up."))') + "\r")
     # On Windows the line may break behind the long name of the folder.
-    term.until(re.compile(r"has\s+cell\.json").search)
+    term.until(re.compile(r"has\s+lamp\.odin").search)
     term.gone("esc stops")
     term.keys("/cells\r")
     term.until("Search cells")
     term.keys("lamp")
     term.until("Off\n")
-    term.until("lamp  Lights up.")
+    term.until("lamp  Lights up")
     term.keys("\r")
-    term.until("● lamp  Lights up.")
+    term.until("● lamp  Lights up")
     # The first Escape takes back what was looked for.
     term.keys(ESC)
     term.until("Search cells")

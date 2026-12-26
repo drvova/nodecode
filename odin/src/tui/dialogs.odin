@@ -1,5 +1,6 @@
 package tui
 
+import "../messages"
 import "../wire"
 import "core:fmt"
 import "core:slice"
@@ -59,12 +60,12 @@ Dialog_Kind :: enum {
 
 // What the gateway is asked for as a dialog opens that takes it.
 @(private)
-LISTS := #partial [Asked]string {
-	.Sessions = "list_sessions",
-	.Models   = "list_models",
-	.Turns    = "list_turns",
-	.Logins   = "list_logins",
-	.Cells    = "list_cells",
+LISTS := #partial [Asked]Maybe(messages.Ask) {
+	.Sessions = .list_sessions,
+	.Models   = .list_models,
+	.Turns    = .list_turns,
+	.Logins   = .list_logins,
+	.Cells    = .list_cells,
 }
 
 @(private)
@@ -267,7 +268,7 @@ DIALOGS := [Dialog_Kind]Dialog_Own {
 @(private)
 open_help :: proc(app: ^App) -> (refused: string) {
 	offer_guide(app)
-	send(app, .Commands, "list_commands")
+	send(app, .Commands, .list_commands)
 	return
 }
 
@@ -288,7 +289,7 @@ offer_guide :: proc(app: ^App) {
 			}
 			item: ^Item
 			for command in app.commands {
-				if row.command == command.text {
+				if is_row_of(row, command.text) {
 					item = offer(d, command.text, command.text, command.about)
 					item.aside = strings.clone(chords)
 				}
@@ -451,7 +452,7 @@ switch_cell :: proc(app: ^App) {
 	if item := stood_item(&app.dialog); item != nil {
 		to := "off" if item.here else "on"
 		notice(app, fmt.tprintf("turning %s %s", item.value, to))
-		send(app, .Cell, "slash", {"line", fmt.tprintf("cells %s %s", item.value, to)})
+		send(app, .Cell, .slash, {"line", fmt.tprintf("cells %s %s", item.value, to)})
 	}
 }
 

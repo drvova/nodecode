@@ -1,5 +1,6 @@
 package tui
 
+import "../commands"
 import "../gateway"
 import "../home"
 import "../wire"
@@ -582,25 +583,26 @@ draw_prompt :: proc(app: ^App, top, width: int, rows: []Extent, most, pad: int) 
 // now_of is how what a command changes or shows stands now.
 @(private)
 now_of :: proc(app: ^App, command: string) -> string {
-	switch command {
-	case "/models":
+	name := commands.slash_named(command) or_else {}
+	#partial switch name {
+	case .models:
 		return fmt.tprintf("%s/%s", app.provider, app.model) if app.model != "" else "none yet"
-	case "/think":
+	case .think:
 		return "" if len(app.efforts) == 0 else app.effort if app.effort != "" else "default"
-	case "/context":
+	case .context_:
 		return fmt.tprintf("%d%% full", app.tokens * 100 / app.window) if app.window > 0 else ""
-	case "/usage":
+	case .usage:
 		return spend_told(app.usage)
-	case "/themes":
+	case .themes:
 		return app.theme
-	case "/details":
+	case .details:
 		return "developer" if app.developer else "standard"
-	case "/plan":
+	case .plan:
 		plan := &app.plan
 		return fmt.tprintf("%d of %d done", plan.done, len(plan.steps)) if len(plan.steps) > 0 else ""
-	case "/questions":
+	case .questions:
 		return fmt.tprintf("%d waiting", len(app.questions)) if len(app.questions) > 0 else ""
-	case "/sessions":
+	case .sessions:
 		return fmt.tprintf("%d more running", app.elsewhere) if app.elsewhere > 0 else ""
 	}
 	return ""

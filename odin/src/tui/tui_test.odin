@@ -1,6 +1,7 @@
 package tui
 
 import "../client"
+import "../commands"
 import "../organism"
 import "../programs"
 import "../sys"
@@ -448,14 +449,14 @@ the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
 	for times, action in placed {
 		testing.expectf(t, times == 1, "%v is in the guide %d times", action, times)
 	}
-	for command in LOCAL_COMMANDS {
+	for name in commands.Name {
+		if !is_only_here(name) {
+			continue
+		}
+		command := Suggestion{text = fmt.tprintf("/%s", commands.name_of(name)), about = commands.slash_about(name)}
 		_, known := place_of(command.text)
 		testing.expectf(t, known, "%s is not in the guide", command.text)
 		append(&app.commands, command)
-	}
-	for command in EVERYDAY {
-		_, known := place_of(command)
-		testing.expectf(t, known, "%s is no command", command)
 	}
 	append(&app.commands, Suggestion{text = "/weather", about = "What a cell tells"})
 

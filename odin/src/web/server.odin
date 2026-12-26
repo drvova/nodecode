@@ -10,6 +10,7 @@ package web
 
 import "../home"
 import "../http"
+import "../messages"
 import "../sys"
 import "../wire"
 import "base:runtime"
@@ -295,7 +296,7 @@ join :: proc(s: ^Server, ws: ^http.Websocket, fd: sys.FD) {
 	said: [dynamic]byte
 	defer delete(said)
 	if http.next_message(ws, &said, 4096) != .Text || !admitted(s, string(said[:])) {
-		http.send_text(ws, `{"sequence":0,"payload":{"type":"sync_protocol_error","code":"unauthorized","message":"the link is not, or no longer, this page's","permanent":true}}`)
+		http.send_text(ws, fmt.tprintf(`{{"sequence":0,"payload":{{"type":"%s","code":"unauthorized","message":"the link is not, or no longer, this page's","permanent":true}}}}`, messages.TOLD[.Refusal]))
 		http.say_goodbye(ws)
 		return
 	}
@@ -347,5 +348,5 @@ admitted :: proc(s: ^Server, message: string) -> bool {
 	value, ok := wire.parse(message, false, context.temp_allocator)
 	token := wire.str(value, "token")
 	sync.guard(&s.lock)
-	return ok && s.on && wire.str(value, "type") == "gateway_connect" && crypto.compare_constant_time(transmute([]byte)token, transmute([]byte)s.token) == 1
+	return ok && s.on && wire.str(value, "type") == messages.CONNECT && crypto.compare_constant_time(transmute([]byte)token, transmute([]byte)s.token) == 1
 }
