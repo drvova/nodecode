@@ -9747,6 +9747,11 @@ def completes(run, env, root):
         if with_shell:
             shell = Terminal(env, root)
             shell.until("› ")
+            # The shell's own sign that its start is not over yet.
+            deadline = time.time() + 30
+            while os.path.exists(posixpath.join(root, ".nodecode/odin/starting")):
+                assert time.time() < deadline, "the start does not settle"
+                time.sleep(0.05)
         before = seen()
         first = ask("")
         assert {"run", "resume", "cells", "completions"} <= set(first) and "__complete" not in first and all(first.values()), first
