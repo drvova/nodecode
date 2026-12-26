@@ -466,6 +466,19 @@ def tag_beside(row, words):
     return name
 
 
+def turns(term):
+    """Escape twice. Half a second between them is two of one, which a machine that stands still for that long makes of them."""
+    deadline = time.time() + PATIENCE
+    while " turns · " not in term.text():
+        assert time.time() < deadline, term.text()
+        term.keys(ESC)
+        time.sleep(0.1)
+        term.keys(ESC)
+        shown = time.time() + 5
+        while " turns · " not in term.text() and time.time() < shown:
+            term.feed(0.05)
+
+
 def screen(run, env, root):
     """The full screen: a turn, its queue, the dialogs, a local command, a restart."""
     work = posixpath.join(root, "work")
@@ -634,10 +647,7 @@ def screen(run, env, root):
     assert "too many" not in term.until("asked again once")
 
     # Escape twice: the turns. The first one is gone back to.
-    term.keys(ESC)
-    time.sleep(0.1)
-    term.keys(ESC)
-    term.until(" turns · ")
+    turns(term)
     term.keys("look at\r")
     # What stays behind is said first, and Escape goes back to where one stood.
     term.until("Leaves 3 turns, which the tree keeps")
@@ -657,10 +667,7 @@ def screen(run, env, root):
     assert os.path.exists(posixpath.join(work, "made.txt"))
     term.keys("/redo\r")
     term.until("heard: a busy day")
-    term.keys(ESC)
-    time.sleep(0.1)
-    term.keys(ESC)
-    term.until(" turns · ")
+    turns(term)
     term.keys("look at\r")
     term.until("› Conversation and files")
     term.keys("\r")
