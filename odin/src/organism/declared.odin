@@ -1,6 +1,7 @@
 package organism
 
 import "../channel"
+import "../port"
 import "../sys"
 import "../wire"
 import "core:encoding/json"
@@ -437,18 +438,10 @@ field_name :: proc(key: string) -> (name: string, ok: bool) {
 		}
 	}
 	name = strings.to_string(b)
-	if slice.contains(RESERVED, name) {
+	if port.is_odins(name) {
 		name = fmt.tprintf("%s_", name)
 	}
 	return name, strings.trim(name, "_") != ""
-}
-
-@(private, rodata)
-RESERVED := []string {
-	"import", "foreign", "package", "typeid", "when", "where", "if", "else", "for", "switch", "in", "not_in", "do", "case",
-	"break", "continue", "fallthrough", "defer", "return", "proc", "struct", "union", "enum", "bit_set", "bit_field", "map",
-	"dynamic", "auto_cast", "cast", "transmute", "distinct", "using", "context", "or_else", "or_return", "or_break",
-	"or_continue", "asm", "matrix", "nil", "true", "false", "string", "int", "f64", "bool", "len", "make", "new",
 }
 
 @(private)

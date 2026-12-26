@@ -1,5 +1,6 @@
 package tui
 
+import "../gateway"
 import "core:fmt"
 import "core:slice"
 import "core:strconv"
@@ -23,6 +24,9 @@ Setting_Kind :: enum {
 	viewport,
 	reset,
 }
+
+// Each of the gateway's types is one here, in the same order.
+#assert(int(max(gateway.Setting_Type)) + 1 == int(Setting_Kind.theme))
 
 @(private, rodata)
 SETTING_KINDS := [Setting_Kind]struct {

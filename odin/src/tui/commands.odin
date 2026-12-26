@@ -19,11 +19,16 @@ On_Screen :: struct {
 	// What it does here. The gateway has what is left: the words of a command that only
 	// opens, and one that is not in SCREEN.
 	run:   proc(app: ^App, args: string),
+	// It leads to a session that the gateway begins: what is typed meanwhile is for that.
+	begins: bool,
 }
 
 @(private)
 SCREEN := #partial [commands.Name]On_Screen {
 	.tree        = {opens = .Tree},
+	.fork        = {begins = true},
+	.worktree    = {begins = true},
+	.clear       = {begins = true},
 	.resume      = {opens = .Sessions, run = proc(app: ^App, args: string) {switch_to(app, args)}},
 	.sessions    = {opens = .Sessions},
 	.rename      = {opens = .Rename},

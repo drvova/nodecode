@@ -13,7 +13,6 @@ import "core:strings"
 // What a setting is made of: each type with how the config has it and how what a
 // person typed gets there.
 
-@(private)
 Setting_Type :: enum {
 	text,
 	toggle,

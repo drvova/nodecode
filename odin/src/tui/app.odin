@@ -4,6 +4,7 @@
 package tui
 
 import "../client"
+import "../commands"
 import "../home"
 import "../messages"
 import "../sys"
@@ -738,8 +739,8 @@ send :: proc(app: ^App, kind: Asked, command: messages.Ask, members: ..[2]string
 	}
 	app.waiting[id] = {kind, strings.clone(session), strings.clone(text), strings.clone(request)}
 	if kind == .Line {
-		name, _, _ := strings.partition(strings.trim_prefix(text, "/"), " ")
-		if name == "new" || name == "clear" || name == "fork" || name == "worktree" {
+		word, _, _ := strings.partition(text, " ")
+		if name, known := commands.slash_named(word); known && SCREEN[commands.first_of(name)].begins {
 			keep(&app.begins, id)
 		}
 	}
