@@ -1,6 +1,7 @@
 package gateway
 
 import "../../sdk/nc"
+import "../history"
 import "../organism"
 import "../wire"
 import "base:runtime"
@@ -39,6 +40,10 @@ Standing :: struct {
 	session:    string,
 	key, text:  string,
 	level:      nc.Level,
+	// A row that leads to a session, and since when it tells of something that
+	// goes on.
+	opens:      string,
+	since:      time.Time,
 }
 
 @(private)
@@ -101,14 +106,17 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 		}
 		response, _ := wire.parse(fmt.tprintf("{{%s}}", answer.response), false, context.temp_allocator)
 		return strings.clone(wire.str(response, "turn_id")), ""
-	case .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About:
+	case .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About, .Session_Files:
 		return of_sessions(g, cell, verb, arguments), ""
 	case .Plan:
 		if live != nil {
 			done, _ := strconv.parse_int(arguments[0], 10)
-			line := fmt.tprintf(`{{"type":"organism.plan","steps":[%s]}}`, organism.planned(done, arguments[1]))
+			b := strings.builder_make(context.temp_allocator)
+			begin(&b, .Plan)
+			wire.raw_member(&b, "steps", fmt.tprintf("[%s]", organism.planned(done, arguments[1])))
+			strings.write_byte(&b, '}')
 			sync.guard(&live.lock)
-			broadcast(live, line)
+			broadcast(live, strings.to_string(b))
 		}
 	case .Notice:
 		level, _ := strconv.parse_int(arguments[1], 10)
@@ -118,15 +126,19 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 		if session == "" && cell == "" && live != nil {
 			session = live.past.id
 		}
-		{
-			sync.guard(&g.board.lock)
-			// It is one line, whatever it holds.
-			line := strings.join(strings.fields(arguments[1], context.temp_allocator), " ", context.temp_allocator)
-			put_up(&g.board.rows, {cell = cell, session = session, key = arguments[0], text = line})
-			tell_all(g, rows_frame(g))
-		}
+		// It is one line, whatever it holds.
+		line := strings.join(strings.fields(arguments[1], context.temp_allocator), " ", context.temp_allocator)
+		show_row(g, {cell = cell, session = session, key = arguments[0], text = line})
 	}
 	return
+}
+
+// show_row puts a row up, or with no text takes it down.
+@(private)
+show_row :: proc(g: ^Gateway, row: Standing) {
+	sync.guard(&g.board.lock)
+	put_up(&g.board.rows, row)
+	tell_all(g, rows_frame(g))
 }
 
 // put_up replaces what is under the key, or with no text takes it down. The
@@ -134,19 +146,33 @@ requested :: proc(g: ^Gateway, live: ^Live, cell: string, verb: nc.Verb, argumen
 @(private)
 put_up :: proc(all: ^[dynamic]Standing, s: Standing) {
 	context.allocator = runtime.heap_allocator()
-	kept := Standing{strings.clone(s.cell), strings.clone(s.session), strings.clone(s.key), strings.clone(s.text), s.level}
-	for old, i in all {
+	for &old, i in all {
 		if old.cell == s.cell && old.session == s.session && old.key == s.key {
 			if s.text == "" {
+				discard_standing(old)
 				ordered_remove(all, i)
 			} else {
-				all[i] = kept
+				was := old
+				old = kept_standing(s)
+				discard_standing(was)
 			}
 			return
 		}
 	}
 	if s.text != "" {
-		append(all, kept)
+		append(all, kept_standing(s))
+	}
+}
+
+@(private)
+kept_standing :: proc(s: Standing) -> Standing {
+	return {strings.clone(s.cell), strings.clone(s.session), strings.clone(s.key), strings.clone(s.text), s.level, strings.clone(s.opens), s.since}
+}
+
+@(private)
+discard_standing :: proc(s: Standing) {
+	for text in ([]string{s.cell, s.session, s.key, s.text, s.opens}) {
+		delete(text)
 	}
 }
 
@@ -156,13 +182,15 @@ Side :: enum {
 	Session,
 }
 
-// take_down removes all that a cell, or a session's code, put up.
+// take_down removes all that a cell, or a session's code, put up. What leads to
+// another session goes with that one's work.
 @(private)
 take_down :: proc(g: ^Gateway, side: Side, name: string) {
 	sync.guard(&g.board.lock)
 	for all in ([]^[dynamic]Standing{&g.board.notices, &g.board.rows}) {
 		for i := len(all) - 1; i >= 0; i -= 1 {
-			if (all[i].cell if side == .Cell else all[i].session) == name {
+			if (all[i].cell if side == .Cell else all[i].session) == name && (side == .Cell || all[i].opens == "") {
+				discard_standing(all[i])
 				ordered_remove(all, i)
 			}
 		}
@@ -177,13 +205,13 @@ cell_stopped :: proc(data: rawptr, cell: string) {
 
 @(private)
 commands_changed :: proc(data: rawptr) {
-	tell_all((^Gateway)(data), frame("", `{"type":"commands_changed"}`))
+	tell_all((^Gateway)(data), frame("", typed(.Commands_Changed, "")))
 }
 
 @(private)
 notice :: proc(g: ^Gateway, live: ^Live, s: Standing) {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"organism.notice"`)
+	begin(&b, .Notice)
 	wire.str_member(&b, "text", s.text)
 	wire.str_member(&b, "level", LEVELS[s.level])
 	if s.cell != "" {
@@ -233,7 +261,8 @@ tell_all :: proc(g: ^Gateway, line: string, answering := false) {
 @(private)
 rows_frame :: proc(g: ^Gateway) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"organism.rows","rows":[`)
+	begin(&b, .Rows)
+	strings.write_string(&b, `,"rows":[`)
 	for row in g.board.rows {
 		wire.comma(&b)
 		strings.write_byte(&b, '{')
@@ -241,6 +270,12 @@ rows_frame :: proc(g: ^Gateway) -> string {
 		wire.str_member(&b, "text", row.text)
 		if row.session != "" {
 			wire.str_member(&b, "session_id", row.session)
+		}
+		if row.opens != "" {
+			wire.str_member(&b, "opens", row.opens)
+		}
+		if row.since != {} {
+			wire.raw_member(&b, "seconds", fmt.tprint(int(time.duration_seconds(time.since(row.since)))))
 		}
 		strings.write_byte(&b, '}')
 	}
@@ -268,7 +303,7 @@ questions_frame :: proc(g: ^Gateway) -> string {
 		return text
 	}
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"organism.questions"`)
+	begin(&b, .Questions)
 	wire.str_member(&b, "now", at(time.now()))
 	strings.write_string(&b, `,"questions":[`)
 	for q in g.board.questions {
@@ -330,12 +365,15 @@ someone_answers :: proc(g: ^Gateway) -> bool {
 ask :: proc(g: ^Gateway, live: ^Live, arguments: []string, cancel: ^bool) -> string {
 	context.allocator = runtime.heap_allocator()
 	if !someone_answers(g) {
+		if live != nil {
+			on_notice(live, fmt.tprintf("it asked, and nobody answered: %s", arguments[0]))
+		}
 		return ""
 	}
 	seconds, _ := strconv.parse_int(arguments[2], 10)
 	q := Question {
 		session = live.past.id if live != nil else "",
-		title   = arguments[0],
+		title   = fmt.aprintf("%s · %s", history.title(live.past), arguments[0]) if live != nil && live.past.errand != "" else arguments[0],
 		detail  = arguments[1],
 		choices = arguments[3:],
 		expires = time.time_add(time.now(), time.Duration(clamp(seconds, 1, MAX_ASK)) * time.Second),

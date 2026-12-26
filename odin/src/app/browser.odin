@@ -3,7 +3,7 @@ package main
 import "../engine"
 import "../home"
 import "../http"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "core:crypto"
@@ -64,7 +64,7 @@ login_with_agent :: proc(h: home.Home, a: home.Agent) -> (problem: string) {
 	}
 	fmt.printfln("%s signs in by itself: %s%s", a.name, strings.join(a.signs, " ", context.temp_allocator), "\nSign in there, then leave it to come back." if len(a.signs) == 1 else "")
 	folder, _ := os.get_working_directory(context.temp_allocator)
-	if code, started := proc_run.attend(a.signs, folder); !started || (code != 0 && len(a.signs) > 1) {
+	if code, started := programs.attend(a.signs, folder); !started || (code != 0 && len(a.signs) > 1) {
 		return fmt.aprintf("%s did not sign in", a.name)
 	}
 	fmt.printfln("Asking %s for its models. The first time takes longer.", a.name)
@@ -83,7 +83,7 @@ login_with_agent :: proc(h: home.Home, a: home.Agent) -> (problem: string) {
 show_page :: proc(address: string) {
 	// Its own words would be among ours; a page that does not open is above as text.
 	if argv := sys.browser(address); argv != nil {
-		proc_run.run({argv = argv, timeout = 10 * time.Second})
+		programs.run({argv = argv, timeout = 10 * time.Second})
 	}
 }
 

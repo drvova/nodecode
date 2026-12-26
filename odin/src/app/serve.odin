@@ -16,10 +16,10 @@ serving: ^gateway.Gateway
 // serve is the organism's process. A client that starts one reads a single line
 // from its stdout: ready, busy PID, or why it cannot be.
 @(private)
-serve :: proc(h: home.Home, options: Options) {
-	log, problem := gateway.open_log(h, options.ephemeral)
+serve :: proc(h: home.Home, while_used, ephemeral: bool) {
+	log, problem := gateway.open_log(h, ephemeral)
 	if problem != "" {
-		refuse(options, problem)
+		refuse(while_used, problem)
 	}
 	waited := false
 	for {
@@ -27,7 +27,7 @@ serve :: proc(h: home.Home, options: Options) {
 		if ok {
 			break
 		}
-		if options.while_used {
+		if while_used {
 			told(fmt.tprintf("busy %d", holder))
 			sys.exit(0)
 		}
@@ -41,29 +41,29 @@ serve :: proc(h: home.Home, options: Options) {
 	}
 	// Its client's end, before anything that is started can inherit it.
 	socket: sys.FD = sys.NONE
-	if options.ephemeral {
+	if ephemeral {
 		socket = sys.take_input()
 	}
 	if waited {
 		// Ready already, so the limit on a start is not on this one.
 		service.notify(fmt.tprintf("STATUS=starting\nWATCHDOG_USEC=%d", service.STARTING * 1_000_000))
 	}
-	if serving, problem = gateway.create(VERSION, h, log, options.ephemeral); problem == "" {
-		serving.while_used = options.while_used
+	if serving, problem = gateway.create(VERSION, h, log, ephemeral); problem == "" {
+		serving.while_used = while_used
 		// A unit's command names the program by way of the install's `current`.
 		path, _ := release.program()
 		serving.follows = os.get_env("NOTIFY_SOCKET", context.temp_allocator) != "" && os.args[0] == path
-		if !options.ephemeral {
+		if !ephemeral {
 			problem = gateway.listen(serving)
 		}
 	}
 	if problem != "" {
-		refuse(options, problem)
+		refuse(while_used, problem)
 	}
 	sys.on_signal({.Interrupt, .End}, proc "c" () {
 		gateway.stop(serving)
 	})
-	if options.while_used {
+	if while_used {
 		told("ready")
 	} else {
 		if serving.warning != "" {
@@ -82,8 +82,8 @@ serve :: proc(h: home.Home, options: Options) {
 }
 
 @(private)
-refuse :: proc(options: Options, problem: string) -> ! {
-	if options.while_used {
+refuse :: proc(while_used: bool, problem: string) -> ! {
+	if while_used {
 		told(problem)
 		sys.exit(1)
 	}

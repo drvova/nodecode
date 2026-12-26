@@ -92,11 +92,6 @@ number :: proc(value: wire.Value, path: ..string) -> string {
 	return "0"
 }
 
-@(private)
-yes :: proc(value: wire.Value, key: string) -> bool {
-	return wire.at(value, key).(bool) or_else false
-}
-
 // no is false also where nothing is said.
 @(private)
 no :: proc(value: wire.Value, key: string) -> bool {
@@ -131,7 +126,7 @@ head :: proc(values: []wire.Value, most: int) -> []wire.Value {
 
 @(private)
 off :: proc(value: wire.Value) -> string {
-	return " disabled" if yes(value, "disabled") else ""
+	return " disabled" if wire.yes(value, "disabled") else ""
 }
 
 @(private)
@@ -140,11 +135,11 @@ flags :: proc(element: wire.Value) -> string {
 	covered := wire.is_object(occluded)
 	by := first(occluded, "tag")
 	switch {
-	case yes(element, "disabled") && covered:
+	case wire.yes(element, "disabled") && covered:
 		return fmt.tprintf(" [disabled,occluded-by-%s]", by if by != "" else "?")
 	case covered:
 		return fmt.tprintf(" [occluded-by-%s]", by if by != "" else "?")
-	case yes(element, "disabled"):
+	case wire.yes(element, "disabled"):
 		return " [disabled]"
 	}
 	return ""
@@ -175,7 +170,7 @@ field_value :: proc(field: wire.Value, most: int) -> string {
 	if value := wire.str(field, "value"); value != "" {
 		return fmt.tprintf(" value=%s", one_line(value, most))
 	}
-	return " value=[redacted]" if yes(field, "valueRedacted") else ""
+	return " value=[redacted]" if wire.yes(field, "valueRedacted") else ""
 }
 
 format_snapshot :: proc(snapshot: wire.Value, limit := USUAL_LIMIT) -> string {
@@ -246,7 +241,7 @@ format_snapshot :: proc(snapshot: wire.Value, limit := USUAL_LIMIT) -> string {
 	if !is_map && (len(fields) > 0 || mode == "forms" && len(submits) > 0) {
 		fmt.sbprintln(&b, "\n## Forms")
 		for f in head(fields, 40 if mode == "forms" else 10) {
-			fmt.sbprintfln(&b, "- %s %s%s%s%s %s%s @ %s", wire.str(f, "uid"), kind(f, "field"), " required" if yes(f, "required") else "", " invalid" if yes(f, "invalid") else "", off(f), label(f, 90), field_value(f, 50), place(f))
+			fmt.sbprintfln(&b, "- %s %s%s%s%s %s%s @ %s", wire.str(f, "uid"), kind(f, "field"), " required" if wire.yes(f, "required") else "", " invalid" if wire.yes(f, "invalid") else "", off(f), label(f, 90), field_value(f, 50), place(f))
 		}
 		for submit in head(submits, 8) {
 			fmt.sbprintfln(&b, "- %s submit/action%s %s @ %s", wire.str(submit, "uid"), off(submit), label(submit), place(submit))
@@ -267,7 +262,7 @@ format_snapshot :: proc(snapshot: wire.Value, limit := USUAL_LIMIT) -> string {
 		for snippet in head(snippets, 40 if mode == "text" else 12) {
 			fmt.sbprintfln(&b, "- %s %s", wire.str(snippet, "uid"), one_line(wire.str(snippet, "text"), 240 if mode == "text" else 140))
 		}
-		if yes(snapshot, "textTruncated") {
+		if wire.yes(snapshot, "textTruncated") {
 			fmt.sbprintln(&b, "- ... page text truncated; retry with mode text or maxTextChars")
 		}
 	}
@@ -276,7 +271,7 @@ format_snapshot :: proc(snapshot: wire.Value, limit := USUAL_LIMIT) -> string {
 
 @(private)
 format_changes :: proc(b: ^strings.Builder, diff: wire.Value) {
-	if !wire.is_object(diff) || yes(diff, "firstSnapshot") {
+	if !wire.is_object(diff) || wire.yes(diff, "firstSnapshot") {
 		return
 	}
 	lines := make([dynamic]string, context.temp_allocator)
@@ -385,7 +380,7 @@ format_tabs :: proc(tabs: wire.Value, limit := USUAL_LIMIT) -> string {
 	for tab in list {
 		group := wire.str(tab, "group", "title")
 		title := wire.str(tab, "title")
-		fmt.sbprintfln(&b, "- %s%s%s %s  %s", json_text(wire.at(tab, "id")), "*" if yes(tab, "active") else "", fmt.tprintf(" [%s]", one_line(group, 80)) if group != "" else "", one_line(title if title != "" else "(untitled)", 80), one_line(wire.str(tab, "url")))
+		fmt.sbprintfln(&b, "- %s%s%s %s  %s", json_text(wire.at(tab, "id")), "*" if wire.yes(tab, "active") else "", fmt.tprintf(" [%s]", one_line(group, 80)) if group != "" else "", one_line(title if title != "" else "(untitled)", 80), one_line(wire.str(tab, "url")))
 	}
 	return clip(strings.trim_space(strings.to_string(b)), limit)
 }
@@ -403,7 +398,7 @@ remarks :: proc(result: wire.Value) -> string {
 	if no(result, "pageMutated") {
 		append(&said, "no coarse DOM change detected (may still have taken effect; verify with snapshot true)")
 	}
-	if yes(result, "defaultPrevented") {
+	if wire.yes(result, "defaultPrevented") {
 		append(&said, "defaultPrevented=true")
 	}
 	if no(result, "elementVisible") {

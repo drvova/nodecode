@@ -9,7 +9,7 @@ import "core:sync"
 
 @(private)
 is_channel :: proc(c: ^Cell) -> bool {
-	return wire.at(c.manifest, "channel").(bool) or_else false
+	return wire.yes(c.manifest, "channel")
 }
 
 // access_text is the access settings of a channel as the config has them now,
@@ -79,7 +79,7 @@ channel_form :: proc(o: ^Organism, name: string) -> (form: Form, problem: string
 	c := read_cell(o, name)
 	defer drop_cell(c)
 	if c.manifest == nil || !is_channel(c) {
-		return {}, fmt.aprintf("%s is no channel: there is no cell of that name whose cell.json says \"channel\": true", name)
+		return {}, fmt.aprintf("%s is no channel: there is no cell of that name that is one", name)
 	}
 	secrets := make([dynamic]Secret)
 	settings := wire.at(c.manifest, "settings")
@@ -87,7 +87,7 @@ channel_form :: proc(o: ^Organism, name: string) -> (form: Form, problem: string
 	for each in wire.array(c.manifest, "setup", "asks") {
 		key := each.(string) or_else ""
 		if type_of(wire.at(settings, key)) != "secret" {
-			return {}, fmt.aprintf("the cell.json of %s: setup.asks names %q, which is no secret among its settings", name, key)
+			return {}, fmt.aprintf("%s: what its setup asks for names %q, which is no secret among its settings", name, key)
 		}
 		append(&secrets, Secret{strings.clone(key), strings.clone(wire.str(settings, key, "doc"))})
 	}

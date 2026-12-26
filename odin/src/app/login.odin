@@ -160,8 +160,8 @@ keep :: proc(h: home.Home, claim: Claim, key, free, base: string) -> (problem: s
 	// the one an earlier sign-in left. The provider is written whole, so an inline
 	// key in it, which would come before the new one, goes as well.
 	if problem = home.save(h, home.AUTH,
-		{{"api_keys", ACCOUNT_PROVIDER, "key"}, home.quoted(key)},
-		{{"api_keys", FREE_PROVIDER, "key"}, home.quoted(free)} if free != "" else {{"api_keys", FREE_PROVIDER}, ""},
+		{{"api_keys", ACCOUNT_PROVIDER, "key"}, wire.quoted(key)},
+		{{"api_keys", FREE_PROVIDER, "key"}, wire.quoted(free)} if free != "" else {{"api_keys", FREE_PROVIDER}, ""},
 		{{"machine_link"}, strings.to_string(link)},
 	); problem != "" {
 		return

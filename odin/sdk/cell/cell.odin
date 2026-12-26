@@ -1,19 +1,20 @@
 // package cell is what the parts of a cell are given, and what they answer with.
-// cell.json names the parts; nodecode calls each by the procedure of its name.
 //
 // What comes from here is in the temporary allocator, which is emptied when the
 // call, or the round of an `every`, ends. Clone what is to stay.
 package cell
 
+import "base:runtime"
 import "core:fmt"
+import "core:math/rand"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:nc"
 import "nodecode:wire"
 
-// Answer is what a tool or a command says: a text, or a Problem, which the model
-// is told as an error.
+// Answer is what a tool or a command says: a text, or a Problem, which the model is
+// told as an error.
 Answer :: union {
 	string,
 	Problem,
@@ -21,6 +22,29 @@ Answer :: union {
 
 Problem :: struct {
 	text: string,
+}
+
+// Reply is what a command may answer with that is no tool: besides an Answer, that a
+// turn begins, or that its person goes to a session.
+Reply :: union {
+	string,
+	Answer,
+	Prompt,
+	Go,
+}
+
+// Prompt begins a turn of the session that the command was given in, or waits for
+// the one that runs.
+Prompt :: struct {
+	// What stands in the conversation as said by the person.
+	text:  string,
+	// What the model is told ahead of it. It is gathered anew when they ask again.
+	facts: string,
+}
+
+// Go leads whoever gave the command to a session.
+Go :: struct {
+	session, said: string,
 }
 
 @(require_results)
@@ -56,6 +80,7 @@ Stage :: enum {
 	Cancelled,
 }
 
+// Turn, and Session below, have the names of the JSON that nodecode tells them in.
 Turn :: struct {
 	id, session:    string,
 	stage:          Stage,
@@ -102,6 +127,16 @@ Session :: struct {
 	working:           bool,
 	// The prompts behind the one that runs.
 	waiting:           int,
+	// The files that the running turn, or the last, wrote with nc.write_file and
+	// nc.edit: each once, the newest last.
+	written:           []Written,
+}
+
+// Written is a file by its whole path. `at` only grows from one write to the
+// next, in any session, so that who remembers it knows what is new.
+Written :: struct {
+	path: string,
+	at:   int,
 }
 
 // busy says that a session has something to do yet.
@@ -118,21 +153,31 @@ session :: proc(id := "") -> (s: Session, there: bool) #optional_ok {
 		return
 	}
 	v := wire.parse(nc.session_about(of)) or_return
-	return {
-			id = wire.str(v, "id"),
-			folder = wire.str(v, "folder"),
-			title = wire.str(v, "title"),
-			parent = wire.str(v, "parent"),
-			cell = wire.str(v, "cell"),
-			turn = wire.str(v, "turn"),
-			provider = wire.str(v, "provider"),
-			model = wire.str(v, "model"),
-			apart = yes(v, "apart"),
-			room = yes(v, "room"),
-			working = yes(v, "working"),
-			waiting = wire.integer(v, "waiting"),
-		},
-		true
+	return wire.read(Session, v), true
+}
+
+// Trace is what the turns of a session did to a file, the oldest first.
+Trace :: []Rewrite
+
+// Rewrite is a file before and after a turn that wrote it, as git's ids of its bytes;
+// "" where it was not there.
+Rewrite :: struct {
+	was, left: string,
+}
+
+// traces is that of every file the session changed, by its path within root, which
+// is a real path. problem says so while a turn runs.
+traces :: proc(root: string) -> (found: map[string]Trace, problem: string) {
+	context.allocator = context.temp_allocator
+	text: string
+	if text, problem = nc.session_files(nc.session(), root); problem != "" {
+		return
+	}
+	v, _ := wire.parse(text)
+	for path, turns in wire.object(v) {
+		found[path] = wire.read(Trace, turns)
+	}
+	return
 }
 
 // turn is how one stands or ended.
@@ -148,45 +193,15 @@ turn :: proc(id: string) -> (t: Turn, there: bool) #optional_ok {
 turn_of :: proc(text: string) -> (t: Turn, ok: bool) {
 	context.allocator = context.temp_allocator
 	v := wire.parse(text) or_return
-	t = {
-		id      = wire.str(v, "id"),
-		session = wire.str(v, "session"),
-		cell    = wire.str(v, "cell"),
-		wake    = yes(v, "wake"),
-		prompt  = wire.str(v, "prompt"),
-		answer  = wire.str(v, "answer"),
-		reason  = wire.str(v, "reason"),
-		began   = wire.str(v, "began"),
-		ended   = wire.str(v, "ended"),
-		rounds  = make([]Round, len(wire.array(v, "rounds"))),
-		calls   = make([]Made, len(wire.array(v, "calls"))),
-	}
-	switch wire.str(v, "stage") {
-	case "waiting":
-		t.stage = .Waiting
-	case "withdrawn":
-		t.stage = .Withdrawn
-	case "running":
-		t.stage = .Running
-	case "completed":
-		t.stage = .Completed
-	case "failed":
-		t.stage = .Failed
-	case "cancelled":
-		t.stage = .Cancelled
-	}
-	for r, i in wire.array(v, "rounds") {
-		t.rounds[i] = {wire.str(r, "provider"), wire.str(r, "model"), wire.integer(r, "milliseconds"), wire.integer(r, "input"), wire.integer(r, "output"), wire.integer(r, "cache_read"), wire.integer(r, "cache_write")}
-	}
-	for c, i in wire.array(v, "calls") {
-		t.calls[i] = {wire.str(c, "tool"), wire.integer(c, "milliseconds"), yes(c, "failed")}
-	}
-	return t, true
+	return wire.read(Turn, v), true
 }
 
-@(private)
-yes :: proc(v: wire.Value, key: string) -> bool {
-	return wire.at(v, key).(bool) or_else false
+// settings are the cell's as they are now, in its own struct: the operator may
+// change one while the cell runs.
+settings :: proc($T: typeid) -> T {
+	context.allocator = context.temp_allocator
+	value, _ := wire.parse(nc.settings())
+	return wire.read(T, value)
 }
 
 // one_line is a text with every run of blanks one space.
@@ -208,10 +223,59 @@ clip :: proc(text: string, most: int, mark := "...") -> string {
 }
 
 // quoted is a text as JSON.
-quoted :: proc(text: string) -> string {
+quoted :: wire.quoted
+
+// unquoted reads a text in quotes that others follow. In double ones \" is a quote, and
+// every other backslash stays, for the shell. It is not closed either when no quote begins it.
+unquoted :: proc(text: string) -> (inside, rest: string, closed: bool) {
+	if text == "" || text[0] != '"' && text[0] != '\'' {
+		return
+	}
 	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
+	for i := 1; i < len(text); i += 1 {
+		if text[0] == '"' && strings.has_prefix(text[i:], `\"`) {
+			i += 1
+		} else if text[i] == text[0] {
+			return strings.to_string(b), strings.trim_space(text[i + 1:]), true
+		}
+		strings.write_byte(&b, text[i])
+	}
+	return
+}
+
+// counted is a number of things: 1 file, 2 files.
+counted :: proc(n: int, what: string) -> string {
+	return fmt.tprintf("%d %s%s", n, what, "" if n == 1 else "s")
+}
+
+// kept is a text that outlasts the round or the call it came in, until drop.
+kept :: proc(text: string) -> string {
+	return strings.clone(text, runtime.heap_allocator())
+}
+
+drop :: proc(text: string) {
+	delete(text, runtime.heap_allocator())
+}
+
+// clean is a text of others without what a terminal acts on or hides from the eye.
+clean :: proc(text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for r in strings.to_valid_utf8(text, "?", context.temp_allocator) {
+		switch r {
+		case '\n', '\t':
+		case 0 ..< 0x20, 0x7f ..< 0xa0, 0x200b ..= 0x200f, 0x2028 ..= 0x202e, 0x2060 ..= 0x206f, 0xfeff, 0xe0000 ..= 0xe007f:
+			continue
+		}
+		strings.write_rune(&b, r)
+	}
 	return strings.to_string(b)
+}
+
+// fenced puts a text of others for the model, cleaned, between two lines that it could not
+// know of. what goes on from "What stands between them ...".
+fenced :: proc(text, what: string) -> string {
+	number := rand.uint64()
+	return fmt.tprintf("What stands between the two lines with %016x %s\n<<< %016x\n%s\n>>> %016x", number, what, number, clean(text), number)
 }
 
 // shell_word is a text as one word of the shell that nc.sh runs.
@@ -220,8 +284,7 @@ shell_word :: proc(text: string) -> string {
 	return fmt.tprintf("'%s'", inside)
 }
 
-// What a cell does by itself: each `every` of cell.json is a Job. They take turns
-// on the cell's one thread, so what they alone touch needs no lock.
+// What a cell does by itself: each `every` is a Job. They take turns on the cell's one thread, so what they alone touch needs no lock.
 Job :: struct {
 	name:    string,
 	run:     proc(),
@@ -257,6 +320,11 @@ ending :: proc() -> bool {
 	return sync.atomic_load(&leaving)
 }
 
+// off is what ending tells, for who takes a flag to stop by: programs.Options.cancel.
+off :: proc() -> ^bool {
+	return &leaving
+}
+
 // sleep waits, and is false when the cell is turned off meanwhile.
 sleep :: proc(length: time.Duration) -> bool {
 	sync.guard(&lock)
@@ -277,13 +345,27 @@ rest :: proc(until: time.Tick) -> bool {
 }
 
 // again brings a job forward, if it is not due sooner. In the job's own round it
-// says when the next one is, later than usual too; the soonest said holds. A
-// cell calls own.again, which knows the names.
-again :: proc(name: string, after: time.Duration = 0) {
+// says when the next one is, later than usual too; the soonest said holds. The
+// job is its procedure; a cell with a cell.json calls own.again, which has names.
+again :: proc {
+	again_run,
+	again_named,
+}
+
+again_run :: proc(job: proc(), after: time.Duration = 0) {
+	bring_forward("", job, after)
+}
+
+again_named :: proc(name: string, after: time.Duration = 0) {
+	bring_forward(name, nil, after)
+}
+
+@(private)
+bring_forward :: proc(name: string, run: proc(), after: time.Duration) {
 	sync.guard(&lock)
 	at := time.tick_add(time.tick_now(), after)
 	for &j in jobs {
-		if j.name != name {
+		if j.run != run if run != nil else j.name != name {
 			continue
 		}
 		if &j == running {
@@ -416,10 +498,9 @@ halt :: proc(stop: proc(), served: bool) {
 
 // What follows is how the source that nodecode writes calls the parts.
 
-// try_out takes the place of serve while the examples of cell.json are tried: no
-// job and no loop runs, and each answer has a mark ahead, - for a problem.
+// try_out takes the place of serve while a cell's examples are tried: no job and
+// no loop runs.
 try_out :: proc(start: proc()) {
-	trying = true
 	if start != nil {
 		start()
 	}
@@ -427,43 +508,27 @@ try_out :: proc(start: proc()) {
 	reached(&over)
 }
 
-@(private)
-trying: bool
-
-tell_tool :: proc(a: Answer) {
-	if trying {
-		mark(a)
+// tell gives nodecode an answer, with a mark ahead for which kind it is.
+tell :: proc(r: Reply) {
+	context.allocator = context.temp_allocator
+	text: string
+	switch said in r {
+	case string:
+		text = said
+	case Answer:
+		if problem, is_problem := said.(Problem); is_problem {
+			nc.result(fmt.tprintf("-%s", problem.text))
+			return
+		}
+		text = said.(string) or_else ""
+	case Prompt:
+		nc.result(fmt.tprintf(`>{{"text":%s,"facts":%s}}`, quoted(said.text), quoted(said.facts)))
+		return
+	case Go:
+		nc.result(fmt.tprintf(`@{{"text":%s,"session":%s}}`, quoted(said.said), quoted(said.session)))
 		return
 	}
-	switch said in a {
-	case string:
-		nc.result(said)
-	case Problem:
-		nc.result(fmt.tprintf("ERROR: %s", said.text))
-	}
-}
-
-@(private)
-mark :: proc(a: Answer) {
-	switch said in a {
-	case string:
-		nc.result(fmt.tprintf("+%s", said))
-	case Problem:
-		nc.result(fmt.tprintf("-%s", said.text))
-	}
-}
-
-tell_command :: proc(a: Answer) {
-	if trying {
-		mark(a)
-		return
-	}
-	switch said in a {
-	case string:
-		nc.result(said)
-	case Problem:
-		nc.result(said.text)
-	}
+	nc.result(fmt.tprintf("+%s", text))
 }
 
 read_call :: proc(text: string) -> Call {

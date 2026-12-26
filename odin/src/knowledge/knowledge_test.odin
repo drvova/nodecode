@@ -10,7 +10,7 @@ import "core:time"
 @(test)
 a_file_reads_back_as_it_was_kept :: proc(t: ^testing.T) {
 	context.allocator = runtime.heap_allocator()
-	kept := Entry{name = "tabs", about = "Use \"tabs\": never\nspaces.", kind = .Memory, type = "feedback", project = "/a b", body = "Why: --- the linter.\n\nmore"}
+	kept := Entry{name = "tabs", about = "Use \"tabs\": never\nspaces.", kind = .Memory, type = "feedback", project = "/a b", body = "Why: --- the linter.\n\nmore", model = "a/b:c", effort = "high"}
 	read_back, ok := parse(text(kept), "x")
 	testing.expect(t, ok)
 	kept.about = "Use \"tabs\": never spaces."

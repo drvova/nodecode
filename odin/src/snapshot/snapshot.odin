@@ -3,8 +3,9 @@
 // nodecode's own; the folder's own repository, if any, is never touched.
 package snapshot
 
-import "../proc_run"
+import "../programs"
 import "../sys"
+import "../git"
 import "base:runtime"
 import "core:crypto/hash"
 import "core:encoding/hex"
@@ -33,6 +34,8 @@ Folder :: struct {
 	path, dir: string,
 	// Set by another thread to give up on git.
 	cancel:    ^bool,
+	// When to give up on it at the latest, if set.
+	until:     time.Tick,
 }
 
 // open readies the copies of a folder. A folder that is no one project, such as
@@ -54,7 +57,7 @@ open :: proc(home_root, path: string, cancel: ^bool) -> (f: Folder, problem: str
 	if err := sys.make_folders(f.dir, {.Read_User, .Write_User, .Execute_User}); err != nil {
 		return {}, fmt.aprintf("%s cannot be made: %v", f.dir, err)
 	}
-	if said, ok := git(f, {}, "init", "-q"); !ok {
+	if said, ok := ran(f, {}, "init", "-q"); !ok {
 		return {}, fmt.aprintf("git init failed: %s", said)
 	}
 	sys.make_folders(fmt.tprintf("%s/info", f.dir))
@@ -81,6 +84,10 @@ is_project :: proc(whole: string) -> bool {
 	// records, nor any folder that holds it.
 	home := real(sys.own_home())
 	own := fmt.tprintf("%s/.nodecode", home)
+	if _, trees, inside := strings.partition(whole, "/odin/worktrees/"); trees != "" && inside != "" && within(whole, own) {
+		// A person's repository, which stands there at their word.
+		return true
+	}
 	return !within(own, whole) && !within(whole, own)
 }
 
@@ -98,16 +105,16 @@ Call :: struct {
 	parsed: bool,
 }
 
-// git runs on the folder's copies alone: no setting of the person's, the
+// ran is what git answers, on the folder's copies alone: no setting of the person's, the
 // machine's or the calling environment's takes part.
 @(private)
-git :: proc(f: Folder, call: Call, args: ..string) -> (output: string, ok: bool) {
+ran :: proc(f: Folder, call: Call, args: ..string) -> (output: string, ok: bool) {
 	r := run_git(f, call, ..args)
 	return r.output, r.ending == .Exited && r.exit_code == 0
 }
 
 @(private)
-run_git :: proc(f: Folder, call: Call, args: ..string) -> proc_run.Result {
+run_git :: proc(f: Folder, call: Call, args: ..string) -> programs.Result {
 	argv := make([dynamic]string, context.temp_allocator)
 	index := fmt.tprintf("GIT_INDEX_FILE=%s/%s", f.dir, call.index if call.index != "" else "index")
 	environment := []string {
@@ -116,7 +123,12 @@ run_git :: proc(f: Folder, call: Call, args: ..string) -> proc_run.Result {
 	}
 	append(&argv, "git", "-c", "core.fsmonitor=", "-c", "advice.addEmbeddedRepo=false", fmt.tprintf("--git-dir=%s", f.dir), fmt.tprintf("--work-tree=%s", f.path))
 	append(&argv, ..args)
-	return proc_run.run({argv = argv[:], environment = environment, directory = f.path, timeout = GIT_TIMEOUT, cancel = f.cancel, stdout_only = call.parsed, input = call.input, limit = LISTING_LIMIT})
+	timeout := GIT_TIMEOUT
+	if f.until != {} {
+		// None at all would be without an end.
+		timeout = clamp(time.tick_diff(time.tick_now(), f.until), time.Millisecond, GIT_TIMEOUT)
+	}
+	return programs.run({argv = argv[:], environment = environment, directory = f.path, timeout = timeout, cancel = f.cancel, stdout_only = call.parsed, input = call.input, limit = LISTING_LIMIT})
 }
 
 // held waits for the folder's turn: its sessions share one index, so that a new
@@ -210,7 +222,7 @@ capture :: proc(f: Folder, name: string) -> (tree, problem: string) {
 	if tree, problem = staged(f); problem != "" {
 		return
 	}
-	if said, ok := git(f, {}, "update-ref", fmt.tprintf("refs/nodecode/%s", name), tree); !ok {
+	if said, ok := ran(f, {}, "update-ref", fmt.tprintf("refs/nodecode/%s", name), tree); !ok {
 		return "", fmt.aprintf("git update-ref failed: %s", said)
 	}
 	return tree, ""
@@ -246,41 +258,48 @@ staged :: proc(f: Folder) -> (tree, problem: string) {
 			return "", fmt.aprintf("git cannot copy %s (%v): %s", f.path, r.ending, strings.trim_space(r.output))
 		}
 	}
-	said, ok := git(f, {}, "write-tree")
+	said, ok := ran(f, {}, "write-tree")
 	if !ok {
 		return "", fmt.aprintf("git write-tree failed: %s", said)
 	}
 	return strings.trim_space(said), ""
 }
 
-@(private)
-Change :: struct {
-	path:   string,
-	// A: only in the second tree. D: only in the first.
-	status: byte,
-}
-
-@(private)
-changes :: proc(f: Folder, from, to: string) -> (found: []Change, problem: string) {
-	said, ok := git(f, {parsed = true}, "diff-tree", "-r", "-z", "--raw", "--no-renames", from, to)
+// changes is which files two copies have otherwise. A status is A for one that
+// only the second has, D for one that only the first has.
+changes :: proc(f: Folder, from, to: string) -> (found: []git.Difference, problem: string) {
+	said, ok := ran(f, {parsed = true}, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", from, to)
 	if !ok {
 		return nil, "git cannot compare the copies"
 	}
-	out := make([dynamic]Change)
+	out := make([dynamic]git.Difference)
 	rest := said
-	for {
-		// :100644 100644 SHA SHA M NUL path NUL
-		head, more := strings.split_iterator(&rest, "\x00")
-		if !more || head == "" {
-			return out[:], ""
-		}
-		path := strings.split_iterator(&rest, "\x00") or_else ""
+	for d in git.read_raw(&rest) {
 		// A repository inside the folder is its own keeper; only its commit is noted here.
-		if strings.has_prefix(head, ":160000") || strings.has_prefix(head[8:], "160000") {
-			continue
+		if !d.module {
+			append(&out, d)
 		}
-		append(&out, Change{path, head[strings.last_index_byte(head, ' ') + 1]})
 	}
+	return out[:], ""
+}
+
+// TOO_LARGE is the size from which git takes a file for a binary one.
+@(private)
+TOO_LARGE :: "core.bigFileThreshold=1m"
+
+// differences is what became of some files between two copies, each with so many
+// lines at most. One that is no text, or over 1 MB, has none.
+differences :: proc(f: Folder, from, to: string, paths: []string, lines, columns: int) -> (found: []git.Difference, problem: string) {
+	args := make([dynamic]string, context.temp_allocator)
+	append(&args, "-c", TOO_LARGE, "--literal-pathspecs", "diff-tree", "-r", "-p", "-U2", "--no-renames")
+	append(&args, ..git.PATCH)
+	append(&args, from, to, "--")
+	append(&args, ..paths)
+	r := run_git(f, {parsed = true}, ..args[:])
+	if r.ending != .Output_Limit && (r.ending != .Exited || r.exit_code != 0) {
+		return nil, "git cannot compare the copies"
+	}
+	return git.read_patches(r.output, lines, columns, cut = r.ending == .Output_Limit), ""
 }
 
 // revert turns what changed between two copies back, file by file. A file that
@@ -298,7 +317,7 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 	if now, problem = staged(f); problem != "" {
 		return
 	}
-	wanted, drift, missing: []Change
+	wanted, drift, missing: []git.Difference
 	if wanted, problem = changes(f, from, to); problem != "" {
 		return
 	}
@@ -318,7 +337,7 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 	}
 
 	done, theirs := make([dynamic]string), make([dynamic]string)
-	writes := make([dynamic]Change, context.temp_allocator)
+	writes := make([dynamic]git.Difference, context.temp_allocator)
 	for change in wanted {
 		switch {
 		case change.path not_in unlike:
@@ -360,10 +379,10 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 		if err := os.write_entire_file(names, strings.to_string(list)); err != nil {
 			return nil, nil, fmt.aprintf("%s cannot be written: %v", names, err)
 		}
-		if said, ok := git(f, {index = "restore.index"}, "read-tree", to); !ok {
+		if said, ok := ran(f, {index = "restore.index"}, "read-tree", to); !ok {
 			return nil, nil, fmt.aprintf("the copy cannot be read: %s", strings.trim_space(said))
 		}
-		if said, ok := git(f, {index = "restore.index", input = names}, "checkout-index", "-f", "-z", "--stdin"); !ok {
+		if said, ok := ran(f, {index = "restore.index", input = names}, "checkout-index", "-f", "-z", "--stdin"); !ok {
 			return nil, nil, fmt.aprintf("not every file came back: %s", strings.trim_space(said))
 		}
 	}
@@ -386,5 +405,5 @@ touched :: proc(drifted: map[string]bool, path: string) -> bool {
 
 // tidy lets git pack the copies when there are many. It returns at once.
 tidy :: proc(f: Folder) {
-	git(f, {}, "gc", "--auto", "-q")
+	ran(f, {}, "gc", "--auto", "-q")
 }

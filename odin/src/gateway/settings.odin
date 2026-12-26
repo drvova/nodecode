@@ -9,29 +9,12 @@ import "../organism"
 import "../release"
 import "../wire"
 import "core:fmt"
-import "core:os"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 
 // The settings of config.jsonc that a page can show and change one at a time:
 // nodecode's own, and what the cells describe in their cell.json. The lists of
 // providers and models stay with who edits the file.
-
-@(private)
-Setting_Type :: enum {
-	text,
-	toggle,
-	choice,
-	number,
-	list,
-	// Never told: only whether there is one.
-	secret,
-	// PROVIDER/MODEL.
-	model,
-	// An object, or a list of other things than words: for the file alone.
-	file,
-}
 
 @(private)
 Setting :: struct {
@@ -66,9 +49,11 @@ own_sections :: proc() -> []Section {
 		return {id = id, label = label, doc = doc, type = .number, usual = fmt.tprint(usual), least = least, unit = unit}
 	}
 	sections := [?]Section {
-		{key = "general", label = "General", guide = "How the terminal looks.", settings = slice.clone([]Setting{
+		{key = "general", label = "General", guide = "How the terminal looks, and what nodecode does by itself.", settings = slice.clone([]Setting{
 			{id = "general.diff_colors", label = "Diff colours", type = .choice, options = slice.clone([]string{"standard", "blue_orange"}), usual = "standard", doc = "What was added and removed in the theme's green and red, or in blue and orange, which nearly every eye tells apart. The + and − stay."},
 			{id = "general.diff_layout", label = "Diff layout", type = .choice, options = slice.clone([]string{"auto", "stacked", "side_by_side"}), usual = "auto", doc = "What a file was beside what it is, or both in one column. Automatic has them side by side where the window is wide enough; s in /review switches too."},
+			{id = "general.hide_secrets", label = "Hide secrets", type = .toggle, usual = "true", doc = "What a call answers reaches the model without the keys and tokens that can be told for one. It is no wall: what is encoded or in a picture gets past."},
+			{id = "general.stay_awake", label = "Stay awake", type = .toggle, usual = "true", doc = "While a turn runs, the system does not fall asleep by itself. The screen may, and closing the lid still ends it."},
 		})},
 		{key = "models", label = "Models", guide = "The model every new session starts on, and the one that does the small work beside it.", settings = slice.clone([]Setting{
 			{id = "general.default_model", label = "Default model", type = .model, kept = true, doc = "The model every new session starts on; /models picks this session's own as well."},
@@ -83,6 +68,7 @@ own_sections :: proc() -> []Section {
 		{key = "limits", label = "Limits", group = "Agent", guide = "What may be spent, at the prices /usage goes by. Before each request nodecode adds up what was; at the limit the turn ends and says so. A model whose price is not known counts for nothing.", settings = slice.clone([]Setting{
 			{id = "limits.session_dollars", label = "A session may spend", type = .number, least = 1, unit = "dollars", kept = true, doc = "its forks' share included; without a number there is no limit"},
 			{id = "limits.day_dollars", label = "A day may spend", type = .number, least = 1, unit = "dollars", kept = true, doc = "every session of this home since midnight; without a number there is no limit"},
+			{id = "limits.wait_for_reset", label = "Wait for a provider's limit", type = .toggle, usual = "false", doc = "When a provider says until when its limit is reached, and no model of the failover chain is left, the turn waits for that, a day at most. It can hold a session for hours; Esc ends it."},
 		})},
 		{key = "workspace", label = "Workspace", group = "System", guide = "What a rewind of the conversation does to the files.", settings = slice.clone([]Setting{
 			{id = "workspace.captures", label = "Copy files each turn", type = .toggle, usual = "true", doc = "A copy of the folder at every turn is what /undo and /tree put the files back from. It holds for sessions opened from then on."},
@@ -142,7 +128,7 @@ UNITS := [][2]string{{"_minutes", "min"}, {"_seconds", "sec"}, {"_days", "days"}
 @(private)
 described_setting :: proc(cell, key: string, schema: wire.Value) -> (s: Setting) {
 	s = {id = fmt.tprintf("cells.%s.%s", cell, key), label = worded(key), doc = wire.str(schema, "doc"), schema = schema, usual = text_of(wire.at(schema, "default"))}
-	s.kept = wire.at(schema, "required").(bool) or_else false
+	s.kept = wire.yes(schema, "required")
 	for unit in UNITS {
 		if strings.has_suffix(key, unit[0]) {
 			s.unit = unit[1]
@@ -233,37 +219,15 @@ path_of :: proc(s: Setting) -> []string {
 look_at :: proc(s: ^Setting, h: home.Home) {
 	path := path_of(s^)
 	value := wire.at(h.config, ..path)
-	#partial switch s.type {
-	case .secret:
-		parent, key := path[:len(path) - 1], path[len(path) - 1]
-		section := wire.at(h.config, ..parent)
-		s.set = wire.str(section, fmt.tprintf("%s_file", key)) != "" || wire.str(section, fmt.tprintf("%s_env", key)) != ""
-		if variable := wire.str(s.schema, "env"); s.set || variable != "" && os.get_env(variable, context.temp_allocator) != "" {
-			s.value = "set"
-		}
-	case .model:
-		provider, model := wire.str(value, "provider"), wire.str(value, "model")
-		if s.set = provider != "" && model != ""; s.set {
-			s.value = fmt.tprintf("%s/%s", provider, model)
-		}
-	case .file:
-		s.set = value != nil
-		s.value = "in config.jsonc" if s.set else ""
-	case:
-		s.set = value != nil
-		if s.id == "notify.enabled" && wire.is_object(h.config, "notify") {
-			s.usual = "true"
-		}
-		s.value = text_of(value) if s.set else s.usual
-		if s.type == .choice && s.options == nil {
-			// The rungs a model has are its own.
-			target := path[:len(path) - 1]
-			p, _ := home.described(h, wire.str(wire.at(h.config, ..target), "provider"), wire.str(wire.at(h.config, ..target), "model"))
-			if p.id != "" {
-				s.options = home.ladder(p)
-			}
-		}
+	if look := SETTING_TYPES[s.type].look; look != nil {
+		look(s, h, path, value)
+		return
 	}
+	s.set = value != nil
+	if s.id == "notify.enabled" && wire.is_object(h.config, "notify") {
+		s.usual = "true"
+	}
+	s.value = text_of(value) if s.set else s.usual
 }
 
 @(private)
@@ -345,74 +309,14 @@ settled :: proc(g: ^Gateway, section: Section) -> Answer {
 
 @(private)
 changed_setting :: proc(h: home.Home, root: string, section: Section, s: Setting, text: string) -> (problem: string) {
-	path := path_of(s)
-	member :: proc(path: []string, name: string) -> []string {
-		longer := slice.concatenate([][]string{path, {name}}, context.temp_allocator)
-		return longer
+	path, own := path_of(s), &SETTING_TYPES[s.type]
+	if own.save != nil {
+		return own.save(h, root, section, s, text)
 	}
 	b := strings.builder_make(context.temp_allocator)
-	#partial switch s.type {
-	case .file:
-		return fmt.tprintf("%s is for the file itself: %s", s.id, home.path(h, home.CONFIG, context.temp_allocator))
-	case .secret:
-		key := path[len(path) - 1]
-		if text == "" {
-			return home.save(h, home.CONFIG, {path = {"cells", section.cell, fmt.tprintf("%s_file", key)}}, {path = {"cells", section.cell, fmt.tprintf("%s_env", key)}})
-		}
-		if strings.contains_any(text, " \t\r\n") {
-			return "a secret is one word"
-		}
-		return keep_secret(h, channel.folder_of(root, context.temp_allocator) if section.channel else fmt.tprintf("%s/odin/secrets", root), section.cell, key, text)
-	case .model:
-		provider, _, model := strings.partition(text, "/")
-		if text == "" {
-			return home.save(h, home.CONFIG, {path = path})
-		}
-		if provider == "" || model == "" {
-			return "name it as PROVIDER/MODEL"
-		}
-		if _, problem = home.described(h, provider, model); problem != "" {
+	if text != "" {
+		if problem = own.write(&b, s, text); problem != "" {
 			return
-		}
-		// How hard the last one was to think says nothing about this one.
-		return home.save(h, home.CONFIG, {member(path, "provider"), home.quoted(provider)}, {member(path, "model"), home.quoted(model)}, {path = member(path, "effort")})
-	case .toggle:
-		if text != "" && text != "true" && text != "false" {
-			return fmt.tprintf("%s is true or false", s.id)
-		}
-		strings.write_string(&b, text)
-	case .number:
-		if text == "" {
-			break
-		}
-		if n, whole := strconv.parse_int(text, 10); whole {
-			if s.schema == nil && n < s.least {
-				return fmt.tprintf("%s must be at least %d", s.label, s.least)
-			}
-			fmt.sbprint(&b, n)
-		} else if x, ok := strconv.parse_f64(text); ok && organism.type_of(s.schema) == "number" {
-			fmt.sbprint(&b, x)
-		} else {
-			return "Enter a whole number; nothing was saved."
-		}
-	case .choice:
-		if text != "" && !slice.contains(s.options, text) {
-			return fmt.tprintf("%s is one of %s", s.label, strings.join(s.options, ", ", context.temp_allocator))
-		}
-		fallthrough
-	case .text:
-		if text != "" {
-			wire.quote(&b, text)
-		}
-	case .list:
-		words := strings.fields_proc(text, proc(r: rune) -> bool {return r == ',' || strings.is_space(r)}, context.temp_allocator)
-		if len(words) > 0 {
-			strings.write_byte(&b, '[')
-			for word in words {
-				wire.comma(&b)
-				wire.quote(&b, word)
-			}
-			strings.write_byte(&b, ']')
 		}
 	}
 	change := home.Change{path, strings.to_string(b)}

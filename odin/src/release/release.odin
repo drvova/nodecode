@@ -8,7 +8,7 @@ package release
 
 import "../home"
 import "../http"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "core:fmt"
@@ -240,7 +240,7 @@ newest :: proc(s: Settings) -> (b: Build, problem: string) {
 // take has the installer of this release bring in another and make it current.
 @(private)
 take :: proc(i: Install, host, label: string) -> (problem: string) {
-	r := proc_run.run({
+	r := programs.run({
 		argv = {"sh", fmt.tprintf("%s/%s/install.sh", i.root, i.build.label), "--update", "--from", host, "--version", label, "--into", i.root},
 		timeout = INSTALL_LIMIT,
 	}, context.temp_allocator)

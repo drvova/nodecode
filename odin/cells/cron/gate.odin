@@ -1,6 +1,5 @@
 package cron
 
-import own "declared:cron"
 import "core:fmt"
 import "core:odin/tokenizer"
 import "core:slice"
@@ -15,8 +14,19 @@ import "nodecode:wire"
 // rest, so that what nobody thought of is refused too. It holds a wake that drifts, not one
 // that sets out to get around it: it runs in the same process.
 
-on_call :: proc(call: cell.Call) -> string {
+// A job's session is held from the jobs, and a wake to looking.
+@(on = "call")
+judge :: proc(call: cell.Call) -> string {
 	context.allocator = context.temp_allocator
+	arguments, _ := wire.parse(call.arguments)
+	if call.tool == "cron" {
+		switch wire.str(arguments, "action") {
+		case "add", "edit", "resume", "run", "remove":
+			if is_of_a_job(root_session(nc.session())) {
+				return "a job's own session cannot add, edit, resume, run or remove jobs"
+			}
+		}
+	}
 	session := nc.session()
 	{
 		sync.guard(&lock)
@@ -29,8 +39,7 @@ on_call :: proc(call: cell.Call) -> string {
 			return fmt.tprintf("this wake has made the %d calls it may; answer now, with what you have", job.wake.calls)
 		}
 	}
-	arguments, _ := wire.parse(call.arguments)
-	if why := call_refusal(call.tool, arguments, own.settings().wake_tools); why != "" {
+	if why := call_refusal(call.tool, arguments, cell.settings(Settings).wake_tools); why != "" {
 		return fmt.tprintf("a wake may only look: %s. Say in your answer what should be changed", why)
 	}
 	return ""

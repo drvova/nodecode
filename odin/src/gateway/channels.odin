@@ -2,6 +2,7 @@ package gateway
 
 import "../../sdk/nc"
 import "../channel"
+import "../commands"
 import "../history"
 import "../home"
 import "../http"
@@ -24,12 +25,6 @@ Chats :: struct {
 	lock: sync.Mutex,
 	all:  [dynamic]^channel.Channel,
 }
-
-// What an owner may type in a private chat, beside new, stop and help. It is
-// neither what leads into this machine from elsewhere, nor what could turn off
-// the cell that waits for the answer.
-@(private)
-OWNER_COMMANDS := []string{"models", "effort", "think", "context", "evict", "usage", "undo", "redo", "tree", "fork"}
 
 // How long a setup waits for its channel to say how it stands.
 @(private)
@@ -239,13 +234,20 @@ chat_command :: proc(text: string) -> (name, args: string, ok: bool) {
 
 @(private)
 obey_chat :: proc(g: ^Gateway, c: ^channel.Channel, rules: channel.Access, h: channel.Heard, name, args: string) {
+	known, there := commands.named(name)
 	owner := h.place == .Private && rules.owner != "" && h.user == rules.owner
 	said := ""
 	switch {
 	case name == "help" || name == "start":
 		said = "Write to me as to anyone. !new begins afresh, !stop stops what I am doing, !help says this."
 		if owner {
-			said = fmt.tprintf("%s\nYou run me, so these work here too: !%s.", said, strings.join(OWNER_COMMANDS, ", !", context.temp_allocator))
+			b := strings.builder_make(context.temp_allocator)
+			for how, each in SLASHES {
+				if how.owner {
+					fmt.sbprintf(&b, "%s!%s", ", " if strings.builder_len(b) > 0 else "", commands.name_of(each))
+				}
+			}
+			said = fmt.tprintf("%s\nYou run me, so these work here too: %s.", said, strings.to_string(b))
 		}
 	case name == "new":
 		if live, problem := begin_in(g, c, rules, h); problem != "" {
@@ -258,7 +260,7 @@ obey_chat :: proc(g: ^Gateway, c: ^channel.Channel, rules: channel.Access, h: ch
 		if !stop_room(g, c, h.room) {
 			said = "I am not doing anything."
 		}
-	case owner && slice.contains(OWNER_COMMANDS, name):
+	case owner && there && SLASHES[known].owner:
 		live, problem := live_of(g, c, rules, h)
 		if problem != "" {
 			said = fmt.tprintf("That did not work: %s", problem)
@@ -502,7 +504,7 @@ keep_secret :: proc(h: home.Home, folder, cell, key, secret: string) -> (problem
 	if problem = home.write_private(file, fmt.tprintf("%s\n", secret)); problem != "" {
 		return
 	}
-	return home.save(h, home.CONFIG, {{"cells", cell, fmt.tprintf("%s_file", key)}, home.quoted(file)}, {path = {"cells", cell, fmt.tprintf("%s_env", key)}})
+	return home.save(h, home.CONFIG, {{"cells", cell, fmt.tprintf("%s_file", key)}, wire.quoted(file)}, {path = {"cells", cell, fmt.tprintf("%s_env", key)}})
 }
 
 // channel_setup keeps what a person gave, turns the channel on, and says how

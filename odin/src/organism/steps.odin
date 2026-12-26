@@ -1,5 +1,6 @@
 package organism
 
+import "../git"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -34,6 +35,8 @@ Step :: struct {
 	added, removed: int,
 	// Edited, Created: hunks as diff -u writes them, cut to DIFF_LINES.
 	diff:           string,
+	// Likewise: what the file held before and after, as git names contents.
+	was, left:      string,
 	exit_code:      int,
 	done:           int,
 	took:           time.Duration,
@@ -56,16 +59,30 @@ AROUND :: 2
 
 @(private)
 did :: proc(e: ^Eval, step: Step) {
+	if e.name == HOOK_NEWS || e.name == ON_NEWS {
+		// It runs behind the calls, so it would be told as the next one's.
+		delete(step.diff)
+		delete(step.was)
+		delete(step.left)
+		return
+	}
 	seat := e.seat
 	sync.guard(&seat.lock)
 	if len(seat.steps) >= MOST_STEPS && step.kind != .Failed {
 		seat.unlisted += 1
 		delete(step.diff)
+		if step.left != "" {
+			append(&seat.wrote, [3]string{strings.clone(step.what), step.was, step.left})
+		}
 		return
 	}
-	step := step
-	step.what = strings.clone(cut(step.what, DIFF_COLUMNS))
-	append(&seat.steps, step)
+	kept := step
+	shown := hidden(step.what)
+	kept.what = strings.clone(cut(shown, DIFF_COLUMNS))
+	if raw_data(shown) != raw_data(step.what) {
+		delete(shown)
+	}
+	append(&seat.steps, kept)
 }
 
 @(private)
@@ -77,7 +94,30 @@ did_run :: proc(e: ^Eval, command: string, exit_code: int, took: time.Duration) 
 @(private)
 did_write :: proc(e: ^Eval, path, old, new: string, created := false) {
 	diff, added, removed := line_diff(old, new)
-	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff})
+	before, after := hidden(old), hidden(new)
+	if raw_data(before) != raw_data(old) || raw_data(after) != raw_data(new) {
+		delete(diff)
+		diff, _, _ = line_diff(before, after)
+	}
+	defer {
+		if raw_data(before) != raw_data(old) {
+			delete(before)
+		}
+		if raw_data(after) != raw_data(new) {
+			delete(after)
+		}
+	}
+	did(e, {kind = .Created if created else .Edited, what = path, added = added, removed = removed, diff = diff, was = "" if created else git.blob_id(old), left = git.blob_id(new)})
+}
+
+@(private)
+write_ids :: proc(b: ^strings.Builder, was, left: string) {
+	if was != "" {
+		wire.str_member(b, "was", was)
+	}
+	wire.str_member(b, "left", left)
+	delete(was)
+	delete(left)
 }
 
 @(private)
@@ -154,6 +194,7 @@ stepped :: proc(seat: ^Seat) -> string {
 			wire.raw_member(&b, "added", fmt.tprint(step.added))
 			wire.raw_member(&b, "removed", fmt.tprint(step.removed))
 			wire.str_member(&b, "diff", step.diff)
+			write_ids(&b, step.was, step.left)
 		case .Ran:
 			wire.raw_member(&b, "exit", fmt.tprint(step.exit_code))
 			fallthrough
@@ -166,18 +207,29 @@ stepped :: proc(seat: ^Seat) -> string {
 	}
 	if seat.unlisted > 0 {
 		wire.comma(&b)
-		fmt.sbprintf(&b, `{{"kind":"more","count":%d}}`, seat.unlisted)
+		// The files among them are named, for whoever asks what was edited.
+		fmt.sbprintf(&b, `{{"kind":"more","count":%d,"wrote":[`, seat.unlisted)
+		for file in seat.wrote {
+			wire.comma(&b)
+			strings.write_byte(&b, '{')
+			wire.str_member(&b, "what", file[0])
+			write_ids(&b, file[1], file[2])
+			strings.write_byte(&b, '}')
+			delete(file[0])
+		}
+		strings.write_string(&b, "]}")
 	}
 	strings.write_byte(&b, ']')
 	clear(&seat.steps)
+	clear(&seat.wrote)
 	seat.unlisted = 0
 	return strings.to_string(b)
 }
 
 // line_diff is what became of a text, line by line: hunks, and how many lines
-// came and went in all. What is no text has none of it.
+// came and went in all, `most` of them shown. What is no text has none of it.
 @(private)
-line_diff :: proc(old, new: string) -> (diff: string, added, removed: int) {
+line_diff :: proc(old, new: string, most := DIFF_LINES) -> (diff: string, added, removed: int) {
 	line_start :: proc(text: string, at: int) -> bool {
 		return at == 0 || text[at - 1] == '\n'
 	}
@@ -267,7 +319,7 @@ line_diff :: proc(old, new: string) -> (diff: string, added, removed: int) {
 		for other in parts[max(at - AROUND, 0):min(at + AROUND + 1, len(parts))] {
 			near ||= other.sign != ' '
 		}
-		if near && listed < DIFF_LINES {
+		if near && listed < most {
 			if !shown {
 				fmt.sbprintf(&made, "@@ -%d +%d @@\n", left, right)
 			}

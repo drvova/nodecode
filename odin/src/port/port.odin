@@ -2,6 +2,7 @@ package port
 
 import "../wire"
 import "core:fmt"
+import "core:odin/tokenizer"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -851,15 +852,20 @@ source_text :: proc(p: ^Port, folder: string, starts: bool) -> string {
 	return strings.to_string(b)
 }
 
-@(rodata)
-KEYWORDS := []string {
-	"import", "foreign", "package", "typeid", "when", "where", "if", "else", "for", "switch", "in", "not_in", "do", "case",
-	"break", "continue", "fallthrough", "defer", "return", "proc", "struct", "union", "enum", "bit_set", "bit_field", "map",
-	"dynamic", "auto_cast", "cast", "transmute", "distinct", "using", "context", "or_else", "or_return", "or_break",
-	"or_continue", "asm", "matrix", "nil", "true", "false", "string", "int", "len", "make", "new", "delete", "append", "min", "max", "own", "nc", "cell",
-	// What the procedures written here call what they are given.
-	"call", "args", "arguments",
+// is_odins says whether a name is a word of Odin's, which nothing else may have, or one of
+// its own that would be missed.
+is_odins :: proc(name: string) -> bool {
+	for kind in tokenizer.Token_Kind {
+		if tokenizer.is_keyword(kind) && int(kind) < len(tokenizer.tokens) && tokenizer.tokens[kind] == name {
+			return true
+		}
+	}
+	return slice.contains([]string{"nil", "true", "false", "string", "int", "f64", "bool", "len", "make", "new"}, name)
 }
+
+// What the procedures written here call, and what they are given.
+@(private, rodata)
+USED := []string{"delete", "append", "min", "max", "own", "nc", "cell", "call", "args", "arguments"}
 
 // identifier is a Lisp name as an Odin one that nodecode will not take for a
 // name it looks for.
@@ -877,7 +883,7 @@ identifier :: proc(symbol: string) -> string {
 		}
 	}
 	name := strings.to_string(b)
-	if name == "" || name[0] >= '0' && name[0] <= '9' || slice.contains(KEYWORDS, name) || strings.has_prefix(name, "tool_") || strings.has_prefix(name, "command_") || strings.has_prefix(name, "on_") || strings.has_prefix(name, "every_") {
+	if name == "" || name[0] >= '0' && name[0] <= '9' || is_odins(name) || slice.contains(USED, name) || strings.has_prefix(name, "tool_") || strings.has_prefix(name, "command_") || strings.has_prefix(name, "on_") || strings.has_prefix(name, "every_") {
 		return fmt.aprintf("do_%s", name)
 	}
 	return name

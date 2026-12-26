@@ -142,43 +142,46 @@ known_vendor :: proc(id: string) -> ^Known_Vendor {
 	return nil
 }
 
-// complete puts what is known here into a vendor's row. In the arena of the
-// catalog, as all of it.
+// complete puts what is known here into a vendor's row, complete_models into
+// those of its models. In the arena of the catalog, as all of it.
 @(private)
 complete :: proc(v: ^Vendor) {
-	_, spoken := package_lane(v.npm)
+	v.own_npm = v.npm
 	k := known_vendor(v.id)
-	if k != nil && k.api != "" && (!spoken || v.api == "") {
-		v.api = k.api
-	}
-	if !spoken {
-		own := v.npm
-		if k != nil && k.npm != "" {
-			v.npm = k.npm
-		}
-		for &m in v.models {
-			if m.npm == own {
-				m.npm = ""
-			} else if m.npm == "" && m.api != "" {
-				// An address that only that package knows how to speak to.
-				m.works = false
-			}
-		}
-	}
-	for &m in v.models {
-		if m.npm != "" && m.shape == "" {
-			_, speaks := package_lane(m.npm)
-			m.works &= speaks
-		}
-	}
 	if k == nil {
 		return
+	}
+	_, spoken := package_lane(v.npm)
+	if k.api != "" && (!spoken || v.api == "") {
+		v.api = k.api
+	}
+	if !spoken && k.npm != "" {
+		v.npm = k.npm
 	}
 	v.way = k.way
 	if k.env != nil {
 		v.env = k.env
 	}
+}
+
+@(private)
+complete_models :: proc(v: ^Vendor) {
+	k := known_vendor(v.id)
+	_, spoken := package_lane(v.own_npm)
 	for &m in v.models {
+		if !spoken && m.npm == v.own_npm {
+			m.npm = ""
+		} else if !spoken && m.npm == "" && m.api != "" {
+			// An address that only that package knows how to speak to.
+			m.works = false
+		}
+		if m.npm != "" && m.shape == "" {
+			_, speaks := package_lane(m.npm)
+			m.works &= speaks
+		}
+		if k == nil {
+			continue
+		}
 		if v.id == "google-vertex" && m.npm == VERTEX_CLAUDE {
 			m.api = VERTEX + "anthropic"
 		} else if k.claude != "" && (strings.contains(m.name, "Claude") || strings.has_prefix(m.id, "claude-")) {

@@ -1,6 +1,7 @@
 package cron
 
 import "core:testing"
+import "core:time"
 import "core:time/datetime"
 import "nodecode:cell"
 import "nodecode:wire"
@@ -190,4 +191,19 @@ a_wake_may_only_look :: proc(t: ^testing.T) {
 	remove, _ := wire.parse(`{"action":"remove","id":"x"}`, allocator = context.temp_allocator)
 	defines, _ := wire.parse(`{"run":"nc.print(1)","define":"x :: 1"}`, allocator = context.temp_allocator)
 	testing.expect(t, call_refusal("cron", remove, mine) != "" && call_refusal("eval", defines, mine) != "")
+}
+
+@(test)
+a_check_ends_with_its_whole_group :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	check := Check{command = "echo one; echo two >&2; exit 1", folder = ".", limit = 20 * time.Second}
+	perform(&check)
+	testing.expect_value(t, check.ran.exit_code, 1)
+	testing.expect_value(t, check.ran.output, "one\ntwo\n")
+	// Its child would print once it was let go.
+	began := time.tick_now()
+	check = {command = "(sleep 30; echo late) & echo $!; wait", folder = ".", limit = 200 * time.Millisecond}
+	perform(&check)
+	testing.expect_value(t, cut_off(check.ran.ending), "took longer than check_timeout_seconds")
+	testing.expect(t, time.tick_since(began) < 10 * time.Second)
 }

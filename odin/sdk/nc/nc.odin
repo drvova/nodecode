@@ -80,6 +80,7 @@ Verb :: enum i32 {
 	Turn_About,
 	Plan,
 	Cell_Agree,
+	Session_Files,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -115,9 +116,10 @@ enter :: proc "contextless" (host: ^Host_Api) -> runtime.Context {
 }
 
 // leave is what it defers: the thread ends with the call, and what the module
-// allocated for the moment would stay for good.
+// allocated for the moment would stay for good, what core:os did among it.
 leave :: proc() {
 	runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+	runtime.run_thread_local_cleaners()
 }
 
 @(private)
@@ -283,13 +285,23 @@ plan :: proc(steps: ..string, done := 0) {
 
 // fork gives each task to a copy of this session, all at once, and waits for
 // their answers. seconds is how long each may work, and back how many turns
-// earlier than this one they begin.
-fork :: proc(tasks: ..string, seconds := 0, back := 0) -> string {
+// earlier than this one they begin. fresh ones begin without the conversation.
+// role names a skill that each goes by; one that names another model than the
+// session's makes them fresh. With apart each works in a git worktree of its
+// own, and what it changed there is brought back when all have ended.
+fork :: proc(tasks: ..string, seconds := 0, back := 0, apart := false, fresh := false, role := "") -> string {
 	arguments := make([dynamic]string, context.temp_allocator)
 	append(&arguments, fmt.tprint(seconds), fmt.tprint(back))
 	append(&arguments, ..tasks)
+	if apart || fresh || role != "" {
+		append(&arguments, fmt.tprintf(`%s{{"apart":%v,"fresh":%v,"role":%q}}`, FORK_OPTIONS, apart, fresh, role))
+	}
 	return request(.Fork, ..arguments[:])
 }
+
+// What begins the options of a fork, a JSON object behind its tasks. No task
+// begins so, whatever it says.
+FORK_OPTIONS :: "\x00options"
 
 // session is the id of the session this runs for; empty in a cell's run.
 @(require_results)
@@ -351,6 +363,14 @@ sessions :: proc(limit := 20) -> string {
 @(require_results)
 turn_about :: proc(turn: string) -> string {
 	return taken(request(.Turn_About, turn))
+}
+
+// session_files is what the turns of a session did to each file, by its path
+// within root, which is a real path: {"PATH":[{"was","left"}]}, one for each turn that
+// wrote it, the oldest first, as git names their contents; "" is no file.
+@(require_results)
+session_files :: proc(session, root: string) -> (files, problem: string) {
+	return halves(request(.Session_Files, session, root))
 }
 
 // halves is an answer of the host that is one thing, or why there is none.
@@ -493,7 +513,7 @@ socket_close :: proc(s: Socket) {
 	request(.Socket_Close, fmt.tprint(int(s)))
 }
 
-// A cell whose cell.json says "channel": true joins nodecode to a chat. It
+// A cell with @(channel = "its secrets") joins nodecode to a chat. It
 // carries messages: who may talk, which session a room is and what is answered
 // are nodecode's, by the access settings that every channel has.
 
@@ -675,7 +695,7 @@ cells :: proc() -> string {
 	return request(.Cells)
 }
 
-// cell_make begins a cell: a folder with its cell.json and first file.
+// cell_make begins a cell: a folder with its first file.
 cell_make :: proc(name, sentence: string) -> string {
 	return request(.Cell_Make, name, sentence)
 }
@@ -688,7 +708,7 @@ cell_port :: proc(folder: string, name := "") -> string {
 }
 
 // cell_agree shows the operator what a cell is to do, in plain words that come
-// from its cell.json, and waits for their yes. After it cell_on holds the cell to
+// from its declarations, and waits for their yes. After it cell_on holds the cell to
 // what they read.
 @(require_results)
 cell_agree :: proc(name: string) -> string {

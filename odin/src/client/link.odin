@@ -5,7 +5,8 @@ package client
 
 import "../gateway"
 import "../home"
-import "../proc_run"
+import "../messages"
+import "../programs"
 import "../service"
 import "../sys"
 import "../wire"
@@ -41,6 +42,11 @@ Kind :: enum {
 	Completed,
 	Failed,
 	Cancelled,
+	// Files the turn before it changed by no step that says so.
+	Changed,
+	// An errand is over: name says it in a line, text is its last answer, steps the
+	// files it changed, a JSON list of their paths.
+	Errand,
 	// The replay is over, and nothing runs or something does.
 	Ready,
 	Busy,
@@ -74,13 +80,20 @@ Event :: struct {
 	// When the log took it, as RFC 3339.
 	at:            string,
 	text:          string,
+	// Asked: what a written command made of the text.
+	sent:          string,
 	thinking:      string,
+	// Asked: what nodecode gathered for the prompt.
+	facts:         string,
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
 	call, name:    string,
 	failed:        bool,
-	// Result: what the call did, a JSON list or empty. Plan: that as it is made.
-	// See organism.stepped.
+	// Result, Changed: what was done, a JSON list or empty. Plan: that as it is made.
+	// See organism.stepped. Rows: those that lead to a session, as they came; text
+	// has the others.
 	steps:         string,
+	// Answer: the output limit cut it, and the next one is the rest of it.
+	goes_on:       bool,
 	// Answer: how many tokens it took, in and out, but for those a cache had;
 	// 0 where that was not told.
 	tokens:        int,
@@ -89,6 +102,8 @@ Event :: struct {
 	wake:          bool,
 	// Note: a try to come, if of is not 0.
 	retry:         Retry,
+	// Note: the turn waits until then for a limit to end.
+	until:         time.Time,
 	// From a replay of the whole session, so it was there before.
 	past:          bool,
 	// Ready, Busy: the link was lost before this, and which connection it is of.
@@ -308,7 +323,7 @@ start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 			return "the system has no socket to give", sys.NONE
 		}
 	}
-	ok := proc_run.detach(argv[:], options.home.root, input, to, log)
+	ok := programs.detach(argv[:], options.home.root, input, to, log)
 	sys.close(to)
 	sys.close(input)
 	b := strings.builder_make(context.temp_allocator)
@@ -378,7 +393,7 @@ pump :: proc(link: ^Link) {
 		tell(link, {kind = .Back})
 		// Under its own id again, should nothing have been stored in it yet.
 		if link.session != "" {
-			send(link, command("create_session", link.session, {"cwd", link.folder}))
+			send(link, command(.create_session, link.session, {"cwd", link.folder}))
 			follow(link, link.cursor)
 		}
 	}
@@ -398,8 +413,8 @@ tell :: proc(link: ^Link, event: Event) {
 hear :: proc(link: ^Link, line: string) {
 	frame, _ := wire.parse(line, false, context.temp_allocator)
 	payload := wire.at(frame, "payload")
-	kind := wire.str(payload, "type")
-	if kind == "gateway_turn_command_result" {
+	kind, known := messages.named(&messages.TOLD, wire.str(payload, "type"))
+	if known && kind == .Result {
 		id := wire.str(payload, "result", "command_id")
 		sync.guard(&link.lock)
 		if id in link.answers {
@@ -421,8 +436,13 @@ hear :: proc(link: ^Link, line: string) {
 			return
 		}
 	}
+	if !known {
+		return
+	}
 	switch kind {
-	case "session_stream_resumed":
+	case .Hello:
+		// greet took it.
+	case .Resumed:
 		_, resumed := wire.integer(payload, "resumed_after")
 		tell(link, {kind = .Replay, text = wire.str(payload, "title"), past = !resumed})
 		for fact in wire.array(payload, "accumulated_frames") {
@@ -431,36 +451,38 @@ hear :: proc(link: ^Link, line: string) {
 		link.cursor = max(link.cursor, wire.integer(frame, "cursor"))
 		tell(link, {kind = .Busy if wire.str(payload, "admission_state") == "active" else .Ready, past = !resumed, again = link.again, connection = link.connection})
 		link.again = false
-	case "session_stream_event":
+	case .Event:
 		told(link, wire.at(payload, "frame"), false)
-	case "session_resync_required":
+	case .Resync:
 		follow(link, 0)
-	case "item_delta":
+	case .Delta:
 		event := Event{turn = wire.str(payload, "turn_id"), text = wire.str(payload, "delta", "text")}
-		switch wire.str(payload, "delta", "type") {
-		case "text":
-			event.kind = .Text
-		case "reasoning":
-			event.kind = .Thinking
-		case "stream_reset":
-			event.kind = .Voided
-		case:
+		piece, is_ours := messages.named(&messages.PIECES, wire.str(payload, "delta", "type"))
+		if !is_ours {
 			return
 		}
+		switch piece {
+		case .Text:
+			event.kind = .Text
+		case .Thought:
+			event.kind = .Thinking
+		case .Reset:
+			event.kind = .Voided
+		}
 		tell(link, event)
-	case "gateway_turn_command_result":
+	case .Result:
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, wire.at(payload, "result"))
 		tell(link, {kind = .Reply, command = wire.str(payload, "result", "command_id"), text = strings.to_string(b)})
-	case "organism.note":
+	case .Note:
 		retry := Retry {
 			why   = wire.str(payload, "retry", "why"),
 			wait  = time.Duration(wire.integer(payload, "retry", "wait_ms")) * time.Millisecond,
 			count = wire.integer(payload, "retry", "count"),
 			of    = wire.integer(payload, "retry", "of"),
 		}
-		tell(link, {kind = .Note, text = wire.str(payload, "text"), retry = retry})
-	case "organism.notice":
+		tell(link, {kind = .Note, text = wire.str(payload, "text"), retry = retry, until = moment_of(payload, "until_ms")})
+	case .Notice:
 		text := wire.str(payload, "text")
 		if cell := wire.str(payload, "cell"); cell != "" {
 			text = fmt.tprintf("%s: %s", cell, text)
@@ -469,27 +491,36 @@ hear :: proc(link: ^Link, line: string) {
 			text = fmt.tprintf("%s: %s", level, text)
 		}
 		tell(link, {kind = .Note, text = text})
-	case "organism.plan":
+	case .Plan:
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, wire.at(payload, "steps"))
 		tell(link, {kind = .Plan, steps = strings.to_string(b)})
-	case "organism.rows":
+	case .Rows:
 		texts := make([dynamic]string, context.temp_allocator)
+		leads := strings.builder_make(context.temp_allocator)
+		strings.write_byte(&leads, '[')
 		for row in wire.array(payload, "rows") {
-			if of := wire.str(row, "session_id"); of == "" || of == link.session {
+			if of := wire.str(row, "session_id"); of != "" && of != link.session {
+				continue
+			}
+			if wire.str(row, "opens") == "" {
 				append(&texts, wire.str(row, "text"))
+			} else {
+				wire.comma(&leads)
+				wire.encode(&leads, row)
 			}
 		}
-		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator)})
-	case "organism.questions":
+		strings.write_byte(&leads, ']')
+		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator), steps = strings.to_string(leads)})
+	case .Questions:
 		b := strings.builder_make(context.temp_allocator)
 		wire.encode(&b, payload)
 		tell(link, {kind = .Questions, text = strings.to_string(b)})
-	case "commands_changed":
+	case .Commands_Changed:
 		tell(link, {kind = .Commands})
-	case "session_titled":
+	case .Titled:
 		tell(link, {kind = .Title, text = wire.str(payload, "title")})
-	case "sync_protocol_error":
+	case .Refusal:
 		tell(link, {kind = .Note, text = wire.str(payload, "message")})
 	}
 }
@@ -502,47 +533,75 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	event := Event{
 		turn = wire.str(fact, "turn_id"), command = wire.str(fact, "event", "metadata", "command_id"),
 		at = wire.str(fact, "event", "metadata", "occurred_at"),
-		past = past, wake = wire.at(payload, "wake").(bool) or_else false,
+		past = past, wake = wire.yes(payload, "wake"),
 	}
-	switch wire.str(fact, "event", "type") {
-	case "turn.started":
+	which, known := messages.named(&messages.FACTS, wire.str(fact, "event", "type"))
+	if !known {
+		return
+	}
+	switch which {
+	case .Started:
 		event.kind = .Started
-	case "turn.input_committed":
+	case .Asked:
 		event.kind, event.text = .Asked, wire.str(payload, "message", "content")
-	case "turn.assistant_message_completed":
+		event.facts = wire.str(payload, "facts")
+		if typed := wire.str(payload, "typed"); typed != "" {
+			event.text, event.sent = typed, event.text
+		}
+	case .Answer:
 		event.kind, event.text = .Answer, wire.str(payload, "message", "content")
 		event.thinking = wire.str(payload, "message", "reasoning_content")
+		event.goes_on = wire.yes(payload, "goes-on")
 		event.tokens = wire.integer(payload, "tokens")
 		if said, there := wire.given(payload, "dollars"); there {
 			event.dollars = wire.number(said)
 		}
-	case "turn.tool_call_started":
+	case .Call:
 		event.kind, event.text = .Call, wire.str(payload, "arguments")
 		event.call, event.name = wire.str(payload, "call-id"), wire.str(payload, "tool-name")
-	case "turn.tool_result":
+	case .Result:
 		event.kind, event.text = .Result, wire.str(payload, "result")
 		event.call = wire.str(payload, "call-id")
-		event.failed = wire.at(payload, "failed").(bool) or_else false
-		if steps := wire.at(payload, "steps"); steps != nil {
-			b := strings.builder_make(context.temp_allocator)
-			wire.encode(&b, steps)
-			event.steps = strings.to_string(b)
-		}
-	case "turn.completed":
+		event.failed = wire.yes(payload, "failed")
+		event.steps = steps_of(payload)
+	case .Changed:
+		event.kind, event.steps = .Changed, steps_of(payload)
+	case .Completed:
 		event.kind = .Completed
-	case "turn.failed":
+	case .Failed:
 		if seq == 0 {
 			// It could not even be stored, nor may its start have been.
 			event.kind = .Started
 			tell(link, event)
 		}
 		event.kind, event.text = .Failed, wire.str(payload, "detail")
-	case "turn.cancelled":
+	case .Cancelled:
 		event.kind = .Cancelled
-	case:
-		return
+	case .Errand_Ended:
+		event.kind, event.text = .Errand, wire.str(payload, "answer")
+		files := wire.at(payload, "files")
+		b := strings.builder_make(context.temp_allocator)
+		wire.encode(&b, files)
+		event.steps = strings.to_string(b)
+		event.failed = wire.str(payload, "outcome") == "failed"
+		event.name = fmt.tprintf("Errand %s · %s", wire.str(payload, "outcome"), wire.str(payload, "task"))
+		if reason := wire.str(payload, "reason"); reason != "" {
+			event.name = fmt.tprintf("%s · %s", event.name, reason)
+		}
+		if count := len(wire.array(files)); count > 0 {
+			event.name = fmt.tprintf("%s · %d file%s", event.name, count, "" if count == 1 else "s")
+		}
 	}
 	tell(link, event)
+}
+
+@(private)
+steps_of :: proc(payload: wire.Value) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	if steps := wire.at(payload, "steps"); steps != nil {
+		wire.encode(&b, steps)
+	}
+	return strings.to_string(b)
 }
 
 Question :: struct {
@@ -593,10 +652,10 @@ new_command :: proc() -> string {
 }
 
 // command is a line for the gateway. An id is only for a client that looks for the answer.
-command :: proc(kind, session: string, members: ..[2]string, id := "", raw := "") -> string {
+command :: proc(kind: messages.Ask, session: string, members: ..[2]string, id := "", raw := "") -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
-	wire.str_member(&b, "type", kind)
+	wire.str_member(&b, "type", messages.name_of(kind))
 	wire.str_member(&b, "command_id", id if id != "" else new_command())
 	if session != "" {
 		wire.str_member(&b, "session_id", session)
@@ -647,7 +706,7 @@ WENT :: "the organism went before it answered"
 // ask sends a command and waits for its result, which is the temp allocator's.
 // problem is the gateway's refusal, or that it went before it answered. The
 // link's own thread must not ask: it is the one that hears the answer.
-ask :: proc(link: ^Link, kind, session: string, members: ..[2]string, id := "", raw := "") -> (response: wire.Value, problem: string) {
+ask :: proc(link: ^Link, kind: messages.Ask, session: string, members: ..[2]string, id := "", raw := "") -> (response: wire.Value, problem: string) {
 	id := id if id != "" else new_command()
 	{
 		sync.guard(&link.lock)
@@ -678,12 +737,12 @@ choose :: proc(link: ^Link, id, folder: string) -> (state: wire.Value, problem: 
 	id := id
 	if id == "" {
 		made: wire.Value
-		if made, problem = ask(link, "create_session", "", {"cwd", folder}); problem != "" {
+		if made, problem = ask(link, .create_session, "", {"cwd", folder}); problem != "" {
 			return
 		}
 		id = wire.str(made, "session_id")
 	}
-	if state, problem = ask(link, "get_state", id); problem != "" {
+	if state, problem = ask(link, .get_state, id); problem != "" {
 		return
 	}
 	sync.guard(&link.lock)
@@ -695,7 +754,9 @@ choose :: proc(link: ^Link, id, folder: string) -> (state: wire.Value, problem: 
 // follow subscribes to the link's session, past a cursor.
 follow :: proc(link: ^Link, cursor: int) -> bool {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"type":"set_session_subscriptions","subscriptions":[{`)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "type", messages.name_of(.set_session_subscriptions))
+	strings.write_string(&b, `,"subscriptions":[{`)
 	wire.str_member(&b, "session_id", link.session)
 	if cursor > 0 {
 		wire.member(&b, "cursor")
@@ -707,4 +768,10 @@ follow :: proc(link: ^Link, cursor: int) -> bool {
 	}
 	strings.write_string(&b, "}\n")
 	return send(link, strings.to_string(b))
+}
+
+// moment_of is a member that counts milliseconds as Unix does; zero without it.
+moment_of :: proc(value: wire.Value, name: string) -> time.Time {
+	at := i64(wire.integer(value, name))
+	return time.unix(at / 1000, at % 1000 * 1_000_000) if at > 0 else {}
 }

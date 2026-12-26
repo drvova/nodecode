@@ -54,7 +54,7 @@ turn_text :: proc(log: ^store.Store, turn: string) -> (text, problem: string) {
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "id", turn)
 	wire.str_member(&b, "session", session)
-	wire.str_member(&b, "stage", strings.to_lower(fmt.tprint(o.stage), context.temp_allocator))
+	wire.str_member(&b, "stage", wire.word_of(o.stage))
 	wire.str_member(&b, "cell", asked_by)
 	fmt.sbprintf(&b, `,"wake":%v`, o.wake)
 	wire.str_member(&b, "prompt", prompt)

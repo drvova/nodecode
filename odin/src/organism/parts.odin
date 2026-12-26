@@ -4,7 +4,6 @@ import "../wire"
 import "core:encoding/json"
 import "core:fmt"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -40,6 +39,10 @@ Part :: struct {
 	// The tool it is an action of.
 	tool:       string,
 	action:     string,
+	// Of a cell without a cell.json: the procedure, whose name is its author's, and
+	// how it is called.
+	own:        string,
+	act:        ^Act,
 }
 
 @(private, rodata)
@@ -82,7 +85,7 @@ parts_of :: proc(manifest: wire.Value) -> (parts: []Part, problem: string) {
 				return
 			}
 			type := call_type(tool)
-			append(&found, Part{name = fmt.aprintf("%s%s", TOOL_PREFIX, tool), form = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), call = fmt.aprintf("part(own.read_%s(given))", type)})
+			append(&found, Part{name = fmt.aprintf("%s%s", TOOL_PREFIX, tool), form = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), call = fmt.aprintf("part(nc_wire.read(own.%s, given, context.temp_allocator))", type)})
 			continue
 		}
 		if problem = actions_flaw(said, at); problem != "" {
@@ -96,7 +99,7 @@ parts_of :: proc(manifest: wire.Value) -> (parts: []Part, problem: string) {
 			p := Part{name = fmt.aprintf("%s_%s", tool, word), form = "proc() -> cell.Answer", call = "part()", tool = strings.clone(tool), action = strings.clone(action)}
 			if len(wire.object(actions, action)) > 0 {
 				type := call_type(tool, action)
-				p.form, p.call = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), fmt.aprintf("part(own.read_%s(given))", type)
+				p.form, p.call = fmt.aprintf("proc(call: own.%s) -> cell.Answer", type), fmt.aprintf("part(nc_wire.read(own.%s, given, context.temp_allocator))", type)
 			}
 			append(&found, p)
 		}
@@ -106,7 +109,7 @@ parts_of :: proc(manifest: wire.Value) -> (parts: []Part, problem: string) {
 		if !is_word(name) || wire.str(commands, name) == "" {
 			return nil, fmt.aprintf("commands.%s in cell.json: a command is a word of letters, digits and _, and what it does", name)
 		}
-		append(&found, Part{name = fmt.aprintf("%s%s", COMMAND_PREFIX, name), form = "proc(args: string) -> cell.Answer", call = "sdk.tell_command(part(arg))"})
+		append(&found, Part{name = fmt.aprintf("%s%s", COMMAND_PREFIX, name), form = "proc(args: string) -> cell.Answer", call = "part(arg)"})
 	}
 	on := wire.at(manifest, "on")
 	if _, listed := on.(json.Array); on != nil && !listed {
@@ -163,32 +166,16 @@ pace :: proc(manifest: wire.Value, job: string) -> (every: time.Duration, settin
 	if of := wire.at(manifest, "settings", said); of != nil {
 		_, usual := wire.given(of, "default")
 		least, _ := wire.integer(of, "minimum")
-		if type_of(of) != "integer" || least < 1 || !usual && !(wire.at(of, "required").(bool) or_else false) {
+		if type_of(of) != "integer" || least < 1 || !usual && !wire.yes(of, "required") {
 			return 0, "", fmt.aprintf("every.%s in cell.json: the setting %s must be an integer with a minimum of 1, and have a default or be required", job, said)
 		}
 		return 0, said, ""
 	}
-	digits := 0
-	for digits < len(said) && said[digits] >= '0' && said[digits] <= '9' {
-		digits += 1
-	}
-	number, ok := strconv.parse_int(said[:digits], 10)
-	if !ok || number < 1 {
+	ok: bool
+	if every, ok = wire.duration(said); !ok || every < 1 {
 		return 0, "", wrong
 	}
-	switch said[digits:] {
-	case "ms":
-		every = time.Millisecond
-	case "s":
-		every = time.Second
-	case "m":
-		every = time.Minute
-	case "h":
-		every = time.Hour
-	case:
-		return 0, "", wrong
-	}
-	return every * time.Duration(number), "", ""
+	return every, "", ""
 }
 
 // field_of is a field of an action: what the tool's own `fields` says of it, and
@@ -405,33 +392,39 @@ said_of :: proc(p: Part) -> string {
 @(private)
 cell_glue :: proc(c: ^Cell) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	form :: proc(p: Part) -> string {
-		text, _ := strings.replace_all(p.form, "cell.", "sdk.", context.temp_allocator)
-		return text
-	}
+	// The cell's own procedure for a part, or nil.
 	has :: proc(c: ^Cell, name: string) -> string {
-		return fmt.tprintf("cell.%s", name) if slice.contains(c.names, name) else "nil"
+		for p in c.parts {
+			if p.name == name {
+				return fmt.tprintf("cell.%s", own_name(p))
+			}
+		}
+		return "nil"
 	}
 	serving := serves(c.names)
 	fmt.sbprintf(&b, `package nc_cell
+import "base:intrinsics"
 import nc_host "nodecode:nc"
 import nc_wire "nodecode:wire"
 import sdk "nodecode:cell"
-import own "declared:%s"
-import cell "cells:%s"
+%simport cell "cells:%s"
 @(export) nc_abi := u32(nc_host.ABI_VERSION)
 @(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) {{
 	context = nc_host.enter(api)
 	defer nc_host.leave()
-`, c.name, c.name)
+`, fmt.tprintf("import own \"declared:%s\"\n", c.name) if !c.typed else "", c.name)
 	if serving {
 		strings.write_string(&b, "\t@(static) jobs := [?]sdk.Job {\n")
-		for job in sorted_keys(wire.at(c.manifest, "every")) {
+		for p in c.parts {
+			if !strings.has_prefix(p.name, JOB_PREFIX) {
+				continue
+			}
+			job := p.name[len(JOB_PREFIX):]
 			every, setting, _ := pace(c.manifest, job)
-			fmt.sbprintf(&b, "\t\t{{name = \"%s\", run = cell.%s%s, every = %d", job, JOB_PREFIX, job, i64(every))
+			fmt.sbprintf(&b, "\t\t{{name = \"%s\", run = cell.%s, every = %d", job, own_name(p), i64(every))
 			if setting != "" {
 				field, _ := field_name(setting)
-				fmt.sbprintf(&b, ", seconds = proc() -> int {{return own.settings().%s}}", field)
+				fmt.sbprintf(&b, ", seconds = proc() -> int {{return %s.%s}}", "sdk.settings(cell.Settings)" if c.typed else "own.settings()", field)
 			}
 			strings.write_string(&b, "},\n")
 		}
@@ -451,25 +444,37 @@ import cell "cells:%s"
 	}}
 %s	switch name {{
 `, has(c, ON_STOP), serving, has(c, ON_START), "\tsdk.started()\n" if serving else "")
+	GIVEN :: "given, _ := nc_wire.parse(arg, false, context.temp_allocator)"
 	tool: string
 	for p in c.parts {
 		if tool != "" && tool != p.tool {
 			strings.write_string(&b, "\t\t}\n")
+			tool = ""
+		}
+		if p.act != nil {
+			fmt.sbprintf(&b, "\tcase \"%s%s\":\n\t\t%s\n\t\tsdk.tell(cell.%s(", ACT_PREFIX, p.act.name, GIVEN if len(p.act.takes) > 0 else "", p.act.name)
+			for it, i in p.act.takes {
+				// The type is taken from the procedure itself, so it is said once.
+				fmt.sbprintf(&b, "%snc_wire.read(intrinsics.type_proc_parameter_type(type_of(cell.%s), %d), nc_wire.at(given, \"%s\"), context.temp_allocator)", ", " if i > 0 else "", p.act.name, i, it.name)
+			}
+			strings.write_string(&b, "))\n")
+			continue
 		}
 		if p.tool != "" && tool != p.tool {
-			fmt.sbprintf(&b, "\tcase \"%s%s\":\n\t\tgiven, _ := nc_wire.parse(arg, false, context.temp_allocator)\n\t\tswitch nc_wire.str(given, \"action\") {{\n", TOOL_PREFIX, p.tool)
+			fmt.sbprintf(&b, "\tcase \"%s%s\":\n\t\t%s\n\t\tswitch nc_wire.str(given, \"action\") {{\n", TOOL_PREFIX, p.tool, GIVEN)
 		}
 		tool = p.tool
+		form, _ := strings.replace_all(p.form, "cell.", "sdk.", context.temp_allocator)
 		switch {
 		case p.call == "":
 		case p.tool != "":
 			strings.write_string(&b, "\t\tcase ")
 			wire.quote(&b, p.action)
-			fmt.sbprintf(&b, ":\n\t\t\tpart: %s = cell.%s\n\t\t\tsdk.tell_tool(%s)\n", form(p), p.name, p.call)
-		case strings.has_prefix(p.name, TOOL_PREFIX):
-			fmt.sbprintf(&b, "\tcase \"%s\":\n\t\tgiven, _ := nc_wire.parse(arg, false, context.temp_allocator)\n\t\tpart: %s = cell.%s\n\t\tsdk.tell_tool(%s)\n", p.name, form(p), p.name, p.call)
+			fmt.sbprintf(&b, ":\n\t\t\tpart: %s = cell.%s\n\t\t\tsdk.tell(%s)\n", form, p.name, p.call)
+		case strings.has_prefix(p.name, TOOL_PREFIX), strings.has_prefix(p.name, COMMAND_PREFIX):
+			fmt.sbprintf(&b, "\tcase \"%s\":\n\t\t%s\n\t\tpart: %s = cell.%s\n\t\tsdk.tell(%s)\n", p.name, GIVEN if strings.contains(p.call, "given") else "", form, p.name, p.call)
 		case:
-			fmt.sbprintf(&b, "\tcase \"%s\":\n\t\tpart: %s = cell.%s\n\t\t%s\n", p.name, form(p), p.name, p.call)
+			fmt.sbprintf(&b, "\tcase \"%s\":\n\t\tpart: %s = cell.%s\n\t\t%s\n", p.name, form, own_name(p), p.call)
 		}
 	}
 	if tool != "" {
@@ -479,10 +484,22 @@ import cell "cells:%s"
 	return strings.to_string(b)
 }
 
+// What the host calls an act by.
+@(private)
+ACT_PREFIX :: "act_"
+
+@(private)
+own_name :: proc(p: Part) -> string {
+	return p.own if p.own != "" else p.name
+}
+
 // forms is how each part is to be declared, for who got one wrong.
 @(private)
 forms :: proc(c: ^Cell) -> string {
 	b := strings.builder_make(context.temp_allocator)
+	if c.typed {
+		return "That is source which nodecode wrote from the cell's declarations, and it should have fitted them"
+	}
 	strings.write_string(&b, "cell.json gives the parts these forms:")
 	for p in c.parts {
 		fmt.sbprintf(&b, "\n%s :: %s", p.name, p.form)

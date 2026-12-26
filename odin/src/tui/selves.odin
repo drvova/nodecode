@@ -83,13 +83,34 @@ open_selves :: proc(app: ^App, number := 0) {
 	v := new(Selves)
 	v.loading, v.wanted = true, number
 	app.dialog.selves = v
-	send(app, .Generations, "list_generations")
+	send(app, .Generations, .list_generations)
 }
 
 @(private)
 close_selves :: proc(v: ^Selves) {
 	virtual.arena_destroy(&v.memory)
 	free(v)
+}
+
+@(private)
+answer_selves :: proc(app: ^App, asked: Asked, response: wire.Value, _: string) -> bool {
+	if asked == .Generations {
+		fill_selves(app, response)
+	} else {
+		fill_way_back(app, response)
+	}
+	return true
+}
+
+@(private)
+selves_hold :: proc(d: ^Dialog) -> bool {
+	return d.selves.asking != 0
+}
+
+@(private)
+selves_type :: proc(app: ^App, text: string) {
+	insert(&app.dialog.look, text)
+	stand_on_first(app)
 }
 
 // long_day is a day as its heading has it: Today, Fri 25 Dec.
@@ -171,7 +192,7 @@ ask_self :: proc(app: ^App) {
 	}
 	v.asking = v.list[v.chosen].number
 	v.planned, v.going, v.problem = false, false, ""
-	send(app, .Way_Back, "way_back", raw = fmt.tprintf(`"number":%d`, v.asking))
+	send(app, .Way_Back, .way_back, raw = fmt.tprintf(`"number":%d`, v.asking))
 }
 
 @(private)
@@ -252,7 +273,7 @@ selves_key :: proc(app: ^App, key: Key) {
 		case .Enter:
 			if !v.going {
 				v.going, v.problem = true, ""
-				send(app, .Go_Back, "go_back", raw = fmt.tprintf(`"number":%d`, v.asking))
+				send(app, .Go_Back, .go_back, raw = fmt.tprintf(`"number":%d`, v.asking))
 			}
 		case .Escape:
 			// What is under way goes on; it says how it went.

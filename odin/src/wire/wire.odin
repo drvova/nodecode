@@ -37,6 +37,11 @@ str :: proc(value: Value, path: ..string) -> string {
 	return at(value, ..path).(json.String) or_else ""
 }
 
+// yes is whether a value is true, and not only there.
+yes :: proc(value: Value, path: ..string) -> bool {
+	return at(value, ..path).(json.Boolean) or_else false
+}
+
 integer :: proc(value: Value, path: ..string) -> (number: int, found: bool) #optional_ok {
 	#partial switch v in at(value, ..path) {
 	case json.Integer:
@@ -120,6 +125,13 @@ quote :: proc(b: ^strings.Builder, text: string) {
 		rest = rest[max(size, 1):]
 	}
 	strings.write_byte(b, '"')
+}
+
+// quoted is a text as a JSON string, in temporary memory.
+quoted :: proc(text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	quote(&b, text)
+	return strings.to_string(b)
 }
 
 // member writes `"key":`, after a comma unless it opens the object.

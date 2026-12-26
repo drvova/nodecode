@@ -7,7 +7,7 @@
 package hub
 
 import "../http"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -166,13 +166,13 @@ is_plain :: proc(text: string, folders: bool) -> bool {
 // submodule is fetched.
 fetch :: proc(entry: Entry, staging: string, cancel: ^bool = nil) -> (folder, problem: string) {
 	parent := staging[:strings.last_index_byte(staging, '/')]
-	if said, ok := vcs.git(parent, "clone", "--quiet", "--no-checkout", "--", entry.git, staging, cancel = cancel); !ok {
+	if said, ok := git.run(parent, "clone", "--quiet", "--no-checkout", "--", entry.git, staging, cancel = cancel); !ok {
 		return "", fmt.aprintf("%s cannot be cloned from %s: %s", entry.name, entry.git, said)
 	}
-	if said, ok := vcs.git(staging, "checkout", "--quiet", "--detach", entry.commit, cancel = cancel); !ok {
+	if said, ok := git.run(staging, "checkout", "--quiet", "--detach", entry.commit, cancel = cancel); !ok {
 		return "", fmt.aprintf("%s: %s has no commit %s: %s", entry.name, entry.git, entry.commit, said)
 	}
-	if at := vcs.head(staging); at != entry.commit {
+	if at := git.head(staging); at != entry.commit {
 		return "", fmt.aprintf("%s: the clone stands at %s, not %s", entry.name, at, entry.commit)
 	}
 	folder = fmt.aprintf("%s/%s", staging, entry.path) if entry.path != "" else strings.clone(staging)

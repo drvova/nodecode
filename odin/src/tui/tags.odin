@@ -1,6 +1,6 @@
 package tui
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:os"
@@ -71,7 +71,7 @@ things :: proc(app: ^App) -> []Thing {
 	found := make([dynamic]Thing, context.temp_allocator)
 	for r, i in v.regions {
 		#partial switch r.target {
-		case .Models, .Effort, .Context, .Spend, .Copy, .Recent, .Question, .Fact, .Plan, .Pinned, .Open:
+		case .Models, .Effort, .Context, .Spend, .Copy, .Recent, .Question, .Fact, .Plan, .Pinned, .Open, .Lead, .Parent:
 		case:
 			continue
 		}
@@ -243,7 +243,7 @@ go_to :: proc(app: ^App, address: string) {
 	if opener := opened_by(address, afar); opener != nil {
 		nowhere := sys.nowhere()
 		defer sys.close(nowhere)
-		if proc_run.detach(opener, app.folder, nowhere, nowhere, nowhere) {
+		if programs.detach(opener, app.folder, nowhere, nowhere, nowhere) {
 			notice(app, "opened in the browser")
 			return
 		}

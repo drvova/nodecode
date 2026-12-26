@@ -93,7 +93,7 @@ extension_state :: proc(status: wire.Value) -> string {
 		return fmt.tprintf("%d Chrome profiles run it; commands are refused until it is off at chrome://extensions in all but one", profiles)
 	}
 	seen, ever := ago(status, "lastSeenAt")
-	if ever && seen < 60 || yes(status, "connected") {
+	if ever && seen < 60 || wire.yes(status, "connected") {
 		client := wire.str(status, "clientName")
 		return fmt.tprintf("connected (%s, last heard %d s ago)", one_line(client) if client != "" else "unnamed", seen)
 	}

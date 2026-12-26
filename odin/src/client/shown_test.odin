@@ -4,6 +4,7 @@ import "core:testing"
 
 @(test)
 an_answer_begun_again_is_sent_once :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
 	s: Shown
 	testing.expect_value(t, unsent(&s, "one "), "one ")
 	testing.expect_value(t, unsent(&s, "two"), "two")

@@ -69,11 +69,15 @@ Live :: struct {
 	// Ends the request beside the conversation, and whether there is one.
 	beside:       http.Cancel,
 	asked_beside: bool,
+	// What a fork's last call does, in a line.
+	step:         string,
 	// How the last turn ended. Guarded by work.
 	ending:       engine.Ending,
 	problem:      string,
 	// The limits that were said to be near. The turn's thread alone has it.
 	near:         bit_set[Limit],
+	// Until when the turn waits for a limit to end; zero when it does not.
+	resting:      time.Time,
 }
 
 @(private)
@@ -114,15 +118,16 @@ find :: proc(g: ^Gateway, id: string) -> (live: ^Live, problem: string) {
 	return
 }
 
-// hold puts a session that history just made among the others. The caller lets it go.
+// hold puts a session that history just made among the others. With `at` it
+// works in that folder while it is held, and not in its own. The caller lets it go.
 @(private)
-hold :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
+hold :: proc(g: ^Gateway, past: ^history.Session, at := "") -> (live: ^Live, problem: string) {
 	context.allocator = runtime.heap_allocator()
 	sync.guard(&g.lock)
 	if sync.atomic_load(&g.stopping) {
 		return nil, "nodecode is stopping"
 	}
-	if live, problem = enliven(g, past); problem == "" {
+	if live, problem = enliven(g, past, at); problem == "" {
 		live.users += 1
 	}
 	return
@@ -141,12 +146,12 @@ let_go :: proc(live: ^Live) {
 
 // enliven loads a session and starts its thread. The caller holds the gateway's lock.
 @(private)
-enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
+enliven :: proc(g: ^Gateway, past: ^history.Session, at := "") -> (live: ^Live, problem: string) {
 	live = new(Live)
 	live.g, live.past = g, past
 	live.used_at = time.tick_now()
 	s := &live.conversation
-	s.folder = past.folder
+	s.folder = at if at != "" else past.folder
 	s.evaluate = organism.eval
 	s.cancel, s.steered = &live.cancel, &live.steered
 	// A gateway outlives many edits of the config, so each session reads its own.
@@ -156,15 +161,17 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 		p: home.Provider
 		p, home_problem = home.described(h)
 		live.base = {provider = p.id, model = p.model}
-		s.instructions = home.instructions(h, past.folder)
+		s.instructions, _ = instructions(h, s.folder)
 	}
 	live.stale = true
-	if !home.captures(h) {
+	if at != "" {
+		past.why_not = "it worked in a copy that is gone"
+	} else if !home.captures(h) {
 		past.why_not = "workspace.captures is off in config.jsonc"
 	} else {
 		history.use_copies(past, g.root, &live.cancel.stopped)
 	}
-	live.seat = organism.sit(g.body, past.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped, past.id)
+	live.seat = organism.sit(g.body, s.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped, past.id)
 	s.seat = live.seat
 	if past.apart {
 		organism.fork(live.seat)
@@ -239,6 +246,7 @@ quiet :: proc(live: ^Live) -> bool {
 @(private)
 run_session :: proc(live: ^Live) {
 	g := live.g
+	resume_errands(live)
 	switch {
 	case live.past.turn == "":
 	case history.is_fork(live.past.id) && history.prompted(live.past) == 1:
@@ -251,6 +259,7 @@ run_session :: proc(live: ^Live) {
 		turn := live.past.turn
 		run(live, {}, false)
 		tell_cells(live, turn)
+		end_errand(live)
 	}
 	news: time.Tick
 	for {
@@ -300,14 +309,16 @@ run_session :: proc(live: ^Live) {
 		}
 		run(live, prompt, wake)
 		tell_cells(live, prompt.origin.turn)
+		end_errand(live)
 	}
 }
 
 @(private)
 run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	sync.guard(&live.work)
-	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, barred = on_request, voided = on_voided}
+	observer := engine.Observer{data = live, part = on_part, notice = on_notice, retry = on_retry, barred = on_request, voided = on_voided, waiting = on_waiting}
 	ending: engine.Ending
+	hide_secrets(live.g)
 	target := prompt.origin.target if prompt.origin.turn != "" else live.past.asked
 	problem := resolve(live, wanted(live, target))
 	live.told = false
@@ -334,8 +345,14 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		if standing := standing_text(live.g); standing != "" {
 			fmt.sbprintf(&b, "%s<harness kind=\"notices\">\n%s</harness>", "\n" if strings.builder_len(b) > 0 else "", standing)
 		}
+		if words, _ := history.unheard(live.past); len(words) > 0 {
+			fmt.sbprintf(&b, "%s<harness kind=\"session\">\n%s\n</harness>", "\n" if strings.builder_len(b) > 0 else "", strings.join(words, "\n", context.temp_allocator))
+		}
 		if news := engine.news(&live.conversation, "start", observer); news != "" {
 			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", news)
+		}
+		if prompt.facts != "" {
+			fmt.sbprintf(&b, "%s%s", "\n" if strings.builder_len(b) > 0 else "", prompt.facts)
 		}
 		aside := strings.clone(strings.to_string(b))
 		if prompt.seconds > 0 {
@@ -344,6 +361,8 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		defer if prompt.seconds > 0 {
 			live.conversation.deadline = {}
 		}
+		live.conversation.waits = prompt.seconds == 0 && may_wait(live, prompt.origin)
+		defer live.conversation.waits = false
 		live.past.next = prompt.origin
 		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
@@ -368,6 +387,8 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		if _, _, undo_problem := history.undo(live.past); undo_problem == "" {
 			remember(live)
 		}
+	} else {
+		history.find_changes(live.past, &live.g.stopping)
 	}
 	sync.guard(&live.lock)
 	if !live.told && !sync.atomic_load(&live.g.stopping) {
@@ -376,13 +397,22 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 		strings.write_byte(&b, '{')
 		wire.str_member(&b, "detail", problem)
 		strings.write_byte(&b, '}')
-		failure := fact(live.past.id, {turn = live.running}, history.FAILED, strings.to_string(b), prompt.origin.command)
-		broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, failure))
+		failure := fact(live.past.id, {turn = live.running}, .Failed, strings.to_string(b), prompt.origin.command)
+		broadcast(live, event_told(failure))
 		turn_ended(live.g, live.past.id, live.running, problem)
 		pop_end(live, history.FAILED, problem)
 	}
 	live.running, live.working = "", false
 	live.used_at = time.tick_now()
+}
+
+// hide_secrets has the results of the coming turn hidden as the settings say now.
+@(private)
+hide_secrets :: proc(g: ^Gateway) {
+	context.allocator = context.temp_allocator
+	h, problem := home.open(g.root)
+	organism.hide_secrets(problem != "" || home.is_on(h, true, "general", "hide_secrets"))
+	home.note_secrets(h)
 }
 
 // unload lets a session out of memory unless somebody came for it meanwhile.
@@ -399,6 +429,7 @@ unload :: proc(live: ^Live) -> bool {
 	strings.builder_destroy(&live.thought)
 	delete(live.followers)
 	delete(live.queue)
+	delete(live.step)
 	free(live)
 	return true
 }
@@ -421,8 +452,15 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 	for event in events {
 		switch event.kind {
 		case history.STARTED:
-			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" {
+			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) && live.past.cell == "" && live.past.errand == "" {
 				name_later(live.g, live.past.id, words_of(live.g, live.past.id, event.text))
+			}
+		case history.CALL:
+			if history.is_fork(live.past.id) {
+				about, _ := wire.parse(event.payload, false, context.temp_allocator)
+				title, _ := call_title(wire.str(about, "name"), event.text)
+				delete(live.step)
+				live.step = strings.clone(history.line_of(title, 60))
 			}
 		case history.ANSWER:
 			strings.builder_reset(&live.said)
@@ -434,15 +472,15 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 			live.running, live.told = "", true
 			turn_ended(live.g, live.past.id, event.turn)
 		case history.HEAD_MOVED:
-			broadcast(live, typed("session_resync_required", live.past.id))
+			broadcast(live, typed(.Resync, live.past.id))
 		case history.TITLE:
 			// A name taken back leaves the first prompt's.
-			broadcast(live, typed("session_titled", live.past.id, {"title", history.title(live.past)}))
+			broadcast(live, typed(.Titled, live.past.id, {"title", history.title(live.past)}))
 		}
 		told := make([dynamic]string, context.temp_allocator)
 		facts(&told, live.past.id, event)
 		for text in told {
-			broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, text), event.seq, true)
+			broadcast(live, event_told(text), event.seq, true)
 		}
 		switch event.kind {
 		case history.COMPLETED, history.FAILED, history.CANCELLED:
@@ -458,10 +496,10 @@ on_part :: proc(data: rawptr, kind: engine.Part_Kind, text: string) {
 	switch kind {
 	case .Text:
 		strings.write_string(&live.said, text)
-		broadcast(live, delta(live.running, "text", text))
+		broadcast(live, delta(live.running, .Text, text))
 	case .Thinking:
 		strings.write_string(&live.thought, text)
-		broadcast(live, delta(live.running, "reasoning", text))
+		broadcast(live, delta(live.running, .Thought, text))
 	case .Call:
 	}
 }
@@ -472,7 +510,7 @@ on_voided :: proc(data: rawptr) {
 	sync.guard(&live.lock)
 	strings.builder_reset(&live.said)
 	strings.builder_reset(&live.thought)
-	broadcast(live, delta(live.running, "stream_reset", ""))
+	broadcast(live, delta(live.running, .Reset, ""))
 }
 
 // on_retry is a note that also says in numbers what its text does, for a client
@@ -482,8 +520,7 @@ on_retry :: proc(data: rawptr, r: engine.Retry) {
 	live := (^Live)(data)
 	sync.guard(&live.lock)
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_byte(&b, '{')
-	wire.str_member(&b, "type", "organism.note")
+	begin(&b, .Note)
 	wire.str_member(&b, "session_id", live.past.id)
 	wire.str_member(&b, "text", fmt.tprintf("%s; trying again in %.1fs (%d of %d)", r.why, time.duration_seconds(r.wait), r.count, r.of))
 	wire.member(&b, "retry")
@@ -496,9 +533,43 @@ on_retry :: proc(data: rawptr, r: engine.Retry) {
 	broadcast(live, strings.to_string(b))
 }
 
+// may_wait says whether a turn may hold the session until a limit ends.
+@(private)
+may_wait :: proc(live: ^Live, origin: history.Origin) -> bool {
+	if origin.cell != "" || live.past.cell != "" || history.is_fork(live.past.id) {
+		return false
+	}
+	context.allocator = context.temp_allocator
+	h, problem := home.open(live.g.root)
+	return problem == "" && home.is_on(h, false, "limits", "wait_for_reset")
+}
+
+// on_waiting is a note that also says when it is over, for a client whose line
+// shows it.
+@(private)
+on_waiting :: proc(data: rawptr, until: time.Time) {
+	live := (^Live)(data)
+	sync.guard(&live.lock)
+	live.resting = until
+	if until == {} {
+		return
+	}
+	b := strings.builder_make(context.temp_allocator)
+	begin(&b, .Note)
+	wire.str_member(&b, "session_id", live.past.id)
+	wire.str_member(&b, "text", rests(until))
+	wire.raw_member(&b, "until_ms", fmt.tprint(time.to_unix_nanoseconds(until) / 1_000_000))
+	strings.write_byte(&b, '}')
+	broadcast(live, strings.to_string(b))
+}
+
+rests :: proc(until: time.Time) -> string {
+	return fmt.tprintf("limit reached; goes on at %s", engine.clock_text(until))
+}
+
 @(private)
 on_notice :: proc(data: rawptr, text: string) {
 	live := (^Live)(data)
 	sync.guard(&live.lock)
-	broadcast(live, typed("organism.note", live.past.id, {"text", text}))
+	broadcast(live, typed(.Note, live.past.id, {"text", text}))
 }

@@ -63,10 +63,7 @@ save :: proc() {
 	if err != nil {
 		return
 	}
-	fresh := fmt.tprintf("%s.new", state_path)
-	if os.write_entire_file(fresh, data) == nil {
-		files.replace(fresh, state_path)
-	}
+	files.write(state_path, string(data))
 }
 
 // known is the session's entry. The pointer holds until another is added.

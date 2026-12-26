@@ -20,7 +20,11 @@ This repository: the Nodecode runtime, its shell, gateway and installer.
 
 Some limits are by design and documented in
 [Safety and trust](https://nodecode.ai/docs/security): Nodecode runs
-with your user's rights and is not a sandbox. A report showing that
+with your user's rights and is not a sandbox. The Odin build hides keys
+and passwords from the model where it can tell them for one; that is a guard
+against accidents and no wall. Pictures, encoded text, a value split over
+lines and the vendors' own programs (Claude Code, Codex, ACP agents) get
+past it, and so does code that means to. A report showing that
 Nodecode crosses one of those documented lines is still welcome.
 
 ## How a fix reaches you

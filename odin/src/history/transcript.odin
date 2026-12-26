@@ -82,7 +82,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 	built := new(engine.Session)
 	messages := &built.messages
 	messages^ = make([dynamic]engine.Message)
-	pick: Target
+	pick, earlier: Target
 	s.asked = {}
 	for event in found {
 		about, _ := wire.parse(event.payload)
@@ -93,7 +93,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 			append(messages, engine.Message{role = .User, seq = event.seq, text = event.text, instructions = wire.str(about, "instructions"), aside = wire.str(about, "aside"), images = images_of(about)})
 		case ANSWER:
 			settle(messages)
-			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, provider = wire.str(about, "provider"), model = wire.str(about, "model"), prefix = wire.str(about, "prefix")}
+			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, provider = wire.str(about, "provider"), model = wire.str(about, "model"), prefix = wire.str(about, "prefix"), onward = wire.str(about, "onward")}
 			for t in wire.array(about, "thinking") {
 				append(&m.thinking, engine.Thinking{text = wire.str(t, "text"), signature = wire.str(t, "signature"), id = wire.str(t, "id"), redacted = wire.str(t, "redacted")})
 			}
@@ -120,7 +120,14 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 			}
 			engine.apply(built, {seqs[:], event.text}, event.seq)
 		case SELECTED:
-			pick = target_of(about)
+			chosen := target_of(about)
+			if before := (Target{wire.str(about, "earlier-provider"), wire.str(about, "earlier-model"), wire.str(about, "earlier-effort")}); before.model != "" {
+				earlier = before
+			} else if pick.model != "" && !same_model(pick, chosen) {
+				// Written before a choice said what it followed.
+				earlier = pick
+			}
+			pick = chosen
 		case STATE:
 			state[wire.str(about, "key")] = event.text
 		}
@@ -137,6 +144,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 		sync.guard(&s.lock)
 		context.allocator = heap
 		s.pick = {strings.clone(pick.provider), strings.clone(pick.model), strings.clone(pick.effort)}
+		s.earlier = {strings.clone(earlier.provider), strings.clone(earlier.model), strings.clone(earlier.effort)}
 	}
 
 	if problem = learned_window(s.log, &c.provider); problem != "" {
@@ -168,9 +176,9 @@ learned_window :: proc(log: ^store.Store, p: ^home.Provider) -> (problem: string
 }
 
 // shown is the events the session shows past a seq: what its messages, calls
-// and turns' ends were, in order.
+// and turns' ends were, and what else those turns changed, in order.
 shown :: proc(s: ^Session, after: int) -> (found: []store.Event, problem: string) {
-	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "'"); problem != "" {
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "', '" + CHANGED + "', '" + ERRAND_ENDED + "'"); problem != "" {
 		return
 	}
 	from := 0
@@ -192,33 +200,44 @@ Changed_File :: struct {
 }
 
 // preview is where a session stands: the last prompt a person gave, what came
-// of it, and the files its turns changed. All of it is the context allocator's.
-preview :: proc(log: ^store.Store, id: string) -> (p: Preview, problem: string) {
+// of it, and the files its turns changed. own leaves out the turns from before it was
+// branched off. All of it is the context allocator's.
+preview :: proc(log: ^store.Store, id: string, own := false) -> (p: Preview, problem: string) {
 	s: ^Session
 	if s, problem = open(log, id); problem != "" {
 		return
 	}
 	p.folder = s.folder
 	found: []store.Event
-	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + RESULT + "', '" + FAILED + "'"); problem != "" {
+	onward: bool
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + RESULT + "', '" + CHANGED + "', '" + FAILED + "'"); problem != "" {
 		return
 	}
 	for event in found {
+		if own && event.session != id {
+			continue
+		}
 		about, _ := wire.parse(event.payload)
 		switch event.kind {
 		case STARTED:
 			p.turns += 1
-			p.answer, p.problem = "", ""
+			p.answer, p.problem, onward = "", "", false
 			if wire.str(about, "wake") == "" {
-				p.prompt = event.text
+				p.prompt = asked_as(event, about)
 			}
 		case ANSWER:
-			p.answer = event.text if event.text != "" else p.answer
+			switch {
+			case onward:
+				p.answer = strings.concatenate({p.answer, event.text})
+			case event.text != "":
+				p.answer = event.text
+			}
+			onward = wire.str(about, "onward") != ""
 		case FAILED:
 			p.problem = event.text
-		case RESULT:
+		case RESULT, CHANGED:
 			steps: for step in wire.array(about, "steps") {
-				if kind := wire.str(step, "kind"); kind != "edited" && kind != "created" {
+				if kind := wire.str(step, "kind"); kind != "edited" && kind != "created" && kind != "deleted" {
 					continue
 				}
 				path := wire.str(step, "what")

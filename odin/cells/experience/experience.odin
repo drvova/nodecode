@@ -1,15 +1,14 @@
-// experience looks back on turns. After one that ran a tool, a fork of the session
-// at that turn keeps what the next session would otherwise find out again, and
-// answers a recap, which the session is told as its next turn begins.
+// Looks back on each turn that ran a tool, in a fork of the session: it keeps what the next would find out again, and leaves you a recap.
 //
-// One thread, on_run's, begins the reflections, settles them, and at the end
+// The session is told the recap as its next turn begins.
+//
+// One thread, work's, begins the reflections, settles them, and at the end
 // stops those under way. The other parts only leave it word. No lock is held while
 // nodecode is asked for anything. And cell.session is asked on the session's own
-// thread alone, in on_turn and on_news: with a turn that begins there meanwhile, it
+// thread alone, in turn_ended and told_now: with a turn that begins there meanwhile, it
 // can stop that session for good.
 package experience
 
-import own "declared:experience"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -27,6 +26,23 @@ MOST_RECAP :: 1500
 ATTENTION :: "ATTENTION:"
 WENT_ON :: "the session went on"
 
+Reflect :: enum {
+	Tools,
+	Every,
+	Off,
+}
+
+Settings :: struct {
+	reflect:        Reflect    `default:"tools" doc:"turns that ran a tool or ended failed or stopped, every turn of the operator's, or none"`,
+	recap:          bool       `default:"true" doc:"tell the session the recap with its next prompt"`,
+	recap_lines:    int        `default:"1" minimum:"1" doc:"lines a recap may run to"`,
+	provider:       string     `doc:"with model, what reflects instead of the session's own, whose cached context it then does not share"`,
+	model:          string     `doc:"the reflection's model, beside provider"`,
+	budget_seconds: int        `default:"300" minimum:"1" doc:"how long a reflection may call tools; then it answers with what it has"`,
+	budget_calls:   Maybe(int) `minimum:"0" doc:"how many calls a reflection may make; without it, any"`,
+	budget_tokens:  Maybe(int) `minimum:"1" doc:"tokens a reflection may spend, input and output, reads of the cache free; without it, any"`,
+}
+
 // Job is a turn to look back on.
 Job :: struct {
 	session, turn: string,
@@ -37,13 +53,15 @@ woken: sync.Cond
 // At most one a session, its newest. Guarded by lock, as is state.
 jobs: [dynamic]Job
 
-on_start :: proc() {
+@(on = "start")
+begin :: proc() {
 	folder := nc.data()
 	sync.guard(&lock)
 	read_state(folder)
 }
 
-on_run :: proc() {
+@(on = "run")
+work :: proc() {
 	context.allocator = context.temp_allocator
 	for {
 		free_all(context.temp_allocator)
@@ -66,7 +84,8 @@ on_run :: proc() {
 	}
 }
 
-on_stop :: proc() {
+@(on = "stop")
+leave :: proc() {
 	sync.guard(&lock)
 	sync.cond_signal(&woken)
 }
@@ -118,7 +137,8 @@ under_way :: proc() -> []string {
 	return found[:]
 }
 
-on_turn :: proc(turn: cell.Turn) {
+@(on = "turn")
+turn_ended :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
 	{
 		sync.guard(&lock)
@@ -139,7 +159,7 @@ on_turn :: proc(turn: cell.Turn) {
 	if !is_origin(about) {
 		return
 	}
-	how := own.settings().reflect
+	how := cell.settings(Settings).reflect
 	sync.guard(&lock)
 	o := known(turn.session, add = true)
 	if o.recap != "" && o.turn != turn.id {
@@ -163,19 +183,19 @@ is_origin :: proc(about: cell.Session) -> bool {
 
 // passed_over says why the operator's turn in such a session is not reflected
 // on, or nothing when it is.
-passed_over :: proc(turn: cell.Turn, about: cell.Session, reflect, switched: string) -> string {
+passed_over :: proc(turn: cell.Turn, about: cell.Session, reflect: Reflect, switched: string) -> string {
 	switch {
 	case turn.wake && about.cell != "":
 		// It goes on with the work of whoever began the session.
 		return "a cell asked for it"
 	case switched == "off":
 		return "it is off for this session"
-	case reflect == "off" && switched != "on":
+	case reflect == .Off && switched != "on":
 		return "it is off"
 	case turn.stage == .Failed && strings.contains(turn.reason, "HTTP 429"):
 		// A reflection would be refused as surely, and take the next request there is.
 		return "the provider is at its limit"
-	case reflect != "every" && turn.stage == .Completed && len(turn.calls) == 0:
+	case reflect != .Every && turn.stage == .Completed && len(turn.calls) == 0:
 		return "it ran no tool"
 	}
 	return ""
@@ -183,7 +203,7 @@ passed_over :: proc(turn: cell.Turn, about: cell.Session, reflect, switched: str
 
 // reflect forks the session at the turn and asks the fork to look back on it.
 reflect :: proc(session, turn: string) -> (child, problem: string) {
-	s := own.settings()
+	s := cell.settings(Settings)
 	{
 		sync.guard(&lock)
 		o := known(session, add = true)
@@ -213,7 +233,7 @@ reflect :: proc(session, turn: string) -> (child, problem: string) {
 		save()
 	}
 	asked: string
-	asked, problem = nc.session_prompt(child, fmt.tprintf(PROMPT, s.recap_lines, "" if s.recap_lines == 1 else "s"), seconds = int(s.budget_seconds))
+	asked, problem = nc.session_prompt(child, fmt.tprintf(PROMPT, s.recap_lines, "" if s.recap_lines == 1 else "s"), seconds = s.budget_seconds)
 	sync.guard(&lock)
 	if o := reflected_in(child); o != nil {
 		keep(&o.child_turn, asked)
@@ -229,8 +249,8 @@ reflect :: proc(session, turn: string) -> (child, problem: string) {
 // session's next turn, unless the operator had one meanwhile. One that runs at
 // this moment is seen as it ends.
 settle :: proc(of: Origin) {
-	s := own.settings()
-	recap, urgent := recap_of(of.answer, int(s.recap_lines))
+	s := cell.settings(Settings)
+	recap, urgent := recap_of(of.answer, s.recap_lines)
 	dropped := ""
 	switch {
 	case of.stage == .Cancelled:
@@ -315,7 +335,8 @@ recap_of :: proc(answer: string, most: int) -> (recap: string, urgent: bool) {
 	return
 }
 
-on_news :: proc(at: cell.Moment) -> string {
+@(on = "news")
+told_now :: proc(at: cell.Moment) -> string {
 	if at != .Start {
 		return ""
 	}
@@ -358,57 +379,67 @@ first_line :: proc(text: string) -> string {
 	return line
 }
 
-command_experience :: proc(args: string) -> cell.Answer {
+// Looks back on the last turn of this session now.
+// example: -> no turn of yours has ended here
+@(command = "experience reflect")
+reflect_now :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	session, newest := nc.session(), ""
+	{
+		sync.guard(&lock)
+		if o := known(session); o != nil {
+			newest = strings.clone(o.newest)
+		}
+	}
+	if newest == "" {
+		return "experience: no turn of yours has ended here since the cell was turned on"
+	}
+	child, problem := reflect(session, newest)
+	if problem != "" {
+		return fmt.tprintf("experience: %s", problem)
+	}
+	return fmt.tprintf("experience: %s looks back on the last turn; if it has ended by your next prompt, its recap comes with that", child)
+}
+
+Switch :: enum {
+	On,
+	Off,
+	Auto,
+}
+
+// Shows what reflections there were, or says whether there are to be any for this session.
+// how: auto is as the settings say
+// example: -> it reflects on turns that ran a tool · recaps: 0 told
+// example: on -> there is no session here
+// wrong: sideways -> how must be on, off or auto
+@(command = "experience")
+show :: proc(how: Maybe(Switch)) -> cell.Answer {
 	context.allocator = context.temp_allocator
 	session := nc.session()
-	verb := strings.trim_space(args)
-	switch verb {
-	case "":
+	to, switched := how.?
+	if !switched {
 		return standing(session)
-	case "on", "off", "auto":
-		if session == "" {
-			return "experience: there is no session here"
-		}
-		sync.guard(&lock)
-		o := known(session, add = true)
-		keep(&o.switched, verb if verb != "auto" else "")
-		if verb == "off" {
-			drop_job(session)
-		}
-		save()
-		return fmt.tprintf("experience: %s for this session%s", "as the settings say" if verb == "auto" else verb, "; the reflection under way ends as it would" if verb == "off" && o.child != "" else "")
-	case "reflect":
-		newest: string
-		{
-			sync.guard(&lock)
-			if o := known(session); o != nil {
-				newest = strings.clone(o.newest)
-			}
-		}
-		if newest == "" {
-			return "experience: no turn of yours has ended here since the cell was turned on"
-		}
-		child, problem := reflect(session, newest)
-		if problem != "" {
-			return fmt.tprintf("experience: %s", problem)
-		}
-		return fmt.tprintf("experience: %s looks back on the last turn; if it has ended by your next prompt, its recap comes with that", child)
 	}
-	return fmt.tprintf("experience: %s is not one of its words: on, off, auto, reflect", verb)
+	if session == "" {
+		return "experience: there is no session here"
+	}
+	SAID := [Switch]string{.On = "on", .Off = "off", .Auto = "as the settings say"}
+	sync.guard(&lock)
+	o := known(session, add = true)
+	keep(&o.switched, SAID[to] if to != .Auto else "")
+	if to == .Off {
+		drop_job(session)
+	}
+	save()
+	return fmt.tprintf("experience: %s for this session%s", SAID[to], "; the reflection under way ends as it would" if to == .Off && o.child != "" else "")
 }
 
 standing :: proc(session: string) -> string {
-	s := own.settings()
+	s := cell.settings(Settings)
 	sync.guard(&lock)
 	b := strings.builder_make()
-	what := "on turns that ran a tool"
-	switch s.reflect {
-	case "every":
-		what = "on every turn"
-	case "off":
-		what = "on no turn"
-	}
-	fmt.sbprintf(&b, "experience: it reflects %s", what)
+	WHEN := [Reflect]string{.Tools = "on turns that ran a tool", .Every = "on every turn", .Off = "on no turn"}
+	fmt.sbprintf(&b, "experience: it reflects %s", WHEN[s.reflect])
 	o := known(session)
 	if o != nil && o.switched != "" {
 		fmt.sbprintf(&b, " · %s for this session", o.switched)

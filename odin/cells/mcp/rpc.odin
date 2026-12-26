@@ -90,7 +90,7 @@ Problem :: struct {
 	text: string,
 }
 
-// spawn runs a body on a thread of its own, which on_stop waits for.
+// spawn runs a body on a thread of its own, which close waits for.
 spawn :: proc(data: rawptr, body: proc(data: rawptr)) {
 	Task :: struct {
 		data: rawptr,
@@ -286,7 +286,14 @@ heard :: proc(c: ^Connection, message: wire.Value) -> bool {
 			b := strings.builder_make(runtime.heap_allocator())
 			strings.write_string(&b, `{"jsonrpc":"2.0","id":`)
 			wire.encode(&b, id)
-			strings.write_string(&b, `,"result":{}}` if method == "ping" else `,"error":{"code":-32601,"message":"this client does not offer that"}}`)
+			switch method {
+			case "ping":
+				strings.write_string(&b, `,"result":{}}`)
+			case "elicitation/create":
+				strings.write_string(&b, `,"result":{"action":"decline"}}`)
+			case:
+				strings.write_string(&b, `,"error":{"code":-32601,"message":"this client does not offer that"}}`)
+			}
 			put(c, strings.to_string(b))
 		}
 	} else if method == "notifications/tools/list_changed" && c.owner != nil {
@@ -399,7 +406,7 @@ write_lines :: proc(data: rawptr) {
 // connect_program starts a server's program. The caller becomes a holder.
 connect_program :: proc(s: ^Server) -> (c: ^Connection, problem: Maybe(string)) {
 	environment := child_environment(s.spec) or_return
-	log := fmt.tprintf("%s/%s.stderr.log", folder, s.spec.name)
+	log := fmt.tprintf("%s/%s.stderr.log", folder, s.spec.file)
 	start := size_of_file(log)
 	if start > 1024 * 1024 {
 		os.remove(log)
@@ -408,7 +415,7 @@ connect_program :: proc(s: ^Server) -> (c: ^Connection, problem: Maybe(string)) 
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, s.spec.command)
 	append(&argv, ..s.spec.args)
-	child := child_start(argv[:], environment, log) or_return
+	child := child_start(argv[:], environment, log, s.spec.project) or_return
 	c = new(Connection, runtime.heap_allocator())
 	c.outbox = make([dynamic]string, runtime.heap_allocator())
 	c.waiting = make([dynamic]^Waiter, runtime.heap_allocator())

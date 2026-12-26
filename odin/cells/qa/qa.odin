@@ -1,12 +1,13 @@
-// qa sends one page of counts a week, if the operator set it so. All that leaves
-// this machine leaves by post, and the whole of a page is report.schema.json.
+// Once a week, and only if you set it so, one page of anonymous counts for nodecode's makers; and a tool for the agent to note what misbehaves.
+//
+// All that leaves this machine leaves by post, and the whole of a page is
+// report.schema.json.
 //
 // While `share` is not weekly nothing is counted, and what was is deleted. Then
 // each turn that ends adds a line of numbers and names to turns.jsonl, and a
 // page is those lines added up. There is no id that outlasts a page.
 package qa
 
-import own "declared:qa"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -23,6 +24,16 @@ RETRY :: 60 * 60
 // Seconds the collector may say nothing.
 SILENCE :: 20
 
+Share :: enum {
+	Never,
+	Weekly,
+}
+
+Settings :: struct {
+	share: Share  `default:"never" doc:"weekly counts from then on and sends one page of counts a week; never counts and sends nothing"`,
+	url:   string `default:"https://nodecode.ai" doc:"the collector's address, or a mirror of your own"`,
+}
+
 lock: sync.Mutex
 // Held while a page or the notes are on their way.
 sending: sync.Mutex
@@ -36,9 +47,10 @@ vetoed := true
 refused_at: i64
 refused_why: string
 
-// on_start asks a shell, since a library does not see the program's environment
+// begin asks a shell, since a library does not see the program's environment
 // everywhere.
-on_start :: proc() {
+@(on = "start")
+begin :: proc() {
 	path, _ := os.get_executable_path(context.temp_allocator)
 	path, _ = strings.replace_all(path, "\\", "/", context.temp_allocator)
 	said, code := nc.sh_status(fmt.tprintf(`printf '%%s\n' "$NODECODE_QA"; %s --version`, cell.shell_word(path)))
@@ -60,10 +72,11 @@ says_no :: proc(value: string) -> bool {
 	return false
 }
 
-// every_look takes note of the choice, and sends what is due.
-every_look :: proc() {
+// look takes note of the choice, and sends what is due.
+@(every = "5s")
+look :: proc() {
 	context.allocator = context.temp_allocator
-	if own.settings().share != "weekly" {
+	if cell.settings(Settings).share != .Weekly {
 		sync.guard(&lock)
 		forget_counts()
 		return
@@ -85,9 +98,10 @@ every_look :: proc() {
 	send()
 }
 
-on_turn :: proc(turn: cell.Turn) {
+@(on = "turn")
+count :: proc(turn: cell.Turn) {
 	context.allocator = context.temp_allocator
-	if own.settings().share != "weekly" {
+	if cell.settings(Settings).share != .Weekly {
 		return
 	}
 	sync.guard(&lock)
@@ -100,50 +114,48 @@ on_turn :: proc(turn: cell.Turn) {
 	}
 }
 
-tool_report_issue :: proc(call: own.Report_Issue_Call) -> cell.Answer {
+Symptom :: enum {
+	Timeout,
+	Wrong_Output,
+	Refused,
+	Schema_Mismatch,
+	Missing_Capability,
+	Other,
+}
+
+// Report a tool that misbehaved: it timed out, refused something it should have done, answered the wrong shape, or lacked something you needed. The note stays on this machine for the operator (/qa notes); only a count per tool and symptom may leave, weekly, when the operator shares. Once per problem, then carry on.
+// tool: the tool that misbehaved, as you called it
+// symptom: what went wrong
+// note: one sentence, at most 280 characters: what you asked and what came back
+@(tool = "report_issue")
+report_issue :: proc(tool: string, symptom: Symptom, note := "") -> cell.Answer {
 	context.allocator = context.temp_allocator
 	about := cell.session()
 	sync.guard(&lock)
 	add_note({
 		at = stamp(), session = about.id, provider = about.provider, model = about.model,
-		tool = call.tool, symptom = call.symptom, note = strings.cut(call.note, 0, NOTE_LENGTH),
+		tool = tool, symptom = wire.word_of(symptom), note = strings.cut(note, 0, NOTE_LENGTH),
 	})
 	// A note that cannot be kept is no failure of the turn's.
 	return "noted, thanks: kept on this machine for the operator (/qa notes lists them)"
 }
 
-command_qa :: proc(args: string) -> cell.Answer {
-	context.allocator = context.temp_allocator
-	said, problem: string
-	switch verb := strings.trim_space(args); verb {
-	case "":
-		said = standing()
-	case "show":
-		said, problem = show()
-	case "send":
-		said, problem = send()
-	case "notes":
-		said = notes_text()
-	case "push":
-		said, problem = push()
-	case "clear":
-		sync.guard(&lock)
-		said = fmt.tprintf("cleared %d notes", len(read_notes()))
-		write_notes(nil)
-	case:
-		problem = fmt.tprintf("%s is not one of its words: show, send, notes, push, clear", verb)
-	}
+// said_of_qa is an answer of the command's. What cannot be done is no error of anyone's.
+said_of_qa :: proc(said: string, problem := "") -> string {
 	return fmt.tprintf("qa: %s", said if problem == "" else problem)
 }
 
-standing :: proc() -> string {
-	s := own.settings()
+// Says whether it shares, what is counted and what is noted.
+@(command = "qa")
+standing :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	s := cell.settings(Settings)
 	sync.guard(&lock)
 	b := strings.builder_make()
 	switch {
 	case vetoed:
 		strings.write_string(&b, veto())
-	case s.share != "weekly":
+	case s.share != .Weekly:
 		strings.write_string(&b, "not sharing (share is never), and nothing is counted")
 	case:
 		window := opened()
@@ -159,7 +171,7 @@ standing :: proc() -> string {
 		fresh += int(!n.pushed)
 	}
 	fmt.sbprintf(&b, " · %d notes kept here, %d unpushed", len(notes), fresh)
-	return strings.to_string(b)
+	return said_of_qa(strings.to_string(b))
 }
 
 // veto is why nothing goes, whatever is set.
@@ -167,14 +179,21 @@ veto :: proc() -> string {
 	return "off by NODECODE_QA, so nothing is counted or sent" if version != "" else "it does not know its version and environment yet, so nothing is counted or sent"
 }
 
-show :: proc() -> (said, problem: string) {
-	s := own.settings()
+// Shows the next page, as it would leave this machine.
+@(command = "qa show")
+show :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	return said_of_qa(next_page())
+}
+
+next_page :: proc() -> (said, problem: string) {
+	s := cell.settings(Settings)
 	where_to: string
 	if where_to, problem = page_url(s.url, "/api/qa"); problem != "" {
 		return
 	}
 	sync.guard(&lock)
-	if s.share != "weekly" || vetoed {
+	if s.share != .Weekly || vetoed {
 		now := stamp()
 		return fmt.tprintf("nothing goes: %s. This is a page with nothing in it:\n%s", veto() if vetoed else "share is never, and nothing is counted", page({since = now, nonce = fresh_nonce()}, nil, nil).body), ""
 	}
@@ -188,6 +207,13 @@ show :: proc() -> (said, problem: string) {
 	return fmt.tprintf("the next page, %d bytes, as it goes to %s unless more is counted first\n%s", len(p.body), where_to, p.body), ""
 }
 
+// Sends the page now.
+@(command = "qa send")
+send_now :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	return said_of_qa(send())
+}
+
 // send posts the page. On a 2xx the window moves past what was in it. Else all
 // stays, the nonce too, so that the collector can tell a page that comes again.
 send :: proc() -> (said, problem: string) {
@@ -195,7 +221,7 @@ send :: proc() -> (said, problem: string) {
 		return "", "something is on its way at this moment"
 	}
 	defer sync.unlock(&sending)
-	s := own.settings()
+	s := cell.settings(Settings)
 	url: string
 	if url, problem = page_url(s.url, "/api/qa"); problem != "" {
 		return
@@ -207,7 +233,7 @@ send :: proc() -> (said, problem: string) {
 		switch {
 		case vetoed:
 			return "", veto()
-		case s.share != "weekly":
+		case s.share != .Weekly:
 			return "", "not sharing: share is never. Set cells.qa.share to weekly in the config"
 		}
 		window := opened()
@@ -235,14 +261,20 @@ send :: proc() -> (said, problem: string) {
 	return fmt.tprintf("sent the page, %d bytes, to %s", len(p.body), url), ""
 }
 
-// push sends the notes' text. Only a person can ask for it.
-push :: proc() -> (said, problem: string) {
+// Sends the text of the agent's notes. Only you can ask for it.
+@(command = "qa push")
+push :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	return said_of_qa(push_notes())
+}
+
+push_notes :: proc() -> (said, problem: string) {
 	if !sync.try_lock(&sending) {
 		return "", "something is on its way at this moment"
 	}
 	defer sync.unlock(&sending)
 	url: string
-	if url, problem = page_url(own.settings().url, "/api/qa/notes"); problem != "" {
+	if url, problem = page_url(cell.settings(Settings).url, "/api/qa/notes"); problem != "" {
 		return
 	}
 	fresh := make([dynamic]Note)
@@ -298,16 +330,29 @@ post :: proc(url, body: string) -> (why: string) {
 	return fmt.tprintf("HTTP %d%s%s", r.status, ": " if said != "" else "", strings.cut(said, 0, 300))
 }
 
-notes_text :: proc() -> string {
+// Forgets the agent's notes.
+@(command = "qa clear")
+clear_notes :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
 	sync.guard(&lock)
-	notes := read_notes()
-	if len(notes) == 0 {
-		return "no notes kept"
+	count := len(read_notes())
+	write_notes(nil)
+	return said_of_qa(fmt.tprintf("cleared %d notes", count))
+}
+
+// Lists what the agent noted.
+@(command = "qa notes")
+notes :: proc() -> cell.Answer {
+	context.allocator = context.temp_allocator
+	sync.guard(&lock)
+	kept := read_notes()
+	if len(kept) == 0 {
+		return said_of_qa("no notes kept")
 	}
 	b := strings.builder_make()
-	fmt.sbprintf(&b, "%d notes kept on this machine, the newest first", len(notes))
-	for n in notes {
+	fmt.sbprintf(&b, "%d notes kept on this machine, the newest first", len(kept))
+	for n in kept {
 		fmt.sbprintf(&b, "\n  %s  %s  %s %s (%s/%s): %s", n.at[:min(16, len(n.at))], "pushed" if n.pushed else "kept  ", n.tool, n.symptom, n.provider, n.model, n.note)
 	}
-	return strings.to_string(b)
+	return said_of_qa(strings.to_string(b))
 }

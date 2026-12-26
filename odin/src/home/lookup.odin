@@ -104,7 +104,7 @@ served_as :: proc(id, name: string) -> string {
 	word, _, _ := strings.partition(strings.to_lower(name, context.temp_allocator), "[")
 	if is_word(word) {
 		best: ^Model
-		for &m in v.models {
+		for &m in models_of(v) {
 			if m.works && m.released != "" && slice.contains(strings.split(m.id, "-", context.temp_allocator), word) && (best == nil || m.released > best.released) {
 				best = &m
 			}
@@ -112,7 +112,7 @@ served_as :: proc(id, name: string) -> string {
 		return strings.clone(best.id) if best != nil else ""
 	}
 	bare := bare_model(name)
-	for m in v.models {
+	for m in models_of(v) {
 		if bare_model(m.id) == bare {
 			return strings.clone(m.id)
 		}

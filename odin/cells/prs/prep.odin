@@ -1,6 +1,5 @@
 package prs
 
-import own "declared:prs"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
@@ -9,13 +8,13 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:programs"
 import "nodecode:sys"
 
 // A pull request is prepared on a thread of its own, one at a time: its checks
 // may run longer than a command or a tool may take.
 
 GIT_LIMIT :: 5 * time.Minute
-OUTPUT_LIMIT :: 1_000_000
 
 // Whether one is being prepared. It is set and cleared under the lock.
 preparing: bool
@@ -42,9 +41,9 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 	if cell.ending() {
 		return "the cell is being turned off"
 	}
-	drop(p.repo)
-	drop(p.report)
-	preparation = {repo = kept(repo), n = n, tell = tell}
+	cell.drop(p.repo)
+	cell.drop(p.report)
+	preparation = {repo = cell.kept(repo), n = n, tell = tell}
 	sync.atomic_store(&preparing, true)
 	if !sys.apart(p, proc(p: ^Preparation) {
 		context.allocator = context.temp_allocator
@@ -56,7 +55,7 @@ prepare :: proc(repo: string, n: int, tell := false) -> (problem: Problem) {
 		tell: bool
 		{
 			sync.guard(&lock)
-			p.report = kept(report)
+			p.report = cell.kept(report)
 			tell = p.tell && !cell.ending()
 		}
 		if tell {
@@ -108,28 +107,25 @@ prepared :: proc(repo: string, n: int) -> (report: string, problem: Problem) {
 // prep checks a pull request out in the repository's scratch clone, rebases it
 // onto its base and runs the checks there.
 prep :: proc(repo: string, n: int) -> (report: string, problem: Problem) {
-	s := own.settings()
-	if _, found := program_path("git"); !found {
-		return "", "git is not on the PATH; install it"
-	}
+	s := cell.settings(Settings)
 	key := key_of(repo, n)
 	pull := pull_at(repo, n) or_return
 	dir := fmt.tprintf("%s/clones/%s", nc.data(), repo)
 	ensure_clone(repo, dir) or_return
 	base := fmt.tprintf("origin/%s", pull.base)
-	git(dir, "fetch", "--quiet", "origin", fmt.tprintf("+refs/heads/%s:refs/remotes/%s", pull.base, base), fmt.tprintf("+refs/pull/%d/head:refs/prs/%d", n, n)) or_return
-	git(dir, "checkout", "--quiet", "--force", "--detach", fmt.tprintf("refs/prs/%d", n)) or_return
-	if _, stopped := git(dir, "-c", "user.name=nodecode-prs", "-c", "user.email=prs@nodecode.invalid", "-c", "commit.gpgsign=false", "rebase", "--quiet", base); stopped != nil {
-		conflicts, _ := git(dir, "diff", "--name-only", "--diff-filter=U")
-		git(dir, "rebase", "--abort")
+	in_clone(dir, "fetch", "--quiet", "origin", fmt.tprintf("+refs/heads/%s:refs/remotes/%s", pull.base, base), fmt.tprintf("+refs/pull/%d/head:refs/prs/%d", n, n)) or_return
+	in_clone(dir, "checkout", "--quiet", "--force", "--detach", fmt.tprintf("refs/prs/%d", n)) or_return
+	if _, stopped := in_clone(dir, "-c", "user.name=nodecode-prs", "-c", "user.email=prs@nodecode.invalid", "-c", "commit.gpgsign=false", "rebase", "--quiet", base); stopped != nil {
+		conflicts, _ := in_clone(dir, "diff", "--name-only", "--diff-filter=U")
+		in_clone(dir, "rebase", "--abort")
 		if conflicts = strings.trim_space(conflicts); conflicts == "" {
 			return "", stopped
 		}
 		conflicts, _ = strings.replace_all(conflicts, "\n", ", ")
 		return fmt.tprintf("%s does not rebase onto %s: conflicts in %s; %s is at the PR's own head", key, pull.base, conflicts, dir), nil
 	}
-	git(dir, "branch", "--force", fmt.tprintf("pr-%d", n), "HEAD") or_return
-	changed := git(dir, "diff", "--stat", base, "HEAD") or_return
+	in_clone(dir, "branch", "--force", fmt.tprintf("pr-%d", n), "HEAD") or_return
+	changed := in_clone(dir, "diff", "--stat", base, "HEAD") or_return
 	b := strings.builder_make()
 	fmt.sbprintf(&b, "%s rebased onto %s in %s, branch pr-%d\n%s\n", key, pull.base, dir, n, strings.trim_space(changed))
 	if len(s.checks) == 0 {
@@ -148,107 +144,90 @@ ensure_clone :: proc(repo, dir: string) -> (problem: Problem) {
 		// What one that was killed left behind. Only one runs at a time.
 		os.remove(fmt.tprintf("%s/.git/index.lock", dir))
 		if os.is_directory(fmt.tprintf("%s/.git/rebase-merge", dir)) || os.is_directory(fmt.tprintf("%s/.git/rebase-apply", dir)) {
-			git(dir, "rebase", "--abort")
+			in_clone(dir, "rebase", "--abort")
 		}
 		return nil
 	}
-	if err := os.make_directory_all(dir); err != nil && !os.is_directory(dir) {
+	if err := sys.make_folders(dir); err != nil {
 		return fmt.tprintf("%s cannot be made: %v", dir, err)
 	}
-	git(dir, "init", "--quiet") or_return
-	git(dir, "config", "remote.origin.url", fmt.tprintf("%s/%s.git", strings.trim_right(own.settings().clones_from, "/"), repo)) or_return
+	in_clone(dir, "init", "--quiet") or_return
+	in_clone(dir, "config", "remote.origin.url", fmt.tprintf("%s/%s.git", strings.trim_right(cell.settings(Settings).clones_from, "/"), repo)) or_return
 	// Nothing here pushes, and the clone could not if something did.
-	git(dir, "config", "remote.origin.pushurl", "prs-never-pushes") or_return
+	in_clone(dir, "config", "remote.origin.pushurl", "prs-never-pushes") or_return
 	return nil
 }
 
-// Job is a program that runs to its end, its limit or the cell's.
-Job :: struct {
-	// The first word is the program's whole path.
-	argv:        []string,
-	directory:   string,
-	environment: []string,
-	limit:       time.Duration,
-	output:      [dynamic]byte,
-	code:        int,
-	// Why it did not end by itself.
-	problem:     string,
+// in_clone runs git in a scratch clone, where the token signs in.
+in_clone :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
+	return git_in(environment(for_git = true), dir, ..words)
 }
 
-git :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
-	path, found := program_path("git")
+// as_person runs git as somebody would in a shell there, with their own ways to
+// sign in. It never asks.
+as_person :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
+	return git_in({"GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, dir, ..words)
+}
+
+@(private = "file")
+git_in :: proc(environment: []string, dir: string, words: ..string) -> (output: string, problem: Problem) {
+	path, found := sys.program_of("git")
 	if !found {
-		return "", "git is not on the PATH; install it"
+		return "", "git is not installed"
 	}
-	job := Job{directory = dir, limit = GIT_LIMIT, environment = environment(for_git = true)}
 	argv := make([dynamic]string)
 	append(&argv, path)
 	append(&argv, ..words)
-	job.argv = argv[:]
-	perform(&job)
-	output = string(job.output[:])
-	if job.problem != "" || job.code != 0 {
-		return output, fmt.tprintf("git %s: %s: %s", strings.join(words, " "), job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), strings.trim_space(cell.clip(output, 2000, "")))
+	r := programs.run({argv = argv[:], directory = dir, environment = environment, timeout = GIT_LIMIT, cancel = cell.off(), whole = true})
+	if why := programs.trouble(r); why != "" || r.exit_code != 0 {
+		return r.output, fmt.tprintf("git %s: %s: %s", strings.join(words, " "), why if why != "" else fmt.tprintf("exit %d", r.exit_code), strings.trim_space(cell.clip(r.output, 2000, "")))
 	}
-	return
+	return r.output, nil
 }
 
 // checked runs one check, and answers a line that it passed, or that it failed
 // and how its output ended.
 checked :: proc(dir, command: string, limit: time.Duration) -> string {
-	path, found := program_path("sh")
+	path, found := sys.program_of("sh")
 	if !found {
 		return fmt.tprintf("FAIL  %s (there is no sh to run it; install Git, which brings one)", command)
 	}
-	job := Job{argv = {path, "-c", command}, directory = dir, limit = limit, environment = environment()}
 	began := time.tick_now()
-	perform(&job)
+	r := programs.run({argv = {path, "-c", command}, directory = dir, environment = environment(), timeout = limit, cancel = cell.off(), whole = true})
 	took := fmt.tprintf("%.0f s", time.duration_seconds(time.tick_since(began)))
-	if job.problem == "" && job.code == 0 {
+	why := programs.trouble(r)
+	if why == "" && r.exit_code == 0 {
 		return fmt.tprintf("pass  %s (%s)", command, took)
 	}
 	b := strings.builder_make()
-	fmt.sbprintf(&b, "FAIL  %s (%s, %s)", command, job.problem if job.problem != "" else fmt.tprintf("exit %d", job.code), took)
-	lines := strings.split_lines(strings.trim_space(string(job.output[:])))
+	fmt.sbprintf(&b, "FAIL  %s (%s, %s)", command, why if why != "" else fmt.tprintf("exit %d", r.exit_code), took)
+	lines := strings.split_lines(strings.trim_space(r.output))
 	for line in lines[max(0, len(lines) - 20):] {
 		fmt.sbprintf(&b, "\n      %s", cell.clip(strings.trim_right(line, "\r"), 500, ""))
 	}
 	return strings.to_string(b)
 }
 
-// environment is this process's without the token, which a stranger's code is not
+// environment takes the token from this process's, which a stranger's code is not
 // to find. git gets it as a header that no command line shows, for the one host.
 environment :: proc(for_git := false) -> []string {
-	s := own.settings()
-	token := s.token.? or_else ""
+	s := cell.settings(Settings)
+	token := s.token
 	all, _ := os.environ(context.allocator)
-	left := make([dynamic]string)
+	changes := make([dynamic]string)
 	for each in all {
-		if token == "" || !strings.contains(each, token) {
-			append(&left, each)
+		if token != "" && strings.contains(each, token) {
+			append(&changes, each[:strings.index_byte(each, '=')])
 		}
 	}
 	if !for_git {
-		return left[:]
+		return changes[:]
 	}
-	append(&left, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	append(&changes, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	host := strings.trim_right(s.clones_from, "/")
 	if token != "" && strings.has_prefix(host, "http") {
 		login := fmt.tprintf("x-access-token:%s", token)
-		append(&left, "GIT_CONFIG_COUNT=1", fmt.tprintf("GIT_CONFIG_KEY_0=http.%s/.extraheader", host), fmt.tprintf("GIT_CONFIG_VALUE_0=AUTHORIZATION: basic %s", base64.encode(transmute([]byte)login)))
+		append(&changes, "GIT_CONFIG_COUNT=1", fmt.tprintf("GIT_CONFIG_KEY_0=http.%s/.extraheader", host), fmt.tprintf("GIT_CONFIG_VALUE_0=AUTHORIZATION: basic %s", base64.encode(transmute([]byte)login)))
 	}
-	return left[:]
-}
-
-// overdue is why a job must end now, if it must.
-overdue :: proc(job: ^Job, began: time.Tick) -> string {
-	switch {
-	case cell.ending():
-		return "the cell was turned off"
-	case time.tick_since(began) > job.limit:
-		return "timed out"
-	case len(job.output) > OUTPUT_LIMIT:
-		return "it printed over a megabyte"
-	}
-	return ""
+	return changes[:]
 }

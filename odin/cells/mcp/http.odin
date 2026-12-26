@@ -49,7 +49,9 @@ fetch :: proc(url: string, method := "GET", headers: []nc.Header = nil, body := 
 		for h, i in headers {
 			f.headers[i] = {strings.clone(h.name), strings.clone(h.value)}
 		}
-		f.seconds = max(int(time.duration_seconds(left_until(until))) + 1, 1)
+		// Past until, or both would end at once, and which is seen first says
+		// whether the server was slow or is lost.
+		f.seconds = max(int(time.duration_seconds(left_until(until))), 0) + 2
 	}
 	spawn(f, proc(data: rawptr) {
 		f := (^Fetch)(data)
@@ -76,6 +78,10 @@ fetch :: proc(url: string, method := "GET", headers: []nc.Header = nil, body := 
 			f.left = true
 			return {failure = "it took too long"}, true
 		}
+	}
+	if f.response.status == 0 && left_until(until) <= 0 {
+		drop(f)
+		return {failure = "it took too long"}, true
 	}
 	r = {status = f.response.status, failure = strings.clone(f.response.failure, context.temp_allocator), body = strings.clone(f.response.body, context.temp_allocator)}
 	r.headers = make([]nc.Header, len(f.response.headers), context.temp_allocator)

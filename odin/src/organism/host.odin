@@ -1,7 +1,7 @@
 package organism
 
 import "../../sdk/nc"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "base:runtime"
 import "core:fmt"
@@ -24,8 +24,10 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			context = runtime.default_context()
 			sync.guard(&e.lock)
 			// Unread output past the limit would only be cut by report.
-			if strings.builder_len(e.output) - e.seen < proc_run.OUTPUT_LIMIT {
+			if strings.builder_len(e.output) - e.seen < programs.OUTPUT_LIMIT {
 				strings.write_string(&e.output, text)
+			} else {
+				e.overran = true
 			}
 		},
 		result = proc "c" (call: rawptr, text: string) {
@@ -53,10 +55,26 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			context = runtime.default_context()
 			show_command(e, command)
 			began := time.tick_now()
-			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, data = e})
+			c := Command_Output{eval = e}
+			r := programs.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), timeout = time.Duration(max(seconds, 0)) * time.Second, cancel = &e.cancel, on_output = show_output, both = true, spill = spill, data = &c})
 			command_over(e)
 			if r.ending != .Not_Started {
 				did_run(e, command, r.exit_code, time.tick_since(began))
+			}
+			if c.path != "" {
+				if !r.spilled {
+					os.remove(c.path)
+					c.path = ""
+				} else if !hide_spilled(c.path, &r) {
+					c.path = ""
+				}
+				sweep_outputs(e.seat.organism.outputs)
+			}
+			output := r.output
+			if r.cut > 0 {
+				output = fmt.aprintf("%s\n%s\n%s", r.output, cut_mark(r.cut, c.path), r.tail)
+				delete(r.output)
+				delete(r.tail)
 			}
 			entered(call)
 			exit_code^ = i32(r.exit_code)
@@ -64,15 +82,16 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			case .Not_Started:
 				failed(e, "no process could be started for: %s", command)
 			case .Output_Limit:
-				failed(e, "the command printed over %d bytes and was killed; send its output to a file", proc_run.OUTPUT_LIMIT)
+				where_it_is := fmt.tprintf("; the first %d MB are in %s", programs.SPILL_LIMIT / 1_000_000, c.path) if c.path != "" else ""
+				failed(e, "stopped: it printed more than %d MB%s", programs.SPILL_LIMIT / 1_000_000, where_it_is)
 			case .Timed_Out:
-				defer delete(r.output)
+				defer delete(output)
 				exit_code^ = TIMED_OUT
-				line := "\n" if r.output != "" && !strings.has_suffix(r.output, "\n") else ""
-				return owned(e, fmt.aprintf("%s%s[killed: not over after %d s]\n", r.output, line, seconds))
+				line := "\n" if output != "" && !strings.has_suffix(output, "\n") else ""
+				return owned(e, fmt.aprintf("%s%s[killed: not over after %d s]\n", output, line, seconds))
 			case .Exited, .Cancelled:
 			}
-			return owned(e, r.output)
+			return owned(e, output)
 		},
 		read_file = proc "c" (call: rawptr, path: string) -> string {
 			e := entered(call)
@@ -88,6 +107,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
 			did(e, {kind = .Read, what = path})
+			saw(e, target, string(data))
 			return owned(e, string(data))
 		},
 		write_file = proc "c" (call: rawptr, path, text: string) {
@@ -99,18 +119,28 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			} else if what := no_file(target); what != "" {
 				failed(e, "%s cannot be written: it is %s", path, what)
 			}
+			if why := smuggled(text); why != "" {
+				failed(e, "%s", why)
+			}
 			if slash := strings.last_index_byte(target, '/'); slash > 0 && !os.is_directory(target[:slash]) {
 				if err := sys.make_folders(target[:slash]); err != nil {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
 				}
 			}
 			created := !os.exists(target)
-			old, _ := os.read_entire_file(target, context.allocator)
+			old, unread := os.read_entire_file(target, context.allocator)
 			defer delete(old)
-			if problem := write_through(target, text); problem != "" {
+			if unread == nil && string(old) != text {
+				if why := changed_unseen(e, path, target, string(old)); why != "" {
+					failed(e, "%s", why)
+				}
+			}
+			if problem := write_atomically(target, text); problem != "" {
 				failed(e, "%s", problem)
 			}
 			did_write(e, path, string(old), text, created)
+			saw(e, target, text)
+			wrote(e, target)
 		},
 		edit = proc "c" (call: rawptr, path, old, new: string) {
 			e := entered(call)
@@ -124,16 +154,22 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
 			text := string(data)
-			count := strings.count(text, old) if old != "" else 0
-			if count != 1 {
-				failed(e, "edit %s: the old text occurs %d times, not once", path, count)
+			edited, line, but_for, missed := replaced(text, old, new)
+			if why := smuggled(new, old) if missed == "" || strings.contains(text, old) else smuggled(old); why != "" {
+				failed(e, "%s", why)
 			}
-			at := strings.index(text, old)
-			edited := strings.concatenate({text[:at], new, text[at + len(old):]})
-			if problem := write_through(target, edited); problem != "" {
+			if missed != "" {
+				failed(e, "edit %s: %s", path, missed)
+			}
+			if problem := write_atomically(target, edited); problem != "" {
 				failed(e, "%s", problem)
 			}
+			if but_for != "" {
+				say(e, fmt.tprintf("edit %s: matched at line %d but for %s", path, line, but_for))
+			}
 			did_write(e, path, text, edited)
+			saw(e, target, edited)
+			wrote(e, target)
 		},
 		state_get = proc "c" (call: rawptr, key: string, found: ^bool) -> string {
 			e := entered(call)
@@ -293,6 +329,17 @@ failed :: proc(e: ^Eval, format: string, args: ..any) -> ! {
 	park(e, .Failed)
 }
 
+// say adds a line of the host's own to what the evaluation printed.
+@(private)
+say :: proc(e: ^Eval, line: string) {
+	sync.guard(&e.lock)
+	if printed := strings.to_string(e.output); len(printed) > e.seen && !strings.has_suffix(printed, "\n") {
+		strings.write_byte(&e.output, '\n')
+	}
+	strings.write_string(&e.output, line)
+	strings.write_byte(&e.output, '\n')
+}
+
 @(private)
 owned :: proc(e: ^Eval, text: string) -> string {
 	sync.guard(&e.lock)
@@ -363,11 +410,4 @@ no_file :: proc(path: string) -> string {
 		return "a device"
 	}
 	return ""
-}
-
-// write_through replaces the file a link leads to, never the link.
-@(private)
-write_through :: proc(path, text: string) -> string {
-	whole, there := sys.real_path(path)
-	return write_atomically(whole if there else path, text)
 }

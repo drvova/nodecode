@@ -1,6 +1,5 @@
 package cron
 
-import own "declared:cron"
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
@@ -11,6 +10,7 @@ import "core:strings"
 import "core:sync"
 import "core:time/datetime"
 import "nodecode:files"
+import "nodecode:cell"
 import "nodecode:nc"
 
 // What the cell keeps: jobs.json in its data folder, written whole before anything
@@ -163,20 +163,14 @@ take_book :: proc(text: []byte) -> bool {
 // store writes the book and takes it anew, which ends every pointer into it. When it
 // cannot be written, what was changed since is undone. The caller holds the lock.
 store :: proc() -> (problem: string) {
-	path := book_path()
 	text, err := json.marshal(book, {pretty = true, use_enum_names = true}, context.temp_allocator)
 	if err != nil {
 		return fmt.tprintf("the jobs cannot be written: %v", err)
 	}
-	passing := fmt.tprintf("%s.new", path)
-	failed := os.write_entire_file(passing, text)
-	if failed == nil {
-		failed = files.replace(passing, path)
-	}
-	if failed != nil {
+	if problem = files.write(book_path(), string(text)); problem != "" {
 		book, loaded = {}, false
 		open_book()
-		return fmt.tprintf("%s cannot be written: %v", path, failed)
+		return
 	}
 	take_book(text)
 	return ""
@@ -258,7 +252,7 @@ first_line :: proc(text: string) -> string {
 }
 
 limit_of :: proc(job: ^Job) -> i64 {
-	return i64(job.minutes if job.minutes > 0 else own.settings().timeout_minutes) * MINUTE
+	return i64(job.minutes if job.minutes > 0 else cell.settings(Settings).timeout_minutes) * MINUTE
 }
 
 // What is told of them.

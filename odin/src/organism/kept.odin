@@ -3,7 +3,7 @@ package organism
 import "../../sdk/nc"
 import "../knowledge"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:odin/tokenizer"
@@ -37,7 +37,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 	#partial switch verb {
 	case .Hear, .Outgoing, .Delivered, .Channel_State:
 		if e.cell == nil || !is_channel(e.cell) {
-			return "", "only a cell whose cell.json says \"channel\": true speaks for a chat"
+			return "", "only a channel speaks for a chat"
 		}
 		if verb == .Hear {
 			// As the config is at this message. Without the lock: the cell may be being turned off.
@@ -67,7 +67,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		arguments = did_plan(e, arguments)
 	}
 	switch verb {
-	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State, .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About, .Plan:
+	case .Ask, .Fork, .Submit, .Session, .Notice, .Row, .Hear, .Outgoing, .Delivered, .Channel_State, .Session_Begin, .Session_Prompt, .Session_Stop, .Session_About, .Sessions, .Turn_About, .Session_Files, .Plan:
 		memory: Memory
 		{
 			sync.guard(&seat.lock)
@@ -187,7 +187,14 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 project_of :: proc(folder: string) -> string {
 	at := folder
 	for len(at) > 1 {
-		if os.exists(fmt.tprintf("%s/.git", at)) {
+		if git := fmt.tprintf("%s/.git", at); os.exists(git) {
+			// A worktree that nodecode made is of the project it was made for.
+			if strings.contains(at, "/odin/worktrees/") {
+				text, _ := os.read_entire_file(git, context.temp_allocator)
+				if whole, inside, _ := strings.partition(strings.trim_prefix(string(text), "gitdir: "), "/.git/worktrees/"); inside != "" {
+					return whole
+				}
+			}
 			return at
 		}
 		at = at[:max(strings.last_index_byte(at, '/'), 0)]
@@ -247,6 +254,15 @@ index_text :: proc(seat: ^Seat, text: string) -> string {
 	return knowledge.search(entries(o, seat.folder), text, o.ledger, knowledge.settings_of(config))
 }
 
+// kept is what forget can take out, the names in order.
+kept :: proc(seat: ^Seat) -> []knowledge.Entry {
+	o := seat.organism
+	sync.guard(&o.lock)
+	found := slice.clone(entries(o, seat.folder), context.temp_allocator)
+	slice.sort_by(found, proc(a, b: knowledge.Entry) -> bool {return a.name < b.name})
+	return found
+}
+
 // help reads one of what is kept, or a topic of the manual.
 help :: proc(seat: ^Seat, name: string) -> (text, problem: string) {
 	for topic in MANUAL {
@@ -266,7 +282,35 @@ help :: proc(seat: ^Seat, name: string) -> (text, problem: string) {
 		}
 		return knowledge.whole(entry), ""
 	}
+	if name == knowledge.SCOUT {
+		return knowledge.whole(knowledge.scout()), ""
+	}
 	return "", fmt.aprintf("nothing kept is named %q; nc.index(text) looks for it, and the manual has: cells", name)
+}
+
+// role is the skill of that name that a fork goes by. It is the caller's.
+role :: proc(seat: ^Seat, name: string) -> (skill: knowledge.Entry, problem: string) {
+	o := seat.organism
+	sync.guard(&o.lock)
+	names := make([dynamic]string, context.temp_allocator)
+	for entry in entries(o, seat.folder) {
+		if entry.kind != .Skill {
+			continue
+		}
+		if entry.name == name {
+			knowledge.note_use(o.ledger, "view", "", name)
+			return entry, ""
+		}
+		append(&names, entry.name)
+	}
+	if name == knowledge.SCOUT {
+		context.allocator = context.temp_allocator
+		return knowledge.scout(), ""
+	}
+	if !slice.contains(names[:], knowledge.SCOUT) {
+		append(&names, knowledge.SCOUT)
+	}
+	return {}, fmt.aprintf("no skill is named %q; there are: %s", name, strings.join(names[:], ", ", context.temp_allocator))
 }
 
 @(private)
@@ -289,6 +333,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 			return "", fmt.aprintf("%s is a topic of the manual; choose another name", entry.name)
 		}
 	}
+	entry := entry
 	sync.guard(&o.lock)
 	folder := fmt.tprintf("%s/%s", o.memory, entry.label)
 	path := fmt.tprintf("%s/%s.md", folder, entry.name)
@@ -301,6 +346,10 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 		if !ours(o, other.path) {
 			return "", fmt.aprintf("%s is kept in %s, which is not nodecode's to write", entry.name, other.path)
 		}
+		if entry.kind == .Skill {
+			// A person writes these into the file; nothing here says them anew.
+			entry.model, entry.effort = other.model, other.effort
+		}
 		if other.label == entry.label {
 			path = other.path
 		} else {
@@ -308,7 +357,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 		}
 	}
 	for other in entries(o, seat.folder) {
-		if other.name == entry.name && (other.kind == .Definition || !strings.has_prefix(other.path, o.memory)) {
+		if other.name == entry.name && (other.kind == .Definition || !ours(o, other.path)) {
 			return "", fmt.aprintf("%s is already the name of %s; choose another", entry.name, other.path)
 		}
 	}
@@ -322,7 +371,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 		os.remove(moved_from)
 	}
 	knowledge.note_use(o.ledger, "keep", "", entry.name)
-	warning := vcs.commit(o.memory, fmt.tprintf("keep %s", entry.name))
+	warning := git.commit(o.memory, fmt.tprintf("keep %s", entry.name))
 	return fmt.aprintf("kept %s in %s%s", entry.name, path, with_line(warning)), ""
 }
 
@@ -371,7 +420,7 @@ forgotten :: proc(o: ^Organism, seat: ^Seat, name: string) -> (said: string, ok:
 		return fmt.aprintf("%s cannot be removed: %v", found.path, err), false
 	}
 	knowledge.note_use(o.ledger, "forget", "", name)
-	warning := vcs.commit(o.memory, fmt.tprintf("forget %s", name))
+	warning := git.commit(o.memory, fmt.tprintf("forget %s", name))
 	return fmt.aprintf("forgot %s; git in %s still has it%s", name, o.memory, with_line(warning)), true
 }
 

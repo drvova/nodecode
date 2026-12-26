@@ -3,11 +3,11 @@ package board
 import "core:fmt"
 import "core:os"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:files"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // What is kept. A board is one text file that is only ever added to, and is the
@@ -75,7 +75,7 @@ places: map[string]Place
 open :: proc(data: string) {
 	sync.guard(&lock)
 	folder = strings.clone(data)
-	os.make_directory_all(fmt.tprintf("%s/boards", folder), PRIVATE_FOLDER)
+	sys.make_folders(fmt.tprintf("%s/boards", folder), PRIVATE_FOLDER)
 	entries, _ := os.read_all_directory_by_path(fmt.tprintf("%s/boards", folder), context.temp_allocator)
 	for file in entries {
 		name := strings.trim_suffix(file.name, ".txt")
@@ -369,20 +369,18 @@ entry_of :: proc(text: string) -> (e: Entry, ok: bool) {
 	return e, true
 }
 
+// stamp_of is a moment as an entry has it, whose Z stands behind it.
 stamp_of :: proc(t: time.Time) -> string {
-	year, month, day := time.date(t)
-	hour, minute, second := time.clock(t)
-	return fmt.tprintf("%04d-%02d-%02d %02d:%02d:%02d", year, int(month), day, hour, minute, second)
+	text, _ := time.time_to_rfc3339(t, 0, false, context.temp_allocator)
+	text, _ = strings.replace(text, "T", " ", 1, context.temp_allocator)
+	return strings.trim_suffix(text, "Z")
 }
 
 time_of :: proc(at: string) -> (t: time.Time, ok: bool) {
-	if len(at) != len("2026-12-25 14:03:40") {
-		return
-	}
-	number :: proc(text: string) -> int {
-		return strconv.parse_int(text, 10) or_else 0
-	}
-	return time.datetime_to_time(number(at[:4]), number(at[5:7]), number(at[8:10]), number(at[11:13]), number(at[14:16]), number(at[17:19]))
+	text, _ := strings.replace(at, " ", "T", 1, context.temp_allocator)
+	read: int
+	t, read = time.rfc3339_to_time_utc(fmt.tprintf("%sZ", text))
+	return t, read > 0
 }
 
 // What follows is called with the lock held.
@@ -483,11 +481,5 @@ keep_cursors :: proc() -> (problem: string) {
 		fmt.sbprint(&b, place.cursor)
 	}
 	strings.write_byte(&b, '}')
-	path := fmt.tprintf("%s/cursors.json", folder)
-	beside := fmt.tprintf("%s.new", path)
-	err := os.write_entire_file(beside, strings.to_string(b), PRIVATE)
-	if err == nil {
-		err = files.replace(beside, path)
-	}
-	return fmt.tprintf("%s cannot be written: %v", path, err) if err != nil else ""
+	return files.write(fmt.tprintf("%s/cursors.json", folder), strings.to_string(b))
 }

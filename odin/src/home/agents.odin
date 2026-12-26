@@ -111,7 +111,8 @@ agent_offers :: proc(home: Home, id: string) -> bool {
 // is_met says whether it is there, and once opened a session here: one that is not
 // signed in does not.
 is_met :: proc(a: Agent) -> bool {
-	return is_there(a) && os.exists(listing_file(a.id))
+	// One file ahead of a look through every folder of PATH, which takes Windows long.
+	return os.exists(listing_file(a.id)) && is_there(a)
 }
 
 // agent_vendor is an agent as a row of the catalog, with the models it named when

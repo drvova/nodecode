@@ -1,6 +1,7 @@
 package client
 
 import "../gateway"
+import "../messages"
 import "../sys"
 import "../wire"
 import "core:fmt"
@@ -32,10 +33,10 @@ rpc :: proc(options: Options, session, folder: string, cursor: int) -> int {
 	id := session
 	if id == "" {
 		made: wire.Value
-		made, problem = ask(link, "create_session", "", {"cwd", folder})
+		made, problem = ask(link, .create_session, "", {"cwd", folder})
 		id = strings.clone(wire.str(made, "session_id"))
 	} else {
-		_, problem = ask(link, "get_state", id)
+		_, problem = ask(link, .get_state, id)
 	}
 	if problem != "" {
 		fmt.eprintfln("nodecode: %s", problem)
@@ -72,17 +73,19 @@ completed :: proc(line, session: string) -> (text, refused: string) {
 	if !ok || !wire.is_object(command) {
 		return "", "a command is one JSON object"
 	}
-	kind := wire.str(command, "type")
-	if kind == "" {
+	name := wire.str(command, "type")
+	if name == "" {
 		return "", "type must be a non-empty string"
 	}
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
-	if kind != "set_session_subscriptions" {
+	// One that is not known goes on as it is, and the gateway says so.
+	kind, known := messages.asked(name)
+	if !known || kind != .set_session_subscriptions {
 		if wire.str(command, "command_id") == "" {
 			wire.str_member(&b, "command_id", new_command())
 		}
-		if wire.str(command, "session_id") == "" && wire.str(command, "request", "session_id") == "" && kind != "create_session" && kind != "list_sessions" {
+		if wire.str(command, "session_id") == "" && wire.str(command, "request", "session_id") == "" && (!known || kind != .create_session && kind != .list_sessions) {
 			wire.str_member(&b, "session_id", session)
 		}
 	}

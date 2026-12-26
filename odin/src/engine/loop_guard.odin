@@ -2,7 +2,9 @@ package engine
 
 import "../home"
 import "core:fmt"
+import "core:hash"
 import "core:strings"
+import "core:time"
 import "core:unicode/utf8"
 
 // A model that goes in circles writes until its output limit. The guard reads
@@ -397,4 +399,65 @@ is_name :: proc(word: string) -> bool {
 		}
 	}
 	return false
+}
+
+// Rounds counts how often in a row a turn's round was the same: the same calls
+// with the same results.
+@(private)
+Rounds :: struct {
+	last:   u64,
+	count:  int,
+	// The running round's calls and results so far.
+	sum:    u64,
+	// Something in it is reason enough to do the same again.
+	exempt: bool,
+}
+
+@(private)
+SAME_TOLD :: 3
+@(private)
+SAME_ENDS :: 6
+@(private)
+SAME_TEXT :: "This is the third time in a row that the same call gave the same result. Do something else, or say what is in the way."
+
+// round_call takes a call and its result, before anything is added to that.
+@(private)
+round_call :: proc(r: ^Rounds, call: Tool_Call, result: string, images: []Image, steps: string, took: time.Duration) {
+	note :: proc(r: ^Rounds, text: string) {
+		// Its end is a part of it, or "ab" and "c" were "a" and "bc".
+		r.sum = hash.fnv64a({0}, hash.fnv64a(transmute([]byte)text, r.sum))
+	}
+	note(r, call.name)
+	note(r, strings.trim_space(call.arguments))
+	// The number of an evaluation in the background is new each time.
+	BEHIND :: "[running in the background as eval "
+	head, mark, tail := strings.partition(result, BEHIND)
+	note(r, head)
+	if mark != "" {
+		for part in strings.split_multi(tail, {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}, context.temp_allocator) {
+			if part != "" {
+				note(r, part)
+			}
+		}
+	}
+	for image in images {
+		note(r, image.file)
+	}
+	// To wait is honest work, and the person may answer otherwise.
+	waited := took > 5 * time.Second || strings.contains(call.arguments, "sleep") || strings.contains(call.arguments, "eval_await")
+	r.exempt ||= waited || strings.contains(steps, `{"kind":"asked"`)
+}
+
+// round_over answers how many rounds in a row were the same as this one, with it.
+@(private)
+round_over :: proc(r: ^Rounds) -> int {
+	sum, exempt := r.sum, r.exempt
+	r.sum, r.exempt = 0, false
+	if exempt {
+		r.last, r.count = 0, 0
+		return 0
+	}
+	r.count = r.count + 1 if r.count > 0 && sum == r.last else 1
+	r.last = sum
+	return r.count
 }

@@ -22,7 +22,7 @@ join_chat :: proc(root, name: string) -> ! {
 	}
 	client.listen(link, nil, proc(data: rawptr, event: client.Event) {})
 	form: wire.Value
-	if form, problem = client.ask(link, "channel_form", "", {"name", name}); problem != "" {
+	if form, problem = client.ask(link, .channel_form, "", {"name", name}); problem != "" {
 		quit(1, "%s", problem)
 	}
 	if steps := wire.str(form, "text"); steps != "" {
@@ -41,7 +41,7 @@ join_chat :: proc(root, name: string) -> ! {
 	strings.write_byte(&b, '}')
 	fmt.println("connecting ...")
 	said: wire.Value
-	said, problem = client.ask(link, "channel_setup", "", {"name", name}, raw = strings.to_string(b))
+	said, problem = client.ask(link, .channel_setup, "", {"name", name}, raw = strings.to_string(b))
 	if problem != "" {
 		quit(1, "%s", problem)
 	}

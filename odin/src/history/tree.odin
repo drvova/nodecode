@@ -42,7 +42,7 @@ turns :: proc(s: ^Session) -> (found: []Turn, problem: string) {
 		about, _ := wire.parse(event.payload)
 		numbers[event.turn] = i + 1
 		found[i] = {
-			id = event.turn, prompt = event.text, number = i + 1, parent = numbers[wire.str(about, "parent-turn-id")],
+			id = event.turn, prompt = asked_as(event, about), number = i + 1, parent = numbers[wire.str(about, "parent-turn-id")],
 			shown = slice.contains(line, event.turn), head = event.turn == s.head, at = event.at,
 		}
 	}
@@ -83,6 +83,13 @@ files_in :: proc(about: wire.Value, key, otherwise: string) -> string {
 	return wire.at(about, key).(string) or_else otherwise
 }
 
+// asked_as is a turn's prompt as the person typed it.
+@(private)
+asked_as :: proc(event: store.Event, about: wire.Value) -> string {
+	typed := wire.str(about, "typed")
+	return typed if typed != "" else event.text
+}
+
 Move :: struct {
 	restored, left_alone: []string,
 	// Why files stayed as they are, when they did.
@@ -107,7 +114,7 @@ undo :: proc(s: ^Session) -> (move: Move, prompt, problem: string) {
 	} else {
 		move, problem = shift(s, parent, files_in(about, FILES, parent))
 	}
-	return move, found[0].text, problem
+	return move, asked_as(found[0], about), problem
 }
 
 // redo returns to where the last undo or /tree came from, and to the files there were.
@@ -203,12 +210,23 @@ shift :: proc(s: ^Session, target, files: string) -> (move: Move, problem: strin
 	return
 }
 
+// folder_of is where a turn worked: a fork may go on in another folder.
+@(private)
+folder_of :: proc(s: ^Session, turn: string) -> string {
+	found, _ := store.rows(s.log, "select json_extract(c.payload, '$.cwd') from events t join events c on c.session = t.session and c.kind = '" + CREATED + "' where t.turn = ? and t.kind = '" + STARTED + "'", turn)
+	return found[0][0] if len(found) > 0 else ""
+}
+
 @(private)
 carry_files :: proc(s: ^Session, turn, from, to: string, restored, theirs: ^map[string]bool, notes: ^[dynamic]string) {
 	say :: proc(notes: ^[dynamic]string, text: string) {
 		if !slice.contains(notes[:], text) {
 			append(notes, text)
 		}
+	}
+	if folder := folder_of(s, turn); folder != "" && folder != s.folder {
+		say(notes, fmt.tprintf("files were not touched: that turn worked in %s", folder))
+		return
 	}
 	trees, problem := captured(s, turn)
 	if problem == "" && (trees[from] == "" || trees[to] == "") {

@@ -1,7 +1,7 @@
 package home
 
 import "../http"
-import "../proc_run"
+import "../programs"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -200,7 +200,7 @@ described :: proc(home: Home, id := "", model := "", stand_in := false) -> (p: P
 		p.summary = "" if is_off(said) else said
 	}
 	p.proxy = strings.clone(wire.str(entry, "proxy"))
-	p.websocket = p.dialect == .Openai_Responses && (wire.at(entry, "websocket").(bool) or_else false)
+	p.websocket = p.dialect == .Openai_Responses && wire.yes(entry, "websocket")
 	p.idle = time.Duration(wire.integer(entry, "stream_idle_timeout_ms") or_else DEFAULT_IDLE_MS) * time.Millisecond
 	p.request_retries = max(0, wire.integer(entry, "request_max_retries") or_else DEFAULT_REQUEST_RETRIES)
 	p.stream_retries = max(0, wire.integer(entry, "stream_max_retries") or_else DEFAULT_STREAM_RETRIES)
@@ -339,9 +339,12 @@ filled :: proc(home: Home, id, template: string) -> (address, problem: string) {
 // credential takes the first key found, in the order docs/models.mdx lists.
 @(private)
 credential :: proc(home: Home, p: Provider, stand_in: bool) -> (key, problem: string) {
+	defer if !strings.has_prefix(key, AWS_PROFILE) {
+		note_secret(key_name(p.id), key)
+	}
 	configured := first_set("" if stand_in else env("NODECODE_API_KEY"), wire.str(home.config, "providers", p.id, "api_key"))
 	if strings.has_prefix(configured, "!") {
-		r := proc_run.run({argv = {"sh", "-lc", configured[1:]}, timeout = 10 * time.Second, stdout_only = true})
+		r := programs.run({argv = {"sh", "-lc", configured[1:]}, timeout = 10 * time.Second, stdout_only = true})
 		found := strings.trim_space(r.output)
 		if r.ending != .Exited || r.exit_code != 0 || found == "" {
 			// The command is not repeated: it may itself hold a secret.
@@ -596,7 +599,7 @@ offers :: proc(home: Home) -> []Offer {
 			}
 			continue
 		}
-		next: for m in sold_by.models {
+		next: for m in models_of(sold_by) {
 			for l in listed {
 				if wire.str(l, "id") == m.id {
 					continue next

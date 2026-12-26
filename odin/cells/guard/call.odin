@@ -25,6 +25,13 @@ Call :: struct {
 	lines:    []string,
 	// What a question shows of it.
 	shown:    string,
+	// What the strict modes ask about: each command and each file, as far as the
+	// code says it, whether some of it cannot be told, and the code itself.
+	acts:     []Act,
+	unclear:  bool,
+	// The same, of a file alone.
+	unclear_file: bool,
+	code:     string,
 }
 
 Takes :: enum {
@@ -32,6 +39,10 @@ Takes :: enum {
 	Shell,
 	// Its first argument is an os.Process_Desc.
 	Process,
+	// Its first argument is a programs.Options.
+	Options,
+	// Its first argument is the words.
+	Words,
 	// Nothing that is worked out here.
 	Other,
 }
@@ -41,12 +52,26 @@ Starter :: struct {
 	takes:     Takes,
 }
 
+// What that argument is called.
+@(rodata)
+NAMED := [Takes]string {
+	.Shell   = "command",
+	.Process = "desc",
+	.Options = "options",
+	.Words   = "argv",
+	.Other   = "",
+}
+
 @(rodata)
 STARTERS := []Starter {
 	{"nc", "sh", .Shell},
 	{"nc", "sh_status", .Shell},
 	{"os", "process_exec", .Process},
 	{"os", "process_start", .Process},
+	{"programs", "run", .Options},
+	{"programs", "open", .Words},
+	{"programs", "attend", .Words},
+	{"programs", "detach", .Words},
 	{"libc", "system", .Shell},
 	{"posix", "system", .Shell},
 	{"posix", "popen", .Shell},
@@ -90,6 +115,8 @@ Reader :: struct {
 	texts:    wire.Value,
 	// The last part of each import's path, by the name it has here.
 	imports:  map[string]string,
+	// The whole of it.
+	paths:    map[string]string,
 	// The values a name is given, nil for one that cannot be told.
 	given:    map[string][dynamic]^ast.Expr,
 	commands: [dynamic][]string,
@@ -98,6 +125,11 @@ Reader :: struct {
 	hidden:   bool,
 	// Every string outside of the commands that could be.
 	literals: [dynamic]string,
+	// For the strict modes, as in Call.
+	acts:     [dynamic]Act,
+	unclear, unclear_file: bool,
+	// The nc.write_file and nc.edit that are called where they are named.
+	writers:  map[^ast.Node]bool,
 }
 
 read_code :: proc(run, define: string, texts: wire.Value) -> Call {
@@ -128,6 +160,7 @@ read_code :: proc(run, define: string, texts: wire.Value) -> Call {
 	} else {
 		// The compiler may still read what this parser does not.
 		read_tokens(&r, source)
+		r.unclear = true
 	}
 	if r.hidden {
 		for text in r.literals {
@@ -141,7 +174,7 @@ read_code :: proc(run, define: string, texts: wire.Value) -> Call {
 	write_texts(&b, texts)
 	text := strings.trim_space(strings.to_string(b))
 	shown := strings.join(r.shown[:], "\n") if len(r.shown) > 0 && !r.hidden else text
-	return {r.commands[:], strings.split_lines(text), shown}
+	return {r.commands[:], strings.split_lines(text), shown, r.acts[:], r.unclear || r.hidden, r.unclear_file, text}
 }
 
 @(private)
@@ -172,7 +205,8 @@ name_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 	case ^ast.Import_Decl:
 		path := strings.trim(n.relpath.text, "\"`")
 		last := path[strings.last_index_any(path, ":/") + 1:]
-		r.imports[n.name.text if n.name.text != "" else last] = last
+		name := n.name.text if n.name.text != "" else last
+		r.imports[name], r.paths[name] = last, path
 	case ^ast.Value_Decl:
 		if len(n.values) > 0 {
 			give_all(r, n.names, n.values)
@@ -224,12 +258,15 @@ find_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 	#partial switch n in node.derived {
 	case ^ast.Import_Decl:
 		return nil
+	case ^ast.Foreign_Import_Decl, ^ast.Foreign_Block_Decl:
+		r.unclear = true
 	case ^ast.Call_Expr:
 		starter, starts := called(r, n)
 		if !starts {
+			note_call(r, n)
 			break
 		}
-		told, others := first_argument(n.args, "desc" if starter.takes == .Process else "command")
+		told, others := first_argument(n.args, NAMED[starter.takes])
 		if !run_by(r, starter.takes, told) {
 			r.hidden = true
 			break
@@ -243,6 +280,7 @@ find_node :: proc(v: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 		if _, starts := named(r, n); starts {
 			r.hidden = true
 		}
+		note_selector(r, n)
 	case ^ast.Basic_Lit, ^ast.Binary_Expr:
 		if text, ok := text_of(r, (^ast.Expr)(node)); ok {
 			append(&r.literals, text)
@@ -320,18 +358,28 @@ run_by :: proc(r: ^Reader, takes: Takes, told: ^ast.Expr) -> bool {
 		line := text_of(r, told) or_return
 		append(&r.commands, cut_commands(line))
 		append(&r.shown, line)
+		append(&r.acts, act_of(line))
 		return true
-	case .Process:
-		words := words_of(r, argv_of(r, told)) or_return
+	case .Process, .Options, .Words:
+		said := told
+		#partial switch takes {
+		case .Process:
+			said = argv_of(r, told, "command", 1)
+		case .Options:
+			said = argv_of(r, told, "argv", 0)
+		}
+		words := words_of(r, said) or_return
 		line := strings.join(words, " ")
 		append(&r.shown, line)
 		if script, found := shell_script(words); found {
 			append(&r.commands, cut_commands(script))
+			append(&r.acts, act_of(script))
 		} else {
 			// No shell reads it, so nothing in it parts commands.
 			one := make([]string, 1)
 			one[0] = one_line(line)
 			append(&r.commands, one)
+			append(&r.acts, Act{line = line, words = words})
 		}
 		return true
 	case .Other:
@@ -339,9 +387,10 @@ run_by :: proc(r: ^Reader, takes: Takes, told: ^ast.Expr) -> bool {
 	return false
 }
 
-// The command of an os.Process_Desc: in the literal, or given to it afterwards.
+// argv_of is the words of an os.Process_Desc or programs.Options, whose field has a
+// name and a place: in the literal, or given to it afterwards.
 @(private)
-argv_of :: proc(r: ^Reader, told: ^ast.Expr) -> ^ast.Expr {
+argv_of :: proc(r: ^Reader, told: ^ast.Expr, field_name: string, place: int) -> ^ast.Expr {
 	literal := value_of(r, told)
 	command: ^ast.Expr
 	if literal != nil {
@@ -351,10 +400,10 @@ argv_of :: proc(r: ^Reader, told: ^ast.Expr) -> ^ast.Expr {
 		}
 		for elem, i in lit.elems {
 			if field, is_named := elem.derived.(^ast.Field_Value); is_named {
-				if name_of(field.field) == "command" {
+				if name_of(field.field) == field_name {
 					command = field.value
 				}
-			} else if i == 1 {
+			} else if i == place {
 				command = elem
 			}
 		}
@@ -363,7 +412,7 @@ argv_of :: proc(r: ^Reader, told: ^ast.Expr) -> ^ast.Expr {
 	if name == "" {
 		return command
 	}
-	later := r.given[strings.concatenate({name, ".command"})]
+	later := r.given[strings.concatenate({name, ".", field_name})]
 	switch {
 	case len(later) == 0:
 		return command

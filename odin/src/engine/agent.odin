@@ -3,7 +3,7 @@ package engine
 import "../home"
 import "../http"
 import "../organism"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "base:runtime"
@@ -25,7 +25,7 @@ import "core:time"
 
 @(private)
 Crew :: struct {
-	peer:       proc_run.Peer,
+	peer:       programs.Peer,
 	// What was started, and where.
 	whom:       Digest,
 	// How far it knows the conversation it is in.
@@ -298,13 +298,13 @@ begin_crew :: proc(p: home.Provider, folder: string, cancel: ^http.Cancel) -> (c
 		return nil, 400, fmt.aprintf("%s cannot be run: there is no program %s", p.id, p.command[0])
 	}
 	log := home.agent_log(p.id)
-	os.make_directory_all(filepath.dir(log))
+	sys.make_folders(filepath.dir(log))
 	os.remove(log)
 	errors := sys.append_to(log)
 	if errors == sys.NONE {
 		errors = sys.nowhere()
 	}
-	peer, ok := proc_run.open(p.command, folder, errors)
+	peer, ok := programs.open(p.command, folder, errors)
 	sys.close(errors)
 	if !ok {
 		return nil, 400, fmt.aprintf("%s cannot be started: %s", p.id, strings.join(p.command, " ", context.temp_allocator))
@@ -350,7 +350,7 @@ begin_crew :: proc(p: home.Provider, folder: string, cancel: ^http.Cancel) -> (c
 				}
 			}
 		}
-		c.images = wire.at(value, "agentCapabilities", "promptCapabilities", "image").(bool) or_else false
+		c.images = wire.yes(value, "agentCapabilities", "promptCapabilities", "image")
 	}
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
@@ -506,7 +506,7 @@ request_of :: proc(c: ^Crew, method, params: string, limit: time.Duration, cance
 		return
 	}
 	c.asked += 1
-	if !proc_run.say(c.peer, fmt.tprintf(`{{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}}%s`, c.asked, method, params, "\n")) {
+	if !programs.say(c.peer, fmt.tprintf(`{{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}}%s`, c.asked, method, params, "\n")) {
 		reply.lost = true
 		return
 	}
@@ -563,7 +563,7 @@ request_of :: proc(c: ^Crew, method, params: string, limit: time.Duration, cance
 			strings.write_string(&b, `{"jsonrpc":"2.0","method":"session/cancel","params":{`)
 			wire.str_member(&b, "sessionId", c.session)
 			strings.write_string(&b, "}}\n")
-			proc_run.say(c.peer, strings.to_string(b))
+			programs.say(c.peer, strings.to_string(b))
 		}
 		if stopped_at != {} && time.tick_since(stopped_at) > STOP_LIMIT {
 			reply.lost, reply.stopped = true, http.is_stopped(cancel)
@@ -573,7 +573,7 @@ request_of :: proc(c: ^Crew, method, params: string, limit: time.Duration, cance
 			reply.late = true
 			return
 		}
-		n, ended := proc_run.hear(c.peer, piece[:], LOOK_EVERY)
+		n, ended := programs.hear(c.peer, piece[:], LOOK_EVERY)
 		if ended {
 			reply.lost, reply.stopped = true, http.is_stopped(cancel)
 			return
@@ -609,7 +609,7 @@ answer_agent :: proc(c: ^Crew, method: string, id, line: wire.Value, stopping: b
 		}
 	}
 	strings.write_byte(&b, '\n')
-	proc_run.say(c.peer, strings.to_string(b))
+	programs.say(c.peer, strings.to_string(b))
 }
 
 // hear puts what the program says into the answer: its words as they are, and
@@ -737,7 +737,7 @@ take_crew :: proc(whom: Digest, known: []Digest) -> (c: ^Crew, since: int) {
 is_awake :: proc(c: ^Crew) -> bool {
 	piece: [4096]byte
 	for {
-		n, ended := proc_run.hear(c.peer, piece[:], 0)
+		n, ended := programs.hear(c.peer, piece[:], 0)
 		if ended || n == 0 {
 			return !ended
 		}
@@ -748,7 +748,7 @@ is_awake :: proc(c: ^Crew) -> bool {
 @(private)
 dismiss :: proc(c: ^Crew) {
 	context.allocator = runtime.heap_allocator()
-	proc_run.hang_up(c.peer)
+	programs.hang_up(c.peer)
 	forget_models(c)
 	for e in c.efforts {
 		delete(e)

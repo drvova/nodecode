@@ -1,6 +1,5 @@
 package prs
 
-import own "declared:prs"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
@@ -18,19 +17,20 @@ Answer :: struct {
 	value:      wire.Value,
 	status:     int,
 	etag, next: string,
+	// When a spent limit is over.
+	limited_until: string,
 }
 
 // api makes one call. An answer that is neither 2xx nor 304 is a problem, in
-// GitHub's own words.
+// GitHub's own words. Without a token only what is public can be read.
 api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem: Problem) {
-	s := own.settings()
-	token := s.token.? or_else ""
-	if token == "" {
-		return {}, "there is no GitHub token: name its file with cells.prs.token_file in config.jsonc, or its variable with token_env"
+	s := cell.settings(Settings)
+	if method != "GET" {
+		token_there() or_return
 	}
 	base := strings.trim_right(s.api, "/")
 	headers := make([dynamic]nc.Header)
-	append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)}, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
+	append(&headers, ..headers_now())
 	if etag != "" {
 		append(&headers, nc.Header{"if-none-match", etag})
 	}
@@ -39,13 +39,13 @@ api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem
 	}
 	r: nc.Response
 	for _ in 0 ..< 2 {
-		r = nc.http(path if strings.has_prefix(path, base) else fmt.tprintf("%s%s", base, path), method, headers[:], body, 30)
+		r = nc.http(fmt.tprintf("%s%s", base, path) if strings.has_prefix(path, "/") else path, method, headers[:], body, 30)
 		// A read that failed there may work a moment later. A write is never sent twice.
 		if method != "GET" || r.status < 500 {
 			break
 		}
 	}
-	a = {status = r.status, etag = nc.header(r, "etag"), next = next_page(nc.header(r, "link"), base)}
+	a = {status = r.status, etag = nc.header(r, "etag"), next = next_page(nc.header(r, "link"), base), limited_until = limited_until(r)}
 	switch {
 	case r.status == 0:
 		return a, hidden(fmt.tprintf("GitHub did not answer %s %s: %s", method, path, r.failure))
@@ -61,6 +61,28 @@ api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem
 		}
 	}
 	return
+}
+
+headers_now :: proc() -> []nc.Header {
+	headers := make([dynamic]nc.Header)
+	if token := cell.settings(Settings).token; token != "" {
+		append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)})
+	}
+	append(&headers, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
+	return headers[:]
+}
+
+token_there :: proc() -> (problem: Problem) {
+	if cell.settings(Settings).token == "" {
+		return "there is no GitHub token: name its file with cells.prs.token_file in config.jsonc, or its variable with token_env"
+	}
+	return nil
+}
+
+// graphql is where the same API answers queries.
+graphql :: proc() -> string {
+	base := strings.trim_right(cell.settings(Settings).api, "/")
+	return fmt.tprintf("%s/graphql", strings.trim_suffix(base, "/v3"))
 }
 
 // all_of reads every page of a list. The answer is the first page's.
@@ -137,7 +159,7 @@ pull_of :: proc(v: wire.Value) -> Pull {
 		updated     = wire.str(v, "updated_at"),
 		body        = wire.str(v, "body"),
 		mergeable   = wire.str(v, "mergeable_state"),
-		draft       = wire.at(v, "draft").(bool) or_else false,
+		draft       = wire.yes(v, "draft"),
 		labels      = labels[:],
 	}
 }
@@ -195,11 +217,11 @@ names_at :: proc(repo: string, n: int, head: string) -> (names: string, problem:
 	sync.guard(&lock)
 	context.allocator = runtime.heap_allocator()
 	if old, found := touched[key]; found {
-		drop(old.head)
-		drop(old.names)
-		touched[key] = {kept(head), kept(names)}
+		cell.drop(old.head)
+		cell.drop(old.names)
+		touched[key] = {cell.kept(head), cell.kept(names)}
 	} else {
-		touched[kept(key)] = {kept(head), kept(names)}
+		touched[cell.kept(key)] = {cell.kept(head), cell.kept(names)}
 	}
 	return
 }
@@ -304,14 +326,14 @@ keep_mark :: proc(key, head: string, mark: Mark) {
 	forget_mark(key)
 	sync.guard(&lock)
 	context.allocator = runtime.heap_allocator()
-	marks[kept(key)] = {kept(head), {kept(mark.sha), kept(mark.rank), kept(cell.clip(mark.text, 1500, "")), kept(mark.url)}}
+	marks[cell.kept(key)] = {cell.kept(head), {cell.kept(mark.sha), cell.kept(mark.rank), cell.kept(cell.clip(mark.text, 1500, "")), cell.kept(mark.url)}}
 }
 
 forget_mark :: proc(key: string) {
 	sync.guard(&lock)
 	if name, at := delete_key(&marks, key); name != "" {
 		for text in ([]string{name, at.head, at.mark.sha, at.mark.rank, at.mark.text, at.mark.url}) {
-			drop(text)
+			cell.drop(text)
 		}
 	}
 }
@@ -325,13 +347,14 @@ login :: proc() -> (name: string, problem: Problem) {
 			return strings.clone(mine), nil
 		}
 	}
+	token_there() or_return
 	a := api("GET", "/user") or_return
 	if name = wire.str(a.value, "login"); name == "" {
 		return "", "GitHub does not say whose the token is"
 	}
 	sync.guard(&lock)
 	if mine == "" {
-		mine = kept(name)
+		mine = cell.kept(name)
 	}
 	return
 }

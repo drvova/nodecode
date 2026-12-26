@@ -1,8 +1,8 @@
 package organism
 
 import "../../sdk/nc"
-import "../proc_run"
-import "../vcs"
+import "../programs"
+import "../git"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -84,7 +84,8 @@ tool_weather :: proc(call: own.Weather_Call) -> cell.Answer {
 on_call :: proc(call: cell.Call) -> string { return "not that" if call == {"eval", "bad"} else "" }
 on_prompt :: proc(prompt: string) -> string { return "" }
 on_start :: proc() {
-	told += 1
+	// The reader of a type is by its name for cells that were written with one.
+	told += 1 if own.read_Settings(nil).most == 3 && own.read_Weather_Call(nil).day == nil else 100
 	// From a thread of its own, it is still the cell that speaks.
 	t := thread.create_and_start(proc() { nc.row("w", nc.setting("most")) })
 	thread.join(t)
@@ -105,6 +106,9 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect(t, problem == "", problem)
 	testing.expect(t, !defines(o, "command_weather"))
 
+	// One whose parts a cell.json lists goes on as it always did.
+	write(o, "weather/cell.json", `{"name":"weather","description":"Says the weather.","commands":{"weather":"Its units"}}`)
+
 	// One that does not build is told of, and changes nothing.
 	write(o, "weather/weather.odin", "package weather\nimport \"nodecode:cell\"\ncommand_weather :: proc(args: string) -> cell.Answer { return 1 }\n")
 	_, problem = cell_on(o, "weather")
@@ -117,9 +121,9 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	said, problem = cell_on(o, "weather")
 	testing.expect(t, problem == "" && said == "weather is on\nWhat it does was not checked for tool_weather, command_weather, on_call: no example in cell.json says what they are to answer", problem, said)
 
-	said, _ = call(seat, "command_weather", "")
+	said = command(seat, "weather", "").text
 	testing.expect_value(t, said, "f")
-	said, _ = call(seat, "command_weather", "wait")
+	said = command(seat, "weather", "wait").text
 	testing.expect_value(t, said, "it looked")
 	testing.expect_value(t, tools(o)[0].schema, `{"properties":{"day":{"type":"string"}},"type":"object"}`)
 	said, _ = use(seat, "weather", `{"day":"today"}`)
@@ -154,21 +158,21 @@ a_cell_is_turned_on_changed_and_turned_off :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(cell_text(o, "weather"), "its files changed"))
 	_, problem = cell_on(o, "weather")
 	testing.expect_value(t, problem, "")
-	said, _ = call(seat, "command_trip", "")
+	said = command(seat, "trip", "").text
 	testing.expect_value(t, said, "Bergen")
 
 	// A new launch finds them on, without building them again.
 	stop_cells(o)
 	testing.expect(t, heard.said[len(heard.said) - 1] == "weather Notice stopped after one start 0 ", fmt.tprint(heard.said))
 	o, seat = launch(t, root, &heard)
-	said, _ = call(seat, "command_trip", "")
+	said = command(seat, "trip", "").text
 	testing.expect_value(t, said, "Bergen")
 	cell_off(o, "trip")
 	_, problem = cell_off(o, "weather")
 	testing.expect_value(t, problem, "")
 	testing.expect(t, !defines(o, "command_weather") && len(tools(o)) == 0)
 	testing.expect_value(t, heard.stopped[len(heard.stopped) - 1], "weather")
-	log, _ := vcs.git(fmt.tprintf("%s/weather", o.cells_folder), "log", "--format=%s")
+	log, _ := git.run(fmt.tprintf("%s/weather", o.cells_folder), "log", "--format=%s")
 	testing.expect_value(t, log, "turned on\nturned on\nmade")
 }
 
@@ -189,6 +193,7 @@ a_rollback_brings_back_the_layer_and_the_cells :: proc(t: ^testing.T) {
 	// A hand's edit that nobody committed is not lost by going back.
 	write(o, "first/first.odin", "package first\n")
 	cell_off(o, "first")
+	cell_off(o, "commit")
 	list := generations_text(o)
 	testing.expect(t, strings.contains(list, "   2  ") && strings.contains(list, "first turned on; cells: 1 on, 0 off"), list)
 
@@ -196,10 +201,12 @@ a_rollback_brings_back_the_layer_and_the_cells :: proc(t: ^testing.T) {
 	said, problem = rollback(o, 2)
 	testing.expect(t, problem == "" && strings.contains(said, "second came later, and is off"), said, problem)
 	testing.expect(t, defines(o, "command_first") && !defines(o, "command_second"))
+	// It was on then too, only not brought yet.
+	testing.expect(t, defines(o, "command_commit") && !strings.contains(said, "commit"), said)
 	said = eval(seat, {run = "nc.print(one)"})
 	testing.expect_value(t, said, "1\n")
 	testing.expect_value(t, len(definitions(o)), 1)
-	log, _ := vcs.git(fmt.tprintf("%s/first", o.cells_folder), "log", "--format=%s")
+	log, _ := git.run(fmt.tprintf("%s/first", o.cells_folder), "log", "--format=%s")
 	testing.expect_value(t, log, "back to generation 2\nedited by hand\nmade")
 	// And forward again.
 	_, problem = rollback(o, 5)
@@ -230,9 +237,23 @@ nc.print(nc.index("PUSH"))`})
 	before := gone_count(o)
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.print(nc.forget("tabs"))`}), "forgot tabs"))
 	testing.expect(t, gone_count(o) > before)
-	log, _ := vcs.git(o.memory, "log", "--format=%s")
+	log, _ := git.run(o.memory, "log", "--format=%s")
 	testing.expect_value(t, log, "forget tabs\nkeep deploy\nkeep tabs")
 	testing.expect(t, strings.contains(eval(seat, {run = `nc.print(nc.help("cells"))`}), "cell_make"))
+
+	// What a fork may go by. The skill that comes along is no text of the prompt.
+	skill, missing := role(seat, "tabs")
+	testing.expect_value(t, missing, `no skill is named "tabs"; there are: deploy, scout`)
+	skill, missing = role(seat, "scout")
+	testing.expect(t, missing == "" && strings.has_prefix(skill.body, "Find out, change nothing.") && !strings.contains(index(seat), "scout"), missing)
+	own := fmt.tprintf("%s/work/scout.md", o.memory)
+	testing.expect(t, os.write_entire_file(own, "---\nname: scout\nmodel: fake/small\neffort: low\n---\nLook my way.") == nil)
+	skill, missing = role(seat, "scout")
+	testing.expect(t, missing == "" && skill.body == "Look my way." && skill.model == "fake/small" && skill.effort == "low", missing)
+	// Kept anew by the agent, it stays on the model its person gave it.
+	eval(seat, {run = `nc.skill("scout", "Looks.", "Look about.", topic = "work")`})
+	skill, _ = role(seat, "scout")
+	testing.expect(t, skill.body == "Look about." && skill.model == "fake/small", fmt.tprint(skill))
 }
 
 @(test)
@@ -279,15 +300,15 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	os.make_directory_all(fmt.tprintf("%s/tools/lsp", far))
 	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/cell.json", far), `{"name":"lsp","description":"Checks.","commands":{"lsp":"Checks."}}`)
 	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/lsp.odin", far), "package lsp\nimport \"nodecode:cell\"\ncommand_lsp :: proc(args: string) -> cell.Answer { return \"ok\" }\n")
-	vcs.commit(far, "one")
-	first := vcs.head(far)
+	git.commit(far, "one")
+	first := git.head(far)
 	// As git has a link, which not every system would let this make.
-	to, _ := vcs.git(far, "hash-object", "-w", "tools/lsp/cell.json")
-	vcs.git(far, "update-index", "--add", "--cacheinfo", fmt.tprintf("120000,%s,tools/lsp/link", to))
-	vcs.git(far, "commit", "-q", "-m", "two")
-	second := vcs.head(far)
+	to, _ := git.run(far, "hash-object", "-w", "tools/lsp/cell.json")
+	git.run(far, "update-index", "--add", "--cacheinfo", fmt.tprintf("120000,%s,tools/lsp/link", to))
+	git.run(far, "commit", "-q", "-m", "two")
+	second := git.head(far)
 	os.rename(fmt.tprintf("%s/tools/lsp", far), fmt.tprintf("%s/tools/old", far))
-	vcs.commit(far, "three")
+	git.commit(far, "three")
 
 	entry := struct {
 		name, commit, path, about: string,
@@ -297,7 +318,7 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 		return install(o, {name = entry.name, git = far, commit = entry.commit, path = entry.path, about = entry.about}, true)
 	}
 	testing.expect(t, strings.contains(put(o, far, entry), "symbolic link"))
-	entry.commit = vcs.head(far)
+	entry.commit = git.head(far)
 	missing := put(o, far, entry)
 	testing.expect(t, strings.contains(missing, "no folder tools/lsp"), missing)
 	entry.path = "tools/old"
@@ -319,5 +340,5 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	write(o, "lsp/lsp.odin", "package lsp\n")
 	_, problem = cell_remove(o, "lsp")
 	testing.expect(t, strings.contains(problem, "was edited here"), problem)
-	proc_run.run({argv = {"chmod", "-R", "u+w", root}})
+	programs.run({argv = {"chmod", "-R", "u+w", root}})
 }

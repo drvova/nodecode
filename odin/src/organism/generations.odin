@@ -2,7 +2,7 @@ package organism
 
 import "../hub"
 import "../sys"
-import "../vcs"
+import "../git"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -68,7 +68,7 @@ read_generation :: proc(o: ^Organism, number: int) -> (g: Generation, problem: s
 	}
 	g = {number, wire.str(said, "at"), wire.str(said, "by"), wire.str(said, "session"), make([]Row, len(wire.array(said, "rows")))}
 	for each, i in wire.array(said, "rows") {
-		g.rows[i] = {wire.str(each, "name"), wire.str(each, "revision"), wire.str(each, "git"), wire.str(each, "path"), wire.at(each, "off").(bool) or_else false}
+		g.rows[i] = {wire.str(each, "name"), wire.str(each, "revision"), wire.str(each, "git"), wire.str(each, "path"), wire.yes(each, "off")}
 	}
 	return g, ""
 }
@@ -80,9 +80,9 @@ rows_now :: proc(o: ^Organism) -> (rows: []Row, warning: string) {
 	found := make([dynamic]Row)
 	off := off_names(o)
 	files, _ := read_layer(o)
-	if len(files) > 0 || vcs.has_history(o.layer) {
-		warning = vcs.commit(o.layer, "edited by hand")
-		append(&found, Row{name = LAYER, revision = vcs.head(o.layer)})
+	if len(files) > 0 || git.has_history(o.layer) {
+		warning = git.commit(o.layer, "edited by hand")
+		append(&found, Row{name = LAYER, revision = git.head(o.layer)})
 	}
 	for name in cell_names(o) {
 		folder := fmt.tprintf("%s/%s", o.cells_folder, name)
@@ -90,7 +90,7 @@ rows_now :: proc(o: ^Organism) -> (rows: []Row, warning: string) {
 		if entry, _, from_hub := mark_of(folder); from_hub {
 			row.revision, row.git, row.path = entry.commit, entry.git, entry.path
 		} else if made(o, name) {
-			if said := vcs.commit(folder, "edited by hand"); said != "" {
+			if said := git.commit(folder, "edited by hand"); said != "" {
 				warning = said
 			}
 			row.revision = revision_of(o, name)
@@ -229,7 +229,7 @@ rolled_back :: proc(o: ^Organism, number: int) -> (said, problem: string) {
 	for row in g.rows {
 		if row.name == LAYER {
 			layer_there = true
-			if problem = vcs.put_back(o.layer, row.revision, fmt.tprintf("back to generation %d", number)); problem != "" {
+			if problem = git.put_back(o.layer, row.revision, fmt.tprintf("back to generation %d", number)); problem != "" {
 				return
 			}
 			continue
@@ -245,7 +245,7 @@ rolled_back :: proc(o: ^Organism, number: int) -> (said, problem: string) {
 		case row.revision == "" || !made(o, name):
 			append(&notes, fmt.tprintf("the cell %s is a folder of yours, and stays as it is", name))
 		case:
-			if problem = vcs.put_back(folder, row.revision, fmt.tprintf("back to generation %d", number)); problem != "" {
+			if problem = git.put_back(folder, row.revision, fmt.tprintf("back to generation %d", number)); problem != "" {
 				return
 			}
 		}
@@ -253,16 +253,26 @@ rolled_back :: proc(o: ^Organism, number: int) -> (said, problem: string) {
 			return
 		}
 	}
-	if !layer_there && vcs.has_history(o.layer) {
+	if !layer_there && git.has_history(o.layer) {
 		// It was empty then.
 		files, _ := read_layer(o)
 		for file in files {
 			os.remove(fmt.tprintf("%s/%s.odin", o.layer, file.name))
 		}
-		vcs.commit(o.layer, fmt.tprintf("back to generation %d", number))
+		git.commit(o.layer, fmt.tprintf("back to generation %d", number))
 	}
 	for name in cell_names(o) {
-		if !slice.contains(named[:], name) && !slice.contains(off_names(o), name) {
+		if slice.contains(named[:], name) {
+			continue
+		}
+		if b := bundled_named(name); b != nil && b.starts_on && os.exists(fmt.tprintf("%s/%s/%s", o.cells_folder, name, BUNDLED_MARK)) {
+			// It was on then too, before anything of it was here (waits).
+			if problem = set_off(o, name, false); problem != "" {
+				return
+			}
+			continue
+		}
+		if !slice.contains(off_names(o), name) {
 			set_off(o, name, true)
 			append(&notes, fmt.tprintf("the cell %s came later, and is off", name))
 		}

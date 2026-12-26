@@ -1,9 +1,11 @@
 package cell
 
+import "core:fmt"
 import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import "nodecode:wire"
 
 @(private = "file")
 fast, slow, later: int
@@ -52,4 +54,26 @@ texts_are_cut_and_quoted_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, clip("a\u00e9b", 2), "a...")
 	testing.expect_value(t, one_line(" a\n\tb  c "), "a b c")
 	testing.expect_value(t, shell_word("it's"), `'it'\''s'`)
+	for each in ([][3]string{{`"go \"vet\"" *.go`, `go "vet"`, "*.go"}, {`'a\"b' c`, `a\"b`, "c"}}) {
+		inside, rest, closed := unquoted(each[0])
+		testing.expect(t, inside == each[1] && rest == each[2] && closed, each[0])
+	}
+	for each in ([]string{"", "go vet", `"go vet`}) {
+		_, _, closed := unquoted(each)
+		testing.expect(t, !closed, each)
+	}
+	testing.expect_value(t, clean("a\x1b[1m\u202e\nb"), "a[1m\nb")
+	testing.expect_value(t, counted(1, "file"), "1 file")
+	testing.expect_value(t, counted(0, "file"), "0 files")
+}
+
+// What nodecode tells of a turn, as history.turn_text writes it.
+@(test)
+a_turn_is_read_with_its_stage_and_all_it_did :: proc(t: ^testing.T) {
+	for stage in Stage {
+		it := read_turn(fmt.tprintf(`{{"id":"t","stage":"%s"}}`, wire.word_of(stage)))
+		testing.expect_value(t, it.stage, stage)
+	}
+	it := read_turn(`{"id":"t-1","session":"s-1","cell":"cron","stage":"failed","wake":true,"prompt":"p","answer":"a","reason":"r","began":"b","ended":"e","rounds":[{"provider":"x","model":"m","milliseconds":7,"input":1,"output":2,"cache_read":3,"cache_write":4}],"calls":[{"tool":"eval","milliseconds":9,"failed":true}]}`)
+	testing.expect_value(t, fmt.tprint(it), `Turn{id = "t-1", session = "s-1", stage = "Failed", cell = "cron", wake = true, prompt = "p", answer = "a", reason = "r", began = "b", ended = "e", rounds = [Round{provider = "x", model = "m", milliseconds = 7, input = 1, output = 2, cache_read = 3, cache_write = 4}], calls = [Made{tool = "eval", milliseconds = 9, failed = true}]}`)
 }

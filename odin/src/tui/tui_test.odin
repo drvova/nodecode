@@ -1,7 +1,9 @@
 package tui
 
 import "../client"
+import "../commands"
 import "../organism"
+import "../programs"
 import "../sys"
 import "../wire"
 import "core:encoding/base64"
@@ -11,6 +13,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(private)
 reads :: proc(t: ^testing.T, text: string, wanted: Input, over := false, loc := #caller_location) {
@@ -340,17 +343,94 @@ a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {
 	}
 	e: Editor
 	f: Files
+	w: Words
 	defer delete(e.text)
 	set_text(&e, "/")
-	bare := suggest(&e, commands, &f, "")
+	bare := suggest(&e, commands, &f, &w, "")
 	testing.expect(t, len(bare.list) == 3 && bare.others == 1 && !bare.guessed)
 	for look in ([][2]string{{"/new", "/clear"}, {"/evi", "/evict"}, {"/Cost", "/usage"}}) {
 		set_text(&e, look[0])
-		found := suggest(&e, commands, &f, "")
+		found := suggest(&e, commands, &f, &w, "")
 		testing.expect(t, len(found.list) == 1 && found.list[0].text == look[1], look[0])
 		// What was only guessed at does not run on Enter.
 		testing.expect_value(t, found.guessed, look[1] == "/usage")
 	}
+}
+
+@(test)
+what_a_command_takes_is_suggested :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	app := new(App)
+	defer free(app)
+	context.allocator = context.temp_allocator
+	for text in ([]string{"/models", "/cells", "/btw", "/export", "/errand"}) {
+		append(&app.commands, Suggestion{text = text})
+	}
+	append(&app.commands, Suggestion{text = "/think", alias = "/effort"}, Suggestion{text = "/weather", about = "The weather of a town"}, Suggestion{text = "/fix", about = "Mend it", hint = "ISSUE", written = true})
+	app.keys = read_keys({root = "/nowhere"})
+	app.efforts = {"off", "low", "high"}
+	// Which are offered for a line, and what stands behind the one that is taken.
+	of :: proc(app: ^App, line: string) -> string {
+		set_text(&app.editor, line)
+		changed(app)
+		names := make([dynamic]string)
+		for item in suggestions(app).list {
+			append(&names, item.text)
+		}
+		return strings.join(names[:], " ")
+	}
+	testing.expect_value(t, of(app, "/effort h"), "high")
+	testing.expect_value(t, of(app, "/effort "), "default off low high")
+	testing.expect_value(t, of(app, "/effort high"), "")
+	testing.expect_value(t, of(app, "/btw x"), "")
+	testing.expect_value(t, of(app, "/rollback "), "")
+	testing.expect_value(t, of(app, "/errand s"), "stop")
+
+	models, _ := wire.parse(`{"models":[{"provider":"a","model":"x-song"},{"provider":"b","model":"claude-sonnet"},{"provider":"c","model":"sonar"},{"provider":"s","model":"ops"},{"provider":"d","model":"other"}]}`)
+	app.words = {command = "/models", opening = 7}
+	take_words(&app.words, "6", models)
+	testing.expect_value(t, len(app.words.list), 0)
+	take_words(&app.words, "7", models)
+	testing.expect_value(t, of(app, "/models son"), "c/sonar a/x-song b/claude-sonnet")
+	testing.expect_value(t, of(app, "/models sop"), "s/ops")
+	testing.expect_value(t, of(app, "/models c/sonar "), "here")
+	testing.expect_value(t, of(app, "/models a b c"), "")
+	app.words.command = "/cells"
+	testing.expect_value(t, of(app, "/cells guard "), "on off remove")
+	set_text(&app.editor, "/cells guard on")
+	app.editor.at = len("/cells guard ")
+	testing.expect_value(t, len(suggestions(app).list), 0)
+
+	testing.expect_value(t, hint_of("/fix ", app.commands[:]), "ISSUE")
+	testing.expect_value(t, hint_of("/weather ", app.commands[:]), "The weather of a town")
+	testing.expect_value(t, hint_of("/fix 3", app.commands[:]), "")
+	testing.expect_value(t, hint_of("/models ", app.commands[:]), "")
+
+	// Enter sends the line as it is until an arrow was pressed; Tab takes the first.
+	of(app, "/effort ")
+	on_key(app, {code = .Down})
+	testing.expect(t, app.picked && app.chosen == 0)
+	on_key(app, {code = .Down})
+	on_key(app, {code = .Enter})
+	testing.expect_value(t, said(&app.editor), "/effort off")
+	of(app, "/effort l")
+	on_key(app, {code = .Tab})
+	testing.expect_value(t, said(&app.editor), "/effort low")
+}
+
+@(test)
+paths_with_a_blank_are_quoted :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	folder, err := os.make_directory_temp("", "nodecode-paths-*", context.temp_allocator)
+	testing.expect(t, err == nil)
+	defer os.remove_all(folder)
+	os.make_directory(fmt.tprintf("%s/my notes", folder))
+	_ = os.write_entire_file(fmt.tprintf("%s/my file.md", folder), "x")
+	_ = os.write_entire_file(fmt.tprintf("%s/my notes/a.md", folder), "x")
+	found := paths_like("my", folder)
+	testing.expect(t, len(found) == 2 && found[0].text == `"my file.md"` && found[1].text == `"my notes/` && found[1].opens)
+	found = paths_like(`"my notes/`, folder)
+	testing.expect(t, len(found) == 1 && found[0].text == `"my notes/a.md"`)
 }
 
 @(test)
@@ -369,14 +449,14 @@ the_guide_has_each_command_and_key_once :: proc(t: ^testing.T) {
 	for times, action in placed {
 		testing.expectf(t, times == 1, "%v is in the guide %d times", action, times)
 	}
-	for command in LOCAL_COMMANDS {
+	for name in commands.Name {
+		if !is_only_here(name) {
+			continue
+		}
+		command := Suggestion{text = fmt.tprintf("/%s", commands.name_of(name)), about = commands.slash_about(name)}
 		_, known := place_of(command.text)
 		testing.expectf(t, known, "%s is not in the guide", command.text)
 		append(&app.commands, command)
-	}
-	for command in EVERYDAY {
-		_, known := place_of(command)
-		testing.expectf(t, known, "%s is no command", command)
 	}
 	append(&app.commands, Suggestion{text = "/weather", about = "What a cell tells"})
 
@@ -595,6 +675,35 @@ comments_on_changes_name_their_lines :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_a_turn_changed_besides_is_one_line_until_it_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&tr, {kind = .Asked, turn = "t", text = "go", at = "2026-01-01T00:00:00Z"})
+	take(&tr, {kind = .Call, turn = "t", call = "c", name = "eval", text = "{}", at = "2026-01-01T00:00:00Z"})
+	take(&tr, {kind = .Result, turn = "t", call = "c", past = true, at = "2026-01-01T00:00:01Z", steps = `[{"kind":"edited","what":"a","added":1,"diff":"@@ -1 +1 @@\n+x\n"}]`})
+	take(&tr, {kind = .Cancelled, turn = "t", at = "2026-01-01T00:00:02Z"})
+	testing.expect(t, ended_early(&tr))
+	take(&tr, {kind = .Changed, turn = "t", steps = `[{"kind":"edited","what":"b c","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-old\n+new\n"},{"kind":"deleted","what":"d","removed":1,"diff":"@@ -1 +0 @@\n-x\n"},{"kind":"more","count":8}]`})
+	testing.expect(t, ended_early(&tr))
+	placed, _ := lay_out(&tr, 60, false)
+	last := placed[len(placed) - 1]
+	testing.expect_value(t, shown(last.lines), " ▸ 10 more files changed during this turn\n")
+	last.row.turned = true
+	placed, _ = lay_out(&tr, 60, false)
+	said := shown(placed[len(placed) - 1].lines)
+	for part in ([]string{" ▾ 10 more files", "   changed during this turn, not by an edit\n", "Edited b c +1 −1", "− old", "+ new", "Deleted d −1", "… and 8 more"}) {
+		testing.expect(t, strings.contains(said, part), said)
+	}
+	v: Review
+	defer virtual.arena_destroy(&v.memory)
+	read_review(&v, tr.rows[:])
+	testing.expect_value(t, len(v.files), 3)
+	testing.expect_value(t, v.lines[len(v.lines) - 1].text, "8 more files changed during this turn, not by an edit")
+	testing.expect(t, slice.any_of_proc(v.lines, proc(line: Review_Line) -> bool {return line.text == "deleted · changed during this turn, not by an edit"}))
+}
+
+@(test)
 words_are_found_across_the_breaks_of_a_line :: proc(t: ^testing.T) {
 	app := new(App)
 	defer {
@@ -763,7 +872,9 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 	defer free(v)
 	defer virtual.arena_destroy(&v.memory)
 	v.of = .Answer
-	read_answer(v, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	lines := make([dynamic]Review_Line, context.temp_allocator)
+	read_answer(v, &lines, "One\ntwo\n\n| a | b |\n|---|---|\n| c | d |\n~~~~sh\n# not a heading\n~~~\n~~~~\nlast")
+	v.lines = lines[:]
 	said := make([dynamic]string, context.temp_allocator)
 	for line in v.lines {
 		append(&said, fmt.tprintf("%s%s%s", "^" if line.apart else "", "=" if line.literal else "", line.text))
@@ -771,6 +882,292 @@ an_answer_is_commented_on_by_its_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.join(said[:], "/", context.temp_allocator), "One/two/^| a | b |/| c | d |/^=# not a heading/=~~~/^last")
 	v.lines[1].note = "no"
 	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"two\": no")
+}
+
+@(test)
+what_was_gathered_for_a_prompt_is_one_line_until_it_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	tr: Transcript
+	tr.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	take(&tr, {kind = .Asked, turn = "t", text = "/commit now", facts = "branch: \"main\"\nchanged:"})
+	placed, _ := lay_out(&tr, 60, false)
+	testing.expect_value(t, shown(placed[0].lines), "▌\n▌ /commit now\n▌ ▸ sent with what git has here\n▌\n")
+	testing.expect(t, opens(placed[0]))
+	placed[0].row.turned = true
+	placed, _ = lay_out(&tr, 60, false)
+	testing.expect_value(t, shown(placed[0].lines), "▌\n▌ /commit now\n▌ ▾ sent with what git has here\n▌   branch: \"main\"\n▌   changed:\n▌\n")
+	take(&tr, {kind = .Asked, turn = "u", text = "go"})
+	placed, _ = lay_out(&tr, 60, false)
+	testing.expect(t, !opens(placed[len(placed) - 1]))
+}
+
+@(test)
+what_git_has_is_read_beside_and_read_again :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-review-*", context.allocator)
+	defer os.remove_all(root)
+	folder := fmt.tprintf("%s/work", root)
+	os.make_directory(folder)
+	put :: proc(folder, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", folder, name), text) == nil)
+	}
+	git :: proc(folder: string, args: ..string) {
+		argv := make([dynamic]string)
+		append(&argv, "git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+		append(&argv, ..args)
+		r := programs.run({argv = argv[:]})
+		assert(r.exit_code == 0, r.output)
+	}
+	settled :: proc(t: ^testing.T, app: ^App, loc := #caller_location) -> string {
+		v := app.dialog.review
+		for since := time.tick_now(); v.reading != nil && time.tick_since(since) < 30 * time.Second; {
+			settle_reading(v)
+			time.sleep(time.Millisecond)
+		}
+		testing.expect(t, v.reading == nil, "it was not read", loc = loc)
+		return seen(app)
+	}
+	seen :: proc(app: ^App) -> string {
+		v := app.dialog.review
+		b := strings.builder_make()
+		for line, i in v.lines {
+			if in_review(v, line) {
+				strings.write_string(&b, "›" if i == v.chosen else "")
+				strings.write_string(&b, strings.trim_left(shown(line_rows(app, i, line, 90)), "\n"))
+			}
+		}
+		return strings.to_string(b)
+	}
+	stand_at :: proc(app: ^App, text: string) {
+		v := app.dialog.review
+		for line, i in v.lines {
+			if in_review(v, line) && (line.text == text || line.code.text == text) {
+				v.chosen = i
+			}
+		}
+	}
+	note :: proc(app: ^App, text: string) {
+		review_key(app, {code = .Enter})
+		insert(&app.dialog.look, text)
+		review_key(app, {code = .Enter})
+	}
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.where_ = folder
+
+	open_review(app)
+	testing.expect_value(t, app.toast, "nothing was changed in this session; /review . shows what git has")
+	open_review(app, name = ".")
+	testing.expect_value(t, seen(app), "›reading the changes ...\n")
+	testing.expect_value(t, settled(t, app), "›/review . needs a git repository\n")
+	// There is nothing to say a word on, wherever one goes.
+	review_key(app, {code = .Enter})
+	for _ in 0 ..< 3 {
+		review_key(app, {code = .Down})
+		review_key(app, {code = .Tab})
+	}
+	testing.expect(t, app.dialog.review.git && !app.dialog.review.writing)
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "")
+
+	git(folder, "init", "-q", "-b", "main")
+	put(folder, "a.txt", "one\ntwo\nthree\n")
+	put(folder, "go.sum", "1\n")
+	git(folder, "add", "-A")
+	git(folder, "commit", "-qm", "first")
+	add(&app.transcript, .User, "u1", "do it")
+	take(&app.transcript, {kind = .Call, turn = "u1", call = "1", name = "eval", text = `{}`})
+	take(&app.transcript, {kind = .Result, turn = "u1", call = "1", steps = `[{"kind":"edited","what":"s.txt","added":1,"removed":1,"diff":"@@ -1 +1 @@\n-old\n+new\n"}]`})
+	open_review(app)
+	v := app.dialog.review
+	testing.expect(t, v.reading == nil && !v.git, "git was asked unasked")
+	stand_at(app, "new")
+	note(app, "of the session")
+	review_scope(app, UNCOMMITTED)
+	testing.expect_value(t, settled(t, app), "›nothing is changed\n")
+	testing.expect_value(t, v.read_last.title, "uncommitted · 0 files")
+
+	put(folder, "a.txt", "one\n2\nthree\n")
+	put(folder, "go.sum", "2\n")
+	put(folder, "new name", "\x1b[2Jx\n")
+	review_key(app, READ_AGAIN)
+	testing.expect_value(t, settled(t, app), "›a.txt +1 −1\n     1   one\n     2 − two\n     2 + 2\n     3   three\n▸ go.sum +1 −1  lock file\nnew name +1  new file\n     1 + ␛[2Jx\n")
+	testing.expect_value(t, v.read_last.title, "uncommitted · 3 files · +3 −2")
+	testing.expect_value(t, tally(v, false).files, 1)
+	arrange_review(v, 120, 58)
+	stand_at(app, "2")
+	note(app, "why")
+	stand_at(app, "go.sum")
+	review_key(app, {code = .Enter})
+	testing.expect(t, strings.contains(seen(app), "▾ go.sum +1 −1  lock file\n     1 − 1\n     1 + 2\n"), seen(app))
+	note(app, "a file")
+	stand_at(app, "two")
+	note(app, "gone soon")
+	// While one is written nothing moves under it.
+	stand_at(app, "three")
+	review_key(app, READ_AGAIN)
+	review_key(app, {code = .Enter})
+	put(folder, "a.txt", "zero\none\n2\ntwo\nthree\n")
+	review_key(app, {code = .Escape})
+	review_key(app, READ_AGAIN)
+	said_now := settled(t, app)
+	testing.expect(t, strings.contains(said_now, "     3 + 2\n     ✎  why\n"), said_now)
+	arrange_review(v, 40, 0)
+	testing.expect(t, strings.contains(seen(app), "     1 + zero\n     2   one\n     3 + 2\n     ✎  why\n     4   two\n›     5   three\n"), seen(app))
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "My comments on your changes:\n- s.txt:1 `new`: of the session\n\nMy comments on the changes (uncommitted):\n- a.txt:3 `2`: why\n- go.sum: a file\n- a.txt:2 (removed) `two`: gone soon")
+
+	open_review(app, name = "nope")
+	testing.expect_value(t, settled(t, app), "›there is no branch or commit nope\n")
+	close_dialog(app)
+	app.where_ = "/not/here"
+	open_review(app, name = ".")
+	testing.expect_value(t, settled(t, app), "›/review reads files on this machine only, and /not/here is not here\n")
+	close_dialog(app)
+}
+
+@(test)
+an_answer_the_output_limit_cut_is_one :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer free(app)
+	defer discard_all(app)
+	for event in ([]client.Event{
+		{kind = .Asked, turn = "u1", text = "tell"},
+		{kind = .Answer, turn = "u1", text = "First.\n"},
+		{kind = .Answer, turn = "u1", text = "The quick ", goes_on = true},
+		{kind = .Note, turn = "u1", text = "cut at the output limit; going on"},
+		{kind = .Thinking, turn = "u1", text = "hm"},
+		{kind = .Answer, turn = "u1", text = "brown", thinking = "hm", goes_on = true},
+		{kind = .Answer, turn = "u1", text = "\nfox.\n"},
+	}) {
+		take(&app.transcript, event)
+	}
+	rows := app.rows[:]
+	testing.expect_value(t, answer_at(rows, len(rows) - 1), "The quick brown\nfox.")
+	testing.expect_value(t, answer_at(rows, 1), "First.")
+	open_annotate(app)
+	v := app.dialog.review
+	testing.expect(t, len(v.files) == 1 && len(v.lines) == 2 && v.lines[0].text == "The quick brown" && v.lines[1].text == "fox.")
+	close_dialog(app)
+}
+
+@(test)
+answers_before_the_last_are_commented_on_together :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer free(app)
+	defer discard_all(app)
+	for word in ([]string{"one", "two", "three"}) {
+		add(&app.transcript, .User, word, fmt.tprintf("prompt %s", word))
+		add(&app.transcript, .Answer, word, "looking")
+		add(&app.transcript, .Answer, word, fmt.tprintf("answer %s\nmore", word))
+	}
+	open_annotate(app)
+	v := app.dialog.review
+	standing :: proc(t: ^testing.T, v: ^Review, at: int, text: string, loc := #caller_location) {
+		testing.expect_value(t, v.at, at, loc)
+		testing.expect_value(t, v.lines[v.chosen].text, text, loc)
+	}
+	note :: proc(app: ^App, text: string) {
+		review_key(app, {code = .Enter})
+		insert(&app.dialog.look, text)
+		// While it is written they go through it.
+		review_key(app, {code = .Left})
+		review_key(app, {code = .Enter})
+	}
+	standing(t, v, 2, "answer three")
+	review_key(app, {code = .Right})
+	standing(t, v, 2, "answer three")
+	note(app, "good")
+	standing(t, v, 2, "answer three")
+	testing.expect_value(t, review_draft(v), "My comments on your answer:\n- \"answer three\": good")
+	for _ in 0 ..< 3 {
+		review_key(app, {code = .Left})
+	}
+	standing(t, v, 0, "answer one")
+	review_key(app, {code = .End})
+	standing(t, v, 0, "more")
+	note(app, "less")
+	close_dialog(app)
+	testing.expect_value(t, said(&app.editor), "My comments on your answers.\n\nYour answer to \"prompt one\":\n- \"more\": less\n\nYour answer to \"prompt three\":\n- \"answer three\": good")
+	close_editor(&app.editor)
+}
+
+@(test)
+the_answers_of_a_long_session_open_at_once :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	defer discard_all(app)
+	TURNS, LINES :: 600, 40
+	answer := strings.repeat("a line of it\n", LINES)
+	for i in 0 ..< TURNS {
+		add(&app.transcript, .User, fmt.tprint(i), "go on")
+		add(&app.transcript, .Answer, fmt.tprint(i), answer)
+	}
+	open_annotate(app)
+	v := app.dialog.review
+	testing.expect_value(t, len(v.lines), TURNS * LINES)
+	// Not once more for each answer.
+	room := uint(len(v.lines) * size_of(Review_Line) * 4)
+	testing.expect(t, v.memory.total_used < room, fmt.tprintf("%d MB for what fits in %d", v.memory.total_used >> 20, room >> 20))
+	close_dialog(app)
+}
+
+@(test)
+a_text_file_is_commented_on_and_nothing_else_is_opened :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root, _ := os.make_directory_temp("", "nodecode-annotate-*", context.allocator)
+	defer os.remove_all(root)
+	put :: proc(root, name, text: string) {
+		assert(os.write_entire_file(fmt.tprintf("%s/%s", root, name), text) == nil)
+	}
+	put(root, "a b.md", "one\r\n\x1b[31mred\x1b[0m \x07\u009b\n\tthree")
+	put(root, "a.png", "\x89PNG\x00")
+	put(root, "latin", "caf\xe9")
+	put(root, "big.log", strings.repeat("x", 2 << 20))
+	put(root, "long", strings.repeat("\n", 20_001))
+	put(root, "most", strings.repeat("\n", 20_000))
+	put(root, "empty", "")
+	for c in ([][2]string{
+		{"a.png", "a.png is not text"},
+		{"latin", "latin is not text"},
+		{"big.log", "big.log is too large to annotate (1 MB at most)"},
+		{"long", "long is too large to annotate (20,000 lines at most)"},
+		{"x.md", "there is no x.md"},
+		{"empty", "empty is empty"},
+		{".", ". is a folder"},
+		{"most", ""},
+		{fmt.tprintf("%s/a b.md", root), ""},
+	}) {
+		v: Review
+		testing.expect_value(t, read_file(&v, root, c[0]), c[1])
+		virtual.arena_destroy(&v.memory)
+	}
+	v := new(Review)
+	defer virtual.arena_destroy(&v.memory)
+	v.of, v.whole = .Text_File, true
+	testing.expect_value(t, read_file(v, root, "a b.md"), "")
+	testing.expect_value(t, len(v.lines), 3)
+	testing.expect_value(t, v.lines[0].code.text, "one")
+	app := new(App)
+	app.dialog.review = v
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	testing.expect_value(t, shown(line_rows(app, 1, v.lines[1], 60)), "     2   ␛[31mred␛[0m ␇�\n")
+	v.lines[2].note = "why"
+	testing.expect_value(t, review_draft(v), "My comments on a b.md:\n- a b.md:3 `three`: why")
+	put(root, "a b.md", "zero\none")
+	testing.expect_value(t, review_draft(v), "My comments on a b.md:\n- a b.md:3 `three`: why\na b.md has changed since I read it: find the lines by their text.")
+	os.remove(fmt.tprintf("%s/a b.md", root))
+	testing.expect(t, strings.has_suffix(review_draft(v), "\na b.md is gone since I read it."))
+}
+
+@(private)
+discard_all :: proc(app: ^App) {
+	for row in app.rows {
+		discard(row)
+	}
+	delete(app.rows)
 }
 
 @(test)
@@ -1244,4 +1641,208 @@ a_move_in_the_tree_says_what_it_leaves :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(d.items), 1)
 	testing.expect_value(t, d.items[0].value, "4 talk")
 	testing.expect_value(t, d.items[0].about, "files cannot go along: it is off")
+}
+
+// screen_rows is what the screen has, without what ends a row in blanks.
+@(private = "file")
+screen_rows :: proc(app: ^App) -> []string {
+	rows := make([]string, app.screen.height)
+	for &row, y in rows {
+		b := strings.builder_make()
+		for &cell in app.screen.cells[y * app.screen.width:][:app.screen.width] {
+			strings.write_string(&b, string(cell.glyph[:cell.len]) if cell.len > 0 else "")
+		}
+		row = strings.trim_right_space(strings.to_string(b))
+	}
+	return rows
+}
+
+@(private = "file")
+row_with :: proc(rows: []string, words: string) -> int {
+	for row, y in rows {
+		if strings.contains(row, words) {
+			return y
+		}
+	}
+	return -1
+}
+
+@(test)
+forks_fold_behind_the_session_they_are_of :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.session, app.where_, app.lost = "s-z", "/w", true
+	d := &app.dialog
+	d.kind, d.loading = .Sessions, true
+	list :: proc(more := 0) -> wire.Value {
+		b := strings.builder_make()
+		entry :: proc(b: ^strings.Builder, id, title, rest: string) {
+			wire.comma(b)
+			fmt.sbprintf(b, `{{"id":"%s","title":"%s","working_directory":"/w","updated_at":"2026-01-01T00:00:00Z","state":"done"%s}}`, id, title, rest)
+		}
+		strings.write_string(&b, `{"sessions":[`)
+		entry(&b, "s-z", "last one", "")
+		for i in 1 ..= 3 + more {
+			entry(&b, fmt.tprintf("s-fork-%d", i), fmt.tprintf("fork %d: look", i), `,"parent":"s-a","apart":true`)
+		}
+		entry(&b, "s-fork-lost", "fork 1: orphan", `,"parent":"s-gone","apart":true`)
+		entry(&b, "s-b", "branch", `,"parent":"s-a"`)
+		entry(&b, "s-a", "parent of them", "")
+		strings.write_string(&b, "]}")
+		parsed, _ := wire.parse(strings.to_string(b))
+		return parsed
+	}
+	names :: proc(app: ^App) -> string {
+		said := make([dynamic]string)
+		for n in fitting(&app.dialog) {
+			append(&said, app.dialog.items[n].label)
+		}
+		return strings.join(said[:], ", ")
+	}
+	fill_dialog(app, .Sessions, list())
+	folded := "last one, fork 1: orphan, branch, parent of them"
+	testing.expect_value(t, names(app), folded)
+	testing.expect_value(t, d.at, 0)
+	d.at = 3
+	for width in ([]int{60, 120}) {
+		resize(&app.screen, width, 30)
+		draw(app)
+		rows := screen_rows(app)
+		testing.expect(t, row_with(rows, "All 4") >= 0 && row_with(rows, "fork 2") < 0, strings.join(rows, "\n"))
+		at := row_with(rows, "✓ parent of them")
+		testing.expect(t, at >= 0 && strings.contains(rows[at], "+3 forks"), strings.join(rows, "\n"))
+	}
+	// Right shows them, also in the next reading of the list; from one of them
+	// Left goes back to the session they are of.
+	dialog_key(app, {code = .Right})
+	open := "last one, fork 1: orphan, branch, parent of them, fork 1: look, fork 2: look, fork 3: look"
+	testing.expect_value(t, names(app), open)
+	testing.expect_value(t, d.at, 3)
+	fill_dialog(app, .Sessions, list())
+	testing.expect_value(t, names(app), open)
+	draw(app)
+	testing.expect(t, row_with(screen_rows(app), "All 7") >= 0)
+	d.at = 5
+	dialog_key(app, {code = .Left})
+	testing.expect_value(t, names(app), folded)
+	testing.expect_value(t, d.at, 3)
+	// A search finds them folded or not.
+	dialog_type(app, "2:")
+	testing.expect_value(t, names(app), "fork 2: look")
+	empty(&d.look)
+	d.at = 0
+	// So many are not all shown, but for a search.
+	fill_dialog(app, .Sessions, list(59))
+	d.at = 3
+	dialog_key(app, {code = .Right})
+	testing.expect(t, strings.has_suffix(names(app), "fork 50: look, and 12 more"))
+	d.at = 0
+	dialog_move(app, -1)
+	testing.expect_value(t, d.items[fitting(d)[d.at]].label, "fork 50: look")
+	dialog_type(app, "62:")
+	testing.expect_value(t, names(app), "fork 62: look")
+}
+
+@(test)
+work_beside_a_session_has_a_row_that_leads_there :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.session, app.parent, app.fork_of = "s-fork-1", "s-a", strings.repeat("what it is a fork of ", 9)
+	take_leads(app, `[{"text":"1 · find the callers · reading src/a.go","opens":"s-1","seconds":100},
+		{"text":"2 · 全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角全角 · done","opens":"s-2"}]`)
+	testing.expect(t, timed(app))
+	for width in ([]int{60, 120}) {
+		resize(&app.screen, width, 24)
+		draw(app)
+		rows := screen_rows(app)
+		testing.expect(t, strings.has_prefix(rows[0], "  a fork of what it is") && width_of(rows[0]) < width, rows[0])
+		at := row_with(rows, "find the callers")
+		testing.expect_value(t, rows[at], "  1 · find the callers · reading src/a.go · 1m 40s")
+		testing.expect(t, strings.has_prefix(rows[at + 1], "  2 · 全角") && width_of(rows[at + 1]) < width, rows[at + 1])
+		found := [3]bool{}
+		for r in app.view.regions {
+			#partial switch r.target {
+			case .Parent:
+				found[2] = r.y == 0
+			case .Lead:
+				found[r.n] = r.y == at + r.n
+			}
+		}
+		testing.expect_value(t, found, [3]bool{true, true, true})
+	}
+	take_leads(app, "")
+	draw(app)
+	testing.expect(t, row_with(screen_rows(app), "find the callers") < 0 && !timed(app))
+}
+
+@(test)
+what_came_of_an_errand_is_a_line_that_opens :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app.palette, _ = palette_named({}, DEFAULT_THEME, {})
+	app.session, app.busy = "s-a", true
+	hear :: proc(app: ^App, kind: client.Kind, text: string) {
+		take(&app.transcript, {kind = kind, turn = "t", text = text})
+	}
+	hear(app, .Asked, "go on")
+	hear(app, .Text, "half of an ")
+	task := "fix the typo in the README and in all of the other files"
+	take(&app.transcript, {kind = .Errand, turn = "t", name = fmt.tprintf("Errand done · %s · 2 files", task), text = "It is **fixed** now.", steps = `["README.md","docs/a.md"]`})
+	hear(app, .Text, "answer")
+	hear(app, .Answer, "half of an answer")
+	// It came while an answer was written, which is still one.
+	testing.expect_value(t, len(app.rows), 3)
+	testing.expect_value(t, app.rows[1].kind, Row_Kind.Errand)
+	testing.expect_value(t, strings.to_string(app.rows[2].text), "half of an answer")
+	for width in ([]int{60, 120}) {
+		app.rows[1].turned = false
+		resize(&app.screen, width, 30)
+		draw(app)
+		rows := screen_rows(app)
+		at := row_with(rows, "▸ Errand done · fix the typo in the README")
+		testing.expect(t, at >= 0 && width_of(rows[at]) < width && row_with(rows, "fixed") < 0 && row_with(rows, "docs/a.md") < 0, strings.join(rows, "\n"))
+		app.view.width = width
+		open_row(app, at)
+		draw(app)
+		rows = screen_rows(app)
+		testing.expect(t, row_with(rows, "▾ Errand done") >= 0 && row_with(rows, "It is fixed now.") >= 0 && row_with(rows, "◇ docs/a.md") >= 0, strings.join(rows, "\n"))
+	}
+}
+
+@(test)
+what_a_cell_command_takes_comes_with_it :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	app := new(App)
+	defer free(app)
+	context.allocator = context.temp_allocator
+	app.keys = read_keys({root = "/nowhere"})
+	of :: proc(app: ^App, line: string) -> string {
+		set_text(&app.editor, line)
+		changed(app)
+		names := make([dynamic]string)
+		for item in suggestions(app).list {
+			append(&names, item.text)
+		}
+		return strings.join(names[:], " ")
+	}
+	offered, _ := wire.parse(`[{"name":"jobs","description":"d","hint":"add NAME | stop ID","words":[{"word":"add","description":"Adds"},{"word":"stop","description":"Stops"}]}]`)
+	take_commands(app, wire.array(offered))
+	testing.expect_value(t, hint_of("/jobs ", app.commands[:]), "add NAME | stop ID")
+	testing.expect_value(t, of(app, "/jobs "), "add stop")
+	testing.expect_value(t, of(app, "/jobs s"), "stop")
+	testing.expect_value(t, of(app, "/jobs stop "), "")
+}
+
+@(test)
+every_row_of_a_table_has_what_it_is_called_for :: proc(t: ^testing.T) {
+	for own, kind in DIALOGS {
+		testing.expectf(t, (own.takes != {}) == (own.fill != nil), "%v asks for something and does not take it, or the other way round", kind)
+		testing.expectf(t, own.draw == nil || own.keys != nil && own.typed != nil && own.move != nil && own.click != nil, "%v is a page of its own and leaves keys or the mouse to a list", kind)
+		testing.expectf(t, own.lines == nil && own.text == nil || own.hints != nil && own.move != nil, "%v has no list, and does not say how it is gone through", kind)
+	}
+	for own, kind in SETTING_KINDS {
+		testing.expectf(t, own.act != nil, "Enter does nothing on a %v", kind)
+	}
 }

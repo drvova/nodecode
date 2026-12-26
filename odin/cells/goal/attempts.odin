@@ -6,6 +6,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "nodecode:cell"
+import "nodecode:git"
 import "nodecode:nc"
 
 // One goal tried several ways, the best kept. The goal itself never works: once
@@ -85,8 +86,9 @@ excluded :: proc(g: ^Goal) -> string {
 
 // snapshot_script prints the commit of the folder as it stands: tracked files as
 // they are and untracked ones, what git ignores left out. It has an index of its
-// own, so the person's index, files and branches stay as they are.
-snapshot_script :: proc(g: ^Goal) -> string {
+// own, so the person's index, files and branches stay as they are. What a commit
+// it is `since` has counts as tracked, whatever is ignored by now.
+snapshot_script :: proc(g: ^Goal, since := "", index := "index") -> string {
 	return fmt.tprintf(
 		`mkdir -p %s || exit
 GIT_INDEX_FILE=%s
@@ -95,13 +97,14 @@ export GIT_INDEX_FILE GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_CO
 rm -f "$GIT_INDEX_FILE"
 parent=
 if git rev-parse -q --verify HEAD >/dev/null; then parent='-p HEAD'; git read-tree HEAD || exit; fi
-git add -A %s || exit
+%sgit add -A %s || exit
 tree=$(git write-tree) || exit
 rm -f "$GIT_INDEX_FILE"
 git commit-tree "$tree" $parent -m %s
 `,
 		cell.shell_word(copies(g)),
-		cell.shell_word(fmt.tprintf("%s/index", copies(g))),
+		cell.shell_word(fmt.tprintf("%s/%s", copies(g), index)),
+		fmt.tprintf("git read-tree %s || exit\n", since) if since != "" else "",
 		excluded(g),
 		cell.shell_word(fmt.tprintf("%s: the folder its attempts start from", g.id)),
 	)
@@ -114,16 +117,12 @@ spawn :: proc(g: ^Goal, origin: cell.Session) -> (problem: string) {
 		root := fmt.tprintf("%s/%c", copies(g), 'a' + rune(i))
 		if os.exists(root) {
 			// Begun, and the process ended.
-			remove_copy(g, root)
+			git.drop_worktree(g.top, root)
 		}
-		if said, code, _ := shell(fmt.tprintf("git worktree add --detach %s %s", cell.shell_word(root), g.commit), g.top, true); code != 0 {
-			return fmt.tprintf("attempt %s's copy could not be made: %s", letter, cell.clip(cell.one_line(said), 300))
+		if why := git.put_worktree({top = g.top, prefix = g.prefix, head = g.commit}, root, "", g.commit, cell.off()); why != "" {
+			return fmt.tprintf("attempt %s's copy could not be made: %s", letter, cell.clip(cell.one_line(why), 300))
 		}
 		at := strings.trim_right(fmt.tprintf("%s/%s", root, g.prefix), "/")
-		if !os.is_directory(at) {
-			// git keeps no empty folder.
-			os.make_directory_all(at)
-		}
 		session, refused := nc.session_begin(fmt.tprintf("Goal attempt %s: %s", letter, cell.one_line(g.condition)), folder = at, from = g.session, turn = origin.turn, apart = true)
 		if refused != "" {
 			return refused
@@ -253,11 +252,13 @@ apply :: proc(g: ^Goal, a: Attempt) -> (applied: bool, what: string) {
 	if size, err := os.stat(patch, context.temp_allocator); err == nil && size.size == 0 {
 		return true, "It changed no file."
 	}
-	// The second is for a process that ended between the patch and the goal's end:
-	// the folder has the changes already.
-	said, code, _ := shell(fmt.tprintf("git apply --whitespace=nowarn %[0]s || git apply --reverse --check %[0]s 2>/dev/null", cell.shell_word(patch)), g.top, true)
-	if code != 0 {
-		return false, fmt.tprintf("Its changes do not apply to the folder as it now stands (%s); they stay in %s, and as the patch %s.", cell.clip(cell.one_line(said), 300), a.root, patch)
+	r := git.Repository{top = g.top}
+	if problem := git.apply_patch(r, patch); problem != "" {
+		// A process may have ended between the patch and the goal's end: the folder has
+		// the changes then.
+		if there := git.look(r, {"apply", "--reverse", "--check", patch}); there.ending != .Exited || there.exit_code != 0 {
+			return false, fmt.tprintf("Its changes do not apply to the folder as it now stands (%s); they stay in %s, and as the patch %s.", cell.clip(cell.one_line(problem), 300), a.root, patch)
+		}
 	}
 	sum, _, _ := shell(changes(g, "--shortstat"), a.root, true)
 	return true, fmt.tprintf("Its changes are applied to %s: %s.", strings.trim_right(fmt.tprintf("%s/%s", g.top, g.prefix), "/"), strings.trim_space(sum))
@@ -301,24 +302,16 @@ sweep :: proc(g: ^Goal) -> Step {
 	for a, i in g.attempts {
 		any_stays |= stays[i]
 		if !stays[i] {
-			remove_copy(g, a.root)
+			git.drop_worktree(g.top, a.root)
 		}
 	}
 	if !any_stays {
 		os.remove_all(copies(g))
 	}
-	shell("git worktree prune", g.top, true)
+	// One that was made and has no goal yet went with the folder.
+	git.run(g.top, "worktree", "prune")
 	sync.guard(&lock)
 	g.swept = true
 	save(g)
 	return .Idle
-}
-
-// remove_copy takes a worktree out of its repository and off the disk.
-remove_copy :: proc(g: ^Goal, root: string) {
-	shell(fmt.tprintf("git worktree remove --force %s", cell.shell_word(root)), g.top, true)
-	if os.exists(root) {
-		os.remove_all(root)
-		shell("git worktree prune", g.top, true)
-	}
 }

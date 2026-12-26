@@ -1,15 +1,14 @@
 package cron
 
-import own "declared:cron"
 import "core:fmt"
 import "core:os"
-import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import "core:time/datetime"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // The wake is the one job that nobody prompts: it keeps its own clock between two
@@ -202,7 +201,7 @@ wake_news :: proc(since, now: i64) -> []string {
 		}
 	}
 	turn_news(&news, own_sessions, since, now)
-	for folder in own.settings().wake_folders {
+	for folder in cell.settings(Settings).wake_folders {
 		folder_news(&news, &blind, folder, since)
 	}
 	if len(news) > 0 {
@@ -219,7 +218,7 @@ turn_news :: proc(news: ^[dynamic]string, own_sessions: map[string]bool, since, 
 		id := wire.str(each, "id")
 		at, _ := time.iso8601_to_time_utc(wire.str(each, "at"))
 		// A cell's sessions are its own affair, and opening one that was cut off takes it up.
-		if time.to_unix_seconds(at) < since || own_sessions[id] || wire.str(each, "cell") != "" || (wire.at(each, "open").(bool) or_else false) {
+		if time.to_unix_seconds(at) < since || own_sessions[id] || wire.str(each, "cell") != "" || wire.yes(each, "open") {
 			continue
 		}
 		turn := cell.turn(cell.session(id).turn)
@@ -232,7 +231,7 @@ turn_news :: proc(news: ^[dynamic]string, own_sessions: map[string]bool, since, 
 			return
 		}
 		found += 1
-		stage := "ended" if turn.stage == .Completed else strings.to_lower(fmt.tprint(turn.stage))
+		stage := "ended" if turn.stage == .Completed else wire.word_of(turn.stage)
 		reason := first_line(turn.reason)
 		append(news, fmt.tprintf("a turn %s%s%s %s in %q (%s)", stage, ": " if reason != "" else "", reason, left_text(time.to_unix_seconds(over), now), wire.str(each, "title"), id))
 		if promise := promise_in(turn.answer); promise != "" {
@@ -270,7 +269,7 @@ promise_in :: proc(answer: string) -> string {
 
 @(private)
 folder_news :: proc(news, blind: ^[dynamic]string, folder: string, since: i64) {
-	files, err := os.read_directory_by_path(expanded(folder), -1, context.temp_allocator)
+	files, err := os.read_directory_by_path(sys.from_home(folder), -1, context.temp_allocator)
 	if err != nil {
 		append(blind, fmt.tprintf("%s cannot be read", folder))
 		return
@@ -289,7 +288,15 @@ folder_news :: proc(news, blind: ^[dynamic]string, folder: string, since: i64) {
 	}
 }
 
-// pick_next is a wake's own say in when the next one comes.
+// Picks when the next wake comes, from the wake's own session.
+// schedule: how long until then, such as 2h
+// note: why then
+@(tool = "cron next_wake")
+next_wake :: proc(schedule: string, note := "") -> cell.Answer {
+	return pick_next(nc.session(), schedule, note, now_of())
+}
+
+@(private)
 pick_next :: proc(session, delay, why: string, now: i64) -> string {
 	sync.guard(&lock)
 	job := job_of(WAKE)
@@ -311,34 +318,42 @@ pick_next :: proc(session, delay, why: string, now: i64) -> string {
 	if problem := store(); problem != "" {
 		return problem
 	}
-	own.again(.tick)
+	cell.again(tick)
 	return fmt.tprintf("the next wake is in %s%s", duration_text(held), fmt.tprintf(", held to the bounds from %s", duration_text(asked)) if held != asked else "")
 }
 
-command_wake :: proc(args: string) -> cell.Answer {
+// Shows whether wakes are on: turns that nobody types.
+@(command = "wake")
+wake :: proc() -> cell.Answer {
 	context.allocator = context.temp_allocator
-	verb, _, rest := strings.partition(strings.trim_space(args), " ")
-	now, zone := now_of(), zone_now()
-	switch verb {
-	case "", "status":
-		sync.guard(&lock)
-		if problem := open_book(); problem != "" {
-			return problem
-		}
-		return wake_text(now, zone)
-	case "on":
-		return wake_on(rest, now, zone)
-	case "off":
-		return wake_off(now)
-	case "now":
-		turn, problem := wake_due(now, zone, asked = true)
-		return problem if problem != "" else fmt.tprintf("woken, turn %s", turn)
+	sync.guard(&lock)
+	if problem := open_book(); problem != "" {
+		return problem
 	}
-	return fmt.tprintf("/wake %s is not one of its choices: on, off, now or status", verb)
+	return wake_text(now_of(), zone_now())
 }
 
-@(private)
-wake_on :: proc(args: string, now: i64, zone: ^datetime.TZ_Region) -> string {
+// Shows whether wakes are on.
+@(command = "wake status")
+wake_status :: proc() -> cell.Answer {
+	return wake()
+}
+
+// Wakes now, if there is anything new.
+@(command = "wake now")
+wake_now :: proc() -> cell.Answer {
+	turn, problem := wake_due(now_of(), zone_now(), asked = true)
+	return problem if problem != "" else fmt.tprintf("woken, turn %s", turn)
+}
+
+// Turns wakes on, or changes their bounds.
+// calls (1..): how many it may make
+// tokens (0..): the most in 24 hours; 0 is without a limit
+// minutes (1..1440): how long one may work
+@(command = "wake on")
+wake_on :: proc(min, max: Maybe(time.Duration), calls, tokens, minutes: Maybe(int), provider, model: Maybe(string)) -> cell.Answer {
+	context.allocator = context.temp_allocator
+	now, zone := now_of(), zone_now()
 	origin := root_session(nc.session())
 	about := cell.session(origin)
 	sync.guard(&lock)
@@ -362,34 +377,10 @@ wake_on :: proc(args: string, now: i64, zone: ^datetime.TZ_Region) -> string {
 	// On its own until all of it is right.
 	set := job^ if job != nil else fresh
 	w := &set.wake
-	for word in strings.fields(args) {
-		name, _, value := strings.partition(word, "=")
-		number, numeric := strconv.parse_int(value, 10)
-		fits := numeric && number > 0
-		switch name {
-		case "min":
-			w.shortest, fits = parse_duration(value)
-		case "max":
-			w.longest, fits = parse_duration(value)
-		case "calls":
-			w.calls = number
-		case "tokens":
-			fits = numeric && number >= 0
-			w.tokens = number
-		case "minutes":
-			set.minutes = number
-			fits &&= number <= 1440
-		case "provider":
-			set.provider, fits = value, true
-		case "model":
-			set.model, fits = value, true
-		case:
-			return fmt.tprintf("%q is not one of min=15m max=4h calls=40 tokens=200000 minutes=10 provider= model=", name)
-		}
-		if !fits {
-			return fmt.tprintf("%s cannot be %q", name, value)
-		}
-	}
+	w.shortest = i64((min.? or_else time.Duration(w.shortest) * time.Second) / time.Second)
+	w.longest = i64((max.? or_else time.Duration(w.longest) * time.Second) / time.Second)
+	w.calls, w.tokens, set.minutes = calls.? or_else w.calls, tokens.? or_else w.tokens, minutes.? or_else set.minutes
+	set.provider, set.model = provider.? or_else set.provider, model.? or_else set.model
 	switch {
 	case set.model != "" && set.provider == "":
 		return "a model goes with its provider: name both"
@@ -417,13 +408,15 @@ wake_on :: proc(args: string, now: i64, zone: ^datetime.TZ_Region) -> string {
 	if problem := store(); problem != "" {
 		return problem
 	}
-	own.again(.tick)
+	cell.again(tick)
 	return wake_text(now, zone)
 }
 
-@(private)
-wake_off :: proc(now: i64) -> string {
+// Turns wakes off, and stops one that runs.
+@(command = "wake off")
+wake_off :: proc() -> cell.Answer {
 	running: string
+	now := now_of()
 	{
 		sync.guard(&lock)
 		if problem := open_book(); problem != "" {

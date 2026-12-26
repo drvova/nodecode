@@ -1,6 +1,6 @@
 package tui
 
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "core:fmt"
 import "core:strings"
@@ -28,7 +28,7 @@ Local :: struct {
 	open:            strings.Builder,
 	over:            int,
 	ended:           bool,
-	how:             proc_run.Result,
+	how:             programs.Result,
 	// The view is closed: whoever is last to look frees it.
 	closed:          bool,
 }
@@ -41,7 +41,7 @@ run_local :: proc(argv: []string, folder, command: string) -> ^Local {
 		l.argv[i] = strings.clone(word)
 	}
 	sys.apart(l, proc(l: ^Local) {
-		how := proc_run.run({argv = l.argv, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
+		how := programs.run({argv = l.argv, directory = l.folder, cancel = &l.stop, on_output = on_output, data = l})
 		free_all(context.temp_allocator)
 		closed: bool
 		{
@@ -157,4 +157,42 @@ local_draft :: proc(l: ^Local) -> string {
 		fmt.sbprintfln(&b, "[exit %d]", l.how.exit_code)
 	}
 	return strings.to_string(b)
+}
+
+@(private)
+local_title :: proc(app: ^App) -> string {
+	return fmt.tprintf("! %s · %s", app.dialog.local.command, local_state(app.dialog.local))
+}
+
+@(private)
+local_lines :: proc(app: ^App) -> []string {
+	return app.dialog.local.lines[:]
+}
+
+@(private)
+local_key :: proc(app: ^App, key: Key) -> bool {
+	if key == FORGET {
+		sync.atomic_store(&app.dialog.local.stop, true)
+	}
+	return true
+}
+
+// keep_local puts what it printed in the composer, once it has ended.
+@(private)
+keep_local :: proc(app: ^App) {
+	l := app.dialog.local
+	sync.lock(&l.lock)
+	ended := l.ended
+	sync.unlock(&l.lock)
+	if ended {
+		draft := local_draft(l)
+		close_dialog(app)
+		paste(&app.editor, draft)
+		changed(app)
+	}
+}
+
+@(private)
+local_hints :: proc(app: ^App, _: bool, hints: ^[dynamic]Hint) {
+	append(hints, hint({code = .Enter}, "to the composer") if app.dialog.local.ended else hint(FORGET, "stop"), hint({code = .Escape}, "close"))
 }

@@ -1,7 +1,7 @@
 package tui
 
 import "../home"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "base:runtime"
 import "core:fmt"
@@ -83,7 +83,7 @@ run_outside :: proc(app: ^App, argv: []string, pauses := false) -> (code: int, s
 	})
 	sync.atomic_store(&outside, true)
 	sys.give_terminal_back()
-	code, started = proc_run.attend(argv, app.folder)
+	code, started = programs.attend(argv, app.folder)
 	if pauses && started && code != 0 {
 		fmt.print("\nEnter goes back to nodecode. ")
 		line: [256]byte
@@ -126,12 +126,12 @@ sign_in :: proc(app: ^App, provider := "") {
 	case code != 0:
 		notice(app, "not signed in", bad = true)
 	case:
-		send(app, .Login, "reread_logins", text = provider)
+		send(app, .Login, .reread_logins, text = provider)
 		if provider != "" && app.model == "" {
 			open_dialog(app, .Models)
 			set_text(&app.dialog.look, fmt.tprintf("%s/", provider))
 		}
 	}
 	// It may have named the model to begin with.
-	send(app, .State, "get_state")
+	send(app, .State, .get_state)
 }

@@ -390,7 +390,7 @@ detect_profile :: proc(env := proc(name: string) -> string {return os.get_env(na
 // draw_sample is a small conversation beside the themes, in the one stood on,
 // which is the screen's own by then.
 @(private)
-draw_sample :: proc(app: ^App, left, y, width, height: int) {
+draw_sample :: proc(app: ^App, _: Item, left, y, width, height: int) {
 	t := Transcript{palette = app.palette, look = app.look, diffs = app.diffs}
 	defer {
 		for row in t.rows {

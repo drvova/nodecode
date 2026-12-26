@@ -34,11 +34,11 @@ Told :: struct {
 	title, folder: string,
 }
 
-// OF_ONE narrows events to one session and the forks that worked for it. It
-// takes the session twice.
+// OF_ONE narrows events to one session and the forks and errands that worked for
+// it. It takes the session three times.
 @(private)
 OF_ONE :: ` in (select ? union all select session from events
-  where kind = '` + CREATED + `' and session glob '` + FORK_PREFIX + `*' and json_extract(payload, '$.parent') = ?)`
+  where kind = '` + CREATED + `' and (session glob '` + FORK_PREFIX + `*' and json_extract(payload, '$.parent') = ? or json_extract(payload, '$.payer') = ?))`
 
 // spending reads the log from a stamp in its own form on; empty is all of it.
 // With a session it is what that one did, and the forks that worked for it.
@@ -52,7 +52,7 @@ spending :: proc(log: ^store.Store, since: string, of := "") -> (s: Spending, pr
 		if of == "" {
 			return store.rows(log, strings.concatenate({what, last}, context.temp_allocator), since)
 		}
-		return store.rows(log, strings.concatenate({what, " and ", column, OF_ONE, last}, context.temp_allocator), since, of, of)
+		return store.rows(log, strings.concatenate({what, " and ", column, OF_ONE, last}, context.temp_allocator), since, of, of, of)
 	}
 	found: [][]string
 	if found, problem = rows(log, `
@@ -101,7 +101,7 @@ select session, json_extract(payload, '$.provider'), json_extract(payload, '$.mo
 	if of == "" {
 		found, problem = store.rows(log, WHAT + BY, since)
 	} else {
-		found, problem = store.rows(log, WHAT + ` and session` + OF_ONE + BY, since, of, of)
+		found, problem = store.rows(log, WHAT + ` and session` + OF_ONE + BY, since, of, of, of)
 	}
 	if problem != "" {
 		return
@@ -167,7 +167,7 @@ told :: proc(log: ^store.Store) -> (known: map[string]Told, problem: string) {
 	if found, problem = store.rows(log, `
 select session, json_extract(payload, '$.cwd'), coalesce(
     (select nullif(text, '') from (select text from events where session = c.session and kind = '` + TITLE + `' order by seq desc limit 1)),
-    (select text from events where session = c.session and kind = '` + STARTED + `' order by seq limit 1), '')
+    (select ` + TYPED + ` from events where session = c.session and kind = '` + STARTED + `' order by seq limit 1), '')
 from events c where kind = '` + CREATED + `'`); problem != "" {
 		return
 	}

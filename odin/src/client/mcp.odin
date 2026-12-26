@@ -30,6 +30,8 @@ Mcp :: struct {
 	command:    string,
 	turn:       string,
 	said:       string,
+	// The next answer is the rest of what was said.
+	goes_on:    bool,
 	began:      time.Tick,
 }
 
@@ -113,11 +115,11 @@ mcp_call :: proc(m: ^Mcp, id: string, message: wire.Value) {
 			return
 		}
 		command = new_command()
-		m.id, m.command, m.turn, m.said = strings.clone(id), command, "", ""
+		m.id, m.command, m.turn, m.said, m.goes_on = strings.clone(id), command, "", "", false
 		m.began = time.tick_now()
 	}
 	// The turn may be over before this returns, so the events find the call by its command.
-	if _, problem := ask(m.link, "start_turn", m.link.session, id = command, raw = prompt_member(prompt)); problem != "" && problem != WENT {
+	if _, problem := ask(m.link, .start_turn, m.link.session, id = command, raw = prompt_member(prompt)); problem != "" && problem != WENT {
 		sync.guard(&m.lock)
 		if m.command == command {
 			mcp_answer(m, problem, true)
@@ -145,7 +147,7 @@ mcp_answer :: proc(m: ^Mcp, text: string, failed := false) {
 @(private = "file")
 cancel :: proc(m: ^Mcp) {
 	if m.turn != "" {
-		send(m.link, command("cancel_turn", m.link.session, {"turn_id", m.turn}))
+		send(m.link, command(.cancel_turn, m.link.session, {"turn_id", m.turn}))
 	}
 }
 
@@ -176,8 +178,9 @@ mcp_event :: proc(data: rawptr, event: Event) {
 	case .Answer:
 		// Between two calls the model says what it is doing; the last message is the answer.
 		if event.text != "" {
-			m.said = strings.clone(event.text)
+			m.said = strings.concatenate({m.said, event.text}) if m.goes_on else strings.clone(event.text)
 		}
+		m.goes_on = event.goes_on
 	case .Completed:
 		mcp_answer(m, m.said)
 	case .Cancelled:

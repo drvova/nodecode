@@ -1,7 +1,7 @@
 package home
 
 import "../http"
-import "../proc_run"
+import "../programs"
 import "../sys"
 import "../wire"
 import "base:runtime"
@@ -149,6 +149,7 @@ traded :: proc(p: Provider, key: string, cancel: ^http.Cancel, buy: proc(p: Prov
 	if held, refusal = buy(p, key, cancel); refusal.why != "" {
 		return
 	}
+	note_secret(fmt.tprintf("the %s login", p.id), held.token)
 	sync.guard(&held_lock)
 	if held_tokens == nil {
 		held_tokens = make(map[string]Held, allocator = runtime.heap_allocator())
@@ -363,7 +364,7 @@ aws_keys :: proc(p: Provider, key: string, cancel: ^http.Cancel) -> (held: Held,
 // told_by is what a vendor's own tool says, which holds a sign-in that is not read here.
 @(private)
 told_by :: proc(p: Provider, words: []string, environment: ..string) -> (held: Held, refusal: Refusal) {
-	quiet := proc_run.run({argv = words, environment = environment, timeout = time.Minute, stdout_only = true}, context.temp_allocator)
+	quiet := programs.run({argv = words, environment = environment, timeout = time.Minute, stdout_only = true}, context.temp_allocator)
 	if said := strings.trim_space(quiet.output); quiet.ending == .Exited && quiet.exit_code == 0 && said != "" {
 		return {token = said}, {}
 	}
@@ -453,6 +454,8 @@ read_rsa_key :: proc(text: string, key: ^rsa.Private_Key) -> bool {
 sign_aws :: proc(key, method, url, body: string, headers: ^[dynamic]http.Header, now: time.Time) -> Refusal {
 	id, _, rest := strings.partition(key, ":")
 	secret, _, token := strings.partition(rest, ":")
+	note_secret("AWS_SECRET_ACCESS_KEY", secret)
+	note_secret("AWS_SESSION_TOKEN", token)
 	at, ok := http.parse_url(url)
 	// bedrock-runtime.REGION.amazonaws.com, bedrock-mantle.REGION.api.aws
 	host := strings.split(at.host, ".", context.temp_allocator)

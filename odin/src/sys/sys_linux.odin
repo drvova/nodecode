@@ -287,12 +287,18 @@ exit :: proc(code: int) -> ! {
 
 // replace runs a program in this process's place. It comes back only to say why not.
 replace :: proc(argv: []string) -> (problem: string) {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for word, i in argv {
-		words[i] = strings.clone_to_cstring(word, context.temp_allocator)
-	}
-	posix.execvp(words[0], raw_data(words))
+	words := words_of(argv)
+	posix.execvp(words[0], words)
 	return fmt.aprintf("%s cannot be run: %s", argv[0], failure())
+}
+
+// words_of is a list of words as the system takes one, in temporary memory.
+words_of :: proc(words: []string) -> [^]cstring {
+	list := make([]cstring, len(words) + 1, context.temp_allocator)
+	for word, i in words {
+		list[i] = strings.clone_to_cstring(word, context.temp_allocator)
+	}
+	return raw_data(list)
 }
 
 PROGRAM_SUFFIX :: ""
@@ -331,17 +337,25 @@ link :: proc(at, to: string) -> bool {
 
 // has_program says whether a program can be run by its name.
 has_program :: proc(name: string) -> bool {
+	_, found := program_of(name, true)
+	return found
+}
+
+// program_of finds a program by its name. What the path has relative to where this
+// process stands, which may be a stranger's project, counts only with `here`.
+program_of :: proc(name: string, here := false) -> (path: string, found: bool) {
 	runs :: proc(path: string) -> bool {
 		return os.is_file(path) && posix.access(strings.clone_to_cstring(path, context.temp_allocator), {.X_OK}) == .OK
 	}
 	if strings.contains_rune(name, '/') {
-		return runs(name)
+		return name, runs(name)
 	}
 	folders := os.get_env("PATH", context.temp_allocator)
 	for folder in strings.split_iterator(&folders, ":") {
-		if runs(strings.join({folder if folder != "" else ".", name}, "/", context.temp_allocator)) {
-			return true
+		path = strings.join({folder if folder != "" else ".", name}, "/", context.temp_allocator)
+		if (here || strings.has_prefix(folder, "/")) && runs(path) {
+			return path, true
 		}
 	}
-	return false
+	return "", false
 }

@@ -1,6 +1,5 @@
 package chrome
 
-import own "declared:chrome"
 import "core:fmt"
 import "core:net"
 import "core:os"
@@ -257,9 +256,9 @@ test_the_extension_is_renewed_and_the_secret_kept :: proc(t: ^testing.T) {
 	testing.expect_value(t, again, secret)
 	when ODIN_OS != .Windows {
 		info, _ := os.stat(fmt.tprintf("%s/bridge-secret.txt", folder), context.allocator)
-		testing.expect_value(t, info.mode, PRIVATE)
+		testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User})
 		info, _ = os.stat(folder, context.allocator)
-		testing.expect_value(t, info.mode, PRIVATE_FOLDER)
+		testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User, .Execute_User})
 	}
 }
 
@@ -274,12 +273,12 @@ when ODIN_OS == .Linux {
 @(test)
 test_an_argument_is_one_wherever_it_stands :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	said, _ := wire.parse(`{"uid":"el-1","text":null,"args":{"uid":"el-2","text":"é","submit":false,"x":2.5,"targetId":"7","paths":["a","b"],"limit":5,"selector":null,"unlisted":{"k":1}}}`)
-	a := asked("fill", own.read_Chrome_Fill(said))
+	said, _ := wire.parse(`{"args":{"uid":"el-2","text":"é","submit":false,"x":2.5,"targetId":"7","paths":["a","b"],"limit":5,"selector":null,"unlisted":{"k":1}}}`)
+	a := asked("fill", wire.object(said, "args"), {"uid", "el-1"}, {"selector", ""})
 	testing.expect_value(t, json_text(a.params), `{"paths":["a","b"],"submit":false,"targetId":"7","text":"é","uid":"el-1","unlisted":{"k":1},"x":2.5}`)
 	testing.expect_value(t, a.limit, 200)
 	testing.expect_value(t, a.target, "el-1")
-	a = asked("tabs", own.read_Chrome_Tabs(nil))
+	a = asked("tabs", nil)
 	testing.expect_value(t, len(a.params), 0)
 	testing.expect_value(t, a.limit, USUAL_LIMIT)
 }
