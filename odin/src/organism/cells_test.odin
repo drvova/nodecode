@@ -193,6 +193,7 @@ a_rollback_brings_back_the_layer_and_the_cells :: proc(t: ^testing.T) {
 	// A hand's edit that nobody committed is not lost by going back.
 	write(o, "first/first.odin", "package first\n")
 	cell_off(o, "first")
+	cell_off(o, "commit")
 	list := generations_text(o)
 	testing.expect(t, strings.contains(list, "   2  ") && strings.contains(list, "first turned on; cells: 1 on, 0 off"), list)
 
@@ -200,6 +201,8 @@ a_rollback_brings_back_the_layer_and_the_cells :: proc(t: ^testing.T) {
 	said, problem = rollback(o, 2)
 	testing.expect(t, problem == "" && strings.contains(said, "second came later, and is off"), said, problem)
 	testing.expect(t, defines(o, "command_first") && !defines(o, "command_second"))
+	// It was on then too, only not brought yet.
+	testing.expect(t, defines(o, "command_commit") && !strings.contains(said, "commit"), said)
 	said = eval(seat, {run = "nc.print(one)"})
 	testing.expect_value(t, said, "1\n")
 	testing.expect_value(t, len(definitions(o)), 1)

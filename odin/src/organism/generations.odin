@@ -262,7 +262,17 @@ rolled_back :: proc(o: ^Organism, number: int) -> (said, problem: string) {
 		git.commit(o.layer, fmt.tprintf("back to generation %d", number))
 	}
 	for name in cell_names(o) {
-		if !slice.contains(named[:], name) && !slice.contains(off_names(o), name) {
+		if slice.contains(named[:], name) {
+			continue
+		}
+		if b := bundled_named(name); b != nil && b.starts_on && os.exists(fmt.tprintf("%s/%s/%s", o.cells_folder, name, BUNDLED_MARK)) {
+			// It was on then too, before anything of it was here (waits).
+			if problem = set_off(o, name, false); problem != "" {
+				return
+			}
+			continue
+		}
+		if !slice.contains(off_names(o), name) {
 			set_off(o, name, true)
 			append(&notes, fmt.tprintf("the cell %s came later, and is off", name))
 		}
