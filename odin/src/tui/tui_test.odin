@@ -345,6 +345,18 @@ what_can_be_evicted_is_said_again_as_the_state_comes :: proc(t: ^testing.T) {
 	testing.expect_value(t, results.about, "about 2.7k tokens")
 }
 
+// What a command answers may show others: those stand out from what they do.
+@(test)
+a_command_in_an_answer_stands_out :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	quiet, strong := Style{}, Style{bold = true}
+	spans := said_spans("none yet\n\n/x add NAME   adds one\n/x alone", quiet, strong)
+	testing.expect_value(t, plain_text({spans = spans}), "none yet\n\n/x add NAME   adds one\n/x alone")
+	for span in spans {
+		testing.expect_value(t, span.style == strong, span.text == "/x add NAME")
+	}
+}
+
 // A bare slash is not to overwhelm; what it leaves out is one word away.
 @(test)
 a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {

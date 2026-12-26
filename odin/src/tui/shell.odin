@@ -131,7 +131,7 @@ dock_of :: proc(app: ^App, width: int) -> []Docked {
 	if app.toast != "" {
 		append(&dock, Docked{})
 		style := p[.Danger if app.toast_bad else .Muted]
-		made := wrap(one(tabs(app.toast), style), width - 1, one("✕ " if app.toast_bad else "  ", style), one("  ", {}))
+		made := wrap(one(tabs(app.toast), style) if app.toast_bad else said_spans(tabs(app.toast), style, p[.Foreground]), width - 1, one("✕ " if app.toast_bad else "  ", style), one("  ", {}))
 		if most := max(app.screen.height / 3, 1); len(made) > most {
 			made = made[:most]
 			made[most - 1] = {spans = one("  …", style)}
@@ -472,6 +472,25 @@ effort_sign :: proc(app: ^App) -> string {
 @(private)
 composer_most :: proc(s: ^Screen) -> int {
 	return clamp(s.height * 3 / 10, 5, max(s.height - 10, 5))
+}
+
+// said_spans is what a command answered. In a line that shows a command and,
+// some blanks on, what that does, the command stands out.
+@(private)
+said_spans :: proc(text: string, style, strong: Style) -> []Span {
+	spans := make([dynamic]Span, context.temp_allocator)
+	for line, i in strings.split(text, "\n", context.temp_allocator) {
+		if i > 0 {
+			append(&spans, Span{text = "\n", style = style})
+		}
+		about := line
+		if gap := strings.index(line, "  "); gap > 0 && line[0] == '/' {
+			append(&spans, Span{text = line[:gap], style = strong})
+			about = line[gap:]
+		}
+		append(&spans, Span{text = about, style = style})
+	}
+	return spans[:]
 }
 
 // hints_now is what is worth pressing, or knowing, with the prompt as it is.

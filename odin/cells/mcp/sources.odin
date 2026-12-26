@@ -404,7 +404,9 @@ added_entry :: proc(words: []string) -> (entry: wire.Value, problem: Maybe(strin
 	return
 }
 
-ADD_USAGE :: "/mcp add NAME [--env KEY]... COMMAND WORDS, or /mcp add NAME https://..."
+ADD_USAGE :: `/mcp add NAME npx -y PACKAGE   a program that runs here
+/mcp add NAME https://...      a server on the web
+/mcp add NAME --env KEY ...    with a variable of yours`
 NO_VALUES :: "a value does not go in this line, which is kept in the log. --env KEY, ahead of the command, takes it from nodecode's environment at each start"
 
 // add writes an entry and starts it. One that does not start stays, to be mended.

@@ -111,7 +111,8 @@ goal :: proc(what := "") -> cell.Answer {
 	switch strings.to_lower(strings.trim_space(what), context.temp_allocator) {
 	case "":
 		sync.guard(&lock)
-		return fmt.tprintf("%s\n\n%s", standing(session), USAGE)
+		g := newest(session)
+		return fmt.tprintf("%s\n\n%s", standing(session), "/goal stop     ends it" if g != nil && g.end == .None else USAGE)
 	case "stop", "off", "clear":
 		g, problem := halt(session, "the operator stopped it")
 		if problem != "" {

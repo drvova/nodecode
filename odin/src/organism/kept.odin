@@ -409,6 +409,8 @@ forgotten :: proc(o: ^Organism, seat: ^Seat, name: string) -> (said: string, ok:
 		}
 	}
 	switch {
+	case name == "":
+		return strings.clone("forget takes the name of what is kept; index lists them"), false
 	case found.name == "":
 		return fmt.aprintf("nothing named %s is kept", name), false
 	case found.kind == .Definition:
