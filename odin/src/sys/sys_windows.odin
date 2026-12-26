@@ -212,9 +212,17 @@ append_to :: proc(path: string) -> FD {
 	return of_handle(win.CreateFileW(wide(path), win.FILE_APPEND_DATA | win.SYNCHRONIZE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_ALWAYS, win.FILE_ATTRIBUTE_NORMAL, nil))
 }
 
-// take_input is for a process that was handed a socket for its input.
+// take_input is for a process that was handed a socket for its input, and NONE
+// when it was not.
 take_input :: proc() -> FD {
 	fd := FD(uintptr(win.GetStdHandle(win.STD_INPUT_HANDLE)))
+	SO_TYPE :: 0x1008
+	kind: i32
+	size := i32(size_of(kind))
+	win.ensure_winsock_initialized()
+	if win.getsockopt(win.SOCKET(fd), win.SOL_SOCKET, SO_TYPE, ([^]byte)(&kind), &size) != 0 {
+		return NONE
+	}
 	keep(fd)
 	null, _ := handle_of(nowhere())
 	SetStdHandle(win.STD_INPUT_HANDLE, null)

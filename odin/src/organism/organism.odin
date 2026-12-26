@@ -130,6 +130,8 @@ Seat :: struct {
 	// The last of those that were let go, as they ended.
 	past:     [dynamic]Exec,
 	next_id:  int,
+	// How long the last evaluation waited for the compiler, likewise.
+	readying: time.Duration,
 	// Images the running evaluations showed, for the turn to take.
 	looked:   [dynamic]Image,
 	// What they did, likewise, and how much of it is only counted.
@@ -462,6 +464,10 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 	e.changed = definitions
 
 	{
+		defer {
+			sync.guard(&seat.lock)
+			seat.readying = time.tick_since(asked)
+		}
 		// Another may hold it for as long as the compiler takes.
 		for !sync.try_lock(&o.lock) {
 			if seat.stopped != nil && sync.atomic_load(seat.stopped) {
@@ -703,6 +709,13 @@ stop :: proc(e: ^Eval) -> State {
 		poke(e)
 	}
 	return .Running
+}
+
+// readied takes how long the last evaluation waited before its code ran.
+readied :: proc(seat: ^Seat) -> (took: time.Duration) {
+	sync.guard(&seat.lock)
+	took, seat.readying = seat.readying, 0
+	return
 }
 
 // finished reports background evaluations that ended since the last call.

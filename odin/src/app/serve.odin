@@ -39,9 +39,9 @@ serve :: proc(h: home.Home, while_used, ephemeral: bool) {
 		service.notify("WATCHDOG=1")
 		time.sleep(200 * time.Millisecond)
 	}
-	// Its client's end, before anything that is started can inherit it.
+	// Its first client's end, before anything that is started can inherit it.
 	socket: sys.FD = sys.NONE
-	if ephemeral {
+	if while_used {
 		socket = sys.take_input()
 	}
 	if waited {

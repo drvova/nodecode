@@ -342,11 +342,14 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			case:
 				text = evaluated(s, call)
 			}
+			took := time.tick_since(began)
 			if s.seat != nil {
+				// The compiler's time is none that the call waited for anything.
+				took -= organism.readied(s.seat)
 				images = organism.looked(s.seat)
 				steps = organism.stepped(s.seat)
 			}
-			round_call(&rounds, call, text, images, steps, time.tick_since(began))
+			round_call(&rounds, call, text, images, steps, took)
 			if s.seat != nil {
 				if ended := organism.finished(s.seat) if last else ""; ended != "" {
 					text = fmt.aprintf("%s\n\n%s", text, ended)
