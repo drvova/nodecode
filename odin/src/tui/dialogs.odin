@@ -109,6 +109,9 @@ Dialog_Own :: struct {
 	// An answer for it. false: it is not the one that it waits for.
 	fill:    proc(app: ^App, asked: Asked, response: wire.Value, title: string) -> bool,
 	close:   proc(app: ^App),
+	// What of it goes by the session's state, said again when that comes: the state
+	// after a turn may come behind the key that opened this.
+	renew:   proc(app: ^App),
 
 	// Enter, or a click: the line that is run with the item's value, or what else.
 	runs:    string,
@@ -189,7 +192,7 @@ DIALOGS := [Dialog_Kind]Dialog_Own {
 	.Cells = {title = "Cells", look = "Search cells", enter = "on or off", marks = true, takes = {.Cells}, fill = fill_cells, choose = switch_cell},
 	.Viewport = {title = "Viewport", enter = "select", marks = true, about = "Ctrl+O switches them too", open = open_viewport, runs = "/details"},
 	.Evict = {
-		title = "Evict context", enter = "evict", runs = "/evict", open = open_evict,
+		title = "Evict context", enter = "evict", runs = "/evict", open = open_evict, renew = renew_evict,
 		about = "Drop the oldest turns, or old results, from what the model is sent; the transcript keeps them",
 		offers = {
 			{"50", "Half the history", "50% of the retained turns, oldest first"},
@@ -353,8 +356,15 @@ open_viewport :: proc(app: ^App) -> (refused: string) {
 
 @(private)
 open_evict :: proc(app: ^App) -> (refused: string) {
-	offer(&app.dialog, "results", "Old results only", fmt.tprintf("about %s tokens", short_count(app.old_result_tokens)) if app.old_result_tokens > 0 else "none is large enough to be worth it")
+	offer(&app.dialog, "results", "Old results only", "")
+	renew_evict(app)
 	return
+}
+
+@(private)
+renew_evict :: proc(app: ^App) {
+	results := &app.dialog.items[len(app.dialog.items) - 1]
+	keep(&results.about, fmt.tprintf("about %s tokens", short_count(app.old_result_tokens)) if app.old_result_tokens > 0 else "none is large enough to be worth it")
 }
 
 @(private)

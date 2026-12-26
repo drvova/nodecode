@@ -1083,6 +1083,9 @@ on_state :: proc(app: ^App, state: wire.Value) {
 	for prompt in wire.array(state, "pending_prompts") {
 		add_queued(app, wire.str(prompt, "prompt_id"), wire.str(prompt, "content"), wire.str(prompt, "disposition") == "steer")
 	}
+	if renew := DIALOGS[app.dialog.kind].renew; renew != nil {
+		renew(app)
+	}
 }
 
 // notice shows a line for a few seconds.

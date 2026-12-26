@@ -298,6 +298,19 @@ def git_root():
     return root
 
 
+def read_kept(path):
+    """A file that the program may be putting a new one in the place of."""
+    deadline = time.time() + 5
+    while True:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except PermissionError:
+            # Windows refuses a file for the moment another takes its place.
+            assert WINDOWS and time.time() < deadline, path
+            time.sleep(0.01)
+
+
 def is_private(path):
     """Where a mode says who may read a file, it is its owner alone."""
     return WINDOWS or os.stat(path).st_mode & 0o777 == 0o600
@@ -969,7 +982,7 @@ def plan(run, env, root):
     term.keys("s")
     shown = term.until(re.compile(r" 2 − old +2 \+ new *\n.* 3 \+ more").search)
     config = posixpath.join(root, ".nodecode/config.jsonc")
-    term.until(lambda _: '"side_by_side"' in open(config).read())
+    term.until(lambda _: '"side_by_side"' in read_kept(config))
     row = next(i for i, line in enumerate(shown.split("\n")) if "− old" in line)
     term.click(shown.split("\n")[row].index("− old"), row)
     term.keys("\r")
@@ -4900,14 +4913,7 @@ def cron(run, env, root):
         return out.stdout
 
     def stored():
-        while True:
-            try:
-                with open(kept, encoding="utf-8") as f:
-                    return {job["id"]: job for job in json.load(f)["jobs"]}
-            except PermissionError:
-                # Windows refuses a file for the moment another takes its place.
-                assert WINDOWS
-                time.sleep(0.01)
+        return {job["id"]: job for job in json.loads(read_kept(kept))["jobs"]}
 
     def until(true, what):
         deadline = time.time() + 30
@@ -5147,14 +5153,7 @@ def experience(run, env, root):
         deadline = time.time() + seconds
         while time.time() < deadline:
             if os.path.exists(kept):
-                try:
-                    with open(kept) as f:
-                        text = f.read()
-                except PermissionError:
-                    # Windows refuses a file for the moment another takes its place.
-                    assert WINDOWS
-                    time.sleep(0.01)
-                    continue
+                text = read_kept(kept)
                 now = json.loads(text)
                 if wanted(now):
                     return now
@@ -7152,7 +7151,7 @@ def telegram(run, env, root):
     BotApi.write("@nc_bot " + evaluate('nc.print(nc.sh("touch began; sleep 30"))'), chat=group)
     began = posixpath.join(root, ".nodecode/odin/channels/telegram/began")
     deadline = time.time() + 20
-    while not os.path.exists(began) or "heard: keep this" not in open(secret.replace(".token", ".json")).read():
+    while not os.path.exists(began) or "heard: keep this" not in read_kept(secret.replace(".token", ".json")):
         assert time.time() < deadline, "it never came to that"
         time.sleep(0.05)
     process.kill()
@@ -9833,10 +9832,11 @@ def drafts(run, env, root):
     folder = posixpath.join(root, ".nodecode/odin/drafts")
 
     def names():
-        return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+        # One on its way to its place is no draft yet.
+        return sorted(name for name in os.listdir(folder) if not name.endswith(".tmp")) if os.path.isdir(folder) else []
 
     def kept():
-        return {name: open(posixpath.join(folder, name)).read() for name in names()}
+        return {name: read_kept(posixpath.join(folder, name)) for name in names()}
 
     def once(wanted):
         deadline = time.time() + 20

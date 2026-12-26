@@ -332,6 +332,19 @@ a_late_answer_does_not_put_an_effort_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.effort, "off")
 }
 
+// The state after a turn may come behind the key that opened it.
+@(test)
+what_can_be_evicted_is_said_again_as_the_state_comes :: proc(t: ^testing.T) {
+	app := new(App, context.temp_allocator)
+	context.allocator = context.temp_allocator
+	open_dialog(app, .Evict)
+	results := &app.dialog.items[len(app.dialog.items) - 1]
+	testing.expect_value(t, results.about, "none is large enough to be worth it")
+	state, _ := wire.parse(`{"context":{"old_results":2700}}`, false, context.temp_allocator)
+	on_state(app, state)
+	testing.expect_value(t, results.about, "about 2.7k tokens")
+}
+
 // A bare slash is not to overwhelm; what it leaves out is one word away.
 @(test)
 a_slash_shows_a_few_commands_and_finds_them_all :: proc(t: ^testing.T) {
