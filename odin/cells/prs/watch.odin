@@ -1,6 +1,5 @@
 package prs
 
-import own "declared:prs"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -174,7 +173,12 @@ goes_on :: proc(turn: string) -> bool {
 }
 
 // end_overdue looks after the turns that should have ended by now.
+@(every = "1s")
 end_overdue :: proc() {
+	context.allocator = context.temp_allocator
+	if !watching {
+		return
+	}
 	late := make([dynamic]Admission)
 	{
 		sync.guard(&lock)
@@ -187,7 +191,7 @@ end_overdue :: proc() {
 	if len(late) == 0 {
 		return
 	}
-	limit := time.Duration(own.settings().turn_minutes) * time.Minute + GRACE
+	limit := time.Duration(cell.settings(Settings).turn_minutes) * time.Minute + GRACE
 	for a in late {
 		if time.tick_since(a.asked) < limit {
 			continue
@@ -208,8 +212,13 @@ end_overdue :: proc() {
 
 // poll goes over every watched repository. What fails there stands as a notice
 // until a pass goes well.
+@(every = "poll_seconds")
 poll :: proc() {
-	repos := own.settings().repos
+	context.allocator = context.temp_allocator
+	if !watching {
+		return
+	}
+	repos := cell.settings(Settings).repos
 	for repo in repos {
 		if cell.ending() {
 			return
@@ -267,7 +276,7 @@ poll_repo :: proc(repo: string) -> (problem: Problem) {
 		if pull.draft || pull.author == me || admission_at(key_of(repo, pull.number)).sha == pull.head {
 			continue
 		}
-		if cell.ending() || len(ranking_sessions()) >= own.settings().concurrent {
+		if cell.ending() || len(ranking_sessions()) >= cell.settings(Settings).concurrent {
 			break
 		}
 		mark, wrong := mark_at(repo, pull.number, pull.head)
@@ -345,10 +354,10 @@ admit :: proc(repo: string, n: int) -> (problem: Problem) {
 		return nil
 	}
 	text := dossier(repo, pull, PROMPT_DIFF) or_return
-	s := own.settings()
+	s := cell.settings(Settings)
 	if a.session == "" {
 		why: string
-		a.session, why = nc.session_begin(fmt.tprintf("%s %s", key, line_of(pull.title, 60)), provider = s.provider.? or_else "", model = s.model.? or_else "", apart = true)
+		a.session, why = nc.session_begin(fmt.tprintf("%s %s", key, line_of(pull.title, 60)), provider = s.provider, model = s.model, apart = true)
 		if why != "" {
 			return why
 		}

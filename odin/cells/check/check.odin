@@ -1,13 +1,12 @@
-// check runs the commands a person wrote down after each round of calls that
-// wrote files they are for, and tells the model only what is newly wrong.
+// Runs your checks after each round of calls that wrote files, and tells the model what is newly wrong.
 //
+// The checks are commands that a person wrote down, each for the files it is for.
 // The files come from nodecode, which knows what the session's code wrote. What a
 // turn has seen so far is touched by its session's thread alone. No lock is held
 // while a command runs, or anything else is asked of nodecode: a turn that is
 // stopped ends the thread there.
 package check
 
-import own "declared:check"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
@@ -24,6 +23,12 @@ BUDGET :: 26 * time.Second
 QUICK :: 5 * time.Second
 // What is tried again at a turn's end has so long.
 LATE_SECONDS :: 600
+
+Settings :: struct {
+	rules:   []Rule `doc:"what to run after which files. They run programs, so only this config and /check on have them, never a repository"`,
+	seconds: int    `default:"20" minimum:"1" maximum:"25" doc:"how long a command may hold up a turn; past it, it runs once more as the turn has ended"`,
+	lines:   int    `default:"20" minimum:"1" doc:"how many of the new problems the model reads"`,
+}
 
 // Turn is what the checks said in the turn that runs in a session.
 Turn :: struct {
@@ -59,11 +64,13 @@ lasts: map[string]Last
 // Turns that ended with a rule that was late.
 ended: [dynamic]^Turn
 
-on_start :: proc() {
+@(on = "start")
+begin :: proc() {
 	open(nc.data())
 }
 
-on_news :: proc(at: cell.Moment) -> string {
+@(on = "news")
+told_now :: proc(at: cell.Moment) -> string {
 	about, there := cell.session()
 	if !there || about.apart {
 		return ""
@@ -124,14 +131,15 @@ on_news :: proc(at: cell.Moment) -> string {
 		}
 		told, new := newly(t, s, paths, made)
 		if len(told) > 0 {
-			fmt.sbprintf(&b, "check (%s) after your edits, new:%s\n" if new else "after your edit, check (%s) says:%s\n", r.check, listed(told, own.settings().lines))
+			fmt.sbprintf(&b, "check (%s) after your edits, new:%s\n" if new else "after your edit, check (%s) says:%s\n", r.check, listed(told, cell.settings(Settings).lines))
 		}
 		learn(t, s, paths, made)
 	}
 	return strings.to_string(b)
 }
 
-on_turn :: proc(turn: cell.Turn) {
+@(on = "turn")
+turn_ended :: proc(turn: cell.Turn) {
 	sync.guard(&lock)
 	t := turns[turn.session]
 	if t == nil {
@@ -141,16 +149,17 @@ on_turn :: proc(turn: cell.Turn) {
 	for s in t.rules {
 		if s.late && turn.stage != .Cancelled {
 			append(&ended, t)
-			own.again(.late)
+			cell.again(late)
 			return
 		}
 	}
 	forget(t)
 }
 
-// every_late runs once more what did not end in its time, and tells the person,
+// late runs once more what did not end in its time, and tells the person,
 // for the model's turn is over.
-every_late :: proc() {
+@(every = "1h")
+late :: proc() {
 	for !cell.ending() {
 		t: ^Turn
 		{
@@ -181,7 +190,7 @@ every_late :: proc() {
 				nc.notice(fmt.tprintf("check (%s) was stopped after %d s", s.rule.check, LATE_SECONDS), .Warning)
 			case .Failed:
 				if told, new := newly(t, &s, paths[:], made); len(told) > 0 {
-					nc.notice(fmt.tprintf("check (%s), as the turn had ended, %s:%s", s.rule.check, "new" if new else "says", listed(told, own.settings().lines)), .Warning)
+					nc.notice(fmt.tprintf("check (%s), as the turn had ended, %s:%s", s.rule.check, "new" if new else "says", listed(told, cell.settings(Settings).lines)), .Warning)
 				}
 			}
 		}
@@ -189,78 +198,73 @@ every_late :: proc() {
 	}
 }
 
-command_check :: proc(args: string) -> cell.Answer {
-	about, there := cell.session()
-	if !there {
-		return cell.wrong("rules belong to a session's folder, and there is none here")
-	}
-	word, rest := word_of(strings.trim_space(args))
-	switch word {
-	case "":
-		return shown(about)
-	case "now":
-		return at_once(about)
-	case "on", "off":
-	case:
-		return cell.Problem{USAGE}
-	}
-	rule := Rule{files = "*"}
-	if rest != "" {
-		behind: string
-		closed: bool
-		if rule.check, behind, closed = unquoted(rest); !closed || strings.trim_space(rule.check) == "" {
-			return cell.wrong("the command goes in quotes: %s", USAGE)
-		}
-		if behind != "" {
-			rule.files = behind
-		}
-		if !is_pattern(rule.files) {
-			return cell.wrong("%s is no pattern of files, such as *.go", rule.files)
-		}
+// Has the rules run in this folder, or gives it one of its own.
+// command: in quotes, and behind it the files it is for, such as *.go; {files} in it stands for those that were written
+// wrong: go vet *.go -> the command goes in quotes
+// wrong: "go vet" *.go *.c -> *.go *.c is no pattern of files
+@(command = "check on")
+turn_on :: proc(command := "") -> cell.Answer {
+	rule, folder, problem := typed(command)
+	if problem != "" {
+		return cell.Problem{problem}
 	}
 	sync.guard(&lock)
-	f := kept_folder(about.folder)
-	said: string
-	switch {
-	case word == "on":
-		f.off = false
-		clear(&f.broken)
-		if rest != "" {
-			known := false
-			for r in f.rules {
-				known ||= r.check == rule.check && r.files == rule.files
-			}
-			if !known {
-				append(&f.rules, Rule{strings.clone(rule.files), strings.clone(rule.check), ""})
-			}
-			said = fmt.tprintf("in %s, after files that match %s: %s\n/check off \"COMMAND\" takes it away", f.folder, rule.files, rule.check)
-		} else {
-			said = fmt.tprintf("the rules run in %s", f.folder)
+	f := kept_folder(folder)
+	f.off = false
+	clear(&f.broken)
+	said := fmt.tprintf("the rules run in %s", f.folder)
+	if rule.check != "" {
+		known := false
+		for r in f.rules {
+			known ||= r.check == rule.check && r.files == rule.files
 		}
-	case rest != "":
-		found := false
-		for i := len(f.rules) - 1; i >= 0; i -= 1 {
-			if f.rules[i].check == rule.check {
-				ordered_remove(&f.rules, i)
-				found = true
-			}
+		if !known {
+			append(&f.rules, Rule{strings.clone(rule.files), strings.clone(rule.check), ""})
 		}
-		if !found {
-			return cell.wrong("%s has no such rule of its own", f.folder)
-		}
-		said = fmt.tprintf("taken away in %s: %s", f.folder, rule.check)
-	case:
-		f.off = true
-		said = fmt.tprintf("no check runs in %s until /check on", f.folder)
+		said = fmt.tprintf("in %s, after files that match %s: %s\n/check off \"COMMAND\" takes it away", f.folder, rule.files, rule.check)
 	}
 	return cell.answer(said, save())
 }
 
-// at_once runs every rule now, on the files of the turn that runs or the last.
-at_once :: proc(about: cell.Session) -> cell.Answer {
+// Has no rule run in this folder, or takes one of its own away.
+// command: in quotes
+// wrong: go vet -> the command goes in quotes
+@(command = "check off")
+turn_off :: proc(command := "") -> cell.Answer {
+	rule, folder, problem := typed(command)
+	if problem != "" {
+		return cell.Problem{problem}
+	}
+	sync.guard(&lock)
+	f := kept_folder(folder)
+	if rule.check == "" {
+		f.off = true
+		return cell.answer(fmt.tprintf("no check runs in %s until /check on", f.folder), save())
+	}
+	found := false
+	#reverse for r, i in f.rules {
+		if r.check == rule.check {
+			ordered_remove(&f.rules, i)
+			found = true
+		}
+	}
+	if !found {
+		return cell.wrong("%s has no such rule of its own", f.folder)
+	}
+	return cell.answer(fmt.tprintf("taken away in %s: %s", f.folder, rule.check), save())
+}
+
+// Runs every rule now, on the files of the turn that runs or the last.
+// wrong: -> rules belong to a session's folder
+@(command = "check now")
+at_once :: proc() -> cell.Answer {
+	about, there := cell.session()
+	if !there {
+		return cell.Problem{NOWHERE}
+	}
 	in_force := rules_for(about.folder)
 	if len(in_force.rules) == 0 {
-		return shown(about)
+		return shown()
 	}
 	written := make([dynamic]string, context.temp_allocator)
 	for w in about.written {
@@ -282,10 +286,17 @@ at_once :: proc(about: cell.Session) -> cell.Answer {
 	return strings.trim_space(strings.to_string(b))
 }
 
-shown :: proc(about: cell.Session) -> cell.Answer {
+// Shows what is run after the files the agent writes.
+// wrong: -> rules belong to a session's folder
+@(command = "check")
+shown :: proc() -> cell.Answer {
+	about, there := cell.session()
+	if !there {
+		return cell.Problem{NOWHERE}
+	}
 	in_force := rules_for(about.folder)
 	if len(in_force.rules) == 0 {
-		return fmt.tprintf("no rule for %s\n%s", about.folder, USAGE)
+		return fmt.tprintf("no rule for %s\n%s", about.folder, FIRST)
 	}
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%s\n", "off in this folder; /check on turns them on" if in_force.off else "this session was made for one task, and runs none" if about.apart else "run after each round of calls that wrote such files")
@@ -306,7 +317,7 @@ shown :: proc(about: cell.Session) -> cell.Answer {
 began: time.Tick
 
 time_left :: proc() -> int {
-	return min(own.settings().seconds, int((BUDGET - time.tick_since(began)) / time.Second))
+	return min(cell.settings(Settings).seconds, int((BUDGET - time.tick_since(began)) / time.Second))
 }
 
 // check runs a rule in the time there is, and keeps what it said.
@@ -337,7 +348,7 @@ note_last :: proc(folder: string, r: Rule, made: Run, took: time.Duration) {
 	case .Passed:
 		text = "passed"
 	case .Failed:
-		text = fmt.tprintf("failed:%s", listed(problems(made.said), own.settings().lines))
+		text = fmt.tprintf("failed:%s", listed(problems(made.said), cell.settings(Settings).lines))
 	case .Late:
 		text = "stopped, as its time was over"
 	case .Missing:

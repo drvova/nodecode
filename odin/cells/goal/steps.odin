@@ -1,16 +1,14 @@
 package goal
 
-import own "declared:goal"
 import "core:fmt"
-import "core:io"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:programs"
 
-// The steps of a goal, each taken by `every_step` and by nobody else.
+// The steps of a goal, each taken by `take_steps` and by nobody else.
 
 Step :: enum {
 	// It waits for a turn to end, or is over.
@@ -155,9 +153,13 @@ work :: proc(g: ^Goal) -> Step {
 }
 
 // conclude keeps what a check said of a turn, and ends the goal when it is met
-// or no turn is left.
+// or no turn is left. What was cut off because the cell is turned off counts for
+// nothing, here and in finish: the next start takes the step anew.
 conclude :: proc(g: ^Goal, turn: string, met: bool, said: string) {
 	detail := cell.clip(said, DETAIL)
+	if cell.ending() {
+		return
+	}
 	{
 		sync.guard(&lock)
 		if g.end != .None {
@@ -177,6 +179,9 @@ conclude :: proc(g: ^Goal, turn: string, met: bool, said: string) {
 
 // finish ends a goal and says so, but for an attempt's.
 finish :: proc(g: ^Goal, how: End, detail: string) {
+	if cell.ending() {
+		return
+	}
 	said: string
 	{
 		sync.guard(&lock)
@@ -193,7 +198,7 @@ run_check :: proc(g: ^Goal, at: string) -> (met: bool, detail: string) {
 	said, code, late := shell(fmt.tprintf("%s\n", g.check), at)
 	how := fmt.tprintf("exited %d", code)
 	if late {
-		how = fmt.tprintf("ran past %d s and was killed", own.settings().check_seconds)
+		how = fmt.tprintf("ran past %d s and was killed", cell.settings(Settings).check_seconds)
 	}
 	said = tail(strings.trim_space(said), DETAIL - 100)
 	return code == 0 && !late, fmt.tprintf("%s%s%s", how, "\n" if said != "" else "", said)
@@ -214,7 +219,7 @@ consult :: proc(g: ^Goal, title, of, prompt: string) -> Step {
 		g.judge = {session = kept(g, id), of = kept(g, of)}
 		save(g)
 	}
-	turn, problem := nc.session_prompt(g.judge.session, prompt, seconds = own.settings().judge_seconds)
+	turn, problem := nc.session_prompt(g.judge.session, prompt, seconds = cell.settings(Settings).judge_seconds)
 	if problem != "" {
 		return later(g, fmt.tprintf("the check could not be asked: %s", problem))
 	}
@@ -242,7 +247,7 @@ answer_of :: proc(g: ^Goal) -> (state, said: string) {
 		return "failed", "ran past its time and was stopped" if g.judge.late else "was cancelled"
 	}
 	if under_way(g, turn, g.judge.session) {
-		if time.to_unix_seconds(time.now()) > g.judge.began + i64(own.settings().judge_seconds + GRACE) {
+		if time.to_unix_seconds(time.now()) > g.judge.began + i64(cell.settings(Settings).judge_seconds + GRACE) {
 			g.judge.late = true
 			nc.session_stop(g.judge.session)
 		}
@@ -270,51 +275,37 @@ hear_judge :: proc(g: ^Goal) -> Step {
 	return .Idle
 }
 
-// shell runs a command in a folder and answers the end of what it printed,
-// output and errors as they came, or its output alone. Past check_seconds all
-// that it started is killed.
-//
-// The command writes to a file: nc.sh takes no more than 16 megabytes, and ends
-// the cell's thread over it. The shell is the leader of a group of its own, which nodecode
-// kills when the cell is turned off.
-shell :: proc(command, at: string, output_alone := false) -> (said: string, code: int, late: bool) {
-	out, errors, mark := fmt.tprintf("%s/out", folder), fmt.tprintf("%s/errors", folder), fmt.tprintf("%s/late", folder)
-	for path in ([]string{out, errors, mark}) {
-		os.remove(path)
-	}
-	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&b, "me=$$\n( i=0; while [ $i -lt %d ]; do sleep 1; i=$((i+1)); done; : >%s; kill -s KILL -- -$me; kill -s KILL $me ) </dev/null >/dev/null 2>&1 &\nwatch=$!\n", own.settings().check_seconds, cell.shell_word(mark))
-	fmt.sbprintf(&b, "sh -c %s </dev/null >%s 2>%s\ncode=$?\nkill $watch 2>/dev/null\nexit $code\n", cell.shell_word(command), cell.shell_word(out), cell.shell_word(errors) if output_alone else "&1")
-	_, code = nc.sh_status(strings.to_string(b), at)
-	late = os.exists(mark)
-	if code != 0 && output_alone {
-		if said = end_of(errors); strings.trim_space(said) != "" {
-			return
-		}
-	}
-	return end_of(out), code, late
-}
+// How much of what a command printed is kept: its end, at most what any use takes.
+END :: 16 * 1024
+MOST_ERRORS :: 64 * 1024 * 1024
 
-// end_of is a file's last part, at most what any use of it takes.
-end_of :: proc(path: string) -> string {
-	f, err := os.open(path)
-	if err != nil {
-		return ""
+// shell runs a command in a folder and answers the end of what it printed,
+// output and errors as they came, or its output alone. Past its time, or
+// check_seconds, it is killed with all it started, and so it is when the cell is
+// turned off: its code is then -1.
+shell :: proc(command, at: string, output_alone := false, seconds := 0) -> (said: string, code: int, late: bool) {
+	context.allocator = context.temp_allocator
+	printed := make([dynamic]byte)
+	r := programs.run({
+		argv = {"sh", "-c", command},
+		directory = at,
+		timeout = time.Duration(seconds if seconds > 0 else cell.settings(Settings).check_seconds) * time.Second,
+		cancel = cell.off(),
+		errors = output_alone,
+		limit = MOST_ERRORS,
+		on_output = proc(printed: rawptr, piece: []byte) {
+			printed := (^[dynamic]byte)(printed)
+			append(printed, ..piece)
+			// Twice what is kept, so that not every piece moves all of it.
+			if over := len(printed) - END; over > END {
+				remove_range(printed, 0, over)
+			}
+		},
+		data = &printed,
+	})
+	said = string(printed[max(len(printed) - END, 0):])
+	if r.exit_code != 0 && strings.trim_space(r.errors) != "" {
+		said = r.errors[max(len(r.errors) - END, 0):]
 	}
-	defer os.close(f)
-	size, _ := os.file_size(f)
-	most := i64(16 * 1024)
-	if size > most {
-		os.seek(f, size - most, io.Seek_From.Start)
-	}
-	data := make([]byte, int(min(size, most)), context.temp_allocator)
-	got := 0
-	for got < len(data) {
-		n, why := os.read(f, data[got:])
-		if n <= 0 || why != nil {
-			break
-		}
-		got += n
-	}
-	return strings.to_valid_utf8(string(data[:got]), "?", context.temp_allocator)
+	return strings.to_valid_utf8(said, "?"), r.exit_code, r.ending == .Timed_Out
 }

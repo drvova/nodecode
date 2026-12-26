@@ -1,6 +1,5 @@
 package prs
 
-import own "declared:prs"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
@@ -25,7 +24,7 @@ Answer :: struct {
 // api makes one call. An answer that is neither 2xx nor 304 is a problem, in
 // GitHub's own words. Without a token only what is public can be read.
 api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem: Problem) {
-	s := own.settings()
+	s := cell.settings(Settings)
 	if method != "GET" {
 		token_there() or_return
 	}
@@ -66,7 +65,7 @@ api :: proc(method, path: string, body := "", etag := "") -> (a: Answer, problem
 
 headers_now :: proc() -> []nc.Header {
 	headers := make([dynamic]nc.Header)
-	if token := own.settings().token.? or_else ""; token != "" {
+	if token := cell.settings(Settings).token; token != "" {
 		append(&headers, nc.Header{"authorization", fmt.tprintf("Bearer %s", token)})
 	}
 	append(&headers, nc.Header{"accept", "application/vnd.github+json"}, nc.Header{"x-github-api-version", "2022-11-28"}, nc.Header{"user-agent", "nodecode-prs"})
@@ -74,7 +73,7 @@ headers_now :: proc() -> []nc.Header {
 }
 
 token_there :: proc() -> (problem: Problem) {
-	if (own.settings().token.? or_else "") == "" {
+	if cell.settings(Settings).token == "" {
 		return "there is no GitHub token: name its file with cells.prs.token_file in config.jsonc, or its variable with token_env"
 	}
 	return nil
@@ -82,7 +81,7 @@ token_there :: proc() -> (problem: Problem) {
 
 // graphql is where the same API answers queries.
 graphql :: proc() -> string {
-	base := strings.trim_right(own.settings().api, "/")
+	base := strings.trim_right(cell.settings(Settings).api, "/")
 	return fmt.tprintf("%s/graphql", strings.trim_suffix(base, "/v3"))
 }
 

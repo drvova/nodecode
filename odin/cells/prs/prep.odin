@@ -1,6 +1,5 @@
 package prs
 
-import own "declared:prs"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
@@ -108,25 +107,25 @@ prepared :: proc(repo: string, n: int) -> (report: string, problem: Problem) {
 // prep checks a pull request out in the repository's scratch clone, rebases it
 // onto its base and runs the checks there.
 prep :: proc(repo: string, n: int) -> (report: string, problem: Problem) {
-	s := own.settings()
+	s := cell.settings(Settings)
 	key := key_of(repo, n)
 	pull := pull_at(repo, n) or_return
 	dir := fmt.tprintf("%s/clones/%s", nc.data(), repo)
 	ensure_clone(repo, dir) or_return
 	base := fmt.tprintf("origin/%s", pull.base)
-	git(dir, "fetch", "--quiet", "origin", fmt.tprintf("+refs/heads/%s:refs/remotes/%s", pull.base, base), fmt.tprintf("+refs/pull/%d/head:refs/prs/%d", n, n)) or_return
-	git(dir, "checkout", "--quiet", "--force", "--detach", fmt.tprintf("refs/prs/%d", n)) or_return
-	if _, stopped := git(dir, "-c", "user.name=nodecode-prs", "-c", "user.email=prs@nodecode.invalid", "-c", "commit.gpgsign=false", "rebase", "--quiet", base); stopped != nil {
-		conflicts, _ := git(dir, "diff", "--name-only", "--diff-filter=U")
-		git(dir, "rebase", "--abort")
+	in_clone(dir, "fetch", "--quiet", "origin", fmt.tprintf("+refs/heads/%s:refs/remotes/%s", pull.base, base), fmt.tprintf("+refs/pull/%d/head:refs/prs/%d", n, n)) or_return
+	in_clone(dir, "checkout", "--quiet", "--force", "--detach", fmt.tprintf("refs/prs/%d", n)) or_return
+	if _, stopped := in_clone(dir, "-c", "user.name=nodecode-prs", "-c", "user.email=prs@nodecode.invalid", "-c", "commit.gpgsign=false", "rebase", "--quiet", base); stopped != nil {
+		conflicts, _ := in_clone(dir, "diff", "--name-only", "--diff-filter=U")
+		in_clone(dir, "rebase", "--abort")
 		if conflicts = strings.trim_space(conflicts); conflicts == "" {
 			return "", stopped
 		}
 		conflicts, _ = strings.replace_all(conflicts, "\n", ", ")
 		return fmt.tprintf("%s does not rebase onto %s: conflicts in %s; %s is at the PR's own head", key, pull.base, conflicts, dir), nil
 	}
-	git(dir, "branch", "--force", fmt.tprintf("pr-%d", n), "HEAD") or_return
-	changed := git(dir, "diff", "--stat", base, "HEAD") or_return
+	in_clone(dir, "branch", "--force", fmt.tprintf("pr-%d", n), "HEAD") or_return
+	changed := in_clone(dir, "diff", "--stat", base, "HEAD") or_return
 	b := strings.builder_make()
 	fmt.sbprintf(&b, "%s rebased onto %s in %s, branch pr-%d\n%s\n", key, pull.base, dir, n, strings.trim_space(changed))
 	if len(s.checks) == 0 {
@@ -145,21 +144,22 @@ ensure_clone :: proc(repo, dir: string) -> (problem: Problem) {
 		// What one that was killed left behind. Only one runs at a time.
 		os.remove(fmt.tprintf("%s/.git/index.lock", dir))
 		if os.is_directory(fmt.tprintf("%s/.git/rebase-merge", dir)) || os.is_directory(fmt.tprintf("%s/.git/rebase-apply", dir)) {
-			git(dir, "rebase", "--abort")
+			in_clone(dir, "rebase", "--abort")
 		}
 		return nil
 	}
 	if err := os.make_directory_all(dir); err != nil && !os.is_directory(dir) {
 		return fmt.tprintf("%s cannot be made: %v", dir, err)
 	}
-	git(dir, "init", "--quiet") or_return
-	git(dir, "config", "remote.origin.url", fmt.tprintf("%s/%s.git", strings.trim_right(own.settings().clones_from, "/"), repo)) or_return
+	in_clone(dir, "init", "--quiet") or_return
+	in_clone(dir, "config", "remote.origin.url", fmt.tprintf("%s/%s.git", strings.trim_right(cell.settings(Settings).clones_from, "/"), repo)) or_return
 	// Nothing here pushes, and the clone could not if something did.
-	git(dir, "config", "remote.origin.pushurl", "prs-never-pushes") or_return
+	in_clone(dir, "config", "remote.origin.pushurl", "prs-never-pushes") or_return
 	return nil
 }
 
-git :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
+// in_clone runs git in a scratch clone, where the token signs in.
+in_clone :: proc(dir: string, words: ..string) -> (output: string, problem: Problem) {
 	return git_in(environment(for_git = true), dir, ..words)
 }
 
@@ -211,8 +211,8 @@ checked :: proc(dir, command: string, limit: time.Duration) -> string {
 // environment takes the token from this process's, which a stranger's code is not
 // to find. git gets it as a header that no command line shows, for the one host.
 environment :: proc(for_git := false) -> []string {
-	s := own.settings()
-	token := s.token.? or_else ""
+	s := cell.settings(Settings)
+	token := s.token
 	all, _ := os.environ(context.allocator)
 	changes := make([dynamic]string)
 	for each in all {
@@ -223,8 +223,7 @@ environment :: proc(for_git := false) -> []string {
 	if !for_git {
 		return changes[:]
 	}
-	// Looking at the person's own checkout writes nothing there.
-	append(&changes, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	append(&changes, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	host := strings.trim_right(s.clones_from, "/")
 	if token != "" && strings.has_prefix(host, "http") {
 		login := fmt.tprintf("x-access-token:%s", token)

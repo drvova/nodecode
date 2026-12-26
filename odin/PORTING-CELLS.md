@@ -70,7 +70,7 @@ folder by `/check on`. A session made for one task runs none.
 
 The cell in `cells/chrome` lets the model drive the operator's own, signed-in Chrome.
 The work is done by pi-chrome's MV3 extension, which is vendored unchanged from the Lisp
-cell in `browser-extension/`. `on_start` copies it to `~/.nodecode/chrome-extension/` when
+cell in `browser-extension/`. The cell copies it, as it starts, to `~/.nodecode/chrome-extension/` when
 the version there is another, and puts the secret beside it, readable by this account
 only. Both builds share that folder, so an extension that was loaded for the Lisp build
 goes on working.
@@ -127,7 +127,7 @@ wrote it. Lisp has no such command.
 
 ## context
 
-One `on_prompt` that puts one rule behind the system prompt: when to edit the context
+One procedure that puts one rule behind the system prompt: when to edit the context
 during long work, and when not to. `src/engine/prompt.odin` has the calls (`nc.window`,
 `nc.window_drop`, `nc.recall_entry`) and the engine says so when the window is nearly
 full, but neither says that settled work should go before that. The rule does, and is
@@ -324,7 +324,7 @@ docs`. In double quotes `\"` is a quote and every other backslash is the shell's
 single ones nothing is special.
 
 **A step at a time.** A goal is a file, `ID.json`, in the cell's folder, written whole
-at each step. `every_step` alone checks, forks and prompts. `on_turn` notes that a turn was
+at each step. `take_steps` alone checks, forks and prompts. `on_turn` notes that a turn was
 cancelled and wakes it. It then compares what the file says with the session and the
 log, and takes the one step that is due. So the end of a turn that nobody heard is found
 as well, and a restart loses nothing. A turn is given only to a session that is idle:

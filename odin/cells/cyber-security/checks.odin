@@ -7,6 +7,7 @@ import "core:strconv"
 import "core:strings"
 import "core:text/regex"
 import "core:time"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // What one check found. Unknown is what could not be told, and Skipped what was
@@ -481,8 +482,8 @@ first_match :: proc(path: string, m: ^Machine) -> (found, problem: string) {
 	case strings.has_prefix(path, "{dir}/"):
 		root, rest = strings.trim_right(m.dir, "/"), path[len("{dir}/"):]
 	case strings.has_prefix(path, "~/"):
-		home, err := os.user_home_dir(context.allocator)
-		if err != nil {
+		home := sys.own_home()
+		if home == "" {
 			return "", "there is no home folder to look in"
 		}
 		root, rest = home, path[len("~/"):]

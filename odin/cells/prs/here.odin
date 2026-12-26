@@ -1,11 +1,11 @@
 package prs
 
-import own "declared:prs"
 import "core:fmt"
 import "core:net"
 import "core:strconv"
 import "core:strings"
 import "nodecode:cell"
+import "nodecode:git"
 import "nodecode:nc"
 import "nodecode:wire"
 
@@ -17,12 +17,8 @@ folder_repo :: proc(folder: string) -> string {
 	if folder == "" {
 		return ""
 	}
-	url, problem := git(folder, "config", "--get", "remote.origin.url")
-	if problem != nil {
-		return ""
-	}
-	s := own.settings()
-	return repo_of(strings.trim_space(url), s.api, s.clones_from)
+	s := cell.settings(Settings)
+	return repo_of(git.line_from({top = folder, cancel = cell.off()}, "config", "--get", "remote.origin.url"), s.api, s.clones_from)
 }
 
 // repo_of reads a remote's address. Only one on the host whose API is asked
@@ -70,6 +66,8 @@ plain_host :: proc(text: string) -> string {
 
 NO_REMOTE :: "this folder has no remote \"origin\" on GitHub; name the repository, owner/name#N"
 
+NO_TARGET :: "%s is no issue or pull request: it is N, or owner/name#N"
+
 // target reads N, #N or owner/name#N.
 target :: proc(word: string) -> (repo: string, n: int, ok: bool) {
 	number := word
@@ -101,11 +99,8 @@ here :: proc(given: string) -> (repo: string, problem: Problem) {
 
 // branch_of is what is checked out in a folder.
 branch_of :: proc(folder: string) -> (branch: string, problem: Problem) {
-	said, detached := git(folder, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if detached != nil {
-		return "", "no branch is checked out here"
-	}
-	return strings.trim_space(said), nil
+	branch = git.branch_of({top = folder, cancel = cell.off()})
+	return branch, "no branch is checked out here" if branch == "" else nil
 }
 
 // pull_of_branch is the open pull request of a branch of a repository.
@@ -119,23 +114,26 @@ pull_of_branch :: proc(repo, branch: string) -> (pull: Pull, problem: Problem) {
 	return pulls[0], nil
 }
 
-told_of :: proc(word: string) -> cell.Answer {
-	repo, n, _ := target(word)
-	problem: Problem
+told_of :: proc(given: string, n: int) -> cell.Answer {
+	repo, problem := here(given)
 	text: string
-	if repo, problem = here(repo); problem == nil {
+	if problem == nil {
 		text, _, problem = about(repo, n, {body = 16_000, comments = 40_000})
 	}
 	return told(clean(text), problem)
 }
 
-taken :: proc(words: []string) -> cell.Answer {
-	if len(words) == 0 {
-		return "/prs take N [words]"
-	}
-	repo, n, ok := target(words[0])
+// Gives an issue or a pull request to the model to work on.
+// which: N, or owner/name#N
+// note: what else to tell it
+// wrong: 5 only the parser -> this folder has no remote "origin"
+// wrong: five -> five is no issue or pull request
+@(command = "prs take")
+take :: proc(which: string, note := "") -> cell.Answer {
+	context.allocator = context.temp_allocator
+	repo, n, ok := target(which)
 	if !ok {
-		return "/prs take N [words]"
+		return cell.wrong(NO_TARGET, which)
 	}
 	text: string
 	is_pull: bool
@@ -148,16 +146,22 @@ taken :: proc(words: []string) -> cell.Answer {
 	}
 	b := strings.builder_make()
 	fmt.sbprintf(&b, "[prs: work on %s %s]\n\nRead it below, look at the code it is about, and do what is right for it.%s", "pull request" if is_pull else "issue", key_of(repo, n), " Its difference is not here: the tool prs has it, with show." if is_pull else "")
-	if len(words) > 1 {
-		fmt.sbprintf(&b, " %s", strings.join(words[1:], " "))
+	if note != "" {
+		fmt.sbprintf(&b, " %s", note)
 	}
 	fmt.sbprintf(&b, "\n\n%s", fenced(hidden(clean(text)), OTHERS))
 	nc.submit(strings.to_string(b))
 	return fmt.tprintf("%s is with the model", key_of(repo, n))
 }
 
-answering :: proc(word: string) -> cell.Answer {
-	prompt, said, problem := to_answer(word)
+// Gives the model the open review comments on your own pull request.
+// which: N, or owner/name#N; without it that of the branch that is checked out
+// wrong: five -> five is no issue or pull request
+// wrong: 5 -> this folder has no remote "origin"
+@(command = "prs answer")
+answer :: proc(which := "") -> cell.Answer {
+	context.allocator = context.temp_allocator
+	prompt, said, problem := to_answer(which)
 	if problem != nil || said != "" {
 		return told(said, problem)
 	}
@@ -168,13 +172,9 @@ answering :: proc(word: string) -> cell.Answer {
 @(private = "file")
 to_answer :: proc(word: string) -> (prompt, said: string, problem: Problem) {
 	folder := cell.session().folder
-	repo: string
-	n: int
-	if word != "" {
-		ok: bool
-		if repo, n, ok = target(word); !ok {
-			return "", "/prs answer [N]", nil
-		}
+	repo, n, ok := target(word)
+	if word != "" && !ok {
+		return "", "", fmt.tprintf(NO_TARGET, word)
 	}
 	repo = here(repo) or_return
 	branch, _ := branch_of(folder)

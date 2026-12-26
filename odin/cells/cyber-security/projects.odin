@@ -161,20 +161,6 @@ header :: proc(text, name: string) -> string {
 	return ""
 }
 
-// whole_path writes a folder with slashes, and ~ as the home it stands for.
-whole_path :: proc(given: string) -> string {
-	dir := given
-	if dir == "~" || strings.has_prefix(dir, "~/") {
-		if home, err := os.user_home_dir(context.allocator); err == nil {
-			dir = strings.concatenate({home, dir[1:]})
-		}
-	}
-	when ODIN_OS == .Windows {
-		dir, _ = strings.replace_all(dir, `\`, "/")
-	}
-	return dir
-}
-
 folder_problem :: proc(dir: string) -> string {
 	if dir == "" {
 		return ""

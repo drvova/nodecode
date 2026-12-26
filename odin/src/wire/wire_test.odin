@@ -123,6 +123,8 @@ a_value_is_read_by_the_type_it_is_for :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.most, 0)
 	testing.expect_value(t, a.none, nil)
 	testing.expect_value(t, a.often, Often.Hourly)
+	testing.expect_value(t, enum_word("Twice_A_Day"), "twice_a_day")
+	testing.expect_value(t, enum_word("pageMap"), "pageMap")
 	testing.expect_value(t, integer(a.any_, "x"), 1)
 	testing.expect_value(t, a.names[0], "a")
 	testing.expect_value(t, a.small, 200)
