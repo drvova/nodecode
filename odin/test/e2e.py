@@ -4381,6 +4381,18 @@ class Judge(Provider):
         return [m["content"] for m in last[prompt:] if m["role"] == "tool"]
 
 
+def goals_kept(data):
+    """The goals in the cell's folder. One that is being replaced is left out: Windows refuses to open it."""
+    for name in os.listdir(data):
+        if name.endswith(".json"):
+            try:
+                with open(posixpath.join(data, name)) as f:
+                    kept = json.load(f)
+            except (FileNotFoundError, PermissionError):
+                continue
+            yield kept
+
+
 def eventually(wanted, seconds=PATIENCE):
     """Waits until something holds, and answers it."""
     deadline = time.time() + seconds
@@ -6311,16 +6323,7 @@ def goal(run, env, root):
 
     def about(words):
         """The goal set with these words, as the cell keeps it."""
-        for name in os.listdir(data):
-            if name.endswith(".json"):
-                try:
-                    with open(posixpath.join(data, name)) as f:
-                        kept = json.load(f)
-                except (FileNotFoundError, PermissionError):
-                    continue
-                if kept["condition"] == words and not kept["parent"]:
-                    return kept
-        return {}
+        return next((kept for kept in goals_kept(data) if kept["condition"] == words and not kept["parent"]), {})
 
     def until(words, holds):
         deadline = time.time() + PATIENCE
@@ -6953,14 +6956,7 @@ def put_back(run, env, root):
     eventually(lambda: os.path.exists(checking))
     os.remove(folder + "/waits")
 
-    def noted():
-        for name in os.listdir(data):
-            if name.endswith(".json"):
-                with open(posixpath.join(data, name)) as f:
-                    if (kept := json.load(f))["condition"] == "be faster" and kept["after"]:
-                        return True
-
-    eventually(noted)
+    eventually(lambda: any(kept["condition"] == "be faster" and kept["after"] for kept in goals_kept(data)))
     write("mine", "the person's\n")
     write("loose", "the person's\n")
     os.remove(held)
@@ -8182,6 +8178,7 @@ def ways(run, env, root):
         text = f.read()
     with open(config, "w") as f:
         f.write(text.replace('"providers": {', '"providers": {"telnyx": {"sdk": "openai-completions", "base_url": "' + at + '/listed"},'))
+    ended(root)
     term = Screen(dict(env, TELNYX_API_KEY="lk"), root)
     term.until("▌ ")
     term.keys("/models\r")
