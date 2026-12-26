@@ -3,6 +3,7 @@ package organism
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+@(require) import "core:strconv"
 import "core:strings"
 import "core:testing"
 
@@ -334,4 +335,46 @@ the_example_for_a_person_is_a_cell :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, command(seat, "tea", "add").text, "name is missing\n/tea add NAME [STEEPS]: Puts one on")
 	testing.expect_value(t, command(seat, "tea", "add green").text, "green in 4m0s")
+}
+
+when ODIN_OS == .Linux {
+
+// taken is how many KB this process has of the address space, and of memory.
+@(private = "file")
+taken :: proc() -> (mapped, resident: int) {
+	data, _ := os.read_entire_file("/proc/self/status", context.temp_allocator)
+	rest := string(data)
+	for line in strings.split_lines_iterator(&rest) {
+		if words := strings.fields(line, context.temp_allocator); len(words) == 3 {
+			switch words[0] {
+			case "VmSize:":
+				mapped, _ = strconv.parse_int(words[1], 10)
+			case "VmRSS:":
+				resident, _ = strconv.parse_int(words[1], 10)
+			}
+		}
+	}
+	return
+}
+
+// A cell is called for as long as nodecode runs. The thread of a call has a stack, and
+// core:os keeps 4 MB for it on either side.
+@(test)
+a_call_gives_back_its_thread_and_its_memory :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, seat, problem := launched(root, "x", "// Does x.\npackage x\nimport \"core:os\"\nimport \"nodecode:cell\"\nSettings :: struct { n: int `default:\"3\" doc:\"a number\"` }\n// Looks.\n// example: -> yes\n@(command = \"x\") look :: proc() -> cell.Answer {\n\tdata, _ := os.read_entire_file(\"/proc/self/status\", context.temp_allocator)\n\treturn \"yes\" if cell.settings(Settings).n == 3 && len(data) > 0 else \"no\"\n}\n")
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	mapped, resident := taken()
+	for _ in 0 ..< 200 {
+		testing.expect_value(t, command(seat, "x", "").text, "yes")
+	}
+	then, held := taken()
+	// Other tests run beside this one. What is kept of each call would be 14 GB and 1.6 GB.
+	testing.expect(t, then - mapped < 4 << 20, fmt.tprintf("%d MB of address space for 200 calls", (then - mapped) >> 10))
+	testing.expect(t, held - resident < 400 << 10, fmt.tprintf("%d MB for 200 calls", (held - resident) >> 10))
+}
+
 }

@@ -289,8 +289,8 @@ let_down :: proc(c: ^Cell) {
 		}
 	}
 	end_sockets(c)
-	if c.runner != nil {
-		stop(c.runner)
+	if c.runner != nil && stop(c.runner) == .Returned {
+		thread_join(c.runner)
 	}
 	// What its threads ask from here on is refused.
 	for _ in 0 ..< 100 {

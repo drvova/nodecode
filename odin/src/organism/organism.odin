@@ -539,7 +539,11 @@ start :: proc(e: ^Eval) {
 	e.output = strings.builder_make()
 	started := thread_start(e, proc "c" (data: rawptr) -> rawptr {
 		context = runtime.default_context()
-		defer runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+		defer {
+			runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+			// core:os has 4 MB of its own on each thread that opened a file.
+			runtime.run_thread_local_cleaners()
+		}
 		e := (^Eval)(data)
 		guard_thread(e)
 		if e.name == "" {
@@ -837,6 +841,7 @@ called :: proc(seat: ^Seat, module: Module, cell: ^Cell, name, arg: string, limi
 	if State(sync.atomic_load(&e.state)) != .Returned {
 		return fmt.aprintf("%s: %s", name, report(e)), false
 	}
+	thread_join(e)
 	sync.guard(&e.lock)
 	return e.result, true
 }
