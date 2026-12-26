@@ -17,20 +17,6 @@ Sheet :: struct {
 	top:    int,
 }
 
-@(private)
-is_page :: proc(kind: Dialog_Kind) -> bool {
-	return kind == .Generations || kind == .Settings || kind == .Review
-}
-
-@(private)
-is_sheet :: proc(kind: Dialog_Kind) -> bool {
-	#partial switch kind {
-	case .Sessions, .Models, .Help, .Context, .Held, .Login, .Accounts, .Key, .Usage:
-		return true
-	}
-	return is_page(kind)
-}
-
 // The row stood on. It is no bar: that is a prompt's, a title's or a list's that
 // goes on.
 @(private)
@@ -49,7 +35,7 @@ Box :: struct {
 @(private)
 draw_box :: proc(app: ^App, y, height: int, title: string, roomy: bool) -> (b: Box) {
 	s, p := &app.screen, &app.palette
-	whole := is_sheet(app.dialog.kind)
+	whole := DIALOGS[app.dialog.kind].sheet
 	fill(s, 0, y, s.width, height, p[.Background if whole else .Raised].bg)
 	for row in 0 ..< (1 if whole else height) {
 		put(s, 0, y + row, EDGE, {fg = p[.Accent].fg})
@@ -214,76 +200,4 @@ search_key :: proc(app: ^App, key: Key, space: bool) -> (took: bool) {
 		return length > 0
 	}
 	return false
-}
-
-@(private)
-page_key :: proc(app: ^App, key: Key) {
-	#partial switch app.dialog.kind {
-	case .Review:
-		review_key(app, key)
-	case .Generations:
-		selves_key(app, key)
-	case .Settings:
-		settings_key(app, key)
-	}
-}
-
-@(private)
-draw_sheet :: proc(app: ^App) {
-	clear(&app.view.regions)
-	#partial switch app.dialog.kind {
-	case .Review:
-		draw_review(app)
-	case .Generations:
-		draw_selves(app)
-	case .Settings:
-		draw_settings(app)
-	case:
-		draw_dialog(app, 0, app.screen.height, app.screen.height >= ROOMY)
-	}
-}
-
-// page_type is a paste.
-@(private)
-page_type :: proc(app: ^App, text: string) {
-	if app.dialog.kind == .Settings && app.dialog.settings.editing {
-		insert(&app.dialog.settings.field, text)
-		return
-	}
-	if app.dialog.kind == .Review {
-		if app.dialog.review.writing {
-			insert(&app.dialog.look, one_line(text))
-		}
-		return
-	}
-	insert(&app.dialog.look, text)
-	page_searched(app)
-}
-
-// page_searched is told that what is searched for is another.
-@(private)
-page_searched :: proc(app: ^App) {
-	if app.dialog.kind == .Generations {
-		stand_on_first(app)
-	} else {
-		app.dialog.settings.hit = 0
-		quiet_setting(app)
-	}
-}
-
-@(private)
-sheet_wheel :: proc(app: ^App, by: int) {
-	d := &app.dialog
-	#partial switch d.kind {
-	case .Review:
-		review_move(app, by)
-	case .Generations:
-		selves_move(app, by)
-	case .Settings:
-		settings_move(app, by)
-	case:
-		if to := d.at + by; to >= 0 && to < len(fitting(d)) {
-			dialog_move(app, by)
-		}
-	}
 }

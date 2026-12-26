@@ -7,28 +7,11 @@ import "core:mem/virtual"
 import "core:os"
 import "core:reflect"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 
 // /settings: every setting that can be changed one at a time, a page for each
 // part, and first what this shell looks like. The gateway tells them, checks
 // what is typed and writes it; the theme and the viewport are the shell's own.
-
-@(private)
-Setting_Kind :: enum {
-	text,
-	toggle,
-	choice,
-	number,
-	list,
-	secret,
-	model,
-	file,
-	// The shell's own.
-	theme,
-	viewport,
-	reset,
-}
 
 @(private)
 Setting :: struct {
@@ -100,6 +83,34 @@ close_settings :: proc(v: ^Settings) {
 }
 
 @(private)
+answer_settings :: proc(app: ^App, _: Asked, response: wire.Value, _: string) -> bool {
+	fill_settings(app, response)
+	return true
+}
+
+@(private)
+settings_hold :: proc(d: ^Dialog) -> bool {
+	return d.settings.editing || d.settings.saving
+}
+
+@(private)
+settings_type :: proc(app: ^App, text: string) {
+	if app.dialog.settings.editing {
+		insert(&app.dialog.settings.field, text)
+		return
+	}
+	insert(&app.dialog.look, text)
+	settings_searched(app)
+}
+
+// settings_searched is told that what is searched for is another.
+@(private)
+settings_searched :: proc(app: ^App) {
+	app.dialog.settings.hit = 0
+	quiet_setting(app)
+}
+
+@(private)
 own_page :: proc(app: ^App) -> Page {
 	saved, _ := os.read_entire_file(home.path(app.home, "theme-selection", context.temp_allocator), context.temp_allocator)
 	return {
@@ -108,7 +119,7 @@ own_page :: proc(app: ^App) -> Page {
 		guide = "How this shell looks, and every setting you changed given its default back.",
 		settings = slice.clone([]Setting{
 			{id = "theme", label = "Theme", kind = .theme, set = strings.trim_space(string(saved)) != "", doc = "The palette every shell on this machine paints with."},
-			{id = "viewport", label = "Transcript view", kind = .viewport, options = slice.clone([]string{"standard", "developer"}), doc = "Standard folds the steps of a turn to one line and cuts long ones; Developer shows every step whole. Ctrl+O switches it too."},
+			{id = "viewport", label = "Transcript view", kind = .viewport, options = SETTING_KINDS[.viewport].options, doc = "Standard folds the steps of a turn to one line and cuts long ones; Developer shows every step whole. Ctrl+O switches it too."},
 			{id = "reset", label = "Reset to defaults", kind = .reset, doc = "Every setting changed here back to its default. The models, the secrets and what a section needs to work stay as they are."},
 		}),
 	}
@@ -154,8 +165,8 @@ read_settings :: proc(app: ^App, response: wire.Value) {
 			for option, o in options {
 				s.options[o] = strings.clone(option.(string) or_else "")
 			}
-			if s.kind == .toggle {
-				s.options = slice.clone([]string{"true", "false"})
+			if own := SETTING_KINDS[s.kind].options; len(own) > 0 {
+				s.options = own
 			}
 			page.settings[n] = s
 			if s.id == "general.diff_colors" && (s.value == BLUE_ORANGE) != app.blue_orange {
@@ -282,7 +293,8 @@ stood_on :: proc(app: ^App) -> ^Setting {
 
 @(private)
 is_set :: proc(app: ^App, s: Setting) -> bool {
-	return app.developer if s.kind == .viewport else s.set
+	_, set := held(app, s)
+	return set
 }
 
 // resets are the settings a reset gives their defaults back, as their pages
@@ -292,7 +304,7 @@ resets :: proc(app: ^App) -> [][2]string {
 	names := make([dynamic][2]string, context.temp_allocator)
 	for page in app.dialog.settings.pages {
 		for s in page.settings {
-			if is_set(app, s) && !s.kept && s.kind != .file {
+			if is_set(app, s) && !s.kept && !SETTING_KINDS[s.kind].filed {
 				append(&names, [2]string{fmt.tprintf("%s › %s", page.label, s.label), shown_value(app, s)})
 			}
 		}
@@ -319,40 +331,22 @@ option_label :: proc(option: string) -> string {
 	return titled(option)
 }
 
+// held is what a setting is at, and whether that was chosen.
 @(private)
-held :: proc(app: ^App, s: Setting) -> string {
-	return ("developer" if app.developer else "standard") if s.kind == .viewport else s.value
+held :: proc(app: ^App, s: Setting) -> (value: string, set: bool) {
+	if own := SETTING_KINDS[s.kind].held; own != nil {
+		return own(app, s)
+	}
+	return s.value, s.set
 }
 
 @(private)
 shown_value :: proc(app: ^App, s: Setting) -> string {
-	switch s.kind {
-	case .toggle, .viewport:
-		return option_label(held(app, s))
-	case .choice:
-		if len(s.options) == 0 {
-			return "None for this model"
-		}
-		return option_label(s.value) if s.value != "" else "Not set"
-	case .secret:
-		return "Set" if s.value != "" else "Not set"
-	case .model:
-		provider, _, model := strings.partition(s.value, "/")
-		return fmt.tprintf("%s on %s", model, provider) if s.value != "" else "Not set"
-	case .number:
-		if s.value != "" && s.unit != "" {
-			return fmt.tprintf("%s %s", s.value, s.unit)
-		}
-	case .list:
-		return s.value if s.value != "" else "None"
-	case .theme:
-		return app.theme
-	case .reset:
-		count := len(resets(app))
-		return fmt.tprintf("%d changed", count) if count > 0 else "Nothing changed"
-	case .text, .file:
+	if shown := SETTING_KINDS[s.kind].shown; shown != nil {
+		return shown(app, s)
 	}
-	return s.value if s.value != "" else "Not set"
+	value, _ := held(app, s)
+	return value if value != "" else "Not set"
 }
 
 // say_setting says something under the setting stood on, until the keys move on.
@@ -374,22 +368,35 @@ quiet_setting :: proc(app: ^App) {
 	keep(&v.said, "")
 }
 
-// change_setting has the gateway write what was chosen or typed; no text is
-// the default back.
+// change_setting has the gateway write what was chosen or typed, or the shell
+// where it is its own; no text is the default back.
 @(private)
 change_setting :: proc(app: ^App, s: ^Setting, text: string) {
-	switch {
-	case s.kind == .theme && text != "":
-		choose_theme(app, text)
-		s.set = true
-	case s.kind == .theme:
-		forget_theme(app)
-		s.set = false
-	case s.kind == .viewport:
-		app.developer = text == "developer"
-	case:
-		app.dialog.settings.changing += 1
-		send(app, .Setting, "change_setting", {"setting", s.id}, {"text", text}, text = s.id)
+	if change := SETTING_KINDS[s.kind].change; change != nil {
+		change(app, s, text)
+		return
+	}
+	app.dialog.settings.changing += 1
+	send(app, .Setting, "change_setting", {"setting", s.id}, {"text", text}, text = s.id)
+}
+
+// step_setting goes to the option beside, or a number a step on. Past an end
+// it comes round, or stops there.
+@(private)
+step_setting :: proc(app: ^App, s: ^Setting, by: int, round: bool) {
+	v, kind := app.dialog.settings, &SETTING_KINDS[s.kind]
+	if kind.step == nil {
+		return
+	}
+	text, stepped := kind.step(app, s^, by, round)
+	if !stepped {
+		return
+	}
+	keep(&v.said, "")
+	change_setting(app, s, text)
+	if kind.change == nil {
+		// As it will be, so that the next step goes on from there.
+		s.value, s.set = strings.clone(text, virtual.arena_allocator(&v.memory)), true
 	}
 }
 
@@ -399,89 +406,6 @@ forget_theme :: proc(app: ^App) {
 	os.remove(home.path(app.home, "theme-selection", context.temp_allocator))
 	keep(&app.theme, chosen_theme(app.home, app.ground))
 	repaint(app)
-}
-
-// step_setting goes to the option beside, or a number a step on. Past an end
-// it comes round, or stops there.
-@(private)
-step_setting :: proc(app: ^App, s: ^Setting, by: int, round: bool) {
-	v := app.dialog.settings
-	text: string
-	#partial switch s.kind {
-	case .toggle, .choice, .viewport, .theme:
-		options := s.options if s.kind != .theme else theme_names(app.home)
-		count := len(options)
-		if count == 0 {
-			return
-		}
-		at, known := slice.linear_search(options, app.theme if s.kind == .theme else held(app, s^))
-		to := (0 if by > 0 else count - 1) if !known else (at + by + count) % count if round else clamp(at + by, 0, count - 1)
-		if known && to == at {
-			return
-		}
-		text = options[to]
-	case .number:
-		value, whole := strconv.parse_int(s.value, 10)
-		if !whole {
-			if s.value != "" || by < 0 {
-				return
-			}
-			value = max(s.least, 1) - by
-		}
-		// A tenth of its order at a time.
-		step := 1
-		for rest := abs(value) / 100; rest > 0; rest /= 10 {
-			step *= 10
-		}
-		to := max(value + by * step, s.least)
-		if to == value {
-			return
-		}
-		text = fmt.tprint(to)
-	case:
-		return
-	}
-	keep(&v.said, "")
-	change_setting(app, s, text)
-	if s.kind != .theme && s.kind != .viewport {
-		// As it will be, so that the next step goes on from there.
-		s.value, s.set = strings.clone(text, virtual.arena_allocator(&v.memory)), true
-	}
-}
-
-@(private)
-act_on_setting :: proc(app: ^App, s: ^Setting) {
-	v := app.dialog.settings
-	switch s.kind {
-	case .toggle, .choice, .viewport:
-		step_setting(app, s, 1, true)
-	case .number, .text, .list, .secret:
-		quiet_setting(app)
-		v.editing = true
-		if s.kind != .secret {
-			set_text(&v.field, s.value)
-		}
-	case .model:
-		id := strings.clone(s.id)
-		open_dialog(app, .Models)
-		app.dialog.back = id
-	case .theme:
-		open_dialog(app, .Themes)
-		app.dialog.back = strings.clone("theme")
-	case .file:
-		say_setting(app, "This one is more than a line: it is changed in config.jsonc.", false)
-	case .reset:
-		count := len(resets(app))
-		v.armed = count > 0
-		switch count {
-		case 0:
-			say_setting(app, "Every setting is at its default.", false)
-		case 1:
-			say_setting(app, "Enter again gives this one its default back; Esc keeps it.", true)
-		case:
-			say_setting(app, fmt.tprintf("Enter again gives these %d their defaults back; Esc keeps them.", count), true)
-		}
-	}
 }
 
 @(private)
@@ -566,7 +490,7 @@ settings_key :: proc(app: ^App, key: Key) {
 			quiet_setting(app)
 		case .Enter:
 			text := strings.trim_space(said(&v.field))
-			if s.kind == .secret && text == "" {
+			if SETTING_KINDS[s.kind].hidden && text == "" {
 				// Delete takes one away, not an empty field.
 				quiet_setting(app)
 			} else if !v.saving {
@@ -587,15 +511,15 @@ settings_key :: proc(app: ^App, key: Key) {
 		}
 		return
 	}
-	stepped := s != nil && (s.kind == .toggle || s.kind == .choice || s.kind == .viewport)
+	stepped := s != nil && SETTING_KINDS[s.kind].turns
 	switch {
 	case search_key(app, key, space = len(app.dialog.look.text) > 0 && !stepped):
-		page_searched(app)
+		settings_searched(app)
 	case key.code == .Escape:
 		switch {
 		case len(app.dialog.look.text) > 0:
 			empty(&app.dialog.look)
-			page_searched(app)
+			settings_searched(app)
 		case !v.on_rail:
 			open_page(app, v.page, true)
 		case:
@@ -628,7 +552,7 @@ settings_key :: proc(app: ^App, key: Key) {
 	case key == {.Rune, ' ', {}} && stepped:
 		step_setting(app, s, 1, true)
 	case key.code == .Enter:
-		act_on_setting(app, s)
+		SETTING_KINDS[s.kind].act(app, s)
 	case key.code == .Delete, key == {.Rune, 'x', {.Ctrl}}:
 		if resettable(app, s^) {
 			keep(&v.said, "")
@@ -639,7 +563,7 @@ settings_key :: proc(app: ^App, key: Key) {
 
 @(private)
 resettable :: proc(app: ^App, s: Setting) -> bool {
-	return is_set(app, s) && s.kind != .file && s.kind != .reset
+	return is_set(app, s) && !SETTING_KINDS[s.kind].filed
 }
 
 // settings_click is a click on a page, a setting, or one of its options.
@@ -663,11 +587,14 @@ settings_click :: proc(app: ^App, r: Region) {
 			v.on_rail = false
 			quiet_setting(app)
 		} else if !v.editing {
-			act_on_setting(app, stood_on(app))
+			s := stood_on(app)
+			SETTING_KINDS[s.kind].act(app, s)
 		}
 	case .Option:
-		if s := stood_on(app); s != nil && r.n < len(s.options) && s.options[r.n] != held(app, s^) {
-			change_setting(app, s, s.options[r.n])
+		if s := stood_on(app); s != nil && r.n < len(s.options) {
+			if now, _ := held(app, s^); s.options[r.n] != now {
+				change_setting(app, s, s.options[r.n])
+			}
 		}
 	}
 }
@@ -691,20 +618,12 @@ settings_hints :: proc(app: ^App) -> []Hint {
 		return hints[:]
 	}
 	if s != nil {
-		switch s.kind {
-		case .toggle, .choice, .viewport:
-			append(&hints, hint(enter, "change"))
-		case .theme:
-			append(&hints, hint({code = .Right}, "change"), hint(enter, "open"))
-		case .number:
-			append(&hints, hint({code = .Right}, "up"), hint(enter, "type"))
-		case .model:
-			append(&hints, hint(enter, "open"))
-		case .reset:
-			append(&hints, hint(enter, "review"))
-		case .text, .list, .secret:
-			append(&hints, hint(enter, "edit"))
-		case .file:
+		kind := &SETTING_KINDS[s.kind]
+		if kind.right != "" {
+			append(&hints, hint({code = .Right}, kind.right))
+		}
+		if kind.enter != "" {
+			append(&hints, hint(enter, kind.enter))
 		}
 		if resettable(app, s^) {
 			append(&hints, hint({code = .Delete}, "default"))
@@ -808,8 +727,9 @@ options_of :: proc(app: ^App, setting: Setting, width: int) -> []Span {
 	p := &app.palette
 	context.allocator = context.temp_allocator
 	spans := make([dynamic]Span)
+	now, _ := held(app, setting)
 	for option in setting.options {
-		on := option == held(app, setting)
+		on := option == now
 		text := fmt.tprintf("%s %s", "●" if on else "○", option_label(option))
 		if spans_width(spans[:]) + width_of(text) > width {
 			break
@@ -970,7 +890,7 @@ draw_page :: proc(app: ^App, x, y, right, rows: int) {
 		put(s, x + 2, row, fitted(setting.label, value_at - x - 3), {fg = p[.Accent if on else .Foreground].fg})
 		if on && v.editing {
 			fill(s, value_at, row, end - value_at, 1, p[.Selection].bg)
-			draw_typed(app, value_at, row, end, &v.field, setting.kind == .secret)
+			draw_typed(app, value_at, row, end, &v.field, SETTING_KINDS[setting.kind].hidden)
 			continue
 		}
 		value := tail_of(shown_value(app, setting), end - value_at - 2)

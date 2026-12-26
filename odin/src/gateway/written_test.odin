@@ -100,3 +100,10 @@ what_a_command_gathered_is_told_and_found_again :: proc(t: ^testing.T) {
 	testing.expect_value(t, facts_in("<harness kind=\"notices\">\nx</harness>"), "")
 	testing.expect_value(t, framed("commit", ""), "")
 }
+
+@(test)
+every_type_of_setting_can_be_saved_or_says_why_not :: proc(t: ^testing.T) {
+	for own, type in SETTING_TYPES {
+		testing.expectf(t, (own.write != nil) != (own.save != nil), "a %v is written by none, or by two", type)
+	}
+}

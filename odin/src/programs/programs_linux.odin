@@ -11,11 +11,6 @@ import "core:time"
 @(private)
 POLL_MS :: 20
 
-foreign import libc "system:c"
-foreign libc {
-	environ: [^]cstring
-}
-
 @(private)
 words_of :: proc(argv: []string) -> [^]cstring {
 	words := make([]cstring, len(argv) + 1, context.temp_allocator)
@@ -192,7 +187,7 @@ become :: proc "contextless" (argv, variables: [^]cstring, directory: cstring, c
 		posix._exit(126)
 	}
 	if variables != nil {
-		environ = variables
+		posix.environ = variables
 	}
 	posix.execvp(argv[0], argv)
 	message := "command not found\n"

@@ -158,3 +158,41 @@ local_draft :: proc(l: ^Local) -> string {
 	}
 	return strings.to_string(b)
 }
+
+@(private)
+local_title :: proc(app: ^App) -> string {
+	return fmt.tprintf("! %s · %s", app.dialog.local.command, local_state(app.dialog.local))
+}
+
+@(private)
+local_lines :: proc(app: ^App) -> []string {
+	return app.dialog.local.lines[:]
+}
+
+@(private)
+local_key :: proc(app: ^App, key: Key) -> bool {
+	if key == FORGET {
+		sync.atomic_store(&app.dialog.local.stop, true)
+	}
+	return true
+}
+
+// keep_local puts what it printed in the composer, once it has ended.
+@(private)
+keep_local :: proc(app: ^App) {
+	l := app.dialog.local
+	sync.lock(&l.lock)
+	ended := l.ended
+	sync.unlock(&l.lock)
+	if ended {
+		draft := local_draft(l)
+		close_dialog(app)
+		paste(&app.editor, draft)
+		changed(app)
+	}
+}
+
+@(private)
+local_hints :: proc(app: ^App, _: bool, hints: ^[dynamic]Hint) {
+	append(hints, hint({code = .Enter}, "to the composer") if app.dialog.local.ended else hint(FORGET, "stop"), hint({code = .Escape}, "close"))
+}

@@ -110,16 +110,8 @@ scroll_to :: proc(app: ^App, b: ^Bar, first: int) {
 // stand still.
 @(private)
 is_answering :: proc(app: ^App) -> bool {
-	d := &app.dialog
-	#partial switch d.kind {
-	case .Review:
-		return d.review.writing
-	case .Generations:
-		return d.selves.asking != 0
-	case .Settings:
-		return d.settings.editing || d.settings.saving
-	}
-	return false
+	holds := DIALOGS[app.dialog.kind].holds
+	return holds != nil && holds(&app.dialog)
 }
 
 // pulled is where the mouse wants a list to begin, told once.

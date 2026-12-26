@@ -92,6 +92,27 @@ close_selves :: proc(v: ^Selves) {
 	free(v)
 }
 
+@(private)
+answer_selves :: proc(app: ^App, asked: Asked, response: wire.Value, _: string) -> bool {
+	if asked == .Generations {
+		fill_selves(app, response)
+	} else {
+		fill_way_back(app, response)
+	}
+	return true
+}
+
+@(private)
+selves_hold :: proc(d: ^Dialog) -> bool {
+	return d.selves.asking != 0
+}
+
+@(private)
+selves_type :: proc(app: ^App, text: string) {
+	insert(&app.dialog.look, text)
+	stand_on_first(app)
+}
+
 // long_day is a day as its heading has it: Today, Fri 25 Dec.
 @(private)
 long_day :: proc(at: string) -> string {

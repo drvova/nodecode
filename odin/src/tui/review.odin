@@ -493,6 +493,18 @@ close_review :: proc(app: ^App) {
 	app.dialog.review = nil
 }
 
+@(private)
+review_holds :: proc(d: ^Dialog) -> bool {
+	return d.review.writing
+}
+
+@(private)
+review_type :: proc(app: ^App, text: string) {
+	if app.dialog.review.writing {
+		insert(&app.dialog.look, one_line(text))
+	}
+}
+
 // review_draft is the comments as the model is to read them, or nothing.
 @(private)
 review_draft :: proc(v: ^Review) -> string {
