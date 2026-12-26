@@ -165,7 +165,8 @@ until somebody asks for the web page.
 
 A client that finds nobody serving starts `serve --while-used`, a process of its
 own that ends with its last client. The first client does not host it, since its
-leaving would cut the others' turns off.
+leaving would cut the others' turns off. It hands over its connection as the
+standard input, so that nobody who comes and leaves before it ends the process.
 
 **`run WORDS`** (`src/app/run.odin`) is a prompt from the command line, for
 scripts too. The answer alone goes to stdout as it comes, and everything else to

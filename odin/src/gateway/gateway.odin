@@ -33,7 +33,8 @@ import "core:time"
 // Moves when a client built before cannot talk to a gateway built after.
 PROTOCOL :: 1
 
-// How long a gateway that lasts while it is used waits for its first client.
+// How long a gateway that lasts while it is used waits for its first client,
+// when it was handed none.
 FIRST_CLIENT :: 30 * time.Second
 // How long evaluations and turns have to end when it stops.
 STOP_LIMIT :: 3 * time.Second

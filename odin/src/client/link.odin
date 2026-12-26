@@ -226,9 +226,6 @@ attach :: proc(link: ^Link, limit: time.Duration, again := false) -> (problem: s
 			switch {
 			case said == "ready":
 				link.started = true
-				if fd == sys.NONE {
-					continue
-				}
 			case strings.has_prefix(said, "busy "):
 				// One is on its way in, or out.
 				why = fmt.tprintf("another nodecode-odin, process %s, holds %s/odin and does not answer", said[5:], link.options.home.root)
@@ -281,8 +278,9 @@ greet :: proc(link: ^Link, fd: sys.FD) -> (problem: string) {
 }
 
 // start_organism runs this binary as a gateway that lasts while it is used. It
-// answers what that said of its start: ready, busy PID, or why it cannot. An
-// ephemeral one is handed its client, whose end comes back as fd.
+// answers what that said of its start: ready, busy PID, or why it cannot. It is
+// handed its client, whose end comes back as fd: one that had yet to connect
+// would find it gone when another came and left before.
 @(private)
 start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 	fd = sys.NONE
@@ -313,15 +311,14 @@ start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 		return "the system has no pipe to give", sys.NONE
 	}
 	defer sys.close(from)
-	input := sys.nowhere()
 	if options.ephemeral {
 		append(&argv, "--ephemeral")
-		sys.close(input)
-		paired: bool
-		if fd, input, paired = sys.pair(); !paired {
-			sys.close(to)
-			return "the system has no socket to give", sys.NONE
-		}
+	}
+	input: sys.FD
+	paired: bool
+	if fd, input, paired = sys.pair(); !paired {
+		sys.close(to)
+		return "the system has no socket to give", sys.NONE
 	}
 	ok := programs.detach(argv[:], options.home.root, input, to, log)
 	sys.close(to)

@@ -1736,6 +1736,20 @@ def result(command):
 
 def rpc(run, env, root):
     """The sync protocol: replay, admission, the queue, steering, cancelling."""
+    if not WINDOWS:
+        # Whoever starts an organism is its client from the start, however late it says a word: another comes and goes before.
+        mine, handed = socket.socketpair()
+        with mine, handed:
+            process = subprocess.Popen([BINARY, "serve", "--while-used"], env=env, stdin=handed, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            STARTED.append(process)
+            handed.close()
+            assert process.stdout.read() == "ready" and organism(root) == process.pid
+            try:
+                raise AssertionError(f"it ended with {process.wait(3)}")
+            except subprocess.TimeoutExpired:
+                pass
+        assert process.wait(PATIENCE) == 0
+
     program = Program(env, root, "rpc")
     first = program.until(lambda m: True)[0]
     assert first["payload"]["type"] == "session_stream_resumed" and first["payload"]["accumulated_frames"] == [], first
@@ -2528,7 +2542,7 @@ def fork_rows(run, env, root):
     hold = posixpath.join(root, "hold")
     open(hold, "w").close()
     waits = "// Wait for the file\nfor os.exists(nc.text(\"hold\")) {nc.sh(\"sleep 0.05\")}"
-    works = evaluate(waits, strings={"hold": hold})
+    works = evaluate(waits, strings={"hold": hold}, yield_time_ms=600000)
     fails = evaluate("// Fail\nnc.print(nc.text(\"said\"))", strings={"said": "broken for good"})
 
     def forks(*tasks):
@@ -2602,9 +2616,9 @@ def errand(run, env, root):
     parent = program.until(lambda m: True)[0]["session_id"]
     hold, stay = posixpath.join(root, "hold"), posixpath.join(root, "stay")
 
-    def waits(file, more=""):
+    def waits(file, more="", behind=600000):
         open(file, "w").close()
-        return evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\n" + more, strings={"file": file})
+        return evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\n" + more, strings={"file": file}, yield_time_ms=behind)
 
     def say(line, session=parent):
         command = f"c{len(asked)}"
@@ -2677,11 +2691,25 @@ def errand(run, env, root):
         assert "begun: " + name in say(f"/errand {name}\n{waits(stay)}") and "same folder" not in asked[-1]
     rows_until(lambda rows: len(rows) == 3)
     assert say("/errand four") == "3 errands run already; /errand stop N ends one"
-    assert say("/errand stop 3") == "stopped: two" and over_with("two")["outcome"] == "stopped"
+    said = say("/errand stop 3")
+    assert said == "stopped: two" and over_with("two")["outcome"] == "stopped", (said, log[-1])
     assert "3 · two · stopped" in say("/errand") and say("/errand stop 3") == "two: it is over already" and "no errand 9" in say("/errand stop 9")
     os.remove(stay)
     assert over_with("one")["outcome"] == over_with("three")["outcome"] == "done"
     rows_until(lambda rows: not rows)
+    # So is one whose turn is over, while what it began goes on behind it.
+    said = say("/errand behind\n" + waits(stay, behind=1))
+    assert "begun: behind" in said, said
+    behind = rows_until(lambda rows: rows)[0]["opens"]
+    events = sqlite3.connect(posixpath.join(root, ".nodecode/odin/history.db"))
+    deadline = time.time() + PATIENCE
+    while not events.execute("select 1 from events where session = ? and kind = 'turn.completed'", (behind,)).fetchone():
+        assert time.time() < deadline
+        time.sleep(0.05)
+    events.close()
+    said = say("/errand stop 5")
+    assert said == "stopped: behind" and over_with("behind")["outcome"] == "stopped", (said, log[-1])
+    os.remove(stay)
     said = say("/errand say\n" + evaluate('nc.print(nc.text("said"))', strings={"said": "broken for good"}))
     over = over_with("say")
     assert over["outcome"] == "failed" and "HTTP 400" in over["reason"], over
@@ -2751,7 +2779,7 @@ def errand_seen(run, env, root):
     """An errand on the screen: its row, which opens it, and the line it leaves."""
     stay = posixpath.join(root, "stay")
     open(stay, "w").close()
-    works = evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\nnc.write_file(\"README.md\", \"right\")", strings={"file": stay})
+    works = evaluate("for os.exists(nc.text(\"file\")) {nc.sh(\"sleep 0.05\")}\nnc.write_file(\"README.md\", \"right\")", strings={"file": stay}, yield_time_ms=600000)
     term = Screen(env, root)
     term.until("▌ ")
     # Of a session with nothing in it yet, it is blank.
@@ -5486,7 +5514,7 @@ def board(run, env, root):
 
     # A working session is told in the middle of its turn, and gets no second one.
     gate = posixpath.join(root, "gate")
-    two.say(evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done"); nc.print("through")'))
+    two.say(evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done"); nc.print("through")', yield_time_ms=600000))
     while not os.path.exists(posixpath.join(root, "began")):
         time.sleep(0.02)
     said(one, asks(action="post", text=f"@{second} the build is green"), f"{second} is working")
@@ -5654,7 +5682,7 @@ def team(run, env, root):
     assert [name[-1] for name in names] == ["3", "4"], names
 
     # A working node is steered, and stopped.
-    gate = evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done")')
+    gate = evaluate('nc.sh("touch began; until [ -e gate ]; do sleep 0.05; done")', yield_time_ms=600000)
     settings(root, team={"nodes": 1})
     said("/team Your one task: " + gate, "/team says where they stand")
     while not os.path.exists(standing + "/began"):

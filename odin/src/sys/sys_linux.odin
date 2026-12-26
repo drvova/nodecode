@@ -126,8 +126,13 @@ append_to :: proc(path: string) -> FD {
 }
 
 // take_input makes standard input a descriptor of this process alone, and
-// leaves an empty one in its place.
+// leaves an empty one in its place. It is NONE when that is no socket.
 take_input :: proc() -> FD {
+	kind: i32
+	size := posix.socklen_t(size_of(kind))
+	if posix.getsockopt(STDIN, posix.SOL_SOCKET, .TYPE, &kind, &size) != .OK {
+		return NONE
+	}
 	fd := posix.dup(STDIN)
 	keep(fd)
 	replace_standard(STDIN)
