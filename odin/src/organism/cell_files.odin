@@ -107,6 +107,10 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 		if c.problem = read_typed(o, c, digest); c.problem != "" {
 			return
 		}
+		if slice.contains(seen.names[:], "Settings") && len(wire.object(c.manifest, "settings")) == 0 {
+			c.problem = strings.clone("Settings has nothing that nodecode can read: it is private, or has no field")
+			return
+		}
 	} else {
 		for other in seen.declared {
 			if other != c.name {
