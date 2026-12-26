@@ -249,13 +249,20 @@ Surveyed :: struct {
 
 @(private)
 survey :: proc(path: string, seen: ^Surveyed) -> (problem: string) {
-	data, err := os.read_entire_file(path, context.allocator)
+	// A syntax tree is many times its source, and a cell that is on would keep it.
+	arena: virtual.Arena
+	defer virtual.arena_destroy(&arena)
+	data, err := os.read_entire_file(path, virtual.arena_allocator(&arena))
 	if err != nil {
 		return fmt.aprintf("%s cannot be read: %v", path, err)
 	}
 	file: ast.File
-	if file, problem = parsed(path, string(data)); problem != "" {
-		return
+	{
+		context.allocator = virtual.arena_allocator(&arena)
+		file, problem = parsed(path, string(data))
+	}
+	if problem != "" {
+		return strings.clone(problem)
 	}
 	for d in file.imports {
 		said := strings.trim(d.relpath.text, "\"`")

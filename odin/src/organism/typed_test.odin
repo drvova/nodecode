@@ -337,6 +337,25 @@ the_example_for_a_person_is_a_cell :: proc(t: ^testing.T) {
 	testing.expect_value(t, command(seat, "tea", "add green").text, "green in 4m0s")
 }
 
+// Each cell that is on, and each that was, holds what was read of it.
+@(test)
+the_syntax_of_a_cell_is_not_kept :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, _, _ := create(root)
+	b := strings.builder_make()
+	strings.write_string(&b, "// Does x.\npackage x\n")
+	for i in 0 ..< 1000 {
+		fmt.sbprintfln(&b, "p%d :: proc(a, b: int) -> int {{return a + b * %d}}", i, i)
+	}
+	written(o, "x", strings.to_string(b))
+	c := read_cell(o, "x")
+	defer drop_cell(c)
+	testing.expect_value(t, c.problem, "")
+	testing.expect(t, c.memory.total_used < 1 << 20, fmt.tprintf("%d KB for a source of %d", c.memory.total_used >> 10, strings.builder_len(b) >> 10))
+}
+
 when ODIN_OS == .Linux {
 
 // taken is how many KB this process has of the address space, and of memory.
