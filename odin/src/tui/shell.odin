@@ -734,7 +734,8 @@ welcome :: proc(app: ^App, width: int) -> (w: Welcome) {
 	}
 	version := app.version if app.version == "" || app.version[0] > '9' else fmt.tprintf("v%s", app.version)
 	append(&beside[0], Span{"nodecode ", p[.Title]}, Span{version, muted})
-	cells, generations := fmt.tprintf("%d cells", app.cells), fmt.tprintf("%d generations", app.generations)
+	cells := fmt.tprintf("%d cell%s", app.cells, "" if app.cells == 1 else "s")
+	generations := fmt.tprintf("%d generation%s", app.generations, "" if app.generations == 1 else "s")
 	line := strings.builder_make()
 	drawn := min(app.generations, LINEAGE)
 	strings.write_string(&line, "┄" if app.generations > drawn else "")
