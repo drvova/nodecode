@@ -335,3 +335,15 @@ the_example_for_a_person_is_a_cell :: proc(t: ^testing.T) {
 	testing.expect_value(t, command(seat, "tea", "add").text, "name is missing\n/tea add NAME [STEEPS]: Puts one on")
 	testing.expect_value(t, command(seat, "tea", "add green").text, "green in 4m0s")
 }
+
+@(test)
+a_sentence_ends_at_its_period :: proc(t: ^testing.T) {
+	for each in ([][2]string {
+		{"Lists the jobs. The newest is last.", "Lists the jobs"},
+		{"Adds one: NAME [--env KEY]... WORDS, or NAME https://...", "Adds one: NAME [--env KEY]... WORDS, or NAME https://..."},
+		{"Adds one... or two. Then stops.", "Adds one... or two"},
+		{"", ""},
+	}) {
+		testing.expect_value(t, first_sentence(each[0]), each[1])
+	}
+}

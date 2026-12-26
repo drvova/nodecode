@@ -916,10 +916,14 @@ sentence_of :: proc(source: string) -> string {
 	return strings.clone(first_sentence(joined))
 }
 
-// first_sentence has no period, as what stands in a list has none.
+// first_sentence has no period, as what stands in a list has none. Three in a row end none.
 @(private)
 first_sentence :: proc(text: string) -> string {
 	line, _, _ := strings.partition(text, "\n")
-	first, _, _ := strings.partition(line, ". ")
-	return strings.trim_suffix(first, ".")
+	for c, i in line {
+		if c == '.' && (i + 1 == len(line) || line[i + 1] == ' ') && !strings.has_suffix(line[:i], ".") {
+			return line[:i]
+		}
+	}
+	return line
 }
