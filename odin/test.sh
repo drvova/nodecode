@@ -22,7 +22,12 @@ packages="app commands protobuf wire sys files home programs http web link store
 # systemd runs the service, so on Windows there is none to test.
 [ -n "$suffix" ] || packages="$packages service"
 [ "$what" != e2e ] || packages=
+# room waits until a core is free. With every package at once the machine is so
+# busy that the limits inside the tests are missed.
+cores=$(nproc)
+room() { while [ "$(jobs -rp | wc -l)" -ge "$cores" ]; do sleep 0.2; done; }
 for package in $packages; do
+    room
     (
         "$odin" build "src/$package" -build-mode:test -vet -out:"$work/$package$suffix"
         "$work/$package"
@@ -33,8 +38,10 @@ if [ "$what" != e2e ]; then
     # The cells' own library, which finds nodecode:wire where a cell does.
     mkdir -p "$work/sdk"
     cp -r sdk/nc sdk/cell sdk/chat src/files src/git src/programs src/sys src/wire "$work/sdk/"
+    room
     "$odin" test "$work/sdk/nc" -vet -collection:nodecode="$work/sdk" -out:"$work/nc$suffix" >"$work/nc.log" 2>&1 &
     jobs[nc]=$!
+    room
     "$odin" test "$work/sdk/cell" -vet -collection:nodecode="$work/sdk" -out:"$work/cell$suffix" >"$work/cell.log" 2>&1 &
     jobs[cell]=$!
 fi
