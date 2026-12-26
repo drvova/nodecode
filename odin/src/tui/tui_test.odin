@@ -1833,3 +1833,15 @@ what_a_cell_command_takes_comes_with_it :: proc(t: ^testing.T) {
 	testing.expect_value(t, of(app, "/jobs s"), "stop")
 	testing.expect_value(t, of(app, "/jobs stop "), "")
 }
+
+@(test)
+every_row_of_a_table_has_what_it_is_called_for :: proc(t: ^testing.T) {
+	for own, kind in DIALOGS {
+		testing.expectf(t, (own.takes != {}) == (own.fill != nil), "%v asks for something and does not take it, or the other way round", kind)
+		testing.expectf(t, own.draw == nil || own.keys != nil && own.typed != nil && own.move != nil && own.click != nil, "%v is a page of its own and leaves keys or the mouse to a list", kind)
+		testing.expectf(t, own.lines == nil && own.text == nil || own.hints != nil && own.move != nil, "%v has no list, and does not say how it is gone through", kind)
+	}
+	for own, kind in SETTING_KINDS {
+		testing.expectf(t, own.act != nil, "Enter does nothing on a %v", kind)
+	}
+}

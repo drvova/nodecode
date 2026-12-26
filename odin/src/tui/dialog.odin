@@ -829,7 +829,7 @@ item_ahead :: proc(app: ^App, item: Item, n: int) -> []Span {
 	own, p := &DIALOGS[app.dialog.kind], &app.palette
 	spans := make([dynamic]Span, context.temp_allocator)
 	if own.marks {
-		append(&spans, Span{"● " if item.here else "  ", {fg = p[.Success].fg}})
+		append(&spans, Span{"●" if item.here else " ", {fg = p[.Success].fg}}, Span{" ", {}})
 	}
 	if own.ahead != nil {
 		own.ahead(app, item, n, &spans)
@@ -918,7 +918,8 @@ draw_item :: proc(app: ^App, item: Item, about: string, n: int, here: bool, x, y
 		at += 2
 	}
 	for span in item_ahead(app, item, n) {
-		at = put(s, at, y, span.text, span.style)
+		// A gap is only gone past.
+		at = put(s, at, y, span.text, span.style) if span.style != {} else at + width_of(span.text)
 	}
 	tail := end
 	if aside, tone := aside_of(d, item, end - x); aside != "" {
