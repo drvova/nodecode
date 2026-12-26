@@ -71,6 +71,8 @@ Live :: struct {
 	asked_beside: bool,
 	// What a fork's last call does, in a line.
 	step:         string,
+	// The errand it is was told to stop, so that is how it ends.
+	called_off:   bool,
 	// How the last turn ended. Guarded by work.
 	ending:       engine.Ending,
 	problem:      string,

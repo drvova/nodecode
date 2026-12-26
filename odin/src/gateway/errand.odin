@@ -170,6 +170,10 @@ stop_errand :: proc(g: ^Gateway, e: history.Errand) -> string {
 		return problem
 	}
 	defer let_go(child)
+	{
+		sync.guard(&child.lock)
+		child.called_off = true
+	}
 	started := time.tick_now()
 	for at_work(child) && !sync.atomic_load(&g.stopping) {
 		if time.tick_since(started) > ERRAND_STOP {
@@ -184,6 +188,8 @@ stop_errand :: proc(g: ^Gateway, e: history.Errand) -> string {
 		}
 		time.sleep(20 * time.Millisecond)
 	}
+	// No turn may be there to end it: what ran was behind the conversation.
+	end_errand(child)
 	return fmt.tprintf("stopped: %s", e.task)
 }
 
@@ -232,11 +238,18 @@ end_errand :: proc(live: ^Live) {
 	if !known || e.outcome != .None {
 		return
 	}
+	called_off: bool
+	{
+		sync.guard(&live.lock)
+		called_off = live.called_off
+	}
 	kind, detail := history.last_end(past)
-	switch kind {
-	case history.COMPLETED:
+	switch {
+	case called_off:
+		e.outcome = .Stopped
+	case kind == history.COMPLETED:
 		e.outcome = .Done
-	case history.FAILED:
+	case kind == history.FAILED:
 		e.outcome = .Failed
 		e.reason = history.line_of(strings.join(strings.fields(detail), " "), 200)
 	case:
