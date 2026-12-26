@@ -1,6 +1,5 @@
 package team
 
-import own "declared:team"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -286,7 +285,7 @@ settle :: proc(session, turn: string, spend: Spend, ours: bool) {
 		append(&n.early, strings.clone(turn))
 	}
 	keep(t)
-	own.again(.mind)
+	cell.again(mind)
 }
 
 // forget takes a turn out that never came to run.

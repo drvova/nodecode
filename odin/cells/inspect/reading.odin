@@ -5,6 +5,7 @@ import "core:math/rand"
 import "core:os"
 import "core:strings"
 import "nodecode:programs"
+import "nodecode:sys"
 
 // A tool's answer is cut in its middle past 32,000.
 PAGE :: 26_000
@@ -110,7 +111,7 @@ read_file :: proc(root, at, given: string, from, to: int) -> (text: string, prob
 
 // committed_path is a path in a commit, where nothing leads out but .. .
 committed_path :: proc(given: string) -> (path: string, problem: Problem) {
-	path = strings.trim_prefix(slashes(given), "./")
+	path = strings.trim_prefix(sys.slashes(given), "./")
 	for part in strings.split(path, "/", context.temp_allocator) {
 		if part == ".." {
 			return "", fmt.tprintf("%s is outside the repository, and only what is in it is read", given)

@@ -1,12 +1,12 @@
 package inspect
 
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:git"
 import "nodecode:programs"
+import "nodecode:sys"
 
 // Why something cannot be done, in words for who asked.
 Problem :: Maybe(string)
@@ -18,46 +18,16 @@ OUTPUT_LIMIT :: 1 << 20
 // it is. problem is why it did not end by itself; a code that is not 0 is the
 // caller's to understand.
 asked :: proc(root: string, words: ..string) -> (output: string, code: int, problem: string) {
-	r := git.look({top = root, cancel = cell.off()}, words, OUTPUT_LIMIT, errors = true, timeout = GIT_LIMIT)
+	r := git.look(repo(root), words, OUTPUT_LIMIT, errors = true, timeout = GIT_LIMIT)
 	if r.ending == .Not_Started {
 		return "", 0, "git is not installed"
 	}
 	return r.output, r.exit_code, programs.trouble(r)
 }
 
-// line_from is what git says in one line; empty when it fails.
-line_from :: proc(root: string, words: ..string) -> string {
-	said, code, problem := asked(root, ..words)
-	return strings.trim_space(said) if code == 0 && problem == "" else ""
-}
-
-commit_named :: proc(root, name: string) -> string {
-	return line_from(root, "rev-parse", "--verify", "--quiet", fmt.tprintf("%s^{{commit}}", name))
-}
-
-// followed is where a path leads once every link in it is followed.
-followed :: proc(path: string) -> (whole: string, ok: bool) {
-	when ODIN_OS == .Windows {
-		// There only an open file tells.
-		file, err := os.open(path)
-		if err != nil {
-			return
-		}
-		defer os.close(file)
-		info, failed := os.fstat(file, context.temp_allocator)
-	} else {
-		info, failed := os.stat(path, context.temp_allocator)
-	}
-	return slashes(info.fullpath), failed == nil
-}
-
-slashes :: proc(path: string) -> string {
-	when ODIN_OS == .Windows {
-		turned, _ := strings.replace_all(path, "\\", "/", context.temp_allocator)
-		return turned
-	} else {
-		return path
-	}
+// repo is a repository as git's own procedures take it.
+repo :: proc(root: string) -> git.Repository {
+	return {top = root, cancel = cell.off()}
 }
 
 // below is a path from the folder it is in, when it is in it.
@@ -82,15 +52,15 @@ same_path :: proc(a, b: string) -> bool {
 // be read: nothing that a link or .. takes outside, nothing of git's own, and
 // nothing that is ignored, where secrets are.
 within :: proc(root, given: string) -> (path: string, problem: Problem) {
-	named := slashes(given)
-	if !os.is_absolute_path(named) {
+	named := sys.slashes(given)
+	if !sys.is_absolute(named) {
 		named = fmt.tprintf("%s/%s", root, named)
 	}
-	whole, there := followed(named)
+	whole, there := sys.real_path(named)
 	if !there {
 		return "", fmt.tprintf("there is no %s", given)
 	}
-	base, _ := followed(root)
+	base, _ := sys.real_path(root)
 	inside: bool
 	if path, inside = below(whole, base); !inside {
 		return "", fmt.tprintf("%s is outside the repository, and only what is in it is read", given)

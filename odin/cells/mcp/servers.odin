@@ -1,6 +1,5 @@
 package mcp
 
-import own "declared:mcp"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -78,7 +77,7 @@ names_of :: proc(value: wire.Value) -> []string {
 // read_config has the servers be those of the settings, of what was added and of
 // the project that asks, as they are now. One whose entry did not change goes on,
 // and so do those of other projects.
-read_config :: proc(settings: own.Settings) {
+read_config :: proc(settings: Settings) {
 	context.allocator = context.temp_allocator
 	sync.guard(&reading)
 	found := entries(settings.servers)
@@ -456,9 +455,9 @@ reached :: proc(name: string, until: time.Tick) -> (s: ^Server, c: ^Connection, 
 	return nil, nil, "the cell is being turned off"
 }
 
-// call runs a tool. seconds is 0 for the server's own limit. The result is in
+// run runs a tool. seconds is 0 for the server's own limit. The result is in
 // temporary memory.
-call :: proc(name, tool: string, arguments: wire.Value, seconds: int) -> (result: wire.Value, problem: Maybe(string)) {
+run :: proc(name, tool: string, arguments: wire.Value, seconds: int) -> (result: wire.Value, problem: Maybe(string)) {
 	context.allocator = context.temp_allocator
 	limit := time.Duration(seconds) * time.Second
 	if seconds == 0 {

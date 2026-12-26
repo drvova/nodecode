@@ -20,9 +20,10 @@ read :: proc($T: typeid, value: Value, allocator := context.allocator) -> (it: T
 }
 
 // enum_word is how a value of an enum is written in JSON and in a command: in small
-// letters, or as it is where the name begins with one, as pageMap.
+// letters, but as it is where the name begins with one, as pageMap, or is all capitals, as P0.
 enum_word :: proc(name: string, allocator := context.temp_allocator) -> string {
-	if name != "" && name[0] >= 'a' && name[0] <= 'z' {
+	is_small :: proc(c: rune) -> bool { return c >= 'a' && c <= 'z' }
+	if name == "" || is_small(rune(name[0])) || strings.index_proc(name, is_small) < 0 {
 		return strings.clone(name, allocator)
 	}
 	return strings.to_lower(name, allocator)

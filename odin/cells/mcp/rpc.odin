@@ -90,7 +90,7 @@ Problem :: struct {
 	text: string,
 }
 
-// spawn runs a body on a thread of its own, which on_stop waits for.
+// spawn runs a body on a thread of its own, which close waits for.
 spawn :: proc(data: rawptr, body: proc(data: rawptr)) {
 	Task :: struct {
 		data: rawptr,

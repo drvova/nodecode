@@ -77,9 +77,9 @@ The operator has /weather, /weather watch CITY [DAYS]; you have the tool weather
 What stands above package in NAME.odin (- in a name is _ there) is the cell's sentence.
 @(command = "weather watch")   the operator's /weather watch; the longest words that fit are taken. What it takes without a default is typed in its place, and so is a single one with a default; of several each is typed as days=3. A text at the end takes the rest of the line
 @(tool = "weather watch")      your tool weather, action watch. A constant with @(tool = "weather") says what the tool is for, and its comment what the parameters are that several actions share. @(tool = "weather") on a procedure is a tool that is one thing
-Both may stand above one procedure. They take string, int, f64, bool, an enum (its names in small letters; one that begins with a small letter as it is), time.Duration ("30s", "1h30m"), a struct, a slice of these, wire.Value for any JSON, and Maybe of one, which is nil when it is not given. A call that does not fit is answered for you, and your code does not run.
+Both may stand above one procedure. They take string, int, f64, bool, an enum (its names in small letters; one that begins with a small letter or is all capitals, as pageMap or P0, as it is), time.Duration ("30s", "1h30m"), a struct, a slice of these, wire.Value for any JSON, and Maybe of one, which is nil when it is not given. A call that does not fit is answered for you, and your code does not run.
 They answer with cell.Answer: a text, or cell.wrong("no city %s", name). cell.answer(said, problem) is whichever there is. A command that is no tool may answer with cell.Reply: that too, or cell.Prompt{"what the operator would say", facts}, which begins a turn with the facts ahead of it, or cell.Go{session, "said"}, which leads them to a session.
-The comment: what it does, its first sentence for the list. Then a line for each parameter that needs one, "days: for how long" or with bounds "days (1..30): for how long", then example and wrong. A line of an unknown name is refused.
+The comment: what it does, its first sentence for the list. Then a line for each parameter that needs one, "days: for how long" or with bounds "days (1..30): for how long", of a text its least length, "name (1..): who", then example and wrong. A line of an unknown name is refused.
 @(every = "10m") on proc()     at once and then every "500ms", "30s", "10m", "1h", or an integer setting of that name, in seconds. The rounds take turns on one thread, so they need no lock between them. cell.again(look) brings one forward; in its own round cell.again(look, 5 * time.Second) says when the next is. cell.sleep(length) waits, and is false when the cell is turned off meanwhile; cell.ending() says so too
 
 @(on = "start") on proc()                          first of all, once: every call waits for it, 30 seconds at most
@@ -112,6 +112,7 @@ The package may have any number of files and folders. Import what it uses:
 "nodecode:git"       r, problem := git.find_repository(folder), then git.read_states(r), git.branch_of(r), git.look(r, {"log", "-1"}) and the like, none of which runs a hook or a diff program of the repository's
 "nodecode:files"     files.write(path, text) puts a whole file in place at once, for your account alone unless shared = true; what it answers is the problem
 "nodecode:sys"       sys.program_of("name") finds a program; sys.apart starts a thread
+"nodecode:chat"      for a channel: chat.carry(bot) in its run tries again what failed, and sends on a thread of its own; telegram shows how
 "cells:OTHER"        another cell, which is then turned on first
 
 Inside it, beside the rest of nc:

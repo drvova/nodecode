@@ -4,6 +4,8 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "nodecode:git"
+import "nodecode:sys"
 
 // place is a repository with a commit on main, a branch from it, a file that is
 // ignored and one outside.
@@ -11,7 +13,7 @@ import "core:testing"
 place :: proc(t: ^testing.T) -> (folder, root: string) {
 	made, err := os.make_directory_temp("", "nc-inspect-*", context.temp_allocator)
 	testing.expect(t, err == nil)
-	folder, _ = followed(made)
+	folder, _ = sys.real_path(made)
 	root = fmt.tprintf("%s/work", folder)
 	os.make_directory(root)
 	put(folder, "outside.txt", "secret\n")
@@ -67,9 +69,9 @@ words_name_a_change :: proc(t: ^testing.T) {
 	named(t, root, "a.txt", "the branch feature in a.txt", "", "")
 	named(t, root, "feature security", "the branch feature", "security", "src/b.txt")
 	named(t, root, "main", "the branch main", "", "")
-	first := commit_named(root, "main")
+	first := git.commit_of(repo(root), "main")
 	named(t, root, first, fmt.tprintf("commit %s", first[:7]), "", ".gitignore a.txt src/b.txt")
-	named(t, root, "HEAD~0", fmt.tprintf("commit %s", commit_named(root, "HEAD")[:7]), "", "src/b.txt")
+	named(t, root, "HEAD~0", fmt.tprintf("commit %s", git.commit_of(repo(root), "HEAD")[:7]), "", "src/b.txt")
 
 	// What is not committed goes first: changed, gone and new, but nothing ignored.
 	put(root, "a.txt", "one\n2\nthree\n")
@@ -134,7 +136,7 @@ reading_stays_in_the_repository :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, strings.contains(strings.to_string(all), "new link to ") && !strings.contains(strings.to_string(all), "secret"), strings.to_string(all))
 	}
-	for at in ([]string{"", commit_named(root, "HEAD")}) {
+	for at in ([]string{"", git.commit_of(repo(root), "HEAD")}) {
 		text, problem := read_file(root, at, "src/b.txt", 1, 0)
 		testing.expect(t, problem == nil && text == "1  alpha\n2  beta", text)
 		for name in ([]string{"../outside.txt", "src/../../outside.txt", fmt.tprintf("%s/outside.txt", folder), "out", "up/outside.txt", "key.env", "plain", ".git/config", "src/../.git/config", "none"}) {
@@ -221,7 +223,7 @@ what_is_told :: proc(t: ^testing.T) {
 		change   = {files = make([]File, 1)},
 	}
 	testing.expect_value(t, outcome(&run), "inspected work, 1 file: nothing found. mostly right\n40s · 1.2k tokens read, 7 written")
-	run.findings = {{"a", 4, "w", "s", "P1", "high"}, {"b", 1, "v", "s", "P2", "low"}}
+	run.findings = {{"a", 4, "w", "s", .P1, .High}, {"b", 1, "v", "s", .P2, .Low}}
 	testing.expect_value(t, outcome(&run), "inspected work, 1 file: mostly right\n1  P1 · a:4 · w\n2  P2 · b:1 · v\n40s · 1.2k tokens read, 7 written · /inspect fix has the model look at them, /inspect last tells more")
 	run.after = true
 	testing.expect(t, strings.contains(outcome(&run), "1  P1") && !strings.contains(outcome(&run), "2  P2"))

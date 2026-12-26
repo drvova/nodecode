@@ -120,6 +120,7 @@ test_duckduckgo_hits :: proc(t: ^testing.T) {
 
 @(test)
 test_local_addresses :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
 	for url in ([]string{"http://localhost:3000/x", "http://127.0.0.1", "https://10.1.2.3/a", "http://172.20.0.1/", "http://192.168.1.1:80", "http://169.254.169.254/latest", "http://[::1]:8080/", "http://[fd00::1]/", "http://u:p@nas/", "http://printer.local/", "http://2130706433/", "http://127.1/", "http://0x7f.0.0.1/", "http://build.corp?x"}) {
 		testing.expect(t, is_local(url), url)
 	}
@@ -162,18 +163,18 @@ test_arxiv :: proc(t: ^testing.T) {
 test_kept_pages :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	for i in 0 ..= MAX_PAGES {
-		keep({url = fmt.tprint(i), reader = "http", text = "x"})
+		keep({url = fmt.tprint(i), reader = .Http, text = "x"})
 	}
 	testing.expect_value(t, kept_pages(), MAX_PAGES)
-	_, found := kept("0", "http")
+	_, found := kept("0", .Http)
 	testing.expect(t, !found, "the oldest goes first")
-	_, found = kept("1", "exa")
+	_, found = kept("1", .Exa)
 	testing.expect(t, !found, "another reader's page is another")
 	page: Page
-	page, found = kept("1", "http")
+	page, found = kept("1", .Http)
 	testing.expect(t, found && page.text == "x")
 	pages[0].read_at = time.time_add(time.now(), -PAGE_AGE - time.Second)
-	_, found = kept("1", "http")
+	_, found = kept("1", .Http)
 	testing.expect(t, !found, "an hour is over")
 	for len(pages) > 0 {
 		drop(0)

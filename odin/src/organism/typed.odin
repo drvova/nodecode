@@ -576,7 +576,9 @@ tagged :: proc(schema: json.Object, tag: reflect.Struct_Tag, at: string, is_sett
 			}
 		case "doc":
 			said["doc" if is_setting else "description"] = plain
-		case "minimum", "maximum":
+		case "minimum":
+			said[least_of(type_of(said) == "string")] = wire.usual_value(text, false)
+		case "maximum":
 			said[key] = wire.usual_value(text, false)
 		case "secret":
 			said["type"] = "secret"
@@ -593,6 +595,12 @@ tagged :: proc(schema: json.Object, tag: reflect.Struct_Tag, at: string, is_sett
 		}
 	}
 	return
+}
+
+// least_of is what a schema calls the lower bound: of a text it is its length.
+@(private)
+least_of :: proc(is_text: bool) -> string {
+	return "minLength" if is_text else "minimum"
 }
 
 @(private)
@@ -763,8 +771,11 @@ comment_of :: proc(r: ^Reader, e: doc.Entity, part: string, takes: []Taken) -> (
 			continue
 		}
 		known := part == ""
+		is_text := false
 		for it in takes {
-			known ||= it.name == name
+			if it.name == name {
+				known, is_text = true, type_of(it.schema) == "string"
+			}
 		}
 		if !known {
 			return "", nil, fmt.aprintf("%s: the comment says what %q is, and there is no parameter of that name", at, name)
@@ -780,7 +791,10 @@ comment_of :: proc(r: ^Reader, e: doc.Entity, part: string, takes: []Taken) -> (
 				if n == nil {
 					return "", nil, fmt.aprintf("%s: the bounds of %s are numbers: %s (1..30): …", at, name, name)
 				}
-				said["minimum" if i == 0 else "maximum"] = n
+				if is_text && i == 1 {
+					return "", nil, fmt.aprintf("%s: %s is a text, and has a least length only: %s (1..): …", at, name, name)
+				}
+				said["maximum" if i == 1 else least_of(is_text)] = n
 			}
 		}
 		key = strings.clone(name)
