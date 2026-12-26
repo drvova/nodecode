@@ -116,9 +116,10 @@ enter :: proc "contextless" (host: ^Host_Api) -> runtime.Context {
 }
 
 // leave is what it defers: the thread ends with the call, and what the module
-// allocated for the moment would stay for good.
+// allocated for the moment would stay for good, what core:os did among it.
 leave :: proc() {
 	runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+	runtime.run_thread_local_cleaners()
 }
 
 @(private)

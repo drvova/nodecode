@@ -3,8 +3,10 @@ package organism
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+@(require) import "core:strconv"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(private = "file")
 JOBS :: `// Runs jobs. Second sentence.
@@ -276,6 +278,9 @@ a_declaration_that_cannot_serve_is_refused :: proc(t: ^testing.T) {
 		{HEAD + "@(every = \"5s\", private) a :: proc() {}\n", "x.odin(7): it is private, so nodecode cannot call it"},
 		{HEAD + "Settings :: struct { a: int }\n", "x.odin(7): the setting a needs a doc"},
 		{HEAD + "Settings :: struct { a: int `default:\"b\" doc:\"d\"` }\n", "x.odin(7): Settings.a: default:\"b\" is not JSON"},
+		{HEAD + "Settings :: struct { a: int `default:\"3\" minimum:\"one\" doc:\"d\"` }\n", "x.odin(7): Settings.a: minimum:\"one\" is no number"},
+		{HEAD + "// A.\n// n (1..9): what\n@(command = \"x\") a :: proc(n := 0) -> cell.Answer { return \"\" }\n", "x.odin(9): n of a: its default must be at least 1"},
+		{HEAD + "@(private)\nSettings :: struct { a: int `doc:\"d\"` }\n", "Settings has nothing that nodecode can read: it is private"},
 		{HEAD + "Settings :: struct { a: int `defualt:\"3\" doc:\"d\"` }\n", "x.odin(7): Settings.a: its tag says defualt, and a tag can say default, doc"},
 		{HEAD + "Settings :: struct { a: enum {B, C} `doc:\"d\"` }\n", "x.odin(7): Settings.a: without a default nothing would tell"},
 		{HEAD + "// A.\n@(comand = \"x\") a :: proc() -> cell.Answer { return \"\" }\n", "x/x.odin(8:"},
@@ -406,4 +411,82 @@ show :: proc() -> cell.Answer {
 	defer stop_cells(o)
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, command(seat, "watch", "").text, `["mine"] "k-1" me ["mine"]`)
+}
+
+// Who reads why a call failed knows its procedure by the author's name, and what it was held to.
+@(test)
+a_call_that_fails_says_what_and_why :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, seat, problem := launched(root, "x", "// Does x.\npackage x\nimport \"nodecode:cell\"\n// Fails.\n@(command = \"x\") fall :: proc(n: int) -> cell.Answer {\n\ta := []int{1}\n\tfor n < 0 {}\n\treturn \"one\" if a[n] == 1 else \"\"\n}\n")
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	said := command(seat, "x", "3").text
+	testing.expect(t, strings.has_prefix(said, "fall: ERROR: x.odin(8:") && strings.contains(said, "3 is out of range"), said)
+	c := cell_named(o, "x")
+	late, ok := called(seat, c.module, c, "act_fall", `{"n":-1}`, time.Second)
+	testing.expect(t, !ok)
+	testing.expect_value(t, late, "fall: it had not answered after 1 seconds, and was told to stop")
+}
+
+// Each cell that is on, and each that was, holds what was read of it.
+@(test)
+the_syntax_of_a_cell_is_not_kept :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, _, _ := create(root)
+	b := strings.builder_make()
+	strings.write_string(&b, "// Does x.\npackage x\n")
+	for i in 0 ..< 1000 {
+		fmt.sbprintfln(&b, "p%d :: proc(a, b: int) -> int {{return a + b * %d}}", i, i)
+	}
+	written(o, "x", strings.to_string(b))
+	c := read_cell(o, "x")
+	defer drop_cell(c)
+	testing.expect_value(t, c.problem, "")
+	testing.expect(t, c.memory.total_used < 1 << 20, fmt.tprintf("%d KB for a source of %d", c.memory.total_used >> 10, strings.builder_len(b) >> 10))
+}
+
+when ODIN_OS == .Linux {
+
+// taken is how many KB this process has of the address space, and of memory.
+@(private = "file")
+taken :: proc() -> (mapped, resident: int) {
+	data, _ := os.read_entire_file("/proc/self/status", context.temp_allocator)
+	rest := string(data)
+	for line in strings.split_lines_iterator(&rest) {
+		if words := strings.fields(line, context.temp_allocator); len(words) == 3 {
+			switch words[0] {
+			case "VmSize:":
+				mapped, _ = strconv.parse_int(words[1], 10)
+			case "VmRSS:":
+				resident, _ = strconv.parse_int(words[1], 10)
+			}
+		}
+	}
+	return
+}
+
+// A cell is called for as long as nodecode runs. The thread of a call has a stack, and
+// core:os keeps 4 MB for it on either side.
+@(test)
+a_call_gives_back_its_thread_and_its_memory :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	root, _ := os.make_directory_temp("", "nc-typed-*", context.allocator)
+	defer os.remove_all(root)
+	o, seat, problem := launched(root, "x", "// Does x.\npackage x\nimport \"core:os\"\nimport \"nodecode:cell\"\nSettings :: struct { n: int `default:\"3\" doc:\"a number\"` }\n// Looks.\n// example: -> yes\n@(command = \"x\") look :: proc() -> cell.Answer {\n\tdata, _ := os.read_entire_file(\"/proc/self/status\", context.temp_allocator)\n\treturn \"yes\" if cell.settings(Settings).n == 3 && len(data) > 0 else \"no\"\n}\n")
+	defer stop_cells(o)
+	testing.expect_value(t, problem, "")
+	mapped, resident := taken()
+	for _ in 0 ..< 200 {
+		testing.expect_value(t, command(seat, "x", "").text, "yes")
+	}
+	then, held := taken()
+	// Other tests run beside this one. What is kept of each call would be 14 GB and 1.6 GB.
+	testing.expect(t, then - mapped < 4 << 20, fmt.tprintf("%d MB of address space for 200 calls", (then - mapped) >> 10))
+	testing.expect(t, held - resident < 400 << 10, fmt.tprintf("%d MB for 200 calls", (held - resident) >> 10))
+}
+
 }

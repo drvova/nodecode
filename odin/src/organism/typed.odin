@@ -577,10 +577,12 @@ tagged :: proc(schema: json.Object, tag: reflect.Struct_Tag, at: string, is_sett
 			}
 		case "doc":
 			said["doc" if is_setting else "description"] = plain
-		case "minimum":
-			said[least_of(type_of(said) == "string")] = wire.usual_value(text, false)
-		case "maximum":
-			said[key] = wire.usual_value(text, false)
+		case "minimum", "maximum":
+			bound := wire.usual_value(text, false)
+			if is := kind_of(bound); is != "integer" && is != "number" {
+				return nil, fmt.aprintf("%s: %s:%q is no number", at, key, text)
+			}
+			said[least_of(type_of(said) == "string") if key == "minimum" else key] = bound
 		case "secret":
 			said["type"] = "secret"
 		case "env":
@@ -719,6 +721,11 @@ act_in :: proc(r: ^Reader, e: doc.Entity, act: ^Act) -> (problem: string) {
 		if line, there := lines[it.name].(json.Object); there {
 			for key, value in line {
 				it.schema[key] = value
+			}
+		}
+		if it.usual != nil {
+			if problem = amiss(it.schema, it.usual, ""); problem != "" {
+				return fmt.aprintf("%s: %s of %s: its default%s", at, it.name, act.name, problem)
 			}
 		}
 	}

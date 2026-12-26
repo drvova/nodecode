@@ -539,7 +539,11 @@ start :: proc(e: ^Eval) {
 	e.output = strings.builder_make()
 	started := thread_start(e, proc "c" (data: rawptr) -> rawptr {
 		context = runtime.default_context()
-		defer runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+		defer {
+			runtime.default_temp_allocator_destroy(auto_cast context.temp_allocator.data)
+			// core:os has 4 MB of its own on each thread that opened a file.
+			runtime.run_thread_local_cleaners()
+		}
 		e := (^Eval)(data)
 		guard_thread(e)
 		if e.name == "" {
@@ -825,18 +829,26 @@ called :: proc(seat: ^Seat, module: Module, cell: ^Cell, name, arg: string, limi
 	e.name, e.arg = strings.clone(name), strings.clone(arg)
 	start(e)
 	started := time.tick_now()
+	late := false
 	for wait(e, 50 * time.Millisecond) == .Running {
 		if sync.atomic_load(&e.waiting) {
 			started = time.tick_now()
 		}
-		if time.tick_since(started) > limit || seat.stopped != nil && sync.atomic_load(seat.stopped) {
+		late = time.tick_since(started) > limit
+		if late || seat.stopped != nil && sync.atomic_load(seat.stopped) {
 			stop(e)
 			break
 		}
 	}
-	if State(sync.atomic_load(&e.state)) != .Returned {
-		return fmt.aprintf("%s: %s", name, report(e)), false
+	if state := State(sync.atomic_load(&e.state)); state != .Returned {
+		// Its author's name for it.
+		who := strings.trim_prefix(name, ACT_PREFIX)
+		if late && (state == .Running || state == .Stopped) {
+			return fmt.aprintf("%s: it had not answered after %d seconds, and was told to stop", who, int(time.duration_seconds(limit))), false
+		}
+		return fmt.aprintf("%s: %s", who, report(e)), false
 	}
+	thread_join(e)
 	sync.guard(&e.lock)
 	return e.result, true
 }
