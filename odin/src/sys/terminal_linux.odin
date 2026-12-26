@@ -14,7 +14,8 @@ on_resize: proc "c" ()
 
 // take_terminal has the terminal give up its own ways, until give_terminal_back
 // or the process's end, however that comes: then it is told `last` first.
-// resized is called as a signal's handler is.
+// resized is called as a signal's handler is. What was typed ahead is still there to
+// be read: a start may have taken a while.
 take_terminal :: proc(last: string, resized: proc "c" ()) -> (problem: string) {
 	if posix.tcgetattr(STDIN, &before) != .OK {
 		return "standard input is no terminal"
@@ -23,7 +24,7 @@ take_terminal :: proc(last: string, resized: proc "c" ()) -> (problem: string) {
 	mode.c_iflag -= {.ICRNL, .IXON, .INLCR, .IGNCR, .ISTRIP, .BRKINT}
 	mode.c_lflag -= {.ICANON, .ECHO, .ISIG, .IEXTEN}
 	mode.c_cc[.VMIN], mode.c_cc[.VTIME] = 1, 0
-	if posix.tcsetattr(STDIN, .TCSAFLUSH, &mode) != .OK {
+	if posix.tcsetattr(STDIN, .TCSANOW, &mode) != .OK {
 		return "the terminal cannot be put in raw mode"
 	}
 	raw, farewell, on_resize = true, last, resized

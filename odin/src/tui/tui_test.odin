@@ -357,6 +357,17 @@ a_command_in_an_answer_stands_out :: proc(t: ^testing.T) {
 	}
 }
 
+// It cannot be taken for a line of its own, and a selection has none of what moves it in.
+@(test)
+a_long_line_of_code_goes_on_further_in :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	lines := wrap_code(one("  return first(one, two, three)", {}), 22, one("7 ", {}), one("  ", {}))
+	testing.expect_value(t, len(lines), 2)
+	testing.expect_value(t, plain_text(lines[0]), "7   return first(one,")
+	testing.expect_value(t, plain_text(lines[1]), "      two, three)")
+	testing.expect(t, lines[0].gutter == 2 && lines[1].gutter == 6 && lines[1].soft)
+}
+
 @(test)
 a_mistyped_command_names_the_one_that_is_close :: proc(t: ^testing.T) {
 	offered := []Suggestion{{text = "/themes"}, {text = "/sessions", alias = "/resume"}, {text = "/tree"}}

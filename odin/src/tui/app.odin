@@ -696,6 +696,7 @@ enter :: proc(app: ^App, state: wire.Value, with_draft := false) {
 	forget_plan(&app.transcript)
 	app.follow, app.began = true, {}
 	app.waited, app.waits_since = 0, {}
+	app.transcript.asking = false
 	app.home_since = time.tick_now()
 	app.tip += 1
 	app.view.selected = false
@@ -925,6 +926,14 @@ mind_the_wait :: proc(app: ^App) {
 	waits := false
 	for q in app.questions {
 		waits ||= q.session == app.session
+	}
+	if waits != app.transcript.asking {
+		app.transcript.asking = waits
+		for row in app.transcript.rows {
+			if row.kind == .Call && !row.done {
+				row.version += 1
+			}
+		}
 	}
 	now := time.tick_now()
 	if waits && app.waits_since == {} {

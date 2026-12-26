@@ -7430,6 +7430,15 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     term.say("/quit")
     term.tty.wait()
 
+    # What is typed meanwhile is not lost, nor sent by itself.
+    ended(root)
+    shutil.rmtree(root + "/cache/nodecode/odin/layers")
+    screen = Screen(env, root)
+    screen.keys("typed ahead")
+    screen.until("▌ typed ahead")
+    screen.keys("\x03", "\x04")
+    screen.leave()
+
 
 def memory(run, env, root):
     """What one session keeps, the next begins with."""

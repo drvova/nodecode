@@ -108,6 +108,8 @@ Transcript :: struct {
 	// The key that switches the viewport, as it is told.
 	expand:    string,
 	plan:      Plan,
+	// The call that runs waits for an answer of the person's.
+	asking:    bool,
 }
 
 @(private)
@@ -257,7 +259,7 @@ take :: proc(t: ^Transcript, event: client.Event) {
 			add(t, .Problem, event.turn, event.text)
 		}
 		if event.kind != .Completed {
-			outcome := "failed" if event.kind == .Failed else "interrupted"
+			outcome := FAILED if event.kind == .Failed else "interrupted"
 			row := add(t, .Ended, event.turn, outcome)
 			row.clock = clock_of(event.at)
 			row.took, row.waited = turn_took(t, event)
@@ -548,6 +550,9 @@ fold_line :: proc(t: ^Transcript, work: Work, unfolded, busy: bool, width: int) 
 	return slice.clone([]Line{{spans = spans}})
 }
 
+@(private = "file")
+FAILED :: "failed"
+
 GATHERED :: "sent with what git has here"
 
 @(private)
@@ -640,7 +645,12 @@ lay_row :: proc(t: ^Transcript, row: ^Row, width: int) {
 		if row.clock != "" {
 			fmt.sbprintf(&b, " · %s", row.clock)
 		}
-		append(&lines, Line{spans = with(one(fmt.aprintf(" ✕ %s", text), p[.Danger]), {strings.to_string(b), p[.Muted]})})
+		// The problem above a failed one has the mark.
+		mark, tone := " ✕ ", Tone.Danger
+		if text == FAILED {
+			mark, tone = " ◇ ", .Muted
+		}
+		append(&lines, Line{spans = with(one(fmt.aprintf("%s%s", mark, text), p[tone]), {strings.to_string(b), p[.Muted]})})
 	case .Closed:
 		spans := with(one(" ◇ ", p[.Accent]), {span_of(row.took), p[.Muted]})
 		if row.tokens > 0 {
