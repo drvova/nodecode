@@ -5,6 +5,7 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "nodecode:sys"
 
 // The folder a team shares. Its files are all that the sessions have in common.
 
@@ -29,7 +30,7 @@ lay_out :: proc(dir, task, score: string) -> (problem: string) {
 	folders := []string{"best", "slots"}
 	for name in folders[:2 if score != "" else 1] {
 		path := fmt.tprintf("%s/%s", dir, name)
-		if err := os.make_directory_all(path, PROGRAM); err != nil {
+		if err := sys.make_folders(path, PROGRAM); err != nil {
 			return fmt.tprintf("%s cannot be made: %v", path, err)
 		}
 	}

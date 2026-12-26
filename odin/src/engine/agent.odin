@@ -298,7 +298,7 @@ begin_crew :: proc(p: home.Provider, folder: string, cancel: ^http.Cancel) -> (c
 		return nil, 400, fmt.aprintf("%s cannot be run: there is no program %s", p.id, p.command[0])
 	}
 	log := home.agent_log(p.id)
-	os.make_directory_all(filepath.dir(log))
+	sys.make_folders(filepath.dir(log))
 	os.remove(log)
 	errors := sys.append_to(log)
 	if errors == sys.NONE {

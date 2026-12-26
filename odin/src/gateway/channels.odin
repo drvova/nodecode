@@ -504,7 +504,7 @@ keep_secret :: proc(h: home.Home, folder, cell, key, secret: string) -> (problem
 	if problem = home.write_private(file, fmt.tprintf("%s\n", secret)); problem != "" {
 		return
 	}
-	return home.save(h, home.CONFIG, {{"cells", cell, fmt.tprintf("%s_file", key)}, home.quoted(file)}, {path = {"cells", cell, fmt.tprintf("%s_env", key)}})
+	return home.save(h, home.CONFIG, {{"cells", cell, fmt.tprintf("%s_file", key)}, wire.quoted(file)}, {path = {"cells", cell, fmt.tprintf("%s_env", key)}})
 }
 
 // channel_setup keeps what a person gave, turns the channel on, and says how

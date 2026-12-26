@@ -53,13 +53,7 @@ save :: proc(home: Home, name: string, changes: ..Change) -> (problem: string) {
 
 // choose_default makes a model the one new sessions run on.
 choose_default :: proc(home: Home, provider, model: string) -> (problem: string) {
-	return save(home, CONFIG, {{"general", "default_model", "provider"}, quoted(provider)}, {{"general", "default_model", "model"}, quoted(model)})
-}
-
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
-	return strings.to_string(b)
+	return save(home, CONFIG, {{"general", "default_model", "provider"}, wire.quoted(provider)}, {{"general", "default_model", "model"}, wire.quoted(model)})
 }
 
 write_private :: files.write

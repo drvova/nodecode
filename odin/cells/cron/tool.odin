@@ -6,6 +6,7 @@ import "core:strings"
 import "core:sync"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 
 // What the model and the operator call.
 
@@ -62,19 +63,10 @@ root_session :: proc(session: string) -> string {
 	return id
 }
 
-@(private)
-expanded :: proc(folder: string) -> string {
-	if folder != "~" && !strings.has_prefix(folder, "~/") {
-		return folder
-	}
-	home, _ := os.user_home_dir(context.temp_allocator)
-	return fmt.tprintf("%s%s", home, folder[1:])
-}
-
 // folder_for is where a job works: a folder that is there, from its session's.
 @(private)
 folder_for :: proc(said, from: string) -> (folder, problem: string) {
-	folder = expanded(strings.trim_space(said))
+	folder = sys.from_home(strings.trim_space(said))
 	if folder == "" {
 		return from, ""
 	}

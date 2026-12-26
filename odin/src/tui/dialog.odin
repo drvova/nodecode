@@ -800,9 +800,9 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 		if !said.bad {
 			unfolded = more
 		}
-		list[len(list) - 1].about = words_of(lines[0])
+		list[len(list) - 1].about = plain_text(lines[0])
 		for line, n in lines[1:][:more] {
-			text := words_of(line)
+			text := plain_text(line)
 			if n == more - 1 && len(lines) > UNFOLDS {
 				text = fitted(fmt.tprintf("%s …", text), room)
 			}
@@ -812,15 +812,6 @@ dialog_rows :: proc(app: ^App, shown: []int, width: int) -> (rows: []Shown, name
 		}
 	}
 	return list[:], names, longest - unfolded
-}
-
-@(private)
-words_of :: proc(line: Line) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	for span in line.spans {
-		strings.write_string(&b, span.text)
-	}
-	return strings.to_string(b)
 }
 
 // item_ahead is what stands ahead of an item's label.

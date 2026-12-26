@@ -52,7 +52,6 @@ foreign sqlite {
 	finalize :: proc(stmt: Stmt) -> c.int ---
 	bind_text :: proc(stmt: Stmt, index: c.int, text: [^]byte, bytes: c.int, free: rawptr) -> c.int ---
 	bind_int64 :: proc(stmt: Stmt, index: c.int, value: i64) -> c.int ---
-	bind_null :: proc(stmt: Stmt, index: c.int) -> c.int ---
 	column_text :: proc(stmt: Stmt, column: c.int) -> [^]byte ---
 	column_bytes :: proc(stmt: Stmt, column: c.int) -> c.int ---
 	column_int64 :: proc(stmt: Stmt, column: c.int) -> i64 ---

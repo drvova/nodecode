@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import win "core:sys/windows"
+import "nodecode:sys"
 
 INHERITED := []string{"PATH", "HOME", "LANG", "TEMP", "TMP", "TZ", "NO_COLOR"}
 // Without these most programs of Windows do not start, or do not find their own.
@@ -21,26 +22,6 @@ Child :: struct {
 	code:                        int,
 }
 
-foreign import kernel32 "system:Kernel32.lib"
-@(private = "file", default_calling_convention = "system")
-foreign kernel32 {
-	CreateJobObjectW :: proc(attributes: rawptr, name: win.LPCWSTR) -> win.HANDLE ---
-	AssignProcessToJobObject :: proc(job, process: win.HANDLE) -> win.BOOL ---
-	SetInformationJobObject :: proc(job: win.HANDLE, class: win.DWORD, info: rawptr, size: win.DWORD) -> win.BOOL ---
-	TerminateJobObject :: proc(job: win.HANDLE, code: win.UINT) -> win.BOOL ---
-}
-
-@(private = "file")
-wide :: proc(text: string) -> win.LPCWSTR {
-	return win.utf8_to_wstring(text, context.temp_allocator)
-}
-
-@(private = "file")
-native :: proc(path: string) -> string {
-	turned, _ := strings.replace_all(path, "/", "\\", context.temp_allocator)
-	return turned
-}
-
 @(private = "file")
 program_of :: proc(name, folders: string) -> string {
 	with_suffix :: proc(path: string) -> string {
@@ -56,47 +37,18 @@ program_of :: proc(name, folders: string) -> string {
 		return ""
 	}
 	if strings.contains_any(name, "/\\") {
-		return with_suffix(native(name))
+		return with_suffix(sys.native(name))
 	}
 	rest := folders
 	for part in strings.split_iterator(&rest, ";") {
 		if part == "" {
 			continue
 		}
-		if found := with_suffix(native(fmt.tprintf("%s\\%s", strings.trim_right(part, "/\\"), name))); found != "" {
+		if found := with_suffix(sys.native(fmt.tprintf("%s\\%s", strings.trim_right(part, "/\\"), name))); found != "" {
 			return found
 		}
 	}
 	return ""
-}
-
-// write_word quotes a word as the C library of the program that is started
-// takes a line apart: a backslash is one unless a quote follows.
-@(private = "file")
-write_word :: proc(b: ^strings.Builder, word: string) {
-	strings.write_byte(b, '"')
-	slashes := 0
-	for i in 0 ..< len(word) {
-		switch word[i] {
-		case '\\':
-			slashes += 1
-			continue
-		case '"':
-			for _ in 0 ..< 2 * slashes + 1 {
-				strings.write_byte(b, '\\')
-			}
-		case:
-			for _ in 0 ..< slashes {
-				strings.write_byte(b, '\\')
-			}
-		}
-		slashes = 0
-		strings.write_byte(b, word[i])
-	}
-	for _ in 0 ..< 2 * slashes {
-		strings.write_byte(b, '\\')
-	}
-	strings.write_byte(b, '"')
 }
 
 // line_for is how a program is started with its words. A script goes
@@ -115,20 +67,15 @@ line_for :: proc(program: string, words: []string) -> (runs, line: string, probl
 		runs = fmt.tprintf("%s\\System32\\cmd.exe", os.get_env("SystemRoot", context.temp_allocator))
 		strings.write_string(&b, `cmd.exe /d /v:off /s /c "`)
 	}
-	write_word(&b, program)
+	sys.write_word(&b, program)
 	for word in words {
 		strings.write_byte(&b, ' ')
-		write_word(&b, word)
+		sys.write_word(&b, word)
 	}
 	if is_script {
 		strings.write_byte(&b, '"')
 	}
 	return runs, strings.to_string(b), nil
-}
-
-@(private = "file")
-failure :: proc() -> string {
-	return fmt.tprintf("%v", win.System_Error(win.GetLastError()))
 }
 
 child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: Child, problem: Maybe(string)) {
@@ -148,9 +95,9 @@ child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: 
 	}
 	runs, line := line_for(program, argv[1:]) or_return
 
-	errors := win.CreateFileW(wide(native(log)), win.FILE_APPEND_DATA | win.SYNCHRONIZE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_ALWAYS, win.FILE_ATTRIBUTE_NORMAL, nil)
+	errors := win.CreateFileW(sys.wide(sys.native(log)), win.FILE_APPEND_DATA | win.SYNCHRONIZE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_ALWAYS, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if errors == win.INVALID_HANDLE_VALUE {
-		return {}, fmt.tprintf("%s cannot be written: %s", log, failure())
+		return {}, fmt.tprintf("%s cannot be written: %s", log, sys.failure())
 	}
 	defer win.CloseHandle(errors)
 	its_input, its_output: win.HANDLE
@@ -183,13 +130,13 @@ child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: 
 
 	flags := win.DWORD(win.EXTENDED_STARTUPINFO_PRESENT | win.CREATE_UNICODE_ENVIRONMENT | win.CREATE_SUSPENDED | win.CREATE_NO_WINDOW | win.CREATE_NEW_PROCESS_GROUP)
 	made: win.PROCESS_INFORMATION
-	if !win.CreateProcessW(wide(runs), wide(line), nil, nil, true, flags, raw_data(block), wide(native(dir)) if dir != "" else nil, &info.StartupInfo, &made) {
-		problem = fmt.tprintf("%s cannot be started: %s", argv[0], failure())
+	if !win.CreateProcessW(sys.wide(runs), sys.wide(line), nil, nil, true, flags, raw_data(block), sys.wide(sys.native(dir)) if dir != "" else nil, &info.StartupInfo, &made) {
+		problem = fmt.tprintf("%s cannot be started: %s", argv[0], sys.failure())
 		win.CloseHandle(c.input)
 		win.CloseHandle(c.output)
 		return {}, problem
 	}
-	c.process, c.job = made.hProcess, CreateJobObjectW(nil, nil)
+	c.process, c.job = made.hProcess, sys.CreateJobObjectW(nil, nil)
 	EXTENDED_LIMITS, KILL_ON_CLOSE :: 9, 0x2000
 	Limits :: struct {
 		times:    [2]i64,
@@ -203,8 +150,8 @@ child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: 
 	}
 	#assert(size_of(Limits) == 144)
 	limits := Limits{flags = KILL_ON_CLOSE}
-	SetInformationJobObject(c.job, EXTENDED_LIMITS, &limits, size_of(limits))
-	AssignProcessToJobObject(c.job, c.process)
+	sys.SetInformationJobObject(c.job, EXTENDED_LIMITS, &limits, size_of(limits))
+	sys.AssignProcessToJobObject(c.job, c.process)
 	win.ResumeThread(made.hThread)
 	win.CloseHandle(made.hThread)
 	return
@@ -241,7 +188,7 @@ child_hush :: proc(c: ^Child) {
 // child_end ends a program and all it started. There is no signal that asks.
 child_end :: proc(c: ^Child, forced: bool) {
 	if forced {
-		TerminateJobObject(c.job, 1)
+		sys.TerminateJobObject(c.job, 1)
 	}
 }
 
@@ -251,7 +198,7 @@ child_exited :: proc(c: ^Child) -> bool {
 		code: win.DWORD
 		win.GetExitCodeProcess(c.process, &code)
 		c.reaped, c.code = true, int(code)
-		TerminateJobObject(c.job, 1)
+		sys.TerminateJobObject(c.job, 1)
 	}
 	return c.reaped
 }
@@ -262,26 +209,5 @@ child_let_go :: proc(c: ^Child) {
 	win.CloseHandle(c.job)
 }
 
-// show_page hands an address to a browser.
-show_page :: proc(url: string) -> bool {
-	words := []string{"rundll32", "url.dll,FileProtocolHandler", url}
-	if own := os.get_env("BROWSER", context.temp_allocator); own != "" {
-		words = []string{own, url}
-	}
-	program := program_of(words[0], os.get_env("PATH", context.temp_allocator))
-	if program == "" {
-		return false
-	}
-	runs, line, problem := line_for(program, words[1:])
-	if problem != nil {
-		return false
-	}
-	info := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW)}
-	made: win.PROCESS_INFORMATION
-	if !win.CreateProcessW(wide(runs), wide(line), nil, nil, false, win.CREATE_NO_WINDOW | win.CREATE_NEW_PROCESS_GROUP, nil, nil, &info, &made) {
-		return false
-	}
-	win.CloseHandle(made.hThread)
-	win.CloseHandle(made.hProcess)
-	return true
-}
+// page_opener is the command that shows a page.
+page_opener :: sys.browser

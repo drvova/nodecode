@@ -122,6 +122,13 @@ quote :: proc(b: ^strings.Builder, text: string) {
 	strings.write_byte(b, '"')
 }
 
+// quoted is a text as a JSON string, in temporary memory.
+quoted :: proc(text: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	quote(&b, text)
+	return strings.to_string(b)
+}
+
 // member writes `"key":`, after a comma unless it opens the object.
 member :: proc(b: ^strings.Builder, key: string) {
 	comma(b)

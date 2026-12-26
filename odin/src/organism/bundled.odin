@@ -2,6 +2,7 @@ package organism
 
 import "../home"
 import "../git"
+import "../sys"
 import "../wire"
 import "base:runtime"
 import "core:crypto/hash"
@@ -167,7 +168,7 @@ write_bundled :: proc(b: Bundled, folder: string) -> (problem: string) {
 	}
 	for file in shipped(b) {
 		parent := file.name[:max(0, strings.last_index_byte(file.name, '/'))]
-		if err := os.make_directory_all(fmt.tprintf("%s/%s", folder, parent)); err != nil && err != .Exist {
+		if err := sys.make_folders(fmt.tprintf("%s/%s", folder, parent)); err != nil {
 			return fmt.aprintf("%s/%s cannot be made: %v", folder, parent, err)
 		}
 		if problem = write_atomically(fmt.tprintf("%s/%s", folder, file.name), string(file.data)); problem != "" {

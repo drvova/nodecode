@@ -10,6 +10,7 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 
 // The two stricter modes, which ask before every command, or before every command
 // and every file that is written, unless it only reads or was allowed.
@@ -226,7 +227,7 @@ strictly :: proc(rules: ^Rules) -> (here: Here, strict: bool) {
 real_path :: proc(path: string) -> (whole: string, ok: bool) {
 	at := path
 	for {
-		if found, there := followed(at); there {
+		if found, there := sys.real_path(at); there {
 			rest := strings.trim_left(path[len(at):], "/")
 			if rest == "" {
 				return found, true
@@ -246,41 +247,11 @@ real_path :: proc(path: string) -> (whole: string, ok: bool) {
 	}
 }
 
-@(private)
-followed :: proc(path: string) -> (whole: string, ok: bool) {
-	when ODIN_OS == .Windows {
-		// There only an open file tells.
-		file, err := os.open(path)
-		if err != nil {
-			return
-		}
-		defer os.close(file)
-		info, failed := os.fstat(file, context.temp_allocator)
-	} else {
-		info, failed := os.stat(path, context.temp_allocator)
-	}
-	return slashes(info.fullpath), failed == nil
-}
-
-@(private)
-slashes :: proc(path: string) -> string {
-	when ODIN_OS == .Windows {
-		turned, _ := strings.replace_all(path, "\\", "/", context.temp_allocator)
-		return turned
-	} else {
-		return path
-	}
-}
-
 // placed is a path of a call, from the session's folder.
 @(private)
 placed :: proc(given, folder: string) -> string {
-	path := slashes(given)
-	switch {
-	case path == "~" || strings.has_prefix(path, "~/"):
-		home, _ := os.user_home_dir(context.temp_allocator)
-		return fmt.tprintf("%s%s", slashes(home), path[1:])
-	case os.is_absolute_path(path):
+	path := sys.from_home(sys.slashes(given))
+	if os.is_absolute_path(path) {
 		return path
 	}
 	return fmt.tprintf("%s/%s", folder, path)

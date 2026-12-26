@@ -7,6 +7,7 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "nodecode:files"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // What is kept. A board is one text file that is only ever added to, and is the
@@ -74,7 +75,7 @@ places: map[string]Place
 open :: proc(data: string) {
 	sync.guard(&lock)
 	folder = strings.clone(data)
-	os.make_directory_all(fmt.tprintf("%s/boards", folder), PRIVATE_FOLDER)
+	sys.make_folders(fmt.tprintf("%s/boards", folder), PRIVATE_FOLDER)
 	entries, _ := os.read_all_directory_by_path(fmt.tprintf("%s/boards", folder), context.temp_allocator)
 	for file in entries {
 		name := strings.trim_suffix(file.name, ".txt")

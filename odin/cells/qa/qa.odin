@@ -134,7 +134,7 @@ report_issue :: proc(tool: string, symptom: Symptom, note := "") -> cell.Answer 
 	sync.guard(&lock)
 	add_note({
 		at = stamp(), session = about.id, provider = about.provider, model = about.model,
-		tool = tool, symptom = wire.enum_word(fmt.tprint(symptom)), note = strings.cut(note, 0, NOTE_LENGTH),
+		tool = tool, symptom = wire.word_of(symptom), note = strings.cut(note, 0, NOTE_LENGTH),
 	})
 	// A note that cannot be kept is no failure of the turn's.
 	return "noted, thanks: kept on this machine for the operator (/qa notes lists them)"

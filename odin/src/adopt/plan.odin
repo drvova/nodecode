@@ -926,10 +926,10 @@ land :: proc(plan: ^Plan, item: Item) -> (problem: string) {
 	h := plan.h
 	switch it in item.landing {
 	case Key:
-		return home.save(h, home.AUTH, {{"api_keys", it.id, "key"}, home.quoted(it.key)})
+		return home.save(h, home.AUTH, {{"api_keys", it.id, "key"}, wire.quoted(it.key)})
 	case Endpoint:
 		changes := make([dynamic]home.Change)
-		append(&changes, home.Change{{"providers", it.id, "sdk"}, home.quoted(it.sdk)}, home.Change{{"providers", it.id, "base_url"}, home.quoted(it.base)})
+		append(&changes, home.Change{{"providers", it.id, "sdk"}, wire.quoted(it.sdk)}, home.Change{{"providers", it.id, "base_url"}, wire.quoted(it.base)})
 		if len(it.models) > 0 {
 			b := strings.builder_make()
 			strings.write_byte(&b, '[')
@@ -953,7 +953,7 @@ land :: proc(plan: ^Plan, item: Item) -> (problem: string) {
 			return
 		}
 		if problem = home.choose_default(h, it.provider, it.model); problem == "" && it.effort != "" && home.fitting(p, it.effort) == it.effort {
-			problem = home.save(h, home.CONFIG, {{"general", "default_model", "effort"}, home.quoted(it.effort)})
+			problem = home.save(h, home.CONFIG, {{"general", "default_model", "effort"}, wire.quoted(it.effort)})
 		}
 		return
 	case Section:

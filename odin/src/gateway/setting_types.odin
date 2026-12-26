@@ -161,7 +161,7 @@ save_model :: proc(h: home.Home, _: string, _: Section, s: Setting, text: string
 		return slice.concatenate([][]string{path, {name}}, context.temp_allocator)
 	}
 	// How hard the last one was to think says nothing about this one.
-	return home.save(h, home.CONFIG, {member(path, "provider"), home.quoted(provider)}, {member(path, "model"), home.quoted(model)}, {path = member(path, "effort")})
+	return home.save(h, home.CONFIG, {member(path, "provider"), wire.quoted(provider)}, {member(path, "model"), wire.quoted(model)}, {path = member(path, "effort")})
 }
 
 @(private)

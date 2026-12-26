@@ -287,12 +287,18 @@ exit :: proc(code: int) -> ! {
 
 // replace runs a program in this process's place. It comes back only to say why not.
 replace :: proc(argv: []string) -> (problem: string) {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for word, i in argv {
-		words[i] = strings.clone_to_cstring(word, context.temp_allocator)
-	}
-	posix.execvp(words[0], raw_data(words))
+	words := words_of(argv)
+	posix.execvp(words[0], words)
 	return fmt.aprintf("%s cannot be run: %s", argv[0], failure())
+}
+
+// words_of is a list of words as the system takes one, in temporary memory.
+words_of :: proc(words: []string) -> [^]cstring {
+	list := make([]cstring, len(words) + 1, context.temp_allocator)
+	for word, i in words {
+		list[i] = strings.clone_to_cstring(word, context.temp_allocator)
+	}
+	return raw_data(list)
 }
 
 PROGRAM_SUFFIX :: ""

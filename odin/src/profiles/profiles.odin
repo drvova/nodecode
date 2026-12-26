@@ -251,7 +251,7 @@ create :: proc(own, name, from, about: string, kind: Kind) -> (said, problem: st
 		}
 	}
 	origin := "" if kind == .Blank else from if from != "" else home.name_of(own) if home.name_of(own) != "" else own
-	if problem = home.save({root = work}, MANIFEST, {{"name"}, home.quoted(name)}, {{"description"}, home.quoted(about)}, {{"created_at"}, home.quoted(now())}, {{"source"}, home.quoted(origin)}); problem != "" {
+	if problem = home.save({root = work}, MANIFEST, {{"name"}, wire.quoted(name)}, {{"description"}, wire.quoted(about)}, {{"created_at"}, wire.quoted(now())}, {{"source"}, wire.quoted(origin)}); problem != "" {
 		return
 	}
 	if err := os.rename(work, root); err != nil {
@@ -524,7 +524,7 @@ install :: proc(url, as: string) -> (said, problem: string) {
 	if err := os.write_entire_file(fmt.tprintf("%s/.git/info/exclude", folder), kept); err != nil {
 		return "", fmt.aprintf("%s cannot be written: %v", folder, err)
 	}
-	if problem = home.save({root = folder}, ORIGIN, {{"source"}, home.quoted(url)}, {{"installed_at"}, home.quoted(now())}); problem != "" {
+	if problem = home.save({root = folder}, ORIGIN, {{"source"}, wire.quoted(url)}, {{"installed_at"}, wire.quoted(now())}); problem != "" {
 		return
 	}
 	name: string

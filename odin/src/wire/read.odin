@@ -1,5 +1,6 @@
 package wire
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:encoding/json"
 import "core:mem"
@@ -27,6 +28,11 @@ enum_word :: proc(name: string, allocator := context.temp_allocator) -> string {
 		return strings.clone(name, allocator)
 	}
 	return strings.to_lower(name, allocator)
+}
+
+// word_of is the word of a value of an enum.
+word_of :: proc(value: $E, allocator := context.temp_allocator) -> string where intrinsics.type_is_enum(E) {
+	return enum_word(reflect.enum_string(value), allocator)
 }
 
 // TIME_WORD is what a time.Duration is to look like, as a pattern.

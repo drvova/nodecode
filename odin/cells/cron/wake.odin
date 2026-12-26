@@ -8,6 +8,7 @@ import "core:time"
 import "core:time/datetime"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 import "nodecode:wire"
 
 // The wake is the one job that nobody prompts: it keeps its own clock between two
@@ -230,7 +231,7 @@ turn_news :: proc(news: ^[dynamic]string, own_sessions: map[string]bool, since, 
 			return
 		}
 		found += 1
-		stage := "ended" if turn.stage == .Completed else strings.to_lower(fmt.tprint(turn.stage))
+		stage := "ended" if turn.stage == .Completed else wire.word_of(turn.stage)
 		reason := first_line(turn.reason)
 		append(news, fmt.tprintf("a turn %s%s%s %s in %q (%s)", stage, ": " if reason != "" else "", reason, left_text(time.to_unix_seconds(over), now), wire.str(each, "title"), id))
 		if promise := promise_in(turn.answer); promise != "" {
@@ -268,7 +269,7 @@ promise_in :: proc(answer: string) -> string {
 
 @(private)
 folder_news :: proc(news, blind: ^[dynamic]string, folder: string, since: i64) {
-	files, err := os.read_directory_by_path(expanded(folder), -1, context.temp_allocator)
+	files, err := os.read_directory_by_path(sys.from_home(folder), -1, context.temp_allocator)
 	if err != nil {
 		append(blind, fmt.tprintf("%s cannot be read", folder))
 		return

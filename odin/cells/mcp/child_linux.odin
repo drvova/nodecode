@@ -6,6 +6,7 @@ import "core:strings"
 import "core:sync"
 import "core:sys/linux"
 import "core:sys/posix"
+import "nodecode:sys"
 
 INHERITED := []string{"PATH", "HOME", "USER", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP", "SHELL", "TERM", "COLORTERM", "NO_COLOR", "TZ"}
 NEEDED := []string{}
@@ -35,15 +36,6 @@ program_of :: proc(name, folders: string) -> string {
 	return ""
 }
 
-@(private = "file")
-words_of :: proc(words: []string) -> [^]cstring {
-	list := make([]cstring, len(words) + 1, context.temp_allocator)
-	for word, i in words {
-		list[i] = strings.clone_to_cstring(word, context.temp_allocator)
-	}
-	return raw_data(list)
-}
-
 child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: Child, problem: Maybe(string)) {
 	folders := ""
 	for each in environment {
@@ -56,7 +48,7 @@ child_start :: proc(argv, environment: []string, log: string, dir := "") -> (c: 
 		return {}, fmt.tprintf("there is no program %s", argv[0])
 	}
 	path := strings.clone_to_cstring(program, context.temp_allocator)
-	words, variables := words_of(argv), words_of(environment)
+	words, variables := sys.words_of(argv), sys.words_of(environment)
 	at := strings.clone_to_cstring(dir if dir != "" else ".", context.temp_allocator)
 	errors := posix.open(strings.clone_to_cstring(log, context.temp_allocator), {.WRONLY, .APPEND, .CREAT, .CLOEXEC}, posix.mode_t{.IRUSR, .IWUSR})
 	if errors == -1 {
@@ -174,51 +166,21 @@ child_let_go :: proc(c: ^Child) {
 	posix.close(c.output)
 }
 
-// show_page hands an address to a browser, where there is one to see.
-show_page :: proc(url: string) -> bool {
+// page_opener is the command that shows a page, nil where there is no screen to see it on.
+page_opener :: proc(url: string) -> []string {
 	browser := os.get_env("BROWSER", context.temp_allocator)
 	if browser == "" {
-		if os.get_env("DISPLAY", context.temp_allocator) == "" && os.get_env("WAYLAND_DISPLAY", context.temp_allocator) == "" {
-			return false
-		}
-		browser = "xdg-open"
+		return sys.browser(url)
 	}
 	browser, _, _ = strings.partition(browser, ":")
-	given := strings.fields(browser, context.temp_allocator)
-	if len(given) == 0 {
-		return false
-	}
 	argv := make([dynamic]string, context.temp_allocator)
 	placed := false
-	for word in given {
+	for word in strings.fields(browser, context.temp_allocator) {
 		append(&argv, url if word == "%s" else word)
 		placed ||= word == "%s"
 	}
-	if !placed {
+	if len(argv) > 0 && !placed {
 		append(&argv, url)
 	}
-	program := program_of(argv[0], os.get_env("PATH", context.temp_allocator))
-	if program == "" {
-		return false
-	}
-	path := strings.clone_to_cstring(program, context.temp_allocator)
-	words := words_of(argv[:])
-	pid := posix.fork()
-	if pid == 0 {
-		// The child of nobody here, so that nobody has to wait for it.
-		posix.setsid()
-		if posix.fork() != 0 {
-			posix._exit(0)
-		}
-		null := posix.open("/dev/null", {.RDWR})
-		for fd in 0 ..< 3 {
-			posix.dup2(null, posix.FD(fd))
-		}
-		linux.syscall(linux.SYS_close_range, uintptr(3), uintptr(max(u32)), uintptr(0))
-		posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
-		posix.execv(path, words)
-		posix._exit(127)
-	}
-	status: i32
-	return pid > 0 && posix.waitpid(pid, &status, {}) == pid
+	return argv[:]
 }

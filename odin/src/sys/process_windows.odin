@@ -21,7 +21,7 @@ Start :: enum {
 }
 
 foreign import kernel32 "system:Kernel32.lib"
-@(private, default_calling_convention = "system")
+@(default_calling_convention = "system")
 foreign kernel32 {
 	CreateJobObjectW :: proc(attributes: rawptr, name: win.LPCWSTR) -> win.HANDLE ---
 	AssignProcessToJobObject :: proc(job, process: win.HANDLE) -> win.BOOL ---
@@ -180,7 +180,6 @@ let_go :: proc(process: Process) {
 
 // write_word quotes a word as the C library of the program that is started
 // takes a line apart: a backslash is one unless a quote follows.
-@(private)
 write_word :: proc(b: ^strings.Builder, word: string) {
 	strings.write_byte(b, '"')
 	slashes := 0

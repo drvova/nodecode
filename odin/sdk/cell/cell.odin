@@ -277,11 +277,7 @@ clip :: proc(text: string, most: int, mark := "...") -> string {
 }
 
 // quoted is a text as JSON.
-quoted :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	wire.quote(&b, text)
-	return strings.to_string(b)
-}
+quoted :: wire.quoted
 
 // shell_word is a text as one word of the shell that nc.sh runs.
 shell_word :: proc(text: string) -> string {

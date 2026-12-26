@@ -55,14 +55,14 @@ search :: proc(s: Settings, query: string, count: int, provider: Maybe(Provider)
 	}
 	for each in keyed_in_turn(s, first) {
 		if key_of(s, each) == "" {
-			append(&notes, fmt.tprintf("%s has no key, and this is answered without it; the operator can %s", word(each), how_to_key(each)))
+			append(&notes, fmt.tprintf("%s has no key, and this is answered without it; the operator can %s", wire.word_of(each), how_to_key(each)))
 			continue
 		}
 		answer, hits, failure := ask(s, each, query, n)
 		if failure == nil && (len(hits) > 0 || answer != "") {
 			return rendered(query, answer, hits, notes[:]), nil
 		}
-		append(&notes, fmt.tprintf("%s: %s", word(each), failure.? or_else "no results"))
+		append(&notes, fmt.tprintf("%s: %s", wire.word_of(each), failure.? or_else "no results"))
 	}
 
 	floor := make([dynamic]Provider)
@@ -78,7 +78,7 @@ search :: proc(s: Settings, query: string, count: int, provider: Maybe(Provider)
 	for each in floor {
 		_, hits, failure := ask(s, each, query, FLOOR_COUNT)
 		if why, failed := failure.?; failed {
-			append(&notes, fmt.tprintf("%s: %s", word(each), why))
+			append(&notes, fmt.tprintf("%s: %s", wire.word_of(each), why))
 		} else {
 			append(&found, hits)
 		}

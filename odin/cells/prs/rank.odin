@@ -212,7 +212,7 @@ Ranking :: struct {
 // that can be refused is, before anything is written.
 give_rank :: proc(repo: string, n: int, call: Ranking, shown: string) -> (said: string, problem: Problem) {
 	key := key_of(repo, n)
-	given, review := wire.enum_word(fmt.tprint(call.rank)), call.review
+	given, review := wire.word_of(call.rank), call.review
 	if review == "" {
 		return "", "review is what the author reads, and it is empty"
 	}

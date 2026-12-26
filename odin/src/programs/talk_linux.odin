@@ -12,7 +12,7 @@ Child :: posix.pid_t
 // open starts a child to talk with, in a process group of its own. What it says
 // on standard error goes to a file.
 open :: proc(argv: []string, directory: string, errors: sys.FD) -> (p: Peer, ok: bool) {
-	words := words_of(argv)
+	words := sys.words_of(argv)
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
 	theirs, to := sys.pipe() or_return
 	from, their_out, piped := sys.pipe()

@@ -6,6 +6,7 @@ import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 import "nodecode:cell"
+import "nodecode:wire"
 
 // What the goal says to a model and to the operator, and how what they say is read.
 
@@ -272,10 +273,6 @@ ending :: proc(g: ^Goal) -> string {
 	return fmt.tprintf("Goal stopped after %s: %s", counted(spent, "checked turn"), g.detail)
 }
 
-end_name :: proc(e: End) -> string {
-	return strings.to_lower(fmt.tprint(e), context.temp_allocator)
-}
-
 // standing is a session's goal as it is, or how its last one ended. The caller
 // holds the lock.
 standing :: proc(session: string) -> string {
@@ -285,7 +282,7 @@ standing :: proc(session: string) -> string {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	if g.end != .None {
-		fmt.sbprintf(&b, "no goal running; the last, \"%s\", ended %s%s%s", cell.clip(cell.one_line(g.condition), 120), end_name(g.end), ": " if g.detail != "" else "", g.detail)
+		fmt.sbprintf(&b, "no goal running; the last, \"%s\", ended %s%s%s", cell.clip(cell.one_line(g.condition), 120), wire.word_of(g.end), ": " if g.detail != "" else "", g.detail)
 		if g.started {
 			fmt.sbprintf(&b, "\n%s%s", outcome(g), tries_text(g))
 		}
@@ -318,7 +315,7 @@ attempts_line :: proc(g: ^Goal) -> string {
 	for a in g.attempts {
 		fmt.sbprintf(&b, "%s%s ", "; " if strings.builder_len(b) > 0 else "", a.letter)
 		if own := goal_of(a); own.end != .None {
-			fmt.sbprintf(&b, "%s after %s", end_name(own.end), counted(len(own.checks), "turn"))
+			fmt.sbprintf(&b, "%s after %s", wire.word_of(own.end), counted(len(own.checks), "turn"))
 		} else {
 			fmt.sbprintf(&b, "working, %s checked", counted(len(own.checks), "turn"))
 		}

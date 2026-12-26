@@ -10,6 +10,7 @@ import "core:time"
 import "core:unicode/utf8"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:sys"
 import "nodecode:wire"
 
 Reader :: enum {
@@ -53,7 +54,7 @@ fetch :: proc(s: Settings, url: string, offset, limit: int, reader: Maybe(Reader
 	}
 	chosen := reader.? or_else s.reader
 	if chosen != CHAIN[0] && !s.share_local && is_local(url) {
-		return "", fmt.tprintf("%s is on this machine or its network, and %s is not told of such; the reader http reads it here", url, word(chosen))
+		return "", fmt.tprintf("%s is on this machine or its network, and %s is not told of such; the reader http reads it here", url, wire.word_of(chosen))
 	}
 	page, found := kept(url, chosen)
 	if !found {
@@ -75,7 +76,7 @@ fetch :: proc(s: Settings, url: string, offset, limit: int, reader: Maybe(Reader
 	if end < total {
 		fmt.sbprintf(&b, "\n\nShowing %d-%d of %d characters; to read on: web_fetch {{\"url\":%s,\"offset\":%d", offset, end, total, cell.quoted(page.url), end)
 		if reader != nil {
-			fmt.sbprintf(&b, ",\"reader\":%s", cell.quoted(word(chosen)))
+			fmt.sbprintf(&b, ",\"reader\":%s", cell.quoted(wire.word_of(chosen)))
 		}
 		strings.write_byte(&b, '}')
 	}
@@ -164,7 +165,7 @@ read :: proc(s: Settings, url: string, reader: Reader) -> (page: Page, problem: 
 		if r.problem == "" {
 			if len(notes) > 0 {
 				last := &notes[len(notes) - 1]
-				last^ = fmt.tprintf("%s; read by %s", last^, word(each))
+				last^ = fmt.tprintf("%s; read by %s", last^, wire.word_of(each))
 			}
 			page.title, page.text = r.title, r.text
 			break
@@ -172,7 +173,7 @@ read :: proc(s: Settings, url: string, reader: Reader) -> (page: Page, problem: 
 		if r.text != "" {
 			little = r
 		}
-		append(&notes, fmt.tprintf("%s: %s", word(each), clip(one_line(r.problem), 200)))
+		append(&notes, fmt.tprintf("%s: %s", wire.word_of(each), clip(one_line(r.problem), 200)))
 	}
 	if page.title == "" {
 		hint := "; the chrome cell, which is on, can open it as a browser does" if browser_is_on() else ""
@@ -318,7 +319,7 @@ pdf_folder :: proc() -> string {
 
 @(private)
 pdf_text :: proc(body: string) -> (text: string, problem: Problem) {
-	os.make_directory_all(pdf_folder())
+	sys.make_folders(pdf_folder())
 	folder, err := os.make_directory_temp(pdf_folder(), "page-*", context.allocator)
 	if err != nil {
 		return "", fmt.tprintf("no folder can be made to convert it in: %v", err)

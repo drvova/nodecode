@@ -5,20 +5,12 @@ import "core:c"
 import "core:os"
 import "core:strings"
 import "core:sync"
+import "core:sys/linux"
 import "core:sys/posix"
 import "core:time"
 
 @(private)
 POLL_MS :: 20
-
-@(private)
-words_of :: proc(argv: []string) -> [^]cstring {
-	words := make([]cstring, len(argv) + 1, context.temp_allocator)
-	for arg, i in argv {
-		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
-	}
-	return raw_data(words)
-}
 
 // environment_with is this process's with what a child is to have otherwise.
 @(private)
@@ -45,8 +37,8 @@ environment_with :: proc(changes: []string) -> []string {
 // run waits for a child to end. It is a process group of its own.
 run :: proc(options: Options, allocator := context.allocator) -> Result {
 	assert(len(options.argv) > 0)
-	argv := words_of(options.argv)
-	variables := words_of(environment_with(options.environment)) if len(options.environment) > 0 else nil
+	argv := sys.words_of(options.argv)
+	variables := sys.words_of(environment_with(options.environment)) if len(options.environment) > 0 else nil
 	directory := strings.clone_to_cstring(options.directory, context.temp_allocator)
 	null := posix.open("/dev/null", {.RDWR, .CLOEXEC})
 	defer posix.close(null)
@@ -197,7 +189,7 @@ become :: proc "contextless" (argv, variables: [^]cstring, directory: cstring, c
 
 // attend runs a program on this terminal, as a shell does, and waits for it.
 attend :: proc(argv: []string, directory: string) -> (exit_code: int, started: bool) {
-	words := words_of(argv)
+	words := sys.words_of(argv)
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
 	pid := posix.fork()
 	if pid == 0 {
@@ -219,7 +211,7 @@ attend :: proc(argv: []string, directory: string) -> (exit_code: int, started: b
 // no terminal's signal reaches it, and the child of nobody here. It gets the
 // three descriptors as its standard ones. false is that it did not start.
 detach :: proc(argv: []string, directory: string, input, output, errors: sys.FD) -> bool {
-	words := words_of(argv)
+	words := sys.words_of(argv)
 	folder := strings.clone_to_cstring(directory, context.temp_allocator)
 	// An exec that works closes it with nothing said.
 	failed: [2]posix.FD
@@ -239,6 +231,9 @@ detach :: proc(argv: []string, directory: string, input, output, errors: sys.FD)
 		posix.dup2(input, posix.STDIN_FILENO)
 		posix.dup2(output, posix.STDOUT_FILENO)
 		posix.dup2(errors, posix.STDERR_FILENO)
+		// Not every descriptor of this process closes by itself.
+		CLOSE_ON_EXEC :: 4
+		linux.syscall(linux.SYS_close_range, uintptr(3), uintptr(max(u32)), uintptr(CLOSE_ON_EXEC))
 		posix.chdir(folder)
 		posix.execvp(words[0], words)
 		no := byte(1)

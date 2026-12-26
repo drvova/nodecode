@@ -145,16 +145,16 @@ state :: proc(s: Settings) -> string {
 	}
 	for each in keyed_in_turn(s, first) {
 		if key_of(s, each) != "" {
-			append(&asked, fmt.tprintf("%s with its key", word(each)))
+			append(&asked, fmt.tprintf("%s with its key", wire.word_of(each)))
 		} else {
-			fmt.sbprintf(&b, "provider is %s, which has no key: %s\n", word(each), how_to_key(each))
+			fmt.sbprintf(&b, "provider is %s, which has no key: %s\n", wire.word_of(each), how_to_key(each))
 		}
 	}
 	append(&asked, "DuckDuckGo, Firecrawl and Exa together")
 	fmt.sbprintf(&b, "A search asks %s.\n", strings.join(asked[:], ", then "))
 	readers := make([dynamic]string)
 	for each in readers_from(s.reader) {
-		append(&readers, word(each))
+		append(&readers, wire.word_of(each))
 	}
 	fmt.sbprintf(&b, "A page is read by %s, %d characters at a time. %d are kept.", strings.join(readers[:], ", then "), s.limit, kept_pages())
 	return strings.to_string(b)
@@ -162,14 +162,8 @@ state :: proc(s: Settings) -> string {
 
 @(private)
 how_to_key :: proc(provider: Provider) -> string {
-	name := word(provider)
+	name := wire.word_of(provider)
 	return fmt.tprintf("name its file with cells.websearch.%s_key_file, or its variable with %s_key_env", name, name)
-}
-
-// word is a provider or a reader as it is written in the config and the notes.
-@(private)
-word :: proc(name: $T) -> string {
-	return wire.enum_word(fmt.tprint(name))
 }
 
 // What a browser sends with a page it opens. Without it some answer with a

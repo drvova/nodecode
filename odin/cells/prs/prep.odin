@@ -148,7 +148,7 @@ ensure_clone :: proc(repo, dir: string) -> (problem: Problem) {
 		}
 		return nil
 	}
-	if err := os.make_directory_all(dir); err != nil && !os.is_directory(dir) {
+	if err := sys.make_folders(dir); err != nil {
 		return fmt.tprintf("%s cannot be made: %v", dir, err)
 	}
 	in_clone(dir, "init", "--quiet") or_return

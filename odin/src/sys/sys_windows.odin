@@ -89,7 +89,6 @@ real_path :: proc(path: string) -> (whole: string, ok: bool) {
 	return strings.trim_prefix(whole, "//?/"), true
 }
 
-@(private)
 wide :: proc(text: string) -> win.LPCWSTR {
 	return win.utf8_to_wstring(text, context.temp_allocator)
 }

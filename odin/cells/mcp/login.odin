@@ -10,6 +10,8 @@ import "core:sync"
 import "core:time"
 import "nodecode:cell"
 import "nodecode:nc"
+import "nodecode:programs"
+import "nodecode:sys"
 
 // Sign_In is one that waits for a person: for their browser to come to a
 // listener of this machine, or for the address it landed on, when the browser
@@ -497,4 +499,13 @@ login_program :: proc(s: ^Server, address: string) -> string {
 		return fmt.tprintf("the program of %s did not take it: %s", name, r.failure if r.status == 0 else fmt.tprintf("HTTP %d", r.status))
 	}
 	return fmt.tprintf("the program of %s has it. %s", name, settled(name))
+}
+
+// show_page hands an address to a browser, where there is one to see.
+@(private)
+show_page :: proc(url: string) -> bool {
+	argv := page_opener(url)
+	nowhere := sys.nowhere()
+	defer sys.close(nowhere)
+	return len(argv) > 0 && programs.detach(argv, ".", nowhere, nowhere, nowhere)
 }
