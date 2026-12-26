@@ -49,6 +49,9 @@ else:
 
 BINARY = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Seconds after which what is waited for does not come. That says that it hangs, and
+# nothing of how fast it is: what is to be fast has a limit of its own.
+PATIENCE = 90
 # What must not outlive a part that fails.
 STARTED = []
 # One dot.
@@ -321,7 +324,7 @@ class Terminal:
         self.tty = Tty([BINARY, "--line", *args], env, folder, 200, 50)
         self.seen = ""
 
-    def until(self, text, seconds=20):
+    def until(self, text, seconds=PATIENCE):
         if WINDOWS:
             # Its terminal passes on what changed, and a blank at a line's end does not.
             text = text.rstrip(" ")
@@ -414,7 +417,7 @@ class Screen:
         y = next(i for i, row in enumerate(rows) if words in row)
         return rows[y].index(words), y
 
-    def until(self, wanted, seconds=20):
+    def until(self, wanted, seconds=PATIENCE):
         """Waits for a text, or for a condition on the screen's."""
         holds = wanted if callable(wanted) else lambda text: wanted in text
         deadline = time.time() + seconds
@@ -792,7 +795,7 @@ def screen(run, env, root):
 
     # The organism killed, the turn goes on in the next one.
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
-    term.until(lambda _: os.path.exists(posixpath.join(work, "started")), 60)
+    term.until(lambda _: os.path.exists(posixpath.join(work, "started")))
     kill(organism(root))
     term.until("heard: [interrupted")
     term.keys("\x04")
@@ -1348,7 +1351,7 @@ def aside(run, env, root):
 
     # What a command prints is seen while it runs, and it can be stopped.
     term.keys(evaluate('// Count up\nnc.sh("echo first; echo second; touch going; sleep 30")') + "\r")
-    term.until(lambda _: os.path.exists(posixpath.join(work, "going")), 60)
+    term.until(lambda _: os.path.exists(posixpath.join(work, "going")))
     term.keys("/execs\r")
     shown = term.until("second\n")
     assert "Exec 1 · running · 3 lines" in shown and "$ echo first" in shown, shown
@@ -1470,7 +1473,7 @@ def aside(run, env, root):
     term.keys(ESC)
     term.gone("By the way")
     term.resize(100, 30)
-    term.until("heard: ", 30)
+    term.until("heard: ")
     term.gone("esc stops")
     assert "where are we?" not in term.text() and BESIDE not in json.dumps(Provider.asked[-1]), term.text()
     # Its notice is on its way still, and is not the next program's.
@@ -1549,7 +1552,7 @@ def sessions(run, env, root):
 
     # The files of a turn that was stopped come back too.
     term.say(evaluate('nc.write_file("kept", "halfway"); nc.write_file("started", ""); time.sleep(60 * time.Second)'))
-    deadline = time.time() + 60
+    deadline = time.time() + PATIENCE
     while read("started") is None:
         assert time.time() < deadline, "the turn wrote nothing"
         time.sleep(0.05)
@@ -1673,7 +1676,7 @@ class Program:
         self.process.stdin.write(json.dumps(message) + "\n")
         self.process.stdin.flush()
 
-    def until(self, wanted, seconds=20):
+    def until(self, wanted, seconds=PATIENCE):
         """The first message that `wanted` holds for, and those before it."""
         before = []
         deadline = time.time() + seconds
@@ -1689,12 +1692,12 @@ class Program:
 
     def leave(self):
         self.process.stdin.close()
-        return self.process.wait(10)
+        return self.process.wait(PATIENCE)
 
 
 def ended(root):
     """Wait for an organism to go with its last client."""
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while os.path.exists(posixpath.join(root, ".nodecode/odin/gateway.sock")):
         if time.time() > deadline:
             pid = organism(root)
@@ -1898,7 +1901,7 @@ def tools(run, env, root):
     call(5, "too many")
     assert answer(5)["error"]["code"] == -32002
     program.say(jsonrpc="2.0", method="notifications/cancelled", params={"requestId": 4})
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while True:
         call(6, "after")
         said = answer(6)
@@ -1931,7 +1934,7 @@ def titles(run, env, root):
     term.say(prompt)
     term.until("heard: " + prompt)
     term.until("› ")
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while "Moving the parser tests" not in run("sessions").stdout:
         assert time.time() < deadline, run("sessions").stdout
         time.sleep(0.05)
@@ -2038,7 +2041,7 @@ def service(run, env, root):
         pipe.stdin.write(evaluate(f'nc.print("number {i}")'))
         pipe.stdin.close()
     for i, pipe in enumerate(pipes):
-        assert pipe.stdout.read().strip() == f"heard: number {i}" and pipe.wait(20) == 0
+        assert pipe.stdout.read().strip() == f"heard: number {i}" and pipe.wait(PATIENCE) == 0
 
     # Stopped in the middle of a turn, with one that waits: both are taken up by the next.
     program = Program(env, root, "rpc")
@@ -2050,16 +2053,16 @@ def service(run, env, root):
     program.until(result("queued"))
     started = time.time()
     stop(first)
-    assert first.wait(10) == 0 and time.time() - started < 5
-    assert program.process.wait(10) == 1
+    assert first.wait(PATIENCE) == 0 and time.time() - started < 5
+    assert program.process.wait(PATIENCE) == 1
     assert " serves " in second.stdout.readline()
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while ", unfinished" in run("sessions").stdout or not any("in line" in str(b["messages"][-1]["content"]) for b in Provider.asked):
         assert time.time() < deadline
         time.sleep(0.1)
     assert session in run("sessions").stdout
     stop(second, signal.SIGINT)
-    assert second.wait(10) == 0
+    assert second.wait(PATIENCE) == 0
 
 
 def shell(run, env, root):
@@ -2393,7 +2396,7 @@ def forks(run, env, root):
     started = time.time()
     term.say(evaluate('nc.fork("sl" + "ow one", "sl" + "ow two")'))
     while sum("[fork " in json.dumps(body["messages"][-1]) and "slow" in json.dumps(body["messages"][-1]) for body in Provider.asked) < 2:
-        assert time.time() - started < 15
+        assert time.time() - started < PATIENCE
         time.sleep(0.02)
     term.interrupt()
     term.until("stopped", 4)
@@ -2692,7 +2695,7 @@ def errand(run, env, root):
     say("/errand slow and long\n" + waits(stay))
     started = time.time()
     while "slow and long" not in json.dumps(Provider.asked[-1]):
-        assert time.time() - started < 15
+        assert time.time() - started < PATIENCE
         time.sleep(0.02)
     kill(organism(root))
     program.process.kill()
@@ -2838,7 +2841,7 @@ def forks_apart(run, env, root):
     assert text("a.go").startswith(b"one\n2\nthree\n") and text("whole.txt") is None and "zwei" in open(patch).read()
     # A cancelled call leaves none.
     term.say("eval: " + json.dumps({"run": 'nc.fork("sl" + "ow", apart = true)'}))
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while git_in(app, "worktree", "list").count("\n") < 2 or "slow" not in json.dumps(Provider.asked[-1]["messages"][-1]):
         assert time.time() < deadline
         time.sleep(0.02)
@@ -2856,7 +2859,7 @@ def forks_apart(run, env, root):
         os.utime(path, (time.time() - 8 * 86400,) * 2)
     term = Terminal(env, app)
     term.until("› ")
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while os.path.exists(left) or os.path.exists(patch) or git_in(app, "worktree", "list").count("\n") > 1:
         assert time.time() < deadline, os.listdir(trees)
         time.sleep(0.02)
@@ -3037,7 +3040,7 @@ class Chat(http.server.BaseHTTPRequestHandler):
         return f"http://127.0.0.1:{server.server_port}"
 
     @classmethod
-    def until(cls, wanted, seconds=20):
+    def until(cls, wanted, seconds=PATIENCE):
         """Takes out the first request that `wanted` holds for."""
         deadline = time.time() + seconds
         while time.time() < deadline:
@@ -3080,7 +3083,7 @@ class BotApi(Chat):
         return cls.last
 
     @classmethod
-    def said(cls, text, seconds=20):
+    def said(cls, text, seconds=PATIENCE):
         return cls.until(lambda path, body: path.endswith("/sendRichMessage") and text in body["rich_message"]["markdown"], seconds)
 
     def take(self, body):
@@ -3249,7 +3252,7 @@ def discord(run, env, root):
     # The connection breaks: the session goes on, and what was sent meanwhile comes.
     before = DiscordApi.seq
     DiscordApi.socket.end(1001)
-    deadline = time.time() + 15
+    deadline = time.time() + PATIENCE
     while DiscordApi.begun[-1]["op"] != 6 or DiscordApi.seq == before:
         assert time.time() < deadline, DiscordApi.begun
         time.sleep(0.05)
@@ -3277,13 +3280,13 @@ def discord(run, env, root):
     DiscordApi.refused.clear()
     DiscordApi.write("wanted")
     DiscordApi.said("heard: wanted")
-    deadline = time.time() + 15
+    deadline = time.time() + PATIENCE
     while len(DiscordApi.beats) < 4 or (DiscordApi.beats[-1] or 0) < before:
         assert time.time() < deadline, DiscordApi.beats
         time.sleep(0.05)
     assert "from a program" not in json.dumps(Provider.asked)
     stop(process)
-    assert process.wait(10) == 0
+    assert process.wait(PATIENCE) == 0
     checked(env, root, "discord")
 
 
@@ -3676,7 +3679,7 @@ def inspect(run, env, root):
     def tell(line, *said):
         term.say(line)
         for each in said:
-            term.until(each, 40)
+            term.until(each)
 
     tell("/inspect", "this folder is in no git repository")
     tell("/inspect last", "nothing was inspected from this session yet")
@@ -3737,7 +3740,7 @@ def inspect(run, env, root):
     go_on = threading.Event()
 
     def wait():
-        go_on.wait(60)
+        go_on.wait(PATIENCE)
         return "late"
 
     Reader.steps = [wait]
@@ -3766,7 +3769,7 @@ def inspect(run, env, root):
     Reader.steps = [report(("P2", "c.txt", 1, "a small one"), ("P0", "c.txt", 1, "a great one")), "done"]
     tell(evaluate('nc.write_file("c.txt", "xy")\nnc.print("chan" + "ged")'), "heard: changed")
     turns = len(Provider.asked)
-    shown = term.until("/inspect last tells more", 40)
+    shown = term.until("/inspect last tells more")
     assert "1  P0 · c.txt:1 · a great one" in shown and "a small one" not in shown, shown
     assert len(Reader.asked) == readings + 2
     tell("/inspect last", "a small one")
@@ -3779,7 +3782,7 @@ def inspect(run, env, root):
     term.say("/quit")
     term.tty.wait()
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
 
 
 def websearch(run, env, root):
@@ -3898,7 +3901,7 @@ def websearch(run, env, root):
     said = ask("web_fetch", url=here + "/leads-out")
     assert "redirects to file:///etc/passwd, which is not followed" in said and "root:" not in said, said
     stop(process)
-    assert process.wait(10) == 0
+    assert process.wait(PATIENCE) == 0
     checked(env, root, "websearch")
 
 
@@ -4011,7 +4014,7 @@ def cyber_security(run, env, root):
         term.until("feed: live")
         term.until("› ")
         term.say("call security: " + json.dumps({"action": "report"}))
-        deadline = time.time() + 20
+        deadline = time.time() + PATIENCE
         while "/wasmtime " not in open(root + "/ran").read():
             assert time.time() < deadline, "it was never asked"
             time.sleep(0.05)
@@ -4053,12 +4056,12 @@ class Extension:
             bridge(self.port, "POST", "/result" + self.query, {"id": command["id"], **outcome}, **self.headers)
 
     def last(self):
-        return self.asked.get(timeout=10)
+        return self.asked.get(timeout=PATIENCE)
 
 
 def bridge(port, method, path, body=None, **headers):
     """The status, the JSON and the headers of one answer of the Chrome bridge."""
-    line = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
+    line = http.client.HTTPConnection("127.0.0.1", port, timeout=PATIENCE)
     try:
         line.request(method, path, None if body is None else json.dumps(body), headers)
         answer = line.getresponse()
@@ -4190,7 +4193,7 @@ def chrome(run, env, root):
     term.say("/chrome install")
     term.until("Load unpacked, and choose " + folder)
     if not WINDOWS:
-        deadline = time.time() + 10
+        deadline = time.time() + PATIENCE
         while not os.path.exists(shown) or open(shown).read() != "chrome://extensions\n":
             assert time.time() < deadline, "Chrome was not asked for the page"
             time.sleep(0.02)
@@ -4206,7 +4209,7 @@ def chrome(run, env, root):
 
     # Two profiles share the name and the secret, so neither gets a command.
     second = Extension(port, secret, origin, "two", does)
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while bridge(port, "GET", "/status")[1]["chromeProfiles"] != 2:
         assert time.time() < deadline, "the second profile was not seen"
         time.sleep(0.02)
@@ -4316,7 +4319,7 @@ class Judge(Provider):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Judge.asked.append(body)
-        Judge.go.wait(30)
+        Judge.go.wait(PATIENCE)
         messages = body["messages"]
         prompt = max(i for i, m in enumerate(messages) if m["role"] == "user")
         about = re.search(r"\[prs: rank a/b#(\d+) at", str(messages[prompt]["content"]))
@@ -4343,7 +4346,7 @@ class Judge(Provider):
         return [m["content"] for m in last[prompt:] if m["role"] == "tool"]
 
 
-def eventually(wanted, seconds=30):
+def eventually(wanted, seconds=PATIENCE):
     """Waits until something holds, and answers it."""
     deadline = time.time() + seconds
     while not (found := wanted()):
@@ -4489,7 +4492,7 @@ def prs(run, env, root):
     term.say("/quit")
     term.tty.wait()
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
     process = serving(env)
     process.stdout.readline()
     term = Terminal(env, root)
@@ -4529,7 +4532,7 @@ def prs(run, env, root):
 
     # What is prepared is on top of main, in a clone that cannot push and whose checks do not see the token.
     term.say("/prs prep 1")
-    term.until("prs: a/b#1 rebased onto main in ", 60)
+    term.until("prs: a/b#1 rebased onto main in ")
     term.say("/prs prep")
     report = term.until("      broke")
     assert "branch pr-1" in report and "b.txt | 1 +" in report and "pass  test -f b.txt" in report and "FAIL  echo broke; false (exit 1," in report, report
@@ -4567,7 +4570,7 @@ def prs(run, env, root):
     term.say("/quit")
     term.tty.wait()
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
 
 
 class Forge(http.server.BaseHTTPRequestHandler):
@@ -4820,7 +4823,7 @@ def pulls(run, env, root):
 
     Fixer.works = [other_log, fixed("two")]
     green()
-    term.until("a/b#5: checks are green after 2 rounds", 40)
+    term.until("a/b#5: checks are green after 2 rounds")
     one, two = [b["messages"][-1]["content"] for b in Provider.asked[asked:] if b["messages"][-1]["role"] == "user" and "[prs: checks fail" in b["messages"][-1]["content"]]
     assert "round 1 of 5" in one and f"Failed at {first[:7]}: unit." in one and "Switch off or loosen no test" in one, one
     fence = re.search(r"\n<<< (\w{16})\n(.*)\n>>> \1", one, re.S)
@@ -4834,10 +4837,10 @@ def pulls(run, env, root):
     Forge.runs = lambda _: ran(unit="failure")
     Fixer.works = [fixed("three")]
     green()
-    term.until("unit fails as it did before the last fix; still failing: unit", 40)
+    term.until("unit fails as it did before the last fix; still failing: unit")
     Fixer.works = [lambda: None]
     green()
-    term.until("nothing was committed for it; still failing: unit", 40)
+    term.until("nothing was committed for it; still failing: unit")
 
     def another(name):
         def work_on():
@@ -4847,7 +4850,7 @@ def pulls(run, env, root):
 
     Fixer.works = [another(name) for name in ("vier", "fuenf", "sechs", "sieben", "acht")]
     green()
-    term.until("still failing after 5 rounds: unit", 60)
+    term.until("still failing after 5 rounds: unit")
     assert not Fixer.works and git("log", "-1", "--format=%s", "fix", folder=hub) == "acht"
 
     def overtaken():
@@ -4857,7 +4860,7 @@ def pulls(run, env, root):
 
     Fixer.works = [overtaken]
     green()
-    term.until("somebody else pushed to fix, so what was committed here is not pushed", 40)
+    term.until("somebody else pushed to fix, so what was committed here is not pushed")
     assert git("log", "-1", "--format=%s", "fix", folder=hub) == "theirs"
 
     # While it waits there is a row, which a restart leaves to say so, and off takes down.
@@ -4876,7 +4879,7 @@ def pulls(run, env, root):
     full.keys("/quit\r")
     full.leave()
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
     process = serving(env)
     process.stdout.readline()
     full = Screen(env, work, "-c", height=40)
@@ -4889,7 +4892,7 @@ def pulls(run, env, root):
     full.keys("/quit\r")
     full.leave()
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
 
 
 def cron(run, env, root):
@@ -4916,7 +4919,7 @@ def cron(run, env, root):
         return {job["id"]: job for job in json.loads(read_kept(kept))["jobs"]}
 
     def until(true, what):
-        deadline = time.time() + 30
+        deadline = time.time() + PATIENCE
         while not (found := true()):
             assert time.time() < deadline, f"{what}: {stored()}"
             time.sleep(0.05)
@@ -4997,7 +5000,7 @@ def cron(run, env, root):
     # It died: that turn is taken up and ends, what came due long ago is missed, what just did goes
     # out, and what was being fired is not fired twice.
     process.kill()
-    process.wait(20)
+    process.wait(PATIENCE)
     now = int(time.time())
     with open(kept, encoding="utf-8") as f:
         book = json.load(f)
@@ -5048,7 +5051,7 @@ def cron(run, env, root):
 
     # What it may do.
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
     with open(kept, encoding="utf-8") as f:
         book = json.load(f)
     wake = next(job for job in book["jobs"] if job["id"] == "wake")
@@ -5063,7 +5066,7 @@ def cron(run, env, root):
     came("a wake may only look: nc.write_file is not among what only reads")
     until(lambda: stored()["wake"]["wake"]["count"] == 2, "the second wake")
     stop(process)
-    process.wait(20)
+    process.wait(PATIENCE)
 
 
 def context(run, env, root):
@@ -5150,7 +5153,7 @@ def experience(run, env, root):
     assert "experience is on" in said.stdout, said
     kept = posixpath.join(root, ".nodecode/odin/data/experience/state.json")
 
-    def state(wanted, seconds=20):
+    def state(wanted, seconds=PATIENCE):
         """What the cell has stored, once `wanted` holds for it."""
         deadline = time.time() + seconds
         while time.time() < deadline:
@@ -5219,7 +5222,7 @@ def experience(run, env, root):
     Mirror.calls, Mirror.answer, Mirror.wait = [], "too late", 30
     before = len(Mirror.asked)
     turn(evaluate("nc.print(1)"), "1")
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while len(Mirror.asked) == before:
         assert time.time() < deadline
         time.sleep(0.02)
@@ -5249,7 +5252,7 @@ def experience(run, env, root):
     before = len(Mirror.asked)
     term.say("/experience reflect")
     term.until("looks back on the last turn")
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while len(Mirror.asked) == before:
         assert time.time() < deadline
         time.sleep(0.02)
@@ -5257,7 +5260,7 @@ def experience(run, env, root):
     term.say("/cells experience off")
     term.until("experience is off")
     log = sqlite3.connect(posixpath.join(root, ".nodecode/odin/history.db"))
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while not log.execute("select 1 from events where session = ? and kind = 'turn.cancelled'", (child,)).fetchone():
         assert time.time() < deadline
         time.sleep(0.05)
@@ -5276,7 +5279,7 @@ def experience(run, env, root):
     before = len(Mirror.asked)
     term.say("/experience reflect")
     term.until("looks back on the last turn")
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while len(Mirror.asked) == before:
         assert time.time() < deadline
         time.sleep(0.02)
@@ -5333,7 +5336,7 @@ def qa(run, env, root):
     def shown(term):
         return re.search(r'^\{"report".*\}$', ask(term, "/qa show"), re.M)[0]
 
-    def told(term, wanted, seconds=20):
+    def told(term, wanted, seconds=PATIENCE):
         """Asks how it stands until it says so."""
         deadline = time.time() + seconds
         while wanted not in (said := ask(term, "/qa")):
@@ -5424,7 +5427,7 @@ def qa(run, env, root):
     # Without it the page goes by itself, once.
     del env["NODECODE_QA"]
     term = begin()
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while not Collector.pages:
         assert time.time() < deadline
         time.sleep(0.05)
@@ -5437,7 +5440,7 @@ def qa(run, env, root):
     told(term, "1 turns counted")
     settings(root, qa={"share": "never"})
     told(term, "not sharing")
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while os.path.exists(data + "/window.json") or os.path.exists(data + "/turns.jsonl"):
         assert time.time() < deadline
         time.sleep(0.05)
@@ -5562,7 +5565,7 @@ def team(run, env, root):
 
     def rest(folder, count):
         """Until the first `count` of a team have come to rest, each after a turn."""
-        deadline = time.time() + 20
+        deadline = time.time() + PATIENCE
         while not all(n["turns"] and not n["open"] and not n["turn"] for n in nodes(folder)[:count]):
             assert time.time() < deadline, nodes(folder)
             time.sleep(0.02)
@@ -5586,7 +5589,7 @@ def team(run, env, root):
     work = evaluate("nc.print(nc.sh(nc.text(`c`)))", strings={"c": claim + "; mkdir work-$K; printf $((K + 6)) > work-$K/a; ./verify $K work-$K/a; ./log $K note tried"})
     term.say(asks(action="open", task="Make it big. Your one task: " + work, score="scorer"))
     opened = term.until("a team works in ") and term.until(": team-")
-    told = term.until("best: score 7 by slot 1, work-1/a, confirmed by ./verify", 40)
+    told = term.until("best: score 7 by slot 1, work-1/a, confirmed by ./verify")
     term.until("› ")
     folder = opened.strip()
     assert folder.startswith(data + "/s-") and "[a team of yours is done]" in told and "not solved" in told, (folder, told)
@@ -5616,7 +5619,7 @@ def team(run, env, root):
     said("hello again", "heard: hello again")
     assert not os.path.exists(standing + "/verify") and not os.path.exists(standing + "/slots")
     assert names == re.findall(r"team-s-\w+-node-\d", said("/team second things", "/team says where they stand"))
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while not all(n["turns"] == 2 for n in nodes(standing)):
         assert time.time() < deadline, nodes(standing)
         time.sleep(0.02)
@@ -5667,7 +5670,7 @@ def team(run, env, root):
         f.write('#!/bin/sh\n[ -e hold ] && { echo $$ > held; sleep 100; }\ncat "$1"; exit 1\n')
     work = evaluate("nc.print(nc.sh(nc.text(`c`)))", strings={"c": "printf 5 > five; ./verify 0 five; touch hold SOLVED"})
     said(asks(action="open", task="Your one task: " + work, score="scorer", dir="held"), "a team works in")
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while not os.path.exists(root + "/held/held") or not os.path.getsize(root + "/held/held"):
         assert time.time() < deadline
         time.sleep(0.02)
@@ -5699,7 +5702,7 @@ def team(run, env, root):
     term.until("› ")
     with open(standing + "/gate", "w"):
         pass
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while any(n["open"] or n["turn"] for n in nodes(standing)):
         assert time.time() < deadline, nodes(standing)
         time.sleep(0.02)
@@ -5915,7 +5918,7 @@ def serve(handler):
 
 def gone(pid):
     """Waits for a process to end."""
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while time.time() < deadline:
         if WINDOWS:
             if f'"{pid}"' not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], text=True, capture_output=True).stdout:
@@ -5997,7 +6000,7 @@ def mcp(run, env, root):
     heard("no answer to tools/call within 1 s")
     ask(server="local", tool="tool2", arguments={"grow": True})
     heard("ERROR from the tool: that went wrong")
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while True:
         term.say("/mcp tools local")
         if "grown" in term.until("› "):
@@ -6028,7 +6031,7 @@ def mcp(run, env, root):
         f.write("a-wrong-key")
     said = tell("/mcp restart web", "HTTP 500 from")
     assert "a-wrong-key" not in said, said
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while ("DELETE", McpApi.sessions[-1]) not in McpApi.asked:
         assert time.time() < deadline, McpApi.asked
         time.sleep(0.02)
@@ -6056,11 +6059,11 @@ def mcp(run, env, root):
     address = page()
     back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))["redirect_uri"]
     try:
-        browser.open(back + "?code=x&state=forged", timeout=10)
+        browser.open(back + "?code=x&state=forged", timeout=PATIENCE)
         raise AssertionError("a forged answer was taken")
     except urllib.error.HTTPError as refused:
         assert refused.code == 400
-    assert "Nodecode has the answer" in browser.open(address, timeout=10).read().decode()
+    assert "Nodecode has the answer" in browser.open(address, timeout=PATIENCE).read().decode()
     term.until("mcp: signed in to guarded")
     ask(server="guarded", tool="enter")
     heard("heard: let in")
@@ -6076,7 +6079,7 @@ def mcp(run, env, root):
     ask(server="guarded", tool="enter")
     heard("invalid_grant")
     address = urllib.parse.urlsplit(page())
-    elsewhere = http.client.HTTPConnection(address.netloc, timeout=10)
+    elsewhere = http.client.HTTPConnection(address.netloc, timeout=PATIENCE)
     elsewhere.request("GET", f"{address.path}?{address.query}")
     landed = elsewhere.getresponse().headers["Location"]
     elsewhere.close()
@@ -6229,10 +6232,10 @@ class Worker(Provider):
             # Twice, and it may make one.
             say = evaluate("nc.print(6 * 7)")
         elif "[goal check]" in prompt:
-            Worker.go.wait(20)
+            Worker.go.wait(PATIENCE)
             say = Worker.verdicts.pop(0)
         elif "[goal pick]" in prompt:
-            Worker.go.wait(20)
+            Worker.go.wait(PATIENCE)
             say = "PICK " + re.search(r"=== Attempt (\w) ===(?:(?!===).)*\+better", prompt, re.S)[1] + "\nit is better"
         elif calls:
             say = "done: " + messages[-1]["content"]
@@ -6245,7 +6248,7 @@ class Worker(Provider):
         call = re.match(r"(?:call )?(\w+): (\{.*)", say, re.S)
         if say == "hang":
             Worker.hung.set()
-            Worker.go.wait(20)
+            Worker.go.wait(PATIENCE)
             return
         if call:
             self.event(choices=[{"delta": {"tool_calls": [{"index": 0, "id": f"c{calls}", "function": {"name": call[1], "arguments": call[2]}}]}}])
@@ -6285,7 +6288,7 @@ def goal(run, env, root):
         return {}
 
     def until(words, holds):
-        deadline = time.time() + 40
+        deadline = time.time() + PATIENCE
         # What held is given back: read again, it might be away for a moment.
         while not holds(kept := about(words)):
             assert time.time() < deadline, (run("cells").stdout, kept, [str(body["messages"][-1])[-1200:] for body in Provider.asked[-8:]])
@@ -6331,7 +6334,7 @@ def goal(run, env, root):
     slash.count = 0
 
     def told(text):
-        client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 40)
+        client.until(lambda m: text in json.dumps(m, ensure_ascii=False))
 
     def completed(turn):
         client.until(lambda m: fact("turn.completed")(m) and m["payload"]["frame"]["turn_id"] == turn)
@@ -6395,7 +6398,7 @@ def goal(run, env, root):
     Worker.works["it is slow"] = lambda prompt: ""
     slash('goal turns 1 check "echo $$ >pid; test -e quick || sleep 300" it is slow')
     until("it is slow", lambda kept: kept.get("turn"))
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while last_pid() in (pid, ""):
         assert time.time() < deadline, "the check does not run"
         time.sleep(0.02)
@@ -6433,7 +6436,7 @@ def goal(run, env, root):
     Worker.works["it hangs"] = lambda prompt: "hang"
     Worker.go.clear()
     slash("goal it hangs")
-    assert Worker.hung.wait(20)
+    assert Worker.hung.wait(PATIENCE)
     given = until("it hangs", lambda kept: kept.get("turn"))["turn"]
     client.say(type="cancel_turn", command_id="cancel", turn_id=given, retract=True)
     told("Goal stopped after 0 checked turns: its turn was cancelled")
@@ -6550,7 +6553,7 @@ def check(run, env, root):
     def slash(line):
         slash.count += 1
         client.say(type="slash", command_id=f"slash{slash.count}", line=line)
-        return client.until(result(f"slash{slash.count}"), 40)[0]["payload"]["result"]["response"]["text"]
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]["response"]["text"]
 
     slash.count = 0
 
@@ -6564,7 +6567,7 @@ def check(run, env, root):
     def told(code):
         """What the model read of a call, with what came with its results, and what else was said."""
         begin(code)
-        _, before = client.until(fact("turn.completed"), 40)
+        _, before = client.until(fact("turn.completed"))
         return Provider.asked[-1]["messages"][-1]["content"], json.dumps(before, ensure_ascii=False)
 
     wrote = 'nc.write_file("{}", fmt.tprint(time.now()))'
@@ -6616,9 +6619,9 @@ def check(run, env, root):
     write("wrong", "it is slow and wrong\n")
     begun = len(ran())
     begin(wrote.format("a.go") + "; " + wrote.format("c.go"))
-    client.until(fact("turn.completed"), 40)
+    client.until(fact("turn.completed"))
     assert Provider.asked[-1]["messages"][-1]["content"] == done, Provider.asked[-1]["messages"][-1]
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while len(ran()) < begun + 2:
         assert time.time() < deadline, ran()
         time.sleep(0.02)
@@ -6629,14 +6632,14 @@ def check(run, env, root):
     write("does", 'test "$(wc -l <ran)" -gt $(cat many) || sleep 60\n')
     write("many", str(len(ran()) + 1))
     begin(wrote.format("a.go"))
-    client.until(lambda m: "check (sh fake), as the turn had ended, says:\\nit is slow and wrong" in json.dumps(m), 40)
+    client.until(lambda m: "check (sh fake), as the turn had ended, says:\\nit is slow and wrong" in json.dumps(m))
     assert ran()[-2:] == ["0:", "0:"]
 
     # A turn that is stopped takes the check with it.
     settings(root, check={"rules": rules, "seconds": 25})
     write("does", "echo $$ >pid; sleep 60\n")
     turn = begin(wrote.format("a.go"))
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     pid = ""
     while not pid:
         assert time.time() < deadline, "the check does not run"
@@ -6725,7 +6728,7 @@ def measure(run, env, root):
     slash.count = 0
 
     def told(client, text):
-        return [json.dumps(m, ensure_ascii=False) for m in sum(([last, *before] for last, before in [client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 60)]), [])]
+        return [json.dumps(m, ensure_ascii=False) for m in sum(([last, *before] for last, before in [client.until(lambda m: text in json.dumps(m, ensure_ascii=False))]), [])]
 
     # No repository, no number, a command that fails.
     client, _ = opened(outside)
@@ -6757,7 +6760,7 @@ def measure(run, env, root):
     Worker.works["be quicker"] = work
     said = slash(client, 'goal measure "sh ./bench.sh" lower turns 12 be quicker')
     assert "measure: `sh ./bench.sh`, lower is better" in said, said
-    deadline = time.time() + 40
+    deadline = time.time() + PATIENCE
     while not os.path.exists(posixpath.join(folder, "asked")):
         assert time.time() < deadline, [str(body["messages"][-1])[-600:] for body in Provider.asked[-4:]]
         time.sleep(0.02)
@@ -6795,7 +6798,7 @@ def measure(run, env, root):
     Worker.hung.clear()
     Worker.go.clear()
     slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
-    assert Worker.hung.wait(40)
+    assert Worker.hung.wait(PATIENCE)
     said = slash(client, "goal")
     assert "a gain is more than 20" in said and "800 -> 818 · put back" in said, said
     assert read("number") == "790\n"
@@ -6804,7 +6807,7 @@ def measure(run, env, root):
     kill(organism(root))
     Worker.go.set()
     client, _ = opened(folder, session)
-    deadline = time.time() + 40
+    deadline = time.time() + PATIENCE
     while "no goal running" not in (said := slash(client, "goal")):
         assert time.time() < deadline, said
         time.sleep(0.05)
@@ -6813,7 +6816,7 @@ def measure(run, env, root):
     # Stopped in the middle of a turn, what that turn changed goes.
     Worker.works["be louder"] = lambda prompt: evaluate('_ = nc.sh("echo 2000 >number; : >waits; while test -e waits; do sleep 0.05; done")')
     slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
-    deadline = time.time() + 40
+    deadline = time.time() + PATIENCE
     while not os.path.exists(posixpath.join(folder, "waits")):
         assert time.time() < deadline, "it was not tried"
         time.sleep(0.02)
@@ -6824,7 +6827,7 @@ def measure(run, env, root):
 
     # A turn that the person stops ends it, and goes too.
     slash(client, 'goal measure "sh ./bench.sh" higher turns 3 be louder')
-    deadline = time.time() + 40
+    deadline = time.time() + PATIENCE
     while not os.path.exists(posixpath.join(folder, "waits")):
         assert time.time() < deadline, "it was not tried"
         time.sleep(0.02)
@@ -6874,7 +6877,7 @@ def put_back(run, env, root):
     slash.count = 0
 
     def told(client, text):
-        return client.until(lambda m: text in json.dumps(m, ensure_ascii=False), 60)[0]
+        return client.until(lambda m: text in json.dumps(m, ensure_ascii=False))[0]
 
     git("init", "-q")
     # The line endings are made anew at a checkout, and what is ignored is not git's.
@@ -7030,7 +7033,7 @@ def slack(run, env, root):
     # Slack moves the connection now and then, and what is not acknowledged it sends again.
     before = SlackApi.greeted
     before.say(type="disconnect", reason="refresh_requested")
-    deadline = time.time() + 15
+    deadline = time.time() + PATIENCE
     while SlackApi.greeted is before:
         assert time.time() < deadline
         time.sleep(0.05)
@@ -7041,12 +7044,12 @@ def slack(run, env, root):
     SlackApi.said("heard: after it moved")
     assert SlackApi.acked == [f"e{i + 1}" for i in range(SlackApi.last)], SlackApi.acked
     SlackApi.socket.say(type="disconnect", reason="link_disabled")
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while "Socket Mode is off" not in run("channels", "slack").stdout:
         assert time.time() < deadline
         time.sleep(0.1)
     stop(process)
-    assert process.wait(10) == 0
+    assert process.wait(PATIENCE) == 0
     checked(env, root, "slack")
 
 
@@ -7152,7 +7155,7 @@ def telegram(run, env, root):
     BotApi.write("keep this")
     BotApi.write("@nc_bot " + evaluate('nc.print(nc.sh("touch began; sleep 30"))'), chat=group)
     began = posixpath.join(root, ".nodecode/odin/channels/telegram/began")
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while not os.path.exists(began) or "heard: keep this" not in read_kept(secret.replace(".token", ".json")):
         assert time.time() < deadline, "it never came to that"
         time.sleep(0.05)
@@ -7197,7 +7200,7 @@ def telegram(run, env, root):
     with open(posixpath.join(root, ".nodecode/profiles/other/odin/cells.off")) as f:
         assert "telegram" in f.read().split()
     stop(process)
-    assert process.wait(10) == 0
+    assert process.wait(PATIENCE) == 0
 
     # One that was edited is its person's.
     from_older()
@@ -7426,7 +7429,7 @@ import "nodecode:nc"
     def slash(line):
         slash.count += 1
         client.say(type="slash", command_id=f"slash{slash.count}", line=line)
-        return client.until(result(f"slash{slash.count}"), 60)[0]["payload"]["result"]
+        return client.until(result(f"slash{slash.count}"))[0]["payload"]["result"]
 
     slash.count = 0
     said = lambda line: slash(line)["response"]["text"]
@@ -7646,7 +7649,7 @@ def lines(run, env, root):
 
     def asks(prompt, provider, model):
         more = {**env, "NODECODE_PROVIDER": provider, "NODECODE_MODEL": model, "NODECODE_REASONING_EFFORT": "high"}
-        return subprocess.run([BINARY, "--ephemeral"], input=prompt, env=more, cwd=root, text=True, encoding="utf-8", capture_output=True, timeout=60)
+        return subprocess.run([BINARY, "--ephemeral"], input=prompt, env=more, cwd=root, text=True, encoding="utf-8", capture_output=True, timeout=PATIENCE)
 
     # More than it takes at once.
     said = asks("long " * 40000, "rpc", "grok")
@@ -7748,7 +7751,7 @@ def browser_keys(run, env, root):
     term.until("press Enter to sign in")
     term.keys("\r")
     # The command has the terminal, and no frame is drawn over what it says.
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while b"Waiting (Ctrl" not in term.rest:
         assert time.time() < deadline, term.rest
         term.feed(0.2)
@@ -7757,11 +7760,11 @@ def browser_keys(run, env, root):
     Pages.challenge = asked["code_challenge"][0]
     back = asked["callback_url"][0].replace("localhost", "127.0.0.1")
     try:
-        urllib.request.urlopen(back.replace("callback", "favicon.ico"), timeout=10)
+        urllib.request.urlopen(back.replace("callback", "favicon.ico"), timeout=PATIENCE)
         raise AssertionError("a page that is not the sign-in's was answered as if it were")
     except urllib.error.HTTPError as refused:
         assert refused.code == 404
-    assert b"Signed in" in urllib.request.urlopen(back + "?code=c%2F1", timeout=10).read()
+    assert b"Signed in" in urllib.request.urlopen(back + "?code=c%2F1", timeout=PATIENCE).read()
     term.until("signed in")
     assert auth()["api_keys"]["openrouter"] == {"key": "from-page", "account": "default"}, auth()
 
@@ -7853,7 +7856,7 @@ def agents(run, env, root):
 
     # Only the fake ones are to be found, whatever this machine has.
     env = dict(env, PATH=tools + os.pathsep + env["PATH"])
-    said = subprocess.run([BINARY, "login", "junie"], env=env, cwd=work, text=True, capture_output=True, timeout=60)
+    said = subprocess.run([BINARY, "login", "junie"], env=env, cwd=work, text=True, capture_output=True, timeout=PATIENCE)
     assert said.returncode == 1 and "`junie`, which is not on this machine: https://" in said.stderr, said
     tool("copilot", script)
     asks = dict(env, NODECODE_PROVIDER="copilot", NODECODE_MODEL="default")
@@ -7861,7 +7864,7 @@ def agents(run, env, root):
     def one(prompt, **more):
         # One that still ends would answer with the settings it was started with.
         ended(root)
-        return subprocess.run([BINARY], input=prompt, env=dict(asks, **more), cwd=work, text=True, capture_output=True, timeout=60)
+        return subprocess.run([BINARY], input=prompt, env=dict(asks, **more), cwd=work, text=True, capture_output=True, timeout=PATIENCE)
 
     said = one("hello")
     assert "copilot is not signed in; `nodecode-odin login copilot` does that" in said.stderr, said
@@ -8071,7 +8074,7 @@ def ways(run, env, root):
         own = dict(env, NODECODE_PROVIDER=provider, NODECODE_MODEL=model, NODECODE_ENDPOINT=at + endpoint, NODECODE_REASONING_EFFORT="high", **more)
         # One that still ends would answer with the settings of the run before.
         ended(root)
-        return subprocess.run([BINARY], input=prompt, env=own, cwd=root, text=True, capture_output=True, timeout=60)
+        return subprocess.run([BINARY], input=prompt, env=own, cwd=root, text=True, capture_output=True, timeout=PATIENCE)
 
     said = asks("amazon-bedrock", "anthropic.claude-x", "/model/x/converse-stream", AWS_REGION="eu-west-1", AWS_ACCESS_KEY_ID="ID", AWS_SECRET_ACCESS_KEY="SECRET", AWS_SESSION_TOKEN="T/=")
     assert "bedrock heard 42" in said.stdout, said
@@ -8095,7 +8098,7 @@ def ways(run, env, root):
     with open(posixpath.join(root, "key.json"), "w") as f:
         json.dump({"clientid": "sb-1!b|a", "clientsecret": "se=c/r", "url": at + "/sap", "serviceurls": {"AI_API_URL": at + "/ai"}}, f, indent=1)
     ended(root)
-    said = subprocess.run([BINARY], input="what does {{?this}} mean", cwd=root, text=True, capture_output=True, timeout=60,
+    said = subprocess.run([BINARY], input="what does {{?this}} mean", cwd=root, text=True, capture_output=True, timeout=PATIENCE,
                           env=dict(env, NODECODE_PROVIDER="sap-ai-core", NODECODE_MODEL="gpt-x", NODECODE_REASONING_EFFORT="high", AICORE_SERVICE_KEY=posixpath.join(root, "key.json"), AICORE_RESOURCE_GROUP="mine"))
     assert "sap heard 42" in said.stdout, said
     first = Ways.asked[-2]
@@ -8449,7 +8452,7 @@ def holds(run, env, root):
     os.chmod(posixpath.join(programs, "systemd-inhibit"), 0o755)
 
     def lines(count):
-        deadline = time.time() + 30
+        deadline = time.time() + PATIENCE
         while True:
             said = open(held).read().splitlines() if os.path.exists(held) else []
             if len(said) >= count:
@@ -8577,7 +8580,7 @@ def profiles(run, env, root):
     base = posixpath.join(root, ".nodecode")
 
     def runs_in(*args, **more):
-        said = subprocess.run([BINARY, *args, "profile"], env=dict(env, **more), text=True, capture_output=True, timeout=30).stdout
+        said = subprocess.run([BINARY, *args, "profile"], env=dict(env, **more), text=True, capture_output=True, timeout=PATIENCE).stdout
         return next((line.split()[1] for line in said.splitlines() if line.startswith("*")), None)
 
     assert run("profile", "create", "work").returncode == 0
@@ -8607,7 +8610,7 @@ def profiles(run, env, root):
     os.makedirs(own)
     with open(posixpath.join(base, "config.jsonc")) as f, open(posixpath.join(own, "config.jsonc"), "w") as g:
         g.write(f.read())
-    said = subprocess.run([BINARY], input="hello", env=dict(env, NODECODE_HOME="own"), cwd=root, text=True, capture_output=True, timeout=30)
+    said = subprocess.run([BINARY], input="hello", env=dict(env, NODECODE_HOME="own"), cwd=root, text=True, capture_output=True, timeout=PATIENCE)
     assert "heard: hello" in said.stdout and os.path.exists(posixpath.join(own, "odin/history.db")), said
 
     # From a shell into another, in its place.
@@ -8645,9 +8648,9 @@ def profiles(run, env, root):
     term.leave()
 
     if not WINDOWS:
-        wrapper = subprocess.run([posixpath.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=30)
+        wrapper = subprocess.run([posixpath.join(root, ".local/bin/work"), "sessions"], env=env, text=True, capture_output=True, timeout=PATIENCE)
         assert session in wrapper.stdout, wrapper
-    deadline = time.time() + 10
+    deadline = time.time() + PATIENCE
     while (said := run("profile", "delete", "work", "--yes")).returncode:
         assert "serves work" in said.stderr and time.time() < deadline, said
         time.sleep(0.1)
@@ -8703,7 +8706,7 @@ def gateway(run, env, root):
         assert said.returncode == 0 and f"waiting: process {first} is the organism" in said.stdout, said
         assert "goes on after you log out" in said.stdout
         assert program.leave() == 0
-        deadline = time.time() + 20
+        deadline = time.time() + PATIENCE
         while f"process {kept()} serves" not in run("gateway").stdout:
             assert time.time() < deadline, run("gateway")
             time.sleep(0.1)
@@ -8822,10 +8825,10 @@ def updates(run, env, root):
             return f.read().strip()
 
     def nodecode(*words, stdin=""):
-        return subprocess.run([begun, *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=40)
+        return subprocess.run([begun, *words], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=PATIENCE)
 
     def install(*words):
-        return subprocess.run([sh, posixpath.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=40)
+        return subprocess.run([sh, posixpath.join(HERE, "../release/install.sh"), *words], env=env, cwd=root, text=True, capture_output=True, timeout=PATIENCE)
 
     first = pack("a1", 100)
     assert "https://" in install("--from", "http://plain.example").stderr
@@ -8904,7 +8907,7 @@ def updates(run, env, root):
         process = subprocess.Popen([begun, "serve"], env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         STARTED.append(process)
         third = pack("f6", 400)
-        deadline = time.time() + 70
+        deadline = time.time() + PATIENCE
         while current() != third or os.path.exists(posixpath.join(into, first)):
             assert process.poll() is None and time.time() < deadline, (current(), os.listdir(into))
             time.sleep(0.2)
@@ -8912,19 +8915,19 @@ def updates(run, env, root):
         assert sorted(name for name in os.listdir(into) if name[0] != ".") == sorted([second, third, "bin", "current", "host"])
         served = organism(root)
         process.kill()
-        deadline = time.time() + 10
+        deadline = time.time() + PATIENCE
         while str(served) in subprocess.run(["tasklist", "/nh", "/fi", f"pid eq {served}"], text=True, capture_output=True).stdout:
             assert time.time() < deadline, served
         return
 
     with Systemd(env, root) as systemd:
         assert nodecode("gateway", "on").returncode == 0
-        deadline = time.time() + 20
+        deadline = time.time() + PATIENCE
         while f"process {systemd.kept()} serves" not in nodecode("gateway").stdout:
             assert time.time() < deadline, nodecode("gateway")
             time.sleep(0.1)
 
-        def serves(label, seconds=20):
+        def serves(label, seconds=PATIENCE):
             """Waits for the organism to be that release's."""
             deadline = time.time() + seconds
             while True:
@@ -8973,7 +8976,7 @@ class Socket:
     """A browser's socket, with none of a browser's manners."""
 
     def __init__(self, port, path="/gateway", wrap=lambda plain: plain, **headers):
-        self.socket = wrap(socket.create_connection(("127.0.0.1", port), timeout=20))
+        self.socket = wrap(socket.create_connection(("127.0.0.1", port), timeout=PATIENCE))
         self.file = self.socket.makefile("rb")
         sent = {"Host": f"127.0.0.1:{port}", "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", **headers}
         self.socket.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in sent.items()) + "\r\n").encode())
@@ -9011,7 +9014,7 @@ class Socket:
 
 
 def fetch(port, path="/web/", method="GET", **headers):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=PATIENCE)
     connection.request(method, path, headers=headers)
     answer = connection.getresponse()
     return answer.status, dict((k.lower(), v) for k, v in answer.getheaders()), answer.read().decode()
@@ -9020,7 +9023,7 @@ def fetch(port, path="/web/", method="GET", **headers):
 def browse(env, *args):
     """Drives the page in Chromium, where Playwright is installed."""
     script = posixpath.join(os.path.dirname(os.path.abspath(__file__)), "page.js")
-    done = subprocess.run(["node", script, *args], env=env, text=True, capture_output=True, timeout=50)
+    done = subprocess.run(["node", script, *args], env=env, text=True, capture_output=True, timeout=PATIENCE)
     if done.returncode == 77:
         print("e2e: no Playwright here, so no browser opened the page")
         return
@@ -9080,7 +9083,7 @@ def web(run, env, root):
     # The next organism has it at the same place.
     first = organism(root)
     kill(first)
-    deadline = time.time() + 20
+    deadline = time.time() + PATIENCE
     while True:
         try:
             assert fetch(port)[0] == 200 and organism(root) != first
@@ -9101,7 +9104,7 @@ def web(run, env, root):
     except ConnectionRefusedError:
         pass
     stop(opener, signal.SIGINT)
-    opener.wait(10)
+    opener.wait(PATIENCE)
 
 
 def certified(folder):
@@ -9226,11 +9229,11 @@ class Relay:
         self.tell(t="open", s=number, kind="ws" if socketed else "http", method=method, path=path, ip="192.0.2.7", place="Kobe, <b>Japan</b>", headers=headers)
         if not socketed:
             self.tell(t="end", s=number)
-        head = told.get(timeout=40)
+        head = told.get(timeout=PATIENCE)
         if head["t"] != "head" or head["status"] != 101:
             body = b""
             # A refused socket is its head and nothing more.
-            while head["t"] == "head" and not socketed and not isinstance(piece := told.get(timeout=40), dict):
+            while head["t"] == "head" and not socketed and not isinstance(piece := told.get(timeout=PATIENCE), dict):
                 body += piece[1:]
             status = head.get("status", 502)
             connection.sendall(f"HTTP/1.1 {status} \r\nContent-Length: {len(body)}\r\nConnection: close\r\n".encode() + "".join(f"{n}: {v}\r\n" for n, v in head.get("headers", [])).encode() + b"\r\n" + body)
@@ -9258,7 +9261,7 @@ class Relay:
             self.tell(t="end", s=number)
 
     def fetch(self, path, method="GET", **headers):
-        connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=40, context=ssl.create_default_context(cafile=self.certificate))
+        connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=PATIENCE, context=ssl.create_default_context(cafile=self.certificate))
         # Windows would try the name's IPv6 address for two seconds first.
         connection._create_connection = lambda address, *more: socket.create_connection(("127.0.0.1", address[1]), *more)
         connection.request(method, path, headers=headers)
@@ -9313,7 +9316,7 @@ def remote(run, env, root):
     path, hello = relay.dialled(1)
     assert path.startswith("/line?hint=") and "machine" not in hello
     assert is_private(kept)
-    assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
+    assert reports.get(timeout=PATIENCE) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
 
     # A stranger gets the page that asks, and no more of this machine.
     status, headers, _ = relay.fetch("/web/", Accept="text/html")
@@ -9348,7 +9351,7 @@ def remote(run, env, root):
     answers = queue.Queue()
     threading.Thread(target=lambda: answers.put(relay.fetch(f"/_link/ask?id={asked['id']}")), daemon=True).start()
     assert "allowed Safari on iPhone" in run("link", "allow", *asked["code"].split()).stdout
-    status, headers, body = answers.get(timeout=20)
+    status, headers, body = answers.get(timeout=PATIENCE)
     cookie, *rules = headers["set-cookie"].split("; ")
     assert json.loads(body) == {"state": "allowed"} and {"Secure", "HttpOnly", "SameSite=Lax", "Path=/"} <= set(rules)
     # Once: whoever learns the ask's id later gets nothing.
@@ -9394,9 +9397,9 @@ def remote(run, env, root):
         assert said == "in", said + away.stderr.read()
         browser = re.search(r"allowed: (\w+)  Chrome", run("link").stdout)[1]
         run("link", "remove", browser)
-        assert away.wait(30) == 0, away.stderr.read()
+        assert away.wait(PATIENCE) == 0, away.stderr.read()
     else:
-        assert away.wait(10) == 77, away.stderr.read()
+        assert away.wait(PATIENCE) == 77, away.stderr.read()
         print("e2e: no Playwright here, so no browser went through the relay")
 
     # A relay that forgot this machine gives it another name, and that is said.
@@ -9639,7 +9642,7 @@ def drive(part):
             env["BROWSER"] = "true"
 
         def run(*args, stdin=""):
-            return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=30)
+            return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=PATIENCE)
 
         try:
             part(run, env, root)
@@ -9712,12 +9715,12 @@ def once(run, env, root):
         process.communicate()
     else:
         process.send_signal(signal.SIGINT)
-        _, told = process.communicate(timeout=10)
+        _, told = process.communicate(timeout=PATIENCE)
         assert process.returncode == 130 and "it was stopped" in told and "\nsession s-" in told, told
         many = evaluate("nc.print(1)")
         process = subprocess.Popen([BINARY, "run", many], env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         process.stdout.close()
-        assert process.wait(20) == 0 and "goes on with it" not in process.stderr.read()
+        assert process.wait(PATIENCE) == 0 and "goes on with it" not in process.stderr.read()
     assert first in run("sessions").stdout
     ran = run("run", "--ephemeral", "alone")
     assert ran.stdout == "heard: alone\n" and "session" not in ran.stderr, ran
@@ -9733,7 +9736,7 @@ def completes(run, env, root):
     def ask(*words, **more):
         # On a busy machine it may give up for the time, which is silence too.
         for _ in range(5):
-            ran = subprocess.run([BINARY, "__complete", *words], env={**env, **more}, cwd=root, encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            ran = subprocess.run([BINARY, "__complete", *words], env={**env, **more}, cwd=root, encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL, timeout=PATIENCE)
             assert (ran.returncode, ran.stderr) == (0, ""), ran
             if ran.stdout:
                 break
@@ -9749,7 +9752,7 @@ def completes(run, env, root):
             shell = Terminal(env, root)
             shell.until("› ")
             # The shell's own sign that its start is not over yet.
-            deadline = time.time() + 30
+            deadline = time.time() + PATIENCE
             while os.path.exists(posixpath.join(root, ".nodecode/odin/starting")):
                 assert time.time() < deadline, "the start does not settle"
                 time.sleep(0.05)
@@ -9841,7 +9844,7 @@ def drafts(run, env, root):
         return {name: read_kept(posixpath.join(folder, name)) for name in names()}
 
     def once(wanted):
-        deadline = time.time() + 20
+        deadline = time.time() + PATIENCE
         # Windows takes no file away that is open here, so one that is to go is not read.
         while names() != sorted(wanted) or kept() != wanted:
             assert time.time() < deadline, kept()
@@ -9868,7 +9871,7 @@ def drafts(run, env, root):
     term.gone("heard: hello")
     once({})
     term.keys("for later")
-    once_there = time.time() + 20
+    once_there = time.time() + PATIENCE
     while list(kept().values()) != ["for later"]:
         assert time.time() < once_there, kept()
         time.sleep(0.05)
