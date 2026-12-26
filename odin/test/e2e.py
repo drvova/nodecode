@@ -6337,6 +6337,11 @@ def goal(run, env, root):
 
     # A command that fails, and passes once the second turn did its work.
     client, session = opened(root)
+    # What can stand behind it is told where commands are listed.
+    client.say(type="list_commands", command_id="list")
+    listed = client.until(result("list"))[0]["payload"]["result"]["response"]["commands"]
+    said = next(command["description"] for command in listed if command["name"] == "goal")
+    assert all(word in said for word in ("turns N", "ways N", 'check "COMMAND"', "measure", "stop")), said
     assert "no goal on this session" in slash("goal")
     assert "options have no dashes here" in slash("goal --check true")
     assert "is in no git repository" in slash("goal ways 2 anything")

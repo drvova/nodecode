@@ -95,11 +95,11 @@ stop :: proc(reason: string) -> cell.Answer {
 	return cell.answer(fmt.tprintf("goal stopped: %s%s\nsay in your answer what you need from the operator", g.condition, "\nwhat this turn changed is put back as it ends" if g.aim != .None else ""), problem)
 }
 
-// Keeps working until a check passes, or a number is better.
+// Keeps working until a check passes: [turns N] [ways N] [check "COMMAND"] WHAT MUST HOLD, or measure "COMMAND" lower|higher [turns N] WHAT, or stop
 //
 // `stop` alone ends it, and is no command of its own: "stop the leak" is a goal.
 //
-// what: [turns N] [ways N] [check "COMMAND"] WHAT MUST HOLD, measure "COMMAND" lower|higher [turns N] WHAT, or stop
+// what: what must hold, and how that is found out
 // example: -> no goal on this session
 // wrong: stop -> this session has no goal running
 // wrong: stop the leak -> a goal belongs to a session
