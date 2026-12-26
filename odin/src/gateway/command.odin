@@ -456,7 +456,7 @@ enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target:
 		sync.atomic_store(&live.steered, true)
 	}
 	inject_at(&live.queue, at, Prompt{waiting = waiting, steer = steer, seconds = seconds})
-	sync.cond_signal(&live.changed)
+	sync.cond_broadcast(&live.changed)
 	depth := len(live.queue) if running else 0
 	response := fmt.tprintf(`%s,"queue_depth":%d`, turn_member(origin.turn), depth)
 	switch {

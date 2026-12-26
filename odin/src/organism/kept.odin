@@ -357,7 +357,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 		}
 	}
 	for other in entries(o, seat.folder) {
-		if other.name == entry.name && (other.kind == .Definition || !strings.has_prefix(other.path, o.memory)) {
+		if other.name == entry.name && (other.kind == .Definition || !ours(o, other.path)) {
 			return "", fmt.aprintf("%s is already the name of %s; choose another", entry.name, other.path)
 		}
 	}

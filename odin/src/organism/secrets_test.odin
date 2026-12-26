@@ -9,6 +9,9 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
+// A path of this system, which is no secret.
+@(private = "file")
+KEY_FILE :: "C:/some/key-file" when ODIN_OS == .Windows else "/tmp/some/key-file"
 @(private = "file")
 PEM_BODY :: "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKB"
 
@@ -22,7 +25,7 @@ secrets_are_hidden_and_marks_not_written :: proc(t: ^testing.T) {
 		{"NC_TEST_TOKEN", "swordfish"},
 		{"NC_TEST_KEYBOARD", "dvorak-layout"},
 		{"NC_TEST_PASSWORD", "short77"},
-		{"NC_TEST_KEY_FILE", "/tmp/some/key-file"},
+		{"NC_TEST_KEY_FILE", KEY_FILE},
 		{"NC_TEST_SECRET", "123456789012"},
 		{"NC_TEST_CREDENTIAL", "/9j4AAQSkZJRgABAQ"},
 		{"NC_TEST_DATABASE_PASSWORD", "postgres"},
@@ -70,7 +73,7 @@ secrets_are_hidden_and_marks_not_written :: proc(t: ^testing.T) {
 	for left in ([]string{
 		// A word that anybody would guess is no secret, and stands in every other text.
 		"image: postgres", "password", "the warehouse, a WareHouse", "point it at lm-studio",
-		"", "s", "dvorak-layout", "short77", "/tmp/some/key-file", "123456789012",
+		"", "s", "dvorak-layout", "short77", KEY_FILE, "123456789012",
 		"an sk- key, sk-ant-short, task-sk-ant-" + LONG, "xghp_" + LONG, "AKIAABCDEFGHIJKLMNOPQ", "AIza" + LONG,
 		"http://host:80/a@b", "postgres://user:password@host", "x://$U:$P@h", "x://%s:%s@h", "x://u:${P}@h", "x://me@h", "://",
 		`if strings.has_prefix(x, "-----BEGIN PRIVATE KEY-----") { return "-----END PRIVATE KEY-----" }`,

@@ -5,6 +5,7 @@ import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -186,7 +187,7 @@ the_homes_own_rules_may_name_any_file :: proc(t: ^testing.T) {
 	}
 	defer os.remove_all(mine)
 	lay(mine, {"house.md", "HOUSE"})
-	lay(root, {"home/AGENTS.md", fmt.tprintf("@~/%s/house.md\n@../beside.md", mine[strings.last_index_byte(mine, '/') + 1:])}, {"beside.md", "BESIDE"}, {"p/x", ""})
+	lay(root, {"home/AGENTS.md", fmt.tprintf("@~/%s/house.md\n@../beside.md", filepath.base(mine))}, {"beside.md", "BESIDE"}, {"p/x", ""})
 	text, warning := instructions(Home{root = strings.concatenate({root, "/home"})}, strings.concatenate({root, "/p"}))
 	testing.expect(t, strings.contains(text, "\nHOUSE\n") && strings.contains(text, "\nBESIDE\n") && warning == "", text)
 }

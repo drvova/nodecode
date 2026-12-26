@@ -16,6 +16,10 @@ import "core:time"
 // model has answered, and the client's other commands are carried out
 // meanwhile. What stays of it in the log is what it cost.
 
+// How long one that was stopped may take to end while the next waits for it.
+@(private)
+BESIDE_END :: 5 * time.Second
+
 @(private)
 Beside :: struct {
 	live:     ^Live,
@@ -50,6 +54,14 @@ ask_beside :: proc(peer: ^Peer, about: About, question: string) -> Answer {
 	taken: bool
 	{
 		sync.guard(&live.lock)
+		// One that was stopped is about to end, and who stopped it may ask anew at once.
+		began := time.tick_now()
+		for live.asked_beside && http.is_stopped(&live.beside) {
+			left := BESIDE_END - time.tick_since(began)
+			if left <= 0 || !sync.cond_wait_with_timeout(&live.changed, &live.lock, left) {
+				break
+			}
+		}
 		taken = live.asked_beside
 		if !taken {
 			live.asked_beside = true
@@ -82,6 +94,7 @@ answer_beside :: proc(b: ^Beside) {
 		// Before it is told: who hears it may ask the next at once.
 		sync.guard(&live.lock)
 		live.asked_beside = false
+		sync.cond_broadcast(&live.changed)
 	}
 	tell_result(peer, b.about, answer)
 	{

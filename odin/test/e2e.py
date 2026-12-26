@@ -37,6 +37,8 @@ import urllib.request
 import zlib
 
 WINDOWS = os.name == "nt"
+# Where a shell is, as the system writes it: Git Bash has a way of its own.
+PWD = "pwd -W" if WINDOWS else "pwd"
 if WINDOWS:
     # pywinpty, the one thing here that Python does not bring.
     import winpty
@@ -1753,6 +1755,11 @@ def rpc(run, env, root):
     program.say(type="slash", command_id="usage", line="/usage")
     spent = program.until(result("usage"))[0]["payload"]["result"]["response"]["text"]
     assert spent.startswith("This session: 1400 tokens in,") and " 14 out" in spent.split("\n")[0], spent
+    # Who stops one may ask the next in the same breath.
+    program.say(type="slash", command_id="given up", line="/btw slow")
+    program.say(type="stop_beside", command_id="stop it")
+    program.say(type="slash", command_id="instead", line="/btw this instead")
+    assert program.until(result("instead"))[0]["payload"]["result"]["response"]["text"] == "heard: this instead"
 
     # One runs, one waits, one is taken back, one cuts in.
     program.say(type="start_turn", command_id="slow", request={"prompt": "slow"})
@@ -2794,8 +2801,8 @@ def forks_apart(run, env, root):
     # A new file, a deleted one and a binary one; the person's own is seen and stays,
     # though a fork has it ignored.
     said = forked(
-        writes('nc.write_file("one.txt", nc.read_file("mine.txt")); nc.edit("a.go", "one", "1"); nc.edit(".gitignore", ".env", ".env\\nmine.txt"); nc.print(os.exists(".env"), nc.sh("pwd"))'),
-        writes('os.remove(nc.sh("printf %s $PWD/b.go")); nc.sh("printf \'\\\\000\\\\377\' > bin"); nc.edit("a.go", "nine", "9")'))
+        writes('nc.write_file("one.txt", nc.read_file("mine.txt")); nc.edit("a.go", "one", "1"); nc.edit(".gitignore", ".env", ".env\\nmine.txt"); nc.print(os.exists(".env"), nc.sh("' + PWD + '"))'),
+        writes('os.remove(nc.sh("printf %s $(' + PWD + ')/b.go")); nc.sh("printf \'\\\\000\\\\377\' > bin"); nc.edit("a.go", "nine", "9")'))
     assert re.findall(r"its changes are in: (\d+)", said[said.index("heard: [fork 1 of 2"):]) == ["3", "3"] and "false " + trees in said, said
     assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (b"not committed", b"1\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n9\n", None, b"\0\xff", b"not committed"), said
     assert text(".git/index") == index and os.listdir(trees) == [] and git_in(app, "worktree", "list").count("\n") == 1
@@ -2803,7 +2810,7 @@ def forks_apart(run, env, root):
     assert all("Ignored files are missing there. Do not commit." in each for each in told_of) and len(told_of) == 2, told_of
     # One that is over is gone on with in the session's own folder.
     fork = re.search(r"s-fork-\w+", said)[0]
-    assert "heard: " + app in run("resume", fork, stdin=evaluate('nc.print(nc.sh("pwd"))')).stdout
+    assert "heard: " + app in run("resume", fork, stdin=evaluate(f'nc.print(nc.sh("{PWD}"))')).stdout
     term.say("/undo")
     said = term.until("› ")
     assert (text("one.txt"), text("a.go"), text("b.go"), text("bin"), text("mine.txt")) == (None, b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", b"b\n", None, b"not committed"), said
@@ -2882,7 +2889,7 @@ def worktrees(run, env, root):
     made = posixpath.join(trees, "app-fix-a-b-the-parser")
     assert (text(made, "sub/c.go"), text(made, "new.go"), os.path.exists(posixpath.join(made, ".env"))) == ("changed", "new", False)
     # The shell went there, and the model is told once.
-    term.say(evaluate('nc.write_file("c.go", "changed there"); nc.print(nc.sh("pwd"))'))
+    term.say(evaluate('nc.write_file("c.go", "changed there"); nc.print(nc.sh("' + PWD + '"))'))
     assert made + "/sub" in term.until("› ")
     asked = Provider.asked[-2]["messages"]
     assert "this session works in " + made + "/sub" in json.dumps(asked[-1]) and "Fix a/b" not in json.dumps(asked[0]) and "changed" in json.dumps(asked[1:-1]), asked
@@ -7431,6 +7438,10 @@ import "nodecode:nc"
     assert "built when /commit is first given" in said("cells commit")
     assert "commit is off" in said("cells commit off")
     assert slash("commit")["message"] == "there is no /commit"
+    # Git keeps its objects read-only, and Windows takes no such file away.
+    for at, _, names in os.walk(folder + "/commit"):
+        for name in names:
+            os.chmod(posixpath.join(at, name), 0o600)
     shutil.rmtree(folder + "/commit")
     assert re.search(r"(?m)^commit +off ", said("cells")) and slash("commit")["message"] == "there is no /commit"
     os.remove(posixpath.join(root, ".nodecode/odin/cells.off"))
@@ -9414,8 +9425,10 @@ def lay(root, files):
     for path, text in files.items():
         path = posixpath.join(root, path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(text if isinstance(text, str) else json.dumps(text))
+        text = text if isinstance(text, str) else json.dumps(text)
+        # One that says how its lines end is written so.
+        with open(path, "w", newline="" if "\r" in text else None) as f:
+            f.write(text)
 
 
 def others(root):
@@ -9748,7 +9761,8 @@ def completes(run, env, root):
         assert ask("cells", "ti") == {"tides": "High and low water"} and "guard" in ask("cells", "")
         assert list(ask("completions", "")) == ["bash", "zsh", "fish", "powershell"]
         assert ask("run", "--", "-") == ask("run", "wo") == ask("run", "--seconds", "") == {}
-        assert seen() == before
+        after = seen()
+        assert after == before, {at: (before.get(at), after.get(at)) for at in before.keys() | after.keys() if before.get(at) != after.get(at)}
     shell.say("/quit")
     shell.tty.wait()
     ended(root)
@@ -9813,12 +9827,16 @@ def drafts(run, env, root):
     """What was typed and not sent is there again, and is nowhere once it was sent."""
     folder = posixpath.join(root, ".nodecode/odin/drafts")
 
+    def names():
+        return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
     def kept():
-        return {name: open(posixpath.join(folder, name)).read() for name in os.listdir(folder)} if os.path.isdir(folder) else {}
+        return {name: open(posixpath.join(folder, name)).read() for name in names()}
 
     def once(wanted):
         deadline = time.time() + 20
-        while kept() != wanted:
+        # Windows takes no file away that is open here, so one that is to go is not read.
+        while names() != sorted(wanted) or kept() != wanted:
             assert time.time() < deadline, kept()
             time.sleep(0.05)
 

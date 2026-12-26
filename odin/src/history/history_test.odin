@@ -299,7 +299,7 @@ what_no_step_tells_of_is_found_after_the_turn :: proc(t: ^testing.T) {
 		return wire.array(about, "steps")
 	}
 
-	steps := fmt.tprintf(`[{{"kind":"edited","what":"./edited","left":"%s"}},{{"kind":"edited","what":"%s/formatted","left":"%s"}},{{"kind":"more","count":1,"wrote":[{{"what":"beyond","left":"%s"}}]}}]`, id("mine\n"), s.folder, id("y\n"), id("far\n"))
+	steps := fmt.tprintf(`[{{"kind":"edited","what":"./edited","left":"%s"}},{{"kind":"edited","what":%s,"left":"%s"}},{{"kind":"more","count":1,"wrote":[{{"what":"beyond","left":"%s"}}]}}]`, id("mine\n"), wire.quoted(fmt.tprintf("%s/formatted", s.folder)), id("y\n"), id("far\n"))
 	told := turn(t, s, steps, proc(s: ^Session) {
 		put(s, "edited", "mine\n")
 		put(s, "beyond", "far\n")

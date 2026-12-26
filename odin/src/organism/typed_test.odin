@@ -1,5 +1,6 @@
 package organism
 
+import "../wire"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -386,7 +387,7 @@ examples_are_tried_with_the_usual_settings :: proc(t: ^testing.T) {
 	root, _ := os.make_directory_temp("", "nc-usual-*", context.allocator)
 	defer os.remove_all(root)
 	_ = os.write_entire_file(fmt.tprintf("%s/key", root), "k-1")
-	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), strings.concatenate({`{"cells": {"watch": {"places": ["mine"], "key_file": "`, root, `/key", "who": "me"}}}`}))
+	_ = os.write_entire_file(fmt.tprintf("%s/config.jsonc", root), strings.concatenate({`{"cells": {"watch": {"places": ["mine"], "key_file": `, wire.quoted(fmt.tprintf("%s/key", root)), `, "who": "me"}}}`}))
 	o, seat, problem := launched(root, "watch", `// Watches places.
 package watch
 

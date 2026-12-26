@@ -6,6 +6,7 @@
 // agents give a SKILL.md, so a folder of theirs, or a link to one, reads the same.
 package knowledge
 
+import "../sys"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -148,7 +149,7 @@ add :: proc(found: ^[dynamic]Entry, path, name, label: string) {
 			return
 		}
 	}
-	entry.path, entry.label, entry.written = strings.clone(path), strings.clone(label), info.modification_time
+	entry.path, entry.label, entry.written = strings.clone(sys.slashes(path)), strings.clone(label), info.modification_time
 	append(found, entry)
 }
 
