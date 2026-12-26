@@ -156,7 +156,7 @@ trouble_with :: proc(l: Launch) -> string {
 	switch {
 	case len(l.rest) < word.least:
 		return fmt.tprintf("%s takes %s: %s", commands.name_of(name), word.takes, word.about)
-	case len(l.rest) > most:
+	case len(l.rest) > most && name != .help:
 		return "too many arguments; nodecode-odin help shows the usage"
 	case .ephemeral in flags && (len(l.rest) > 0 || .last in flags):
 		return "an --ephemeral organism has no session to go on with"

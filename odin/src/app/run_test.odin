@@ -50,7 +50,7 @@ the_command_line_is_read_and_refused :: proc(t: ^testing.T) {
 		_, problem = launch_of(wrong)
 		testing.expectf(t, problem != "", "%v is taken", wrong)
 	}
-	for right in ([][]string{{"cells", "port", "a", "b"}, {"serve", "--while-used", "--ephemeral"}, {"--ephemeral", "run", "x"}, {"resume", "s-1", "--line"}, {"--version"}, {"add", "nc://x", "--yes"}}) {
+	for right in ([][]string{{"cells", "port", "a", "b"}, {"serve", "--while-used", "--ephemeral"}, {"--ephemeral", "run", "x"}, {"resume", "s-1", "--line"}, {"--version"}, {"add", "nc://x", "--yes"}, {"help", "run"}, {"help", "x", "y"}}) {
 		_, problem = launch_of(right)
 		testing.expectf(t, problem == "", "%v: %s", right, problem)
 	}
