@@ -360,6 +360,9 @@ class Screen:
         # Between a frame's marks; what comes outside is of a program that has the
         # terminal meanwhile.
         self.drawing = False
+        # Resized, and what comes may still be drawn for the size before: the first
+        # frame of the new one clears the screen.
+        self.late = False
         self.clear()
 
     def clear(self):
@@ -381,6 +384,7 @@ class Screen:
             if said[1]:
                 self.y, self.x = int(said[1]) - 1, int(said[2]) - 1
             elif said[0] == "\x1b[2J":
+                self.late = False
                 self.clear()
             elif said[0] in ("\x1b[?2026h", "\x1b[?2026l"):
                 self.drawing = said[0].endswith("h")
@@ -390,6 +394,9 @@ class Screen:
                 if self.x == self.width and not self.drawing:
                     # A frame places all it writes; a program leaves long lines to the terminal.
                     self.x, self.y = 0, min(self.y + 1, self.height - 1)
+                if self.late and (self.x >= self.width or self.y >= self.height):
+                    self.x += 1
+                    continue
                 assert self.x < self.width and self.y < self.height, (said[0], self.x, self.y)
                 self.rows[self.y][self.x] = said[0]
                 self.x += 1
@@ -435,6 +442,7 @@ class Screen:
 
     def resize(self, width, height):
         self.width, self.height = width, height
+        self.late = True
         self.clear()
         self.tty.resize(width, height)
 
@@ -1519,11 +1527,7 @@ def sessions(run, env, root):
             f.write(text)
 
     def read(name):
-        try:
-            with open(posixpath.join(work, name)) as f:
-                return f.read()
-        except FileNotFoundError:
-            return None
+        return contents(posixpath.join(work, name))
 
     def prompts():
         return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
@@ -1713,6 +1717,21 @@ def ended(root):
             with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
                 raise AssertionError(f"the socket of process {pid} is still there. The system says of it:\n{lives}\nIts log:\n{f.read()}")
         time.sleep(0.02)
+
+
+def contents(path, **how):
+    """What is in a file, or None without one. Windows refuses to open one in the moment it is replaced."""
+    deadline = time.time() + PATIENCE
+    while True:
+        try:
+            with open(path, **how) as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if not WINDOWS or time.time() > deadline:
+                raise
+            time.sleep(0.02)
 
 
 def stop(process, how=signal.SIGTERM):
@@ -2816,11 +2835,7 @@ def forks_apart(run, env, root):
     trees = posixpath.join(root, ".nodecode/odin/worktrees/forks")
 
     def text(name):
-        try:
-            with open(posixpath.join(app, name), "rb") as f:
-                return f.read()
-        except FileNotFoundError:
-            return None
+        return contents(posixpath.join(app, name), mode="rb")
 
     def writes(code):
         return "eval: " + json.dumps({"run": code})
@@ -4381,6 +4396,12 @@ class Judge(Provider):
         return [m["content"] for m in last[prompt:] if m["role"] == "tool"]
 
 
+def goals_kept(data):
+    """The goals in the cell's folder."""
+    texts = [contents(posixpath.join(data, name)) for name in os.listdir(data) if name.endswith(".json")]
+    return [json.loads(text) for text in texts if text is not None]
+
+
 def eventually(wanted, seconds=PATIENCE):
     """Waits until something holds, and answers it."""
     deadline = time.time() + seconds
@@ -5595,8 +5616,7 @@ def team(run, env, root):
         return text
 
     def nodes(folder):
-        with open(folder + "/team.json") as f:
-            return json.load(f)["nodes"]
+        return json.loads(contents(folder + "/team.json"))["nodes"]
 
     def rest(folder, count):
         """Until the first `count` of a team have come to rest, each after a turn."""
@@ -6311,16 +6331,7 @@ def goal(run, env, root):
 
     def about(words):
         """The goal set with these words, as the cell keeps it."""
-        for name in os.listdir(data):
-            if name.endswith(".json"):
-                try:
-                    with open(posixpath.join(data, name)) as f:
-                        kept = json.load(f)
-                except (FileNotFoundError, PermissionError):
-                    continue
-                if kept["condition"] == words and not kept["parent"]:
-                    return kept
-        return {}
+        return next((kept for kept in goals_kept(data) if kept["condition"] == words and not kept["parent"]), {})
 
     def until(words, holds):
         deadline = time.time() + PATIENCE
@@ -6567,11 +6578,7 @@ def check(run, env, root):
 
     def ran():
         """What the checks were given, a line for each time."""
-        try:
-            with open(posixpath.join(place, "ran")) as f:
-                return f.read().splitlines()
-        except FileNotFoundError:
-            return []
+        return (contents(posixpath.join(place, "ran")) or "").splitlines()
 
     # What it finds wrong is in a file, and how long it takes in another.
     write("fake", 'echo "$#:$*" >>ran\n. ./does\ncat wrong 2>/dev/null && exit 1\nexit 0\n')
@@ -6730,8 +6737,7 @@ def measure(run, env, root):
             f.write(text)
 
     def read(name):
-        with open(posixpath.join(folder, name), newline="") as f:
-            return f.read()
+        return contents(posixpath.join(folder, name), newline="")
 
     def stands():
         with open(repository + "/.git/index", "rb") as f:
@@ -6866,11 +6872,7 @@ def measure(run, env, root):
     while not os.path.exists(posixpath.join(folder, "waits")):
         assert time.time() < deadline, "it was not tried"
         time.sleep(0.02)
-    kept = []
-    for name in os.listdir(data):
-        if name.endswith(".json"):
-            with open(posixpath.join(data, name)) as f:
-                kept.append(json.load(f))
+    kept = goals_kept(data)
     client.say(type="cancel_turn", command_id="cancel", turn_id=max(kept, key=lambda one: one["at"])["turn"])
     told(client, "Goal ended, a turn was stopped: measured 800 (higher is better), and no better in 0 tries; the folder is as it was")
     assert read("number") == "790\n" and not os.path.exists(folder + "/waits")
@@ -6901,8 +6903,7 @@ def put_back(run, env, root):
             f.write(text)
 
     def read(name):
-        with open(posixpath.join(folder, name), newline="") as f:
-            return f.read()
+        return contents(posixpath.join(folder, name), newline="")
 
     def slash(client, line):
         slash.count += 1
@@ -6953,14 +6954,7 @@ def put_back(run, env, root):
     eventually(lambda: os.path.exists(checking))
     os.remove(folder + "/waits")
 
-    def noted():
-        for name in os.listdir(data):
-            if name.endswith(".json"):
-                with open(posixpath.join(data, name)) as f:
-                    if (kept := json.load(f))["condition"] == "be faster" and kept["after"]:
-                        return True
-
-    eventually(noted)
+    eventually(lambda: any(kept["condition"] == "be faster" and kept["after"] for kept in goals_kept(data)))
     write("mine", "the person's\n")
     write("loose", "the person's\n")
     os.remove(held)
@@ -7424,6 +7418,15 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     env["NODECODE_ODIN"] = compiler
     listed = run("cells")
     assert "lamp" in listed.stdout and "died early" not in listed.stdout + listed.stderr, listed
+
+    # A start that has to compile says so to who waits for it.
+    ended(root)
+    shutil.rmtree(root + "/cache/nodecode/odin/layers")
+    term = Terminal(env, root)
+    term.until("building the cell clock")
+    term.until("› ")
+    term.say("/quit")
+    term.tty.wait()
 
 
 def memory(run, env, root):
@@ -8173,6 +8176,7 @@ def ways(run, env, root):
         text = f.read()
     with open(config, "w") as f:
         f.write(text.replace('"providers": {', '"providers": {"telnyx": {"sdk": "openai-completions", "base_url": "' + at + '/listed"},'))
+    ended(root)
     term = Screen(dict(env, TELNYX_API_KEY="lk"), root)
     term.until("▌ ")
     term.keys("/models\r")

@@ -445,7 +445,7 @@ wake_off :: proc() -> cell.Answer {
 wake_text :: proc(now: i64, zone: ^datetime.TZ_Region) -> string {
 	job := job_of(WAKE)
 	if job == nil || !is_wake(job) {
-		return "wakes were never on; /wake on min=15m max=4h calls=40 turns them on"
+		return "wakes are off\n\n/wake on min=15m max=4h calls=40   lets it take turns that nobody asked for"
 	}
 	w := &job.wake
 	b := strings.builder_make(context.temp_allocator)

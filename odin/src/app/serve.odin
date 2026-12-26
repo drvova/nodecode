@@ -1,5 +1,6 @@
 package main
 
+import "../client"
 import "../gateway"
 import "../home"
 import "../release"
@@ -48,7 +49,7 @@ serve :: proc(h: home.Home, while_used, ephemeral: bool) {
 		// Ready already, so the limit on a start is not on this one.
 		service.notify(fmt.tprintf("STATUS=starting\nWATCHDOG_USEC=%d", service.STARTING * 1_000_000))
 	}
-	if serving, problem = gateway.create(VERSION, h, log, ephemeral); problem == "" {
+	if serving, problem = gateway.create(VERSION, h, log, ephemeral, tell_building if while_used else nil); problem == "" {
 		serving.while_used = while_used
 		// A unit's command names the program by way of the install's `current`.
 		path, _ := release.program()
@@ -79,6 +80,12 @@ serve :: proc(h: home.Home, while_used, ephemeral: bool) {
 	gateway.serve(serving, alive = proc() {service.notify("WATCHDOG=1")})
 	// Evaluated code may still run, on threads that nothing can end.
 	sys.exit(0)
+}
+
+// tell_building is for the client that waits for this start, ahead of what it is told.
+@(private)
+tell_building :: proc(cell: string) {
+	sys.write_all(sys.STDOUT, fmt.tprintf("%s%s\n", client.BUILDING, cell))
 }
 
 @(private)

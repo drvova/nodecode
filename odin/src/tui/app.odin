@@ -772,6 +772,10 @@ on_reply :: proc(app: ^App, id, text: string) {
 		}
 		message := wire.str(result, "message")
 		#partial switch waited.kind {
+		case .Line:
+			if near := near_command(app.commands[:], waited.text); near != "" && wire.str(result, "code") == "unknown_command" {
+				message = fmt.tprintf("%s. Did you mean %s?", message, near)
+			}
 		case .Preview:
 			refuse_preview(app, message)
 			return

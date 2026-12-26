@@ -95,6 +95,8 @@ Service :: struct {
 	stopped: proc(data: rawptr, cell: string),
 	// Commands came or went.
 	changed: proc(data: rawptr),
+	// A cell is compiled, which takes seconds. nil once nobody waits for the start.
+	building: proc(data: rawptr, cell: string),
 	// This organism is not the home's own, and must not answer for it in a chat.
 	no_channels: bool,
 }

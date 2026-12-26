@@ -116,6 +116,9 @@ ready :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
 	copied := library_path(o)
 	defer os.remove(copied)
 	if !os.exists(library) {
+		if o.service.building != nil {
+			o.service.building(o.service.data, c.name)
+		}
 		work, err := os.make_directory_temp(o.cache, "build-*", context.temp_allocator)
 		if err != nil {
 			return fmt.aprintf("no folder to build in: %v", err)
@@ -309,6 +312,7 @@ start_cells :: proc(o: ^Organism, service: Service) -> (warning: string) {
 	if o.pristine {
 		return ""
 	}
+	defer o.service.building = nil
 	renewed := renew_bundled(o)
 	if warning = start_all(o); renewed != "" {
 		warning = fmt.aprintf("%s%s", renewed, with_line(warning))

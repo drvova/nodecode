@@ -48,6 +48,8 @@ Gateway :: struct {
 	began:            time.Time,
 	// What is wrong with the layer, for whoever comes.
 	warning:          string,
+	// Told of each cell that the start compiles.
+	building:         proc(cell: string),
 	root, path:       string,
 	log:              ^store.Store,
 	body:             ^organism.Organism,
@@ -97,9 +99,10 @@ open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: 
 
 // create readies the organism over a log this process owns. An ephemeral one
 // does not own the home, so its start says nothing of the next.
-create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := false) -> (g: ^Gateway, problem: string) {
+create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := false, building: proc(cell: string) = nil) -> (g: ^Gateway, problem: string) {
 	g = new(Gateway)
 	g.version, g.root, g.log, g.began = version, h.root, log, time.now()
+	g.building = building
 	g.listener = sys.NONE
 	rings: bool
 	if g.wake, rings = sys.make_bell(); !rings {
@@ -118,10 +121,15 @@ create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := fa
 		g.warning = "the last starts died early, so this one loaded nothing that is kept: no definition and no cell. The next start tries again; `generations` and `rollback N` go back to what worked"
 		return
 	}
-	if warning := organism.start_cells(g.body, {data = g, request = request_of_cell, stopped = cell_stopped, changed = commands_changed, no_channels = ephemeral}); warning != "" {
+	if warning := organism.start_cells(g.body, {data = g, request = request_of_cell, stopped = cell_stopped, changed = commands_changed, building = cell_built if building != nil else nil, no_channels = ephemeral}); warning != "" {
 		g.warning = fmt.aprintf("%s%s%s", g.warning, "\n" if g.warning != "" else "", warning)
 	}
 	return
+}
+
+@(private)
+cell_built :: proc(data: rawptr, cell: string) {
+	(^Gateway)(data).building(cell)
 }
 
 // listen opens the socket. The caller owns the log, so a file in its place is a

@@ -439,6 +439,7 @@ channels :: proc(g: ^Gateway, line: string) -> Answer {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	rows, _ := organism.cells(g.body)
+	unset := false
 	for name, i in names {
 		fmt.sbprintf(&b, "%s%s: ", "\n" if i > 0 else "", name)
 		state, trouble := "", ""
@@ -449,7 +450,8 @@ channels :: proc(g: ^Gateway, line: string) -> Answer {
 		}
 		switch {
 		case state == "":
-			fmt.sbprintf(&b, "not set up; nodecode-odin gateway setup %s", name)
+			strings.write_string(&b, "not set up")
+			unset = true
 			continue
 		case trouble != "":
 			first, _, _ := strings.partition(trouble, "\n")
@@ -466,6 +468,9 @@ channels :: proc(g: ^Gateway, line: string) -> Answer {
 			strings.write_string(&b, said if said != "" else "starting")
 		}
 		channel.describe(c, &b)
+	}
+	if unset {
+		strings.write_string(&b, "\n\nIn a terminal, nodecode-odin gateway setup NAME sets one up")
 	}
 	return answered(strings.to_string(b))
 }
