@@ -4983,8 +4983,9 @@ def cron(run, env, root):
     assert stored()["doomed"]["state"] == "Paused"
     assert "after 2 failed fires in a row" in came('"Doomed" paused')["messages"][-1]["content"]
     assert "next 20" in call(action="resume", id="doomed") and stored()["doomed"]["failures"] == 0
-    changed = call(action="edit", id="doomed", schedule="*/5 * * * *", minutes=3)
-    assert "schedule: */5 * * * *" in changed and "time limit: 3m" in changed, changed
+    # One whose time does not come while this runs.
+    changed = call(action="edit", id="doomed", schedule="0 0 1 1 *", minutes=3)
+    assert "schedule: 0 0 1 1 *" in changed and "time limit: 3m" in changed, changed
     until(lambda: not any(job["report"] for job in stored().values()), "a report is still owed")
 
     # One that is at work is not fired beside itself.
@@ -5017,7 +5018,8 @@ def cron(run, env, root):
     assert jobs["late"]["next"] == now + 570 and now < jobs["old"]["next"] <= now + 600 and (jobs["old"]["fires"], jobs["cut"]["fires"]) == (0, 1), jobs
     until(lambda: last("long") == "Ok" and not stored()["long"]["report"], "the turn that was cut off")
     until(lambda: not stored()["late"]["report"], "a report to nobody is not dropped")
-    assert "fire " not in str([body["messages"][-1]["content"] for body in Provider.asked])
+    asked = [body["messages"][-1]["content"] for body in Provider.asked]
+    assert "fire " not in str(asked), asked
 
     # A person's own way to them, and the wake, which speaks to where it was turned on.
     term = Terminal(env, root)
