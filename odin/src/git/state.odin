@@ -1,6 +1,7 @@
 package git
 
 import "core:crypto/hash"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -102,7 +103,7 @@ blob_id :: proc(text: string) -> string {
 	hash.update(&h, transmute([]byte)text)
 	digest: [20]byte
 	hash.final(&h, digest[:])
-	return hex_of(digest[:])
+	return string(hex.encode(digest[:]))
 }
 
 // UNREADABLE stands for what no blob is equal to.

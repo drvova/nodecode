@@ -3,6 +3,7 @@ package home
 import "../sys"
 import "../wire"
 import "core:fmt"
+import "core:net"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -250,7 +251,7 @@ path_of :: proc(p: Provider, base: string) -> string {
 		}
 	case .Aws:
 		if p.dialect == .Converse {
-			return fmt.tprintf("/model/%s/converse-stream", escaped(name))
+			return fmt.tprintf("/model/%s/converse-stream", net.percent_encode(name, context.temp_allocator))
 		}
 	case .Azure:
 		if strings.has_suffix(base, ".azure.com/models") {
@@ -262,21 +263,6 @@ path_of :: proc(p: Provider, base: string) -> string {
 		return "/completion"
 	}
 	return LANES[p.dialect].path
-}
-
-// escaped has every byte that is not plain in a path's part as %XX.
-@(private)
-escaped :: proc(text: string) -> string {
-	b := strings.builder_make(context.temp_allocator)
-	for i in 0 ..< len(text) {
-		switch c := text[i]; c {
-		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~':
-			strings.write_byte(&b, c)
-		case:
-			fmt.sbprintf(&b, "%%%02X", c)
-		}
-	}
-	return strings.to_string(b)
 }
 
 // What else a blank of an address is read from.

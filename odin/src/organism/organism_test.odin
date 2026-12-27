@@ -252,6 +252,22 @@ a_diff_has_the_lines_that_changed :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_long_text_has_only_its_changed_lines_in_a_diff :: proc(t: ^testing.T) {
+	middle := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< 5000 {
+		fmt.sbprintf(&middle, "line %d\n", i)
+	}
+	same := strings.to_string(middle)
+	old := strings.concatenate({"a\n", same, "b\n"}, context.temp_allocator)
+	new := strings.concatenate({"x\n", same, "y\nz\n"}, context.temp_allocator)
+	diff, added, removed := line_diff(old, new)
+	defer delete(diff)
+	testing.expect_value(t, diff, "@@ -1 +1 @@\n-a\n+x\n line 0\n line 1\n@@ -5000 +5000 @@\n line 4998\n line 4999\n-b\n+y\n+z\n")
+	testing.expect_value(t, added, 3)
+	testing.expect_value(t, removed, 2)
+}
+
+@(test)
 an_edit_finds_its_text_but_for_blanks_and_line_endings :: proc(t: ^testing.T) {
 	context.allocator = runtime.heap_allocator()
 	long := strings.repeat("line of a long file\n", 100_000)

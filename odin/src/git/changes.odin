@@ -3,6 +3,7 @@ package git
 import "../programs"
 import "../sys"
 import "core:crypto/hash"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -155,16 +156,7 @@ comparison :: proc(r: Repository, name: string) -> (c: Comparison, problem: stri
 @(private)
 nothing :: proc(r: Repository) -> (tree: string) {
 	algorithm := hash.Algorithm.SHA256 if line_from(r, "rev-parse", "--show-object-format") == "sha256" else .Insecure_SHA1
-	return hex_of(hash.hash_string(algorithm, "tree 0\x00", context.temp_allocator))
-}
-
-@(private)
-hex_of :: proc(bytes: []byte) -> string {
-	b := strings.builder_make()
-	for c in bytes {
-		fmt.sbprintf(&b, "%02x", c)
-	}
-	return strings.to_string(b)
+	return string(hex.encode(hash.hash_string(algorithm, "tree 0\x00", context.temp_allocator)))
 }
 
 Changed_File :: struct {
