@@ -13,6 +13,7 @@ import "core:encoding/base64"
 import "core:encoding/hex"
 import "core:encoding/pem"
 import "core:fmt"
+import "core:net"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -218,7 +219,7 @@ form :: proc(pairs: ..[2]string) -> string {
 		if strings.builder_len(b) > 0 {
 			strings.write_byte(&b, '&')
 		}
-		fmt.sbprintf(&b, "%s=%s", pair[0], escaped(pair[1]))
+		fmt.sbprintf(&b, "%s=%s", pair[0], net.percent_encode(pair[1], context.temp_allocator))
 	}
 	return strings.to_string(b)
 }
@@ -480,7 +481,7 @@ sign_aws :: proc(key, method, url, body: string, headers: ^[dynamic]http.Header,
 		if i > 0 {
 			strings.write_byte(&path, '/')
 		}
-		strings.write_string(&path, escaped(part))
+		strings.write_string(&path, net.percent_encode(part, context.temp_allocator))
 	}
 	asked := fmt.tprintf("%s\n%s\n\n%s\n%s\n%s", method, strings.to_string(path), listed, names, digest(body))
 	scope := fmt.tprintf("%s/%s/%s/aws4_request", date, host[1], service)
