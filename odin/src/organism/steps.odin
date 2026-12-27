@@ -3,6 +3,7 @@ package organism
 import "../git"
 import "../wire"
 import "base:runtime"
+import "core:diff"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
@@ -49,10 +50,6 @@ MOST_STEPS :: 100
 DIFF_LINES :: 80
 @(private)
 DIFF_COLUMNS :: 300
-// Lines of either side that are matched one by one take as much memory as
-// their product. Beyond it all old ones go and all new ones come.
-@(private)
-MATCHED :: 250_000
 // Unchanged lines shown around a change.
 @(private)
 AROUND :: 2
@@ -229,7 +226,7 @@ stepped :: proc(seat: ^Seat) -> string {
 // line_diff is what became of a text, line by line: hunks, and how many lines
 // came and went in all, `most` of them shown. What is no text has none of it.
 @(private)
-line_diff :: proc(old, new: string, most := DIFF_LINES) -> (diff: string, added, removed: int) {
+line_diff :: proc(old, new: string, most := DIFF_LINES) -> (hunks: string, added, removed: int) {
 	line_start :: proc(text: string, at: int) -> bool {
 		return at == 0 || text[at - 1] == '\n'
 	}
@@ -275,35 +272,22 @@ line_diff :: proc(old, new: string, most := DIFF_LINES) -> (diff: string, added,
 	for text in before {
 		append(&parts, Part{' ', text})
 	}
-	i, j := 0, 0
-	if len(a) > 0 && len(b) > 0 && len(a) * len(b) <= MATCHED {
-		// longest[i][j] is the most lines a[i:] and b[j:] share in order.
-		wide := len(b) + 1
-		longest := make([]i32, (len(a) + 1) * wide, context.temp_allocator)
-		#reverse for x, m in a {
-			#reverse for y, n in b {
-				longest[m * wide + n] = longest[(m + 1) * wide + n + 1] + 1 if x == y else max(longest[(m + 1) * wide + n], longest[m * wide + n + 1])
+	// Lines are matched as git does it. What that costs is capped, so of two long
+	// texts with little in common a few more may go and come than had to.
+	changes, err := diff.diff(a, b, context.temp_allocator, context.temp_allocator, {flags = {.Prune, .Compact}})
+	ensure(err == nil, "no memory to compare two texts")
+	edits := diff.edit_iterator_make(changes)
+	for edit in diff.edit_iterate(&edits) {
+		switch edit.op {
+		case .Equal, .Delete:
+			for text in a[edit.a_lo:edit.a_hi] {
+				append(&parts, Part{' ' if edit.op == .Equal else '-', text})
+			}
+		case .Insert:
+			for text in b[edit.b_lo:edit.b_hi] {
+				append(&parts, Part{'+', text})
 			}
 		}
-		for i < len(a) && j < len(b) {
-			switch {
-			case a[i] == b[j]:
-				append(&parts, Part{' ', a[i]})
-				i, j = i + 1, j + 1
-			case longest[(i + 1) * wide + j] >= longest[i * wide + j + 1]:
-				append(&parts, Part{'-', a[i]})
-				i += 1
-			case:
-				append(&parts, Part{'+', b[j]})
-				j += 1
-			}
-		}
-	}
-	for text in a[i:] {
-		append(&parts, Part{'-', text})
-	}
-	for text in b[j:] {
-		append(&parts, Part{'+', text})
 	}
 	for text in after {
 		append(&parts, Part{' ', text})
